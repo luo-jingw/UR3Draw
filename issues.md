@@ -55,3 +55,39 @@ Over all episodes of the 10 downloaded shards: count episodes with the six-row p
 row's z.
 
 ## Resolution
+
+# ISSUE-002
+
+Status: open
+
+Area: UR3 scene (`ur3_draw/scene`, Phases 4 and 6)
+
+## Observation
+
+The arm scene sags when the servos hold teleoperation home: after 1 s the maximum joint error is 3.92 mrad, the
+pinch site moves 3.6 mm and the pen tip 4.1 mm.
+
+## Impact
+
+A pose-dependent static offset of a few millimetres in the pen-tip tracking, compared with an ink threshold of
+15 mm × s and a dot radius of 4 mm × s.
+
+## Evidence
+
+- `runs/phase4/check_scene.json` → `hold`; `docs/ur3_scene.md`.
+- The arm bodies have `gravcomp` 1 with actuator gravity compensation; the AG-105 bodies (about 1.3 kg) have none.
+  This matches `ur3_cloth_sim`'s `ur3_cloth/workcell_spec.py`.
+- `ur3_cloth_sim`'s `pick_place_sim/sim_scene.py` sets `gravcomp` 1 on every `left/` and `right/` body and notes
+  that the joints sit about 4 mrad below their targets without it.
+
+## Hypotheses
+
+Gravity on the uncompensated gripper bodies causes the offset; with `gravcomp` 1 on them the hold error drops to the
+servo's dynamic error.
+
+## Next Experiment
+
+Phase 6: hold at teleoperation home in the drawing scene (`gravcomp` 1 on every arm and gripper body) and measure the
+joint error and pen-tip displacement after 1 s.
+
+## Resolution

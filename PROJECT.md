@@ -75,11 +75,15 @@ Rules that apply only to this project, in addition to `AGENTS.md`.
   under `data/generated/`.
 - Assets copied from `ur3_cloth_sim` are read-only copies. `assets/PROVENANCE.md` records the source path and SHA-256
   of every copied file; `ur3_cloth_sim` is not under version control, so these hashes are the only record of the
-  copied version.
+  copied version. The copy (2026-11-19) holds only the files the MJCFs reference, 53.5 MB in git, of which the D435i
+  meshes are 46 MB.
+- `scripts/reference_render_ur3_cloth.py` runs with `~/workspace/ur3_cloth_sim/.venv/bin/python -B` from
+  this repository's root, so nothing is written inside `ur3_cloth_sim`.
 - Licences:
   - BURGER code: MIT. The BURGER dataset, its SVG samples and data derived from them: CC BY-NC 4.0 (non-commercial).
     Some BURGER robot meshes: CC BY-NC (BURGER `THIRD_PARTY_NOTICES.md`).
-  - UR3 MJCF and meshes: `assets/ur3/LICENSE`. RealSense D435i model: Apache 2.0.
+  - UR3 MJCF and meshes: BSD-3-Clause (`assets/ur3/LICENSE`, UR ROS2 description). RealSense D435i model: Apache 2.0
+    (MuJoCo Menagerie).
   - DH AG-105-145 meshes: no licence stated by the manufacturer download or by the converting package.
 
 ## Onboarding

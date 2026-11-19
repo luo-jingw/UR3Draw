@@ -123,7 +123,14 @@ Plan Status: proposed
 - The pen has no collision geometry, and ink depends only on tip height, as in BURGER. Contact force and
   force-dependent ink are not part of this plan.
 - Images: `cam_high` is stored at 320 × 180 and the right `wrist_cam` at 320 × 240, half of the real 640 × 360 and
-  640 × 480. Both are generation options.
+  640 × 480. Both are generation options. `wrist_cam` keeps the MJCF's vertical field of view (70.88°, 4:3).
+- Gravity compensation: the workcell compensates gravity on the arm bodies only. With the grippers uncompensated the
+  arm scene sags at teleoperation home (3.9 mrad, pen tip 4.1 mm; `docs/ur3_scene.md`). The drawing scene sets
+  `gravcomp` 1 on every body of both arms, grippers included, as `ur3_cloth_sim`'s `pick_place_sim/sim_scene.py`
+  does. The arm scene keeps the workcell's values.
+- Gripper values in the 14-D stream: the lookup command c (0 = open, 1 = closed), the convention of the real
+  recordings. The pen closure is c = `gripper_pen_ctrl` / 0.931244 (the `fingers_actuator` upper control limit),
+  0.925355.
 - Not installed: BURGER's Isaac Sim backend. Not implemented: the DINOv3 metric (unreleased).
 - The GPU budget is the one in `PROJECT.md`.
 
@@ -352,7 +359,7 @@ class SceneFactory:
     def __init__(self, layout: WorkcellLayout, pen: PenConfig, base_scene: Path) -> None: ...
     def workcell_scene(self) -> mujoco.MjModel: ...    # base + workcell, for the comparison with ur3_cloth_sim
     def arm_scene(self) -> ArmScene: ...               # base + workcell + pen
-    def drawing_scene(self, canvas: CanvasConfig, ink_capacity: int) -> DrawingScene: ...  # arm scene + paper + ink pool
+    def drawing_scene(self, canvas: CanvasConfig, ink_capacity: int) -> DrawingScene: ...  # arm scene + paper + ink pool; gravcomp 1 on all arm and gripper bodies
 ```
 
 UR3 kinematics (`ur3_draw/kinematics/`):
@@ -527,7 +534,7 @@ class InkMetrics:
   | `obs/pen_tip_world`, `obs/pen_tip_painter` | pen-tip site |
   | `obs/ink_count` | dots placed so far |
   | `obs/ur3_joint_state` | (T, 14), real dataset layout |
-  | `actions` | (T, 14), joint position targets and gripper closures, same layout |
+  | `actions` | (T, 14), joint position targets and gripper commands c, same layout |
   | `arrays/targets_world` | (T, 3) |
   | `arrays/waypoints_painter` | (T, 3), UR3 painter frame |
   | `arrays/burger_targets_painter` | (T, 3), the input sequence |
@@ -784,7 +791,7 @@ Phase 1 (backends), Phase 2 (`EpisodeProfiler`, published profiles).
 
 ## Phase 4
 
-Phase Status: active
+Phase Status: completed
 
 Round: 2
 
@@ -916,6 +923,7 @@ Phase 5 (canvas, IK, monitor), Phase 3 (ManiSkill canonical of the SVG samples),
 ### Observation
 
 - `validate_file(require_painter=True)` result.
+- Hold at teleoperation home in the drawing scene: maximum joint error and pen-tip displacement after 1 s.
 - LeRobot export readback: episodes, frames, feature names and shapes.
 - Per-episode table for the 132 SVGs: `EpisodeMetrics` fields, Chamfer to ManiSkill ink, Chamfer to the pen-down
   targets (BURGER frame, mm).
