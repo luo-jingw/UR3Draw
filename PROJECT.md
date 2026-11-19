@@ -73,6 +73,12 @@ Rules that apply only to this project, in addition to `AGENTS.md`.
   `burger export`).
 - Downloaded data under `data/burger_hf/` is read-only after its checksums are verified. Generated data is written
   under `data/generated/`.
+  - `scripts/download_burger_data.sh` pins dataset revision `98ca7f88225faa7048769664db160c7d8af672e6` and mirrors the
+    repository paths under `data/burger_hf/`; `maniskill/single` shards are extracted to
+    `maniskill/single/<category>/` next to `shards/`. The selection takes 14.7 GB on disk (7.42 GB downloaded,
+    7.29 GB extracted).
+  - The directory is made read-only with `chmod -R a-w`; a re-run of the download script needs
+    `chmod -R u+w data/burger_hf` first.
 - Assets copied from `ur3_cloth_sim` are read-only copies. `assets/PROVENANCE.md` records the source path and SHA-256
   of every copied file; `ur3_cloth_sim` is not under version control, so these hashes are the only record of the
   copied version. The copy (2026-11-19) holds only the files the MJCFs reference, 53.5 MB in git, of which the D435i

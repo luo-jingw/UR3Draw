@@ -1,6 +1,6 @@
 # ISSUE-001
 
-Status: open
+Status: resolved
 
 Area: published data (`burger_repro`, Phase 2)
 
@@ -55,6 +55,22 @@ Over all episodes of the 10 downloaded shards: count episodes with the six-row p
 row's z.
 
 ## Resolution
+
+The plan was revised (Phase 2 → `PublishedActionLayout`): `maniskill/single` episodes are read with the six
+terminal rows removed after an exact pattern check, and the drawing region and the UR3 retargeting source come from
+`painter-libero-single-v6`.
+
+Measured over all 1,086 episodes of the 10 downloaded shards (`runs/phase2/maniskill_terminal.csv`):
+- all 1,086 end with five rows (0, 0, 0.35, π, 0, 0, 1), the end flag on exactly those rows;
+- in 933 episodes row T−6 equals `state[:3]` exactly; in the other 153 it differs by 0.83–1.19 µm (maximum over
+  axes) and is otherwise the same world-frame hold row. The exact check rejects those 153 (butterfly 34, police_car
+  24, horse 20, guitar 18, bicycle 16, elephant 13, alarm_clock 12, backpack 7, birthday_cake 6, train 3);
+- hold-row z: accepted episodes 0.0295–0.0643 m (p50 0.0401, 16 below 0.035), rejected episodes 0.0195–0.6377 m
+  (p50 0.2269, 3 below 0.035).
+
+Published `maniskill/single` profiles therefore cover 933 episodes, 78–107 per category. The collection is used only
+for the Phase 3 comparison.
+
 
 # ISSUE-002
 

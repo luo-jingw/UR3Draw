@@ -706,7 +706,7 @@ None. The first commit needs the repository-local git identity (`PROJECT.md` →
 
 ## Phase 2
 
-Phase Status: active
+Phase Status: completed
 
 Round: 2
 
@@ -753,7 +753,7 @@ Phase 1.
 
 ## Phase 3
 
-Phase Status: pending
+Phase Status: active
 
 Round: 3
 
@@ -842,7 +842,7 @@ Phase 1.
 
 ## Phase 5
 
-Phase Status: pending
+Phase Status: active
 
 Round: 3
 
