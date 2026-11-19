@@ -85,6 +85,10 @@ Rules that apply only to this project, in addition to `AGENTS.md`.
     `data/generated/burger/{maniskill,libero}/svg_samples/<backend>/` (6.8 GB) through 132 links in
     `data/generated/burger/svg_samples_flat/`. They need `--backend_option max_dots` of at least 2,532 (BURGER's
     default 1,500 overflows), and ManiSkill runs with one GPU environment (ISSUE-005).
+  - UR3 generation (`scripts/generate_ur3.py`) writes to `data/generated/ur3/<run>/`. Each worker holds 426 MiB of
+    GPU memory (two EGL renderers) and up to 1.9 GB of RAM, so the 4 GB budget allows 9 workers. The script stops a
+    run when free device memory drops below 12,288 MiB or the run exceeds 4,096 MiB. Canonical files take about
+    40.9 KB per row (lzf-compressed images); LeRobot exports about 3.5 KB per row.
 - Assets copied from `ur3_cloth_sim` are read-only copies. `assets/PROVENANCE.md` records the source path and SHA-256
   of every copied file; `ur3_cloth_sim` is not under version control, so these hashes are the only record of the
   copied version. The copy (2026-11-19) holds only the files the MJCFs reference, 53.5 MB in git, of which the D435i

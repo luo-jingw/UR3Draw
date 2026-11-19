@@ -74,7 +74,7 @@ for the Phase 3 comparison.
 
 # ISSUE-002
 
-Status: open
+Status: resolved
 
 Area: UR3 scene (`ur3_draw/scene`, Phases 4 and 6)
 
@@ -107,6 +107,18 @@ Phase 6: hold at teleoperation home in the drawing scene (`gravcomp` 1 on every 
 joint error and pen-tip displacement after 1 s.
 
 ## Resolution
+
+Gravity on the uncompensated gripper bodies caused the sag. The drawing scene (`SceneFactory.drawing_scene`) sets
+`gravcomp` 1 on every `left/` and `right/` body, grippers included. Holding teleoperation home for 1 s through
+`UR3DrawingEnv` (20 control steps with the home targets):
+
+| Scene | Maximum joint error, left / right | Pen-tip displacement |
+|---|---|---|
+| Drawing scene | 7.7e−14 / 6.3e−14 rad | 2.6e−14 m |
+| Arm scene (workcell values) | 3.916e−3 / 3.919e−3 rad | 4.058e−3 m |
+
+While the 132 SVG samples are drawn, the left arm stays within 4.1e−13 rad of home. Evidence: `runs/phase6/hold.json`,
+`docs/ur3_generator.md`.
 
 # ISSUE-003
 
@@ -308,3 +320,72 @@ Regenerate `<category>_001.svg` of the 10 categories with `tcp_init_random=1` an
 first-row pen tip with published episode 0. Then vary `arm_controller` and `gain_pos`.
 
 ## Resolution
+
+# ISSUE-007
+
+Status: open
+
+Area: UR3 runtime (`scripts/generate_ur3.py`, Phase 6)
+
+## Observation
+
+Per-worker throughput of the episode loop falls as workers are added: about 187 steps/s per worker with 2 workers,
+110–116 steps/s with 9. Each worker runs at 100 % of one core.
+
+## Impact
+
+The 9-worker run reaches about 950 steps/s instead of the roughly 1,700 steps/s that linear scaling from 2 workers
+would give.
+
+## Evidence
+
+`runs/phase6/generate_summary.json` and `worker_*.json` (9 workers, GPU shared with the `ur3_cloth_sim` training at
+100 % load). The 2-worker value comes from a 3-SVG smoke run whose summary was not kept in the repository.
+
+## Hypotheses
+
+EGL readback waits on a GPU that the training keeps at 100 % load; or CPU clock and memory bandwidth drop as more
+cores are active.
+
+## Next Experiment
+
+Time physics, IK and rendering separately per step at 1, 3, 6 and 9 workers, with and without the training running.
+
+## Resolution
+
+# ISSUE-008
+
+Status: open
+
+Area: UR3 canonical output and LeRobot export (Phase 6)
+
+## Observation
+
+BURGER's LeRobot export, applied to UR3 canonical files:
+- writes `robot_type` "panda", hard-coded in BURGER's writer;
+- writes `observation.state` as the UR3 painter-frame pen tip plus (−0.615, 0, 0), which puts the canvas centre near
+  x = −0.32 m instead of BURGER's about −0.10 m;
+- writes `action` as the target in the UR3 painter frame;
+- does not export the 14-D joint stream.
+
+## Impact
+
+A model trained on BURGER and UR3 LeRobot data together sees two coordinate ranges under one robot label. The UR3
+joint stream is available only in the canonical files.
+
+## Evidence
+
+`data/generated/ur3/svg_samples/lerobot/svg_samples/meta/info.json` and `painter_export.json`;
+`third_party/BURGER/burger/data/exporters/writers.py`.
+
+## Hypotheses
+
+This follows from BURGER's translation-only export contract (`painter-absolute-target-v1`).
+
+## Next Experiment
+
+Decide whether UR3 exports carry positions mapped back with `CanvasMap.to_burger`, or joint states and actions in a
+UR3-specific export.
+
+## Resolution
+

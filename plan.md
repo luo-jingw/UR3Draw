@@ -460,6 +460,7 @@ UR3 runtime (`ur3_draw/runtime/`):
 class CameraRenderer:          # one mujoco.Renderer per (camera, height, width)
     def __init__(self, model: mujoco.MjModel, sizes: dict[str, tuple[int, int]]) -> None: ...
     def render(self, data: mujoco.MjData, camera: str) -> np.ndarray: ...  # (H, W, 3) uint8, top-down rows
+    def close(self) -> None: ...  # releases the EGL contexts
 
 class InkPool:                 # owns ink count, positions and the dot geoms' pose and alpha
     def __init__(self, model: mujoco.MjModel, geom_ids: np.ndarray, canvas: CanvasConfig, frame: PainterFrame) -> None: ...
@@ -484,6 +485,7 @@ class UR3DrawingEnv:           # owns MjData of the drawing scene
     def step(self, q_target_right: np.ndarray) -> None: ...  # ctrl, substeps, then InkPool.update
     def observe(self) -> StepObservation: ...
     def arm_contacts(self) -> int: ...                       # contacts of right-arm geoms with table or left arm
+    def command(self, q_target_right: np.ndarray) -> np.ndarray: ...  # (14,) action: left home, gripper command c, right targets
 
 @dataclass(frozen=True)
 class EpisodeMetrics:
@@ -498,7 +500,7 @@ class EpisodeMetrics:
     ink_coverage: float        # BURGER definition, radius 8 mm * s
 
 class EpisodeRunner:
-    def __init__(self, env: UR3DrawingEnv, ik: PenIK, monitor: LimitMonitor, canvas: CanvasConfig, frame: PainterFrame) -> None: ...
+    def __init__(self, env: UR3DrawingEnv, ik: PenIK, monitor: LimitMonitor, canvas: CanvasConfig, frame: PainterFrame, ink: InkPool) -> None: ...
     def run(self, sequence: TargetSequence, index: int) -> tuple[canonical.Episode, EpisodeMetrics]: ...
 
 class UR3CanonicalOutput:
@@ -896,7 +898,7 @@ Phase 4 (`ArmScene`), Phase 2 (`configs/burger_region.json`).
 
 ## Phase 6
 
-Phase Status: active
+Phase Status: completed
 
 Round: 5
 
@@ -940,7 +942,7 @@ Phase 8 (canvas), Phase 5 (IK, monitor), Phase 3 (ManiSkill canonical of the SVG
 
 ## Phase 7
 
-Phase Status: pending
+Phase Status: active
 
 Round: 6
 
