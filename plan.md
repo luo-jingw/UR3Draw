@@ -1,6 +1,6 @@
 # Plan
 
-Plan Status: proposed
+Plan Status: approved
 
 # Problem
 
@@ -706,7 +706,7 @@ None. The first commit needs the repository-local git identity (`PROJECT.md` →
 
 ## Phase 2
 
-Phase Status: blocked
+Phase Status: active
 
 Round: 2
 
