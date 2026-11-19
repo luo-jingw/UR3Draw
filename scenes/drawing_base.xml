@@ -1,0 +1,24 @@
+<mujoco model="pick_place">
+  <!--
+    Physics base scene for single-arm cube pick-and-place (pick_place_sim/sim_scene.py). Table, mounting plates,
+    arms, cam_high and backdrop come from a workcell layout (ur3_cloth/workcell_spec.py), the objects from an object
+    set (ur3_cloth/object_spec.py) and the overhead lights from a lighting configuration (pick_place_sim/lighting.py).
+    The headlight matches scenes/workcell_render.xml, under which the object and table colours were matched.
+  -->
+  <compiler angle="radian" autolimits="true"/>
+  <option timestep="0.0016666666666666668" integrator="implicitfast" cone="elliptic" impratio="10"/>
+  <visual>
+    <global offwidth="1280" offheight="720"/>
+    <headlight diffuse="0.49 0.49 0.49" ambient="0.308 0.308 0.308" specular="0 0 0"/>
+    <quality shadowsize="4096"/>
+  </visual>
+  <asset>
+    <texture type="skybox" builtin="gradient" rgb1="0.3 0.5 0.7" rgb2="0 0 0" width="512" height="3072"/>
+    <texture name="floor" type="2d" builtin="checker" rgb1="0.82 0.80 0.76" rgb2="0.74 0.72 0.68"
+      width="300" height="300"/>
+    <material name="floor" texture="floor" texrepeat="6 6" reflectance="0.05"/>
+  </asset>
+  <worldbody>
+    <geom name="floor" type="plane" size="0 0 0.05" material="floor" conaffinity="3"/>
+  </worldbody>
+</mujoco>
