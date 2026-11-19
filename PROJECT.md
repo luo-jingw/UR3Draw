@@ -55,7 +55,7 @@ package registries, model hubs, cloud APIs).
 | Git identity | repository-local | not configured | no global identity exists on this account; a repository-local `user.name` / `user.email` is required before the first commit |
 | Git remote | — | — | the repository has no remote |
 | GitHub (BURGER clone) | public, anonymous | — | `https://github.com/Qxjyqzw/BURGER.git` |
-| Hugging Face Hub (BURGER dataset) | public, anonymous | — | `Zhaosying66/BURGER` is not gated; downloads run with `HF_HUB_DISABLE_IMPLICIT_TOKEN=1` |
+| Hugging Face Hub (BURGER dataset) | public, anonymous | — | `Zhaosying66/BURGER` is not gated; downloads run with `HF_HUB_DISABLE_IMPLICIT_TOKEN=1` and `token=False` (`huggingface_hub`); unauthenticated requests only raise a rate-limit warning |
 
 Do not assume a global or default identity applies.
 See `AGENTS.md` → Credentials and Environment Isolation.

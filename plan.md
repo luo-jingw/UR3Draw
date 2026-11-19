@@ -1,6 +1,6 @@
 # Plan
 
-Plan Status: approved
+Plan Status: proposed
 
 # Problem
 
@@ -30,15 +30,25 @@ Plan Status: approved
     The backend's native actions are not exported.
   - The LIBERO backend records `obs[t]` before applying the target of step t; the tracking error of step t is
     measured after the step against `targets[t]`.
-- BURGER dataset (`huggingface.co/datasets/Zhaosying66/BURGER`, revision `98ca7f88`, 293.6 GB in total, not gated,
-  CC BY-NC 4.0): LeRobot v2.1, 20 fps, 320 × 240 AV1 video.
+- BURGER dataset (`huggingface.co/datasets/Zhaosying66/BURGER`, revision
+  `98ca7f88225faa7048769664db160c7d8af672e6`, 293.6 GB in total, not gated, CC BY-NC 4.0): LeRobot v2.1, 20 fps,
+  320 × 240 AV1 video.
 
   | Collection | Content | State / action |
   |---|---|---|
   | `painter-libero-single-v6/<category>` | 132 categories, 14,751 episodes, with wrist video | 8 / 8 |
-  | `maniskill/single/shards/<category>.tar` | 132 categories, 14,506 episodes | read in Phase 2 |
+  | `maniskill/single/shards/<category>.tar` | 132 categories, 14,506 episodes, no wrist video, 78.1 GB | 8 / 7 |
   | `painter-real/<subset>` | 200 real-robot episodes in four subsets (`real_10class_100` has 100) | 8 / 7 |
   | `svg_samples/single/<category>/` | 132 source SVGs, one per category, without per-episode alignment | — |
+
+  Published action layouts (measured on `guitar` episodes; BURGER `docs/PUBLISHED_DATASET_REVIEW.md`):
+  - `painter-libero-single-v6`: painter-absolute-target-v1, `[x, y, z, π, 0, 0, 1, end]`, end on the last 5 rows.
+    Episodes end with a vertical lift ramp to z = 0.25 m.
+  - `maniskill/single`: historical converter, `[x, y, z, π, 0, 0, end]`, targets in the robot-base frame. Every
+    episode the upstream review inspected (one per task) ends with six rows that are not drawing targets: a hold row
+    whose xyz is the world-frame TCP position (x off by 0.615 m), then five rows `(0, 0, 0.35)` with end = 1.
+  - `painter-real`: `[x, y, z, π, 0, 0, end]` without the hold row; action z reaches −0.04 m.
+- The download selection of Flow step 2 is 7.42 GB, of which the 10 `maniskill/single` shards are 7.29 GB.
 
 - `ur3_cloth_sim` assets (MuJoCo 3.17.0, not under version control):
   - `assets/ur3/ur3_ag105.xml`: UR3 (CB3) with the DH AG-105-145 (`assets/dh_ag105/ag105.xml`) and the D405 wrist
@@ -79,11 +89,16 @@ Plan Status: approved
    - ink coverage, and the Chamfer distance from UR3 ink (mapped back to BURGER's frame) to ManiSkill ink of the
      same SVG.
 4. A UR3 dataset covering the 10 categories of `painter-real/real_10class_100`, 100 episodes each, retargeted from
-   `maniskill/single` and summarised per category.
+   `painter-libero-single-v6` and summarised per category.
 
 ## Constraints
 
 - No policy model is trained or evaluated. Outputs follow BURGER's model-independent data contract.
+- Published target sequences: `painter-libero-single-v6` episodes are used whole. `maniskill/single` episodes are
+  used without their six terminal rows, and only when those rows match the hold-and-raise pattern. `painter-real`
+  actions are profiled per dimension and are not converted to target sequences.
+- Retargeting source for the UR3 dataset: `painter-libero-single-v6`. It follows the current export contract, needs
+  no row removal and has at least 100 episodes in each of the 10 categories.
 - Drawing arm: the right arm (base at −y). The table extends 0.59 m beyond its base on the −y side and 1.01 m on
   the +y side. The layout's wrist-camera fit is stronger for this arm, and the `ur3_cloth` seeds are written for it.
   The left arm holds the teleoperation home joints.
@@ -189,11 +204,18 @@ class PublishedDatasetReader:  # one LeRobot v2.1 directory: meta/info.json, met
     def episode_indices(self) -> list[int]: ...
     def load(self, episode_index: int) -> PublishedEpisode: ...
 
+class PublishedActionLayout(Enum):
+    PAINTER_TARGET_8D = "painter-absolute-target-v1"   # painter-libero-single-v6: every row is a target
+    MANISKILL_HISTORICAL_7D = "maniskill-historical-7d"  # maniskill/single: the last 6 rows are hold + raise rows
+    @staticmethod
+    def for_collection(collection: str) -> "PublishedActionLayout": ...  # raises for painter-real
+
 @dataclass(frozen=True)
 class TargetSource:
     kind: Literal["svg", "published"]
     path: str                  # SVG file or published dataset directory
     episode_index: int         # -1 for an SVG
+    trimmed_rows: int          # terminal rows removed from the published actions; 0 for an SVG
 
 @dataclass(frozen=True)
 class TargetSequence:
@@ -210,7 +232,10 @@ class SvgWaypointSettings:     # BURGER generate defaults
 
 class TargetSequenceFactory:
     def from_svg(self, svg_file: Path, language: str, settings: SvgWaypointSettings) -> TargetSequence: ...
-    def from_published(self, episode: PublishedEpisode, dataset_dir: Path) -> TargetSequence: ...  # action[:, :3]; requires A == 8
+    def from_published(self, episode: PublishedEpisode, dataset_dir: Path, layout: PublishedActionLayout) -> TargetSequence: ...
+    # PAINTER_TARGET_8D: requires A == 8, returns action[:, :3].
+    # MANISKILL_HISTORICAL_7D: requires A == 7, row T-6 with action[:3] == state[:3] and rows T-5..T-1 equal to
+    # (0, 0, 0.35, π, 0, 0, 1); returns action[:T-6, :3]. Raises when the pattern is absent.
 
 @dataclass(frozen=True)
 class EpisodeProfile:
@@ -403,9 +428,10 @@ class ReachabilityScan:
 
 @dataclass(frozen=True)
 class BurgerRegion:            # configs/burger_region.json
-    xy_min: tuple[float, float]  # BURGER painter frame, p0.5 of pen-down targets
-    xy_max: tuple[float, float]  # p99.5
-    episodes: int
+    xy_min: tuple[float, float]  # BURGER painter frame: minimum over sources of each source's p0.5 of pen-down targets
+    xy_max: tuple[float, float]  # maximum over sources of each source's p99.5
+    sources: tuple[str, ...]     # "svg_samples", "painter-libero-single-v6"
+    episodes: int                # sequences behind the region, all sources
 
 class CanvasFit:
     def __init__(self, reach: ReachabilityMap, cam_high: CameraLayout, frame: PainterFrame) -> None: ...
@@ -538,9 +564,11 @@ BURGER reproduction:
    - `painter-real/real_10class_100/` (meta and data);
    - for the 10 categories listed in `real_10class_100/meta/tasks.jsonl`: `painter-libero-single-v6/<category>/`
      (meta and data) and the `maniskill/single` shards.
-3. `scripts/profile_published.py` → `PublishedDatasetReader.load` → `TargetSequenceFactory.from_published` →
-   `EpisodeProfiler.profile`. It writes the per-collection table and `configs/burger_region.json` (from the
-   `maniskill/single` episodes). The 7-D real actions are profiled per dimension.
+3. `scripts/profile_published.py` → `PublishedDatasetReader.load` → `TargetSequenceFactory.from_published` (layout
+   from `PublishedActionLayout.for_collection`) → `EpisodeProfiler.profile`, and `TargetSequenceFactory.from_svg`
+   on the 132 SVG samples. It writes the per-collection table and `configs/burger_region.json` from the sequences
+   the UR3 generator draws: the SVG samples (Phase 6) and the `painter-libero-single-v6` episodes of the 10
+   categories (Phase 7). The 7-D real actions are profiled per dimension.
 4. `scripts/regenerate_svg_samples.sh` links the 132 SVGs into one flat directory and runs `burger generate` once
    per backend (maniskill, libero). `scripts/profile_regenerated.py` reads the canonical files
    (`burger.data.canonical.iter_episodes`), profiles `arrays/targets_world` in the painter frame, and compares each
@@ -592,7 +620,7 @@ It writes only under this repository's `runs/`.
 | Interface | File |
 |---|---|
 | `PublishedEpisode`, `PublishedDatasetReader` | `burger_repro/published_dataset.py` |
-| `TargetSource`, `TargetSequence`, `SvgWaypointSettings`, `TargetSequenceFactory` | `burger_repro/target_sequence.py` |
+| `PublishedActionLayout`, `TargetSource`, `TargetSequence`, `SvgWaypointSettings`, `TargetSequenceFactory` | `burger_repro/target_sequence.py` |
 | `EpisodeProfile`, `EpisodeProfiler` | `burger_repro/episode_profile.py` |
 | `PenConfig` | `ur3_draw/config/pen_config.py` |
 | `CanvasMap`, `PaperPlacement`, `CanvasConfig` | `ur3_draw/config/canvas_config.py` |
@@ -671,7 +699,7 @@ None. The first commit needs the repository-local git identity (`PROJECT.md` →
 
 ## Phase 2
 
-Phase Status: active
+Phase Status: blocked
 
 Round: 2
 
@@ -690,8 +718,8 @@ drawing region measured.
 
 ### Structures
 
-`PublishedEpisode`, `PublishedDatasetReader`, `TargetSource`, `TargetSequence`, `SvgWaypointSettings`,
-`TargetSequenceFactory`, `EpisodeProfile`, `EpisodeProfiler`.
+`PublishedEpisode`, `PublishedDatasetReader`, `PublishedActionLayout`, `TargetSource`, `TargetSequence`,
+`SvgWaypointSettings`, `TargetSequenceFactory`, `EpisodeProfile`, `EpisodeProfiler`.
 
 ### Affected Modules
 
@@ -706,11 +734,13 @@ Phase 1.
 - Checksum results and downloaded bytes per collection.
 - Features and shapes of each downloaded collection, read from `meta/info.json`.
 - Per-collection profile table, with p5 / p50 / p95 per category for each `EpisodeProfile` field.
-- Whether `maniskill/single` and `painter-libero-single-v6` actions have the painter-absolute-target-v1 layout:
-  dims 3–6 constant at (π, 0, 0, 1) and the end flag (dim 7) set on the last 5 steps.
+- Action layouts over every downloaded episode:
+  - `painter-libero-single-v6`: episodes with dims 3–6 constant at (π, 0, 0, 1) and the end flag (dim 7) on exactly
+    the last 5 steps;
+  - `maniskill/single`: episodes with the six-row terminal pattern, episodes without it, and the hold row's z.
 - The 10 categories of `real_10class_100` and their presence in `maniskill/single` and `painter-libero-single-v6`.
 - The 7-D real actions: per-dimension range, and their relation to the state's pen-tip position.
-- `configs/burger_region.json` values and the episode count behind them.
+- `configs/burger_region.json` values, each source's p0.5 / p99.5, and the sequence count behind them.
 - `TargetSequenceFactory.from_svg` on the 132 SVG samples: step count and z levels, compared with the published
   per-category distribution.
 
@@ -748,7 +778,8 @@ Phase 1 (backends), Phase 2 (`EpisodeProfiler`, published profiles).
 - GPU memory peak.
 - `validate_file` result.
 - Per category: regenerated step count against the published p5 / p50 / p95; z levels; ink count; tip error
-  mean / p95 from the episode attributes.
+  mean / p95 from the episode attributes. Published `maniskill/single` profiles use the trimmed sequences; BURGER at
+  the pinned commit uses the corrected ManiSkill collector, so its episodes end without the hold and raise rows.
 - Rendered first and last frames of 5 categories per backend, as PNG.
 
 ## Phase 4
@@ -899,7 +930,7 @@ Round: 5
 
 ### Goal
 
-UR3 dataset of the 10 `real_10class_100` categories × 100 episodes, retargeted from `maniskill/single`.
+UR3 dataset of the 10 `real_10class_100` categories × 100 episodes, retargeted from `painter-libero-single-v6`.
 
 ### Files
 
@@ -916,7 +947,7 @@ Entry points.
 
 ### Dependencies
 
-Phase 6, Phase 2 (downloaded `maniskill/single` shards).
+Phase 6, Phase 2 (downloaded `painter-libero-single-v6` categories).
 
 ### Observation
 
