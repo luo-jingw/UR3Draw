@@ -1,0 +1,131 @@
+"""Physics stepping and observation of the UR3 drawing scene.
+
+`UR3DrawingEnv` owns the `MjData` of the drawing scene. The right arm draws; the left arm holds `left_home` (the
+teleoperation home); both grippers hold the pen closure (`ArmScene.gripper_pen_ctrl`).
+
+- `reset(q_right)`: right-arm joints at `q_right`, left arm at `left_home`, zero velocities; both grippers' finger
+  joints at the pen closure (`left_main_joint` at `gripper_pen_ctrl`, the other finger joints from the model's joint
+  equalities on it); the servo controls equal these joints; ink cleared (`InkPool.reset`); `mj_forward`.
+- `step(q_target_right)`: the right arm's six servo controls, `substeps` physics steps, `mj_forward` so that sites,
+  cameras and contacts belong to the post-step state, `InkPool.update` with the post-step pen tip, and
+  `mj_kinematics` when a dot was placed, so the next observation shows it.
+- `observe()`: both camera images and the drawing arm's pinch site, pen tip and the 14-D joint state.
+- `command(q_target_right)`: the 14-D command `step` applies.
+- `arm_contacts()`: contacts of the right arm's collision geoms with the table top or the left arm's collision geoms in
+  the post-step state.
+
+14-D layout of the real dataset: left arm joints (6), left gripper closure, right arm joints (6), right gripper
+closure. A gripper closure is a finger-lookup command c (0 = open, 1 = closed): the `fingers_actuator` control divided
+by its upper control limit. The lookup's `left_main_joint` column is c times that limit, so the observed closure is the
+measured `left_main_joint` angle divided by the limit and the commanded closure is `gripper_pen_ctrl` divided by it.
+"""
+
+from dataclasses import dataclass
+
+import mujoco
+import numpy as np
+
+from ur3_draw.runtime.camera_renderer import CameraRenderer
+from ur3_draw.runtime.ink_pool import InkPool
+from ur3_draw.scene.arm_index import ArmIndex
+from ur3_draw.scene.scene_factory import DrawingScene
+
+CAM_HIGH: str = "cam_high"
+WRIST_CAMERA: str = "right/wrist_cam"
+TABLE_GEOM: str = "table_top"
+JOINT_STATE_DIM: int = 14
+
+
+@dataclass(frozen=True)
+class StepObservation:
+    cam_high: np.ndarray  # (H, W, 3) uint8, top-down
+    wrist: np.ndarray  # (h, w, 3) uint8, top-down
+    eef_pos: np.ndarray  # (3,) m, world, right pinch site
+    eef_quat_wxyz: np.ndarray  # (4,) world, right pinch site
+    pen_tip_world: np.ndarray  # (3,) m
+    joint_state: np.ndarray  # (14,) real dataset layout, gripper closures as lookup commands
+    ink_count: int
+
+
+class UR3DrawingEnv:
+    def __init__(self, scene: DrawingScene, renderer: CameraRenderer, ink: InkPool, substeps: int,
+                 left_home: np.ndarray) -> None:
+        arm_scene = scene.arm_scene
+        self._model = arm_scene.model
+        self._data = mujoco.MjData(self._model)
+        self._renderer = renderer
+        self._ink = ink
+        self._substeps = substeps
+        self._left_home = np.array(left_home, dtype=float)
+        self._left = arm_scene.left
+        self._right = arm_scene.right
+        self._gripper_ctrl = arm_scene.gripper_pen_ctrl
+        m = self._model
+        self._closure_scale = {arm.gripper_actuator_id: float(m.actuator_ctrlrange[arm.gripper_actuator_id, 1])
+                               for arm in (self._left, self._right)}
+        self._right_geoms = np.asarray(self._right.geom_ids, dtype=np.int64)
+        self._obstacles = np.concatenate([[m.geom(TABLE_GEOM).id], self._left.geom_ids]).astype(np.int64)
+        self._quat = np.zeros(4)
+
+    def reset(self, q_right: np.ndarray) -> None:
+        m, d = self._model, self._data
+        mujoco.mj_resetData(m, d)
+        d.qpos[self._left.qpos_adr] = self._left_home
+        d.qpos[self._right.qpos_adr] = q_right
+        d.ctrl[self._left.actuator_ids] = self._left_home
+        d.ctrl[self._right.actuator_ids] = q_right
+        for arm in (self._left, self._right):
+            self._close_gripper(arm)
+            d.ctrl[arm.gripper_actuator_id] = self._gripper_ctrl
+        self._ink.reset()
+        mujoco.mj_forward(m, d)
+
+    def step(self, q_target_right: np.ndarray) -> None:
+        m, d = self._model, self._data
+        d.ctrl[self._right.actuator_ids] = q_target_right
+        mujoco.mj_step(m, d, nstep=self._substeps)
+        mujoco.mj_forward(m, d)
+        if self._ink.update(d.site_xpos[self._right.pen_tip_site_id]):
+            mujoco.mj_kinematics(m, d)
+
+    def command(self, q_target_right: np.ndarray) -> np.ndarray:
+        """(14,) the joint targets and gripper commands `step(q_target_right)` applies, real dataset layout."""
+        c_left = self._gripper_ctrl / self._closure_scale[self._left.gripper_actuator_id]
+        c_right = self._gripper_ctrl / self._closure_scale[self._right.gripper_actuator_id]
+        return np.concatenate([self._left_home, [c_left], np.asarray(q_target_right, dtype=float), [c_right]])
+
+    def observe(self) -> StepObservation:
+        d = self._data
+        pinch = self._right.pinch_site_id
+        mujoco.mju_mat2Quat(self._quat, d.site_xmat[pinch])
+        return StepObservation(
+            cam_high=self._renderer.render(d, CAM_HIGH),
+            wrist=self._renderer.render(d, WRIST_CAMERA),
+            eef_pos=d.site_xpos[pinch].copy(),
+            eef_quat_wxyz=self._quat.copy(),
+            pen_tip_world=d.site_xpos[self._right.pen_tip_site_id].copy(),
+            joint_state=np.concatenate([d.qpos[self._left.qpos_adr], [self._closure(self._left)],
+                                        d.qpos[self._right.qpos_adr], [self._closure(self._right)]]),
+            ink_count=self._ink.count(),
+        )
+
+    def arm_contacts(self) -> int:
+        d = self._data
+        pairs = d.contact.geom[:d.ncon]
+        right_first = np.isin(pairs[:, 0], self._right_geoms) & np.isin(pairs[:, 1], self._obstacles)
+        right_second = np.isin(pairs[:, 1], self._right_geoms) & np.isin(pairs[:, 0], self._obstacles)
+        return int(np.sum(right_first | right_second))
+
+    def _closure(self, arm: ArmIndex) -> float:
+        return float(self._data.qpos[arm.gripper_qpos_adr]) / self._closure_scale[arm.gripper_actuator_id]
+
+    def _close_gripper(self, arm: ArmIndex) -> None:
+        """Finger joints at the pen closure: the driver joint at `gripper_pen_ctrl`, followers from the equalities."""
+        m, d = self._model, self._data
+        driver = int(m.actuator_trnid[arm.gripper_actuator_id, 0])
+        d.qpos[arm.gripper_qpos_adr] = self._gripper_ctrl
+        for e in range(m.neq):
+            if m.eq_type[e] == mujoco.mjtEq.mjEQ_JOINT and int(m.eq_obj2id[e]) == driver:
+                coef = m.eq_data[e, :5]
+                follower = int(m.jnt_qposadr[m.eq_obj1id[e]])
+                d.qpos[follower] = float(np.polyval(coef[::-1], self._gripper_ctrl))

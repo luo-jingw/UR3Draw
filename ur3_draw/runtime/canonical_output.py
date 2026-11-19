@@ -1,0 +1,66 @@
+"""Canonical HDF5 output of the UR3 drawing generator, written through BURGER's `CanonicalWriter`.
+
+One file holds one language. Dataset attributes (`DatasetInfo`): backend `ur3_mujoco`, robot `ur3_ag105145_pen`,
+control frequency `CONTROL_FREQ`, cameras `agentview_rgb` (`cam_high`) and `eye_in_hand_rgb` (`right/wrist_cam`),
+action space `ur3_bimanual_joint_position` of dimension 14, and `UR3BackendConfig` as `backend_config`. Episodes are
+stored as `ep_<svg_index>`. `close` completes the file and returns the result of
+`validate_file(require_painter=True)`.
+
+The UR3 joints are stored under `obs/ur3_joint_state`, because the canonical contract requires `obs/joint_pos` to be
+(T, 7).
+"""
+
+from dataclasses import asdict, dataclass
+from pathlib import Path
+
+from burger.data.canonical import CanonicalWriter, DatasetInfo, Episode, validate_file
+
+from ur3_draw.config.canvas_config import CanvasConfig
+from ur3_draw.config.pen_config import PenConfig
+from ur3_draw.runtime.episode_runner import CONTROL_FREQ
+
+BACKEND: str = "ur3_mujoco"
+ROBOT: str = "ur3_ag105145_pen"
+CAMERAS: tuple[str, str] = ("agentview_rgb", "eye_in_hand_rgb")
+ACTION_TYPE: str = "ur3_bimanual_joint_position"
+ACTION_DIM: int = 14
+ACTION_DESCRIPTION: str = (
+    "joint position targets of both UR3 arms and gripper commands, real dataset layout: left arm joints shoulder_pan "
+    ".. wrist_3 (6, rad), left gripper finger-lookup command (0 open, 1 closed), right arm joints (6, rad), right "
+    "gripper command; the right arm draws, the left arm holds the teleoperation home")
+
+
+@dataclass(frozen=True)
+class UR3BackendConfig:
+    layout_path: str  # workcell layout JSON, relative to the repository root
+    layout_sha256: str
+    pen: PenConfig
+    canvas: CanvasConfig
+    mujoco_version: str
+    substeps: int  # physics steps per control step
+    cam_high_size: tuple[int, int]  # px: height, width
+    wrist_size: tuple[int, int]  # px: height, width
+    ik_iterations: int
+    ik_tol_pos: float  # m
+    ik_tol_rot: float  # rad
+    ik_damping: float
+    ik_max_step: float  # rad
+
+
+class UR3CanonicalOutput:
+    def __init__(self, path: Path, language: str, backend_config: UR3BackendConfig) -> None:
+        info = DatasetInfo(backend=BACKEND, language=language, control_freq=CONTROL_FREQ, robot=ROBOT,
+                           cameras=list(CAMERAS),
+                           action_space=dict(type=ACTION_TYPE, dim=ACTION_DIM, description=ACTION_DESCRIPTION),
+                           backend_config=asdict(backend_config))
+        self._path = path
+        self._writer = CanonicalWriter(path, info)
+
+    def add(self, episode: Episode) -> None:
+        self._writer.add_episode(episode, index=int(episode.meta["svg_index"]))
+
+    def close(self) -> dict[str, int]:
+        """num_episodes and total_steps of `validate_file(require_painter=True)`."""
+        self._writer.close(complete=True)
+        result = validate_file(self._path, require_painter=True)
+        return dict(num_episodes=int(result["num_episodes"]), total_steps=int(result["total_steps"]))
