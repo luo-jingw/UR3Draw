@@ -1,14 +1,17 @@
-"""Reachability scan of the UR3 drawing arm, canvas fit, and the Phase 5 observations.
+"""Reachability scan of the UR3 drawing arm, canvas fit at the pen yaw, and their observations.
 
 1. Scan: `ReachabilityScan.run` over the painter-frame grid x 0.03 ... 0.55 m, y -0.55 ... 0.55 m (0.01 m steps), 24
-   pen yaws (15 deg steps), heights paper top and paper top + 0.045 m; one worker process per yaw. Output
+   pen yaws (15 deg steps), heights paper top, paper top + 0.045 m (BURGER's lift height at s_max = 0.5) and paper
+   top + 0.115 m (the painter-libero-single-v6 end-ramp top at s_max); one worker process per yaw. Output
    `reachability.npz` (grid, ok, margins).
-2. Fit: `CanvasFit.fit` on `configs/burger_region.json`, then `CanvasConfig.save(configs/canvas.json)`. When the
-   fitted scale is below `MIN_SCALE` the config is written to `canvas_candidate.json` under `--out` only, and the
-   script exits with status 2.
+2. Fit: `CanvasFit.yaw_fits` (every yaw's fit and the tie with the best fit) and `CanvasFit.fit` at `--yaw-deg`
+   (default 90, the right hand's yaw at the teleoperation home) on `configs/burger_region.json`, then
+   `CanvasConfig.save(configs/canvas.json)`. When the fitted scale is below `MIN_SCALE` the config is written to
+   `canvas_candidate.json` under `--out` only, and the script exits with status 2.
 3. Observations, written to `scan_reachability.json` and PNGs under `--out`:
-   - per yaw: ok cells, cells converged at both heights, cells within the boundary, cells failing on contacts only;
-     maps of ok, elbow margin and wrist-axis margin (`map_ok.png`, `map_elbow_margin.png`, `map_wrist_margin.png`);
+   - per yaw: ok cells, cells converged at all three heights, cells within the boundary, cells failing on contacts
+     only, the yaw's fit (scale, score, tie); maps of ok, elbow margin and wrist-axis margin (`map_ok.png`,
+     `map_elbow_margin.png`, `map_wrist_margin.png`);
    - seeded IK at the fitted yaw over every grid point, single process: convergence on the branch, time per
      `solve_from_seeds`, the seed that converged;
    - the fit: yaw, scale, centre, paper, minimum margins over the region box, region corners in the `cam_high`
@@ -17,15 +20,18 @@
      home);
    - the pen-tip distance and pen-axis angle from the wrist_3 axis, and per yaw with the pen tip at the region centre:
      wrist_3, pen pixels in `cam_high` and the visible samples on the lowest 15 mm of the pen axis;
-   - `cam_high_region.png`: the arm scene with the pen tip at the region centre at the paper top, the left arm at the
-     teleoperation home, both grippers at the pen closure, the region and paper outlines drawn;
+   - `cam_high_region.png` and `wrist_cam_region.png`: the arm scene with the pen tip at the region centre at the
+     paper top, the left arm at the teleoperation home, both grippers at the pen closure, the region and paper outlines
+     drawn; `cam_high` at the layout resolution, `right/wrist_cam` at 320 x 240, with the pen tip, region and paper in
+     the wrist-camera image;
    - target sequences through the fitted canvas map (the 132 SVG samples and the `painter-libero-single-v6` episodes
      of the 10 categories): `solve_from_seeds` on the first target, then `solve` warm-started from the previous
      step's solution; per sequence the convergence, time per solve, `LimitMonitor.measure` on the solutions (dt
-     0.05 s), the targets outside ok cells, and the lift ramp above the scanned lift height (`trajectories.csv`).
+     0.05 s), the wrist_3 range, the targets outside ok cells, and the steps above BURGER's lift height, which are the
+     end ramp (`trajectories.csv`).
 
 Usage: MUJOCO_GL=egl PYTHONPATH=<repository> .venv/bin/python scripts/scan_reachability.py [--workers 12]
-       [--reuse-scan]
+       [--yaw-deg 90] [--reuse-scan]
 """
 
 import argparse
@@ -52,7 +58,7 @@ from burger_repro.target_sequence import (
 )
 from ur3_draw.config.canvas_config import CanvasConfig
 from ur3_draw.config.pen_config import PenConfig
-from ur3_draw.kinematics.canvas_fit import ISO_SHEETS, PAPER_THICKNESS, BurgerRegion, CanvasFit
+from ur3_draw.kinematics.canvas_fit import ISO_SHEETS, MARGIN_TIE, PAPER_THICKNESS, BurgerRegion, CanvasFit
 from ur3_draw.kinematics.painter_frame import PainterFrame
 from ur3_draw.kinematics.pen_ik import PenIK
 from ur3_draw.kinematics.reachability import ReachabilityMap, ReachabilityScan, ScanGrid
@@ -71,6 +77,10 @@ GRID_X: tuple[float, float] = (0.03, 0.55)  # m, painter frame; 0.03 is the firs
 GRID_Y: tuple[float, float] = (-0.55, 0.55)
 YAW_STEP_DEG: float = 15.0
 LIFT_ABOVE_PAPER: float = 0.045  # m, BURGER's 0.09 m lift above the canvas top at s_max = 0.5
+RAMP_ABOVE_PAPER: float = 0.115  # m, the end-ramp top 0.23 m above the canvas top at s_max = 0.5
+DEFAULT_YAW_DEG: float = 90.0  # the right hand's yaw at the teleoperation home: pinch y along world +y
+WRIST_CAMERA: str = "right/wrist_cam"
+WRIST_SIZE: tuple[int, int] = (320, 240)  # px: width, height
 IK_ITERATIONS: int = 200  # ur3_cloth_sim/ur3_cloth/arm_ik.py defaults
 IK_TOL_POS: float = 1e-4  # m
 IK_TOL_ROT: float = 1e-3  # rad
@@ -141,9 +151,12 @@ class TrajectoryRow:
     solve_ms_max: float
     pen_down_targets: int  # BURGER z < 0.035
     pen_down_outside_ok: int  # pen-down targets whose nearest grid point at the fitted yaw is not ok
+    targets_outside_ok: int  # targets of any height whose nearest grid point at the fitted yaw is not ok
     targets_outside_grid: int
     max_target_z: float  # m, UR3 painter frame
-    ramp_steps: int  # targets above the scanned lift height
+    wrist_3_min: float  # rad, over the solutions
+    wrist_3_max: float
+    ramp_steps: int  # targets above the scanned lift height: the end ramp
     ramp_nonconverged: int
     ramp_elbow_below_min: int  # ramp steps whose elbow bend is below the rig minimum
     limits: LimitReport
@@ -178,7 +191,7 @@ class Workcell:
         x = np.round(np.arange(round(GRID_X[0] / GRID_STEP), round(GRID_X[1] / GRID_STEP) + 1) * GRID_STEP, 6)
         y = np.round(np.arange(round(GRID_Y[0] / GRID_STEP), round(GRID_Y[1] / GRID_STEP) + 1) * GRID_STEP, 6)
         z = self.paper_top_z()
-        return ScanGrid(x=x, y=y, z_draw=z, z_lift=z + LIFT_ABOVE_PAPER,
+        return ScanGrid(x=x, y=y, z_draw=z, z_lift=z + LIFT_ABOVE_PAPER, z_ramp=z + RAMP_ABOVE_PAPER,
                         yaws=np.radians(np.arange(0.0, 360.0, YAW_STEP_DEG)))
 
 
@@ -188,7 +201,7 @@ class ScanWorker:
         cell = Workcell()
         scan = ReachabilityScan(cell.scene, cell.ik, cell.monitor, cell.frame, cell.layout.home_left)
         grid = job.grid
-        one = ScanGrid(x=grid.x, y=grid.y, z_draw=grid.z_draw, z_lift=grid.z_lift,
+        one = ScanGrid(x=grid.x, y=grid.y, z_draw=grid.z_draw, z_lift=grid.z_lift, z_ramp=grid.z_ramp,
                        yaws=grid.yaws[job.yaw_index:job.yaw_index + 1])
         t0 = time.perf_counter()
         part = scan.run(one)
@@ -200,13 +213,15 @@ class ScanStore:
     @staticmethod
     def save(path: Path, reach: ReachabilityMap) -> None:
         g = reach.grid
-        np.savez_compressed(path, x=g.x, y=g.y, z_draw=g.z_draw, z_lift=g.z_lift, yaws=g.yaws, ok=reach.ok,
+        np.savez_compressed(path, x=g.x, y=g.y, z_draw=g.z_draw, z_lift=g.z_lift, z_ramp=g.z_ramp, yaws=g.yaws,
+                            ok=reach.ok,
                             elbow_margin=reach.elbow_margin, wrist_margin=reach.wrist_margin)
 
     @staticmethod
     def load(path: Path) -> ReachabilityMap:
         z = np.load(path)
-        grid = ScanGrid(x=z["x"], y=z["y"], z_draw=float(z["z_draw"]), z_lift=float(z["z_lift"]), yaws=z["yaws"])
+        grid = ScanGrid(x=z["x"], y=z["y"], z_draw=float(z["z_draw"]), z_lift=float(z["z_lift"]),
+                        z_ramp=float(z["z_ramp"]), yaws=z["yaws"])
         return ReachabilityMap(grid=grid, ok=z["ok"], elbow_margin=z["elbow_margin"], wrist_margin=z["wrist_margin"])
 
 
@@ -255,7 +270,9 @@ class TrajectoryWorker:
                 max_pos_err=float(pos_err.max()), solve_ms_mean=float(solve_ms.mean()),
                 solve_ms_p95=float(np.percentile(solve_ms, 95)), solve_ms_max=float(solve_ms.max()),
                 pen_down_targets=int(pen_down.sum()), pen_down_outside_ok=int(np.sum(pen_down & ~ok)),
-                targets_outside_grid=int(np.sum(~inside)), max_target_z=float(painter[:, 2].max()),
+                targets_outside_ok=int(np.sum(~ok)), targets_outside_grid=int(np.sum(~inside)),
+                max_target_z=float(painter[:, 2].max()), wrist_3_min=float(qs[:, 5].min()),
+                wrist_3_max=float(qs[:, 5].max()),
                 ramp_steps=int(ramp.sum()), ramp_nonconverged=int(np.sum(ramp & ~converged)),
                 ramp_elbow_below_min=int(np.sum(np.array(ramp_elbow) < cell.limits.elbow_min_deg)),
                 limits=cell.monitor.measure(qs, world, CONTROL_DT)))
@@ -388,6 +405,26 @@ class SceneRender:
             renderer.update_scene(self._data, camera="cam_high")
             return renderer.render().copy()
 
+    def camera_images(self, camera: str, width: int, height: int) -> tuple[np.ndarray, np.ndarray]:
+        """RGB (H, W, 3) and segmentation (H, W, 2) of a model camera."""
+        with mujoco.Renderer(self._model, height=height, width=width) as renderer:
+            renderer.update_scene(self._data, camera=camera)
+            rgb = renderer.render().copy()
+            renderer.enable_segmentation_rendering()
+            renderer.update_scene(self._data, camera=camera)
+            return rgb, renderer.render().copy()
+
+    def project_camera(self, camera: str, width: int, height: int, world: np.ndarray) -> np.ndarray:
+        """(..., 3) world -> (..., 3): u, v px (origin top left), depth along the optical axis, for a model camera
+        at the current pose (pinhole with the camera's vertical field of view, square pixels)."""
+        cam = self._model.camera(camera).id
+        axes = self._data.cam_xmat[cam].reshape(3, 3)  # columns: right, up, backward
+        focal = 0.5 * height / np.tan(0.5 * np.radians(self._model.cam_fovy[cam]))
+        d = np.asarray(world, dtype=float) - self._data.cam_xpos[cam]
+        depth = -(d @ axes[:, 2])
+        return np.stack([0.5 * width + focal * (d @ axes[:, 0]) / depth,
+                         0.5 * height - focal * (d @ axes[:, 1]) / depth, depth], axis=-1)
+
     def segmentation(self) -> np.ndarray:
         """(H, W, 2) object id and type per pixel of `cam_high`."""
         width, height = self._cell.layout.cam_high.resolution
@@ -409,6 +446,9 @@ class SceneRender:
         mask = (seg[..., 1] == int(mujoco.mjtObj.mjOBJ_SITE)) & (seg[..., 0] == site)
         rows, cols = np.nonzero(mask)
         return float(cols.mean() + 0.5), float(rows.mean() + 0.5), int(mask.sum())
+
+    def pen_geom(self) -> int:
+        return self._model.geom("right/pen").id
 
     def site_world(self, site: int) -> np.ndarray:
         return self._data.site_xpos[site].copy()
@@ -456,6 +496,43 @@ class YawProbe:
         return rows
 
 
+class WristView:
+    """`right/wrist_cam` image at the current pose with the region and paper outlines and the pen tip drawn."""
+
+    @staticmethod
+    def render(render: SceneRender, tip: np.ndarray, region_corners: np.ndarray, paper_corners: np.ndarray,
+               path: Path) -> dict[str, object]:
+        width, height = WRIST_SIZE
+        rgb, seg = render.camera_images(WRIST_CAMERA, width, height)
+        region = render.project_camera(WRIST_CAMERA, width, height, region_corners)
+        paper = render.project_camera(WRIST_CAMERA, width, height, paper_corners)
+        tip_px = render.project_camera(WRIST_CAMERA, width, height, tip)
+        samples = render.project_camera(WRIST_CAMERA, width, height,
+                                        tip + np.outer(np.linspace(0.0, TIP_SAMPLE_LENGTH, TIP_SAMPLES + 1)[1:],
+                                                       [0.0, 0.0, 1.0]))
+        pen_mask = (seg[..., 0] == render.pen_geom()) & (seg[..., 1] == int(mujoco.mjtObj.mjOBJ_GEOM))
+        visible = sum(bool(pen_mask[int(v), int(u)]) for u, v, _ in samples if 0 <= u < width and 0 <= v < height)
+        polygon = Image.new("L", (width, height), 0)
+        ImageDraw.Draw(polygon).polygon([tuple(p[:2]) for p in paper], fill=1)
+        image = Image.fromarray(rgb)
+        draw = ImageDraw.Draw(image)
+        draw.polygon([tuple(p[:2]) for p in paper], outline=COLOUR_SURFACE, width=1)
+        draw.polygon([tuple(p[:2]) for p in region], outline=COLOUR_OK, width=2)
+        draw.ellipse((tip_px[0] - 4, tip_px[1] - 4, tip_px[0] + 4, tip_px[1] + 4), outline=COLOUR_REACHED, width=2)
+        image.save(path)
+        return dict(size=[width, height], tip_pixel=tip_px[:2].tolist(), tip_depth=float(tip_px[2]),
+                    tip_in_image=bool(WristView._inside(tip_px)), tip_samples_visible=int(visible),
+                    pen_pixels=int(pen_mask.sum()), region_corners_in_image=int(WristView._inside(region).sum()),
+                    paper_corners_in_image=int(WristView._inside(paper).sum()),
+                    paper_image_fraction=float(np.asarray(polygon, dtype=bool).mean()),
+                    region_corners_pixel=region[:, :2].tolist(), paper_corners_pixel=paper[:, :2].tolist())
+
+    @staticmethod
+    def _inside(p: np.ndarray) -> np.ndarray:
+        width, height = WRIST_SIZE
+        return (p[..., 2] > 0) & (p[..., 0] >= 0) & (p[..., 0] <= width) & (p[..., 1] >= 0) & (p[..., 1] <= height)
+
+
 class PaperClearance:
     """Paper rectangle against the table top and the mounting plates, painter frame."""
 
@@ -492,7 +569,7 @@ class Observations:
             within = finite & (np.nan_to_num(reach.elbow_margin[k], nan=-1.0) >= 0) & \
                 (np.nan_to_num(reach.wrist_margin[k], nan=-1.0) >= 0)
             rows.append(dict(yaw_deg=round(float(np.degrees(yaw)), 3), ok=int(reach.ok[k].sum()),
-                             converged_both_heights=int(finite.sum()), within_boundary=int(within.sum()),
+                             converged_all_heights=int(finite.sum()), within_boundary=int(within.sum()),
                              contact_only=int(np.sum(within & ~reach.ok[k])),
                              elbow_below_boundary=int(np.sum(finite & (np.nan_to_num(reach.elbow_margin[k]) < 0))),
                              wrist_below_boundary=int(np.sum(finite & (np.nan_to_num(reach.wrist_margin[k]) < 0))),
@@ -517,8 +594,11 @@ class Observations:
                 pen_down_targets=sum(r.pen_down_targets for r in selected),
                 pen_down_outside_ok=sum(r.pen_down_outside_ok for r in selected),
                 sequences_with_pen_down_outside_ok=sum(r.pen_down_outside_ok > 0 for r in selected),
+                targets_outside_ok=sum(r.targets_outside_ok for r in selected),
                 targets_outside_grid=sum(r.targets_outside_grid for r in selected),
                 max_target_z=max(r.max_target_z for r in selected),
+                wrist_3_min=min(r.wrist_3_min for r in selected),
+                wrist_3_max=max(r.wrist_3_max for r in selected),
                 ramp_steps=sum(r.ramp_steps for r in selected),
                 ramp_nonconverged=sum(r.ramp_nonconverged for r in selected),
                 ramp_elbow_below_min=sum(r.ramp_elbow_below_min for r in selected),
@@ -603,15 +683,23 @@ class Pipeline:
         cells = reach.ok.size
         report["scan"] = dict(
             grid=dict(x=[float(grid.x[0]), float(grid.x[-1]), len(grid.x)], y=[float(grid.y[0]), float(grid.y[-1]),
-                      len(grid.y)], z_draw=grid.z_draw, z_lift=grid.z_lift, yaws=len(grid.yaws)),
+                      len(grid.y)], z_draw=grid.z_draw, z_lift=grid.z_lift, z_ramp=grid.z_ramp,
+                      yaws=len(grid.yaws)),
             cells=cells, workers=self._args.workers, wall_s=round(scan_wall, 1),
-            converged_both_heights=int(np.isfinite(reach.elbow_margin).sum()), ok=int(reach.ok.sum()),
+            converged_all_heights=int(np.isfinite(reach.elbow_margin).sum()), ok=int(reach.ok.sum()),
             worker_ms_per_cell=round(1e3 * sum(part_wall.values()) / cells, 3) if part_wall else None,
             per_yaw=Observations.per_yaw(reach, part_wall))
 
         region = BurgerRegion.load(REGION)
         fit = CanvasFit(reach, cell.layout.cam_high, cell.frame, cell.limits)
-        canvas = fit.fit(region, cell.paper_top_z())
+        yaw_fits = fit.yaw_fits(region, cell.paper_top_z())
+        for row, yaw_fit in zip(report["scan"]["per_yaw"], yaw_fits):
+            row.update(fit_scale=yaw_fit.scale, fit_score=yaw_fit.score, tied=yaw_fit.tied)
+        best = max(yaw_fits, key=lambda f: (f.scale, f.score))
+        report["yaw_fits"] = dict(best_yaw_deg=float(np.degrees(best.yaw)), best_scale=best.scale,
+                                  best_score=best.score, tied_yaws=sum(f.tied for f in yaw_fits),
+                                  margin_tie=MARGIN_TIE)
+        canvas = fit.fit(region, cell.paper_top_z(), float(np.radians(self._args.yaw_deg)))
         k = int(np.argmin(np.abs(grid.yaws - canvas.pen_yaw)))
         box = fit.region_box(region, canvas.canvas_map)
         assert box is not None
@@ -629,6 +717,9 @@ class Pipeline:
                             ok=int(reach.ok[sl].sum())),
             min_elbow_margin_deg=float(reach.elbow_margin[sl].min()),
             min_wrist_margin=float(reach.wrist_margin[sl].min()),
+            score=float(min(reach.elbow_margin[sl].min() / cell.limits.elbow_band_deg,
+                            reach.wrist_margin[sl].min() / cell.limits.wrist_axis_band)),
+            tied=bool(yaw_fits[k].tied),
             corners_world=corners.tolist(), corners_pixel=pixels[:, :2].tolist(),
             corners_depth=pixels[:, 2].tolist(), paper_clearance=PaperClearance.measure(cell, canvas),
             lift_ramp_z_burger=LIBERO_RAMP_TOP_Z,
@@ -675,6 +766,7 @@ class Pipeline:
                                 pen_tip_pixel=tip_px[:2].tolist(), margins=asdict(cell.monitor.margins(solution.q)),
                                 contacts=ReachabilityScan(cell.scene, cell.ik, cell.monitor, cell.frame,
                                                           cell.layout.home_left).contacts(solution.q))
+        report["wrist_render"] = WristView.render(render, tip, corners, paper, out / "wrist_cam_region.png")
 
         report["yaw_probe"] = dict(axis=YawProbe.axis_offset(cell),
                                    views=[asdict(v) for v in YawProbe.views(cell, render, fit, grid,
@@ -689,6 +781,7 @@ class Pipeline:
         report["trajectories"]["wall_s"] = round(time.perf_counter() - t0, 1)
         (out / "scan_reachability.json").write_text(json.dumps(report, indent=1) + "\n")
         print(json.dumps(dict(fit=report["fit"], camera_check=report["camera_check"], render=report["render"],
+                              wrist_render=report["wrist_render"], yaw_fits=report["yaw_fits"],
                               yaw_probe=report["yaw_probe"], seed_probe=report["seed_probe"],
                               trajectories=report["trajectories"]), indent=1))
         return 0
@@ -696,10 +789,11 @@ class Pipeline:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--out", type=Path, default=REPOSITORY_ROOT / "runs/phase5")
+    parser.add_argument("--out", type=Path, default=REPOSITORY_ROOT / "runs/phase8")
     parser.add_argument("--canvas", type=Path, default=REPOSITORY_ROOT / "configs/canvas.json")
     parser.add_argument("--data", type=Path, default=REPOSITORY_ROOT / "data/burger_hf")
     parser.add_argument("--workers", type=int, default=12)
+    parser.add_argument("--yaw-deg", type=float, default=DEFAULT_YAW_DEG, help="pen yaw of the fit, a scan yaw")
     parser.add_argument("--reuse-scan", action="store_true",
                         help="load reachability.npz from --out instead of scanning")
     args = parser.parse_args()

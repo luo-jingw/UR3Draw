@@ -1,5 +1,5 @@
-"""Fit of BURGER's drawing region onto the UR3 reachability map: pen yaw, scale and centre of the canvas map, and the
-paper sheet.
+"""Fit of BURGER's drawing region onto the UR3 reachability map at a given pen yaw: scale and centre of the canvas map,
+and the paper sheet.
 
 Region: `BurgerRegion` (`configs/burger_region.json`), an axis-aligned rectangle of pen-down targets in BURGER's
 painter frame. Under a canvas map with scale s and UR3 centre c it becomes the rectangle c +- s * half size at the
@@ -11,14 +11,19 @@ Feasibility of (yaw, s, c):
 - the four corners of the mapped rectangle at the paper top project inside the `cam_high` image (pinhole model of the
   layout: optical centre `lens`, axes `CameraLayout.axes()`, vertical field of view `fovy_deg`, square pixels).
 
-Search: s on a grid of `SCALE_STEP` from s_max down, s_max = (z_lift - z_draw) / 0.09, the largest scale whose lift
-height (BURGER's 0.09 m above the canvas top, scaled) the scan covers; c on a grid of `CENTRE_STEP` over the scanned
-area. The fit takes the largest feasible s; among the feasible (yaw, c) at that s, the largest minimum margin, where a
-point's margin is min(elbow margin / elbow band, wrist-axis margin / wrist-axis band) and the minimum runs over the
-enclosing box. Candidates within `MARGIN_TIE` of the largest minimum margin are tied: the smallest tied yaw index is
-taken, then the tied centre of that yaw nearest the centroid of its tied centres. The pen axis is the wrist_3 axis,
-so the arm's joints other than wrist_3, and with them both margins, do not depend on the yaw; margins of one point at
-different yaws differ by the IK tolerance only, and `MARGIN_TIE` lies above that difference.
+Search, per yaw of the map: s on a grid of `SCALE_STEP` from s_max down, where s_max is the largest scale whose lift
+height (BURGER's 0.09 m above the canvas top) and end-ramp top (0.23 m above it) the scan covers,
+s_max = min((z_lift - z_draw) / 0.09, (z_ramp - z_draw) / 0.23); c on a grid of `CENTRE_STEP` over the scanned area.
+A yaw's fit is its largest feasible s and, at that s, its largest score: the minimum over the enclosing box of
+min(elbow margin / elbow band, wrist-axis margin / wrist-axis band), in band units. The best fit is the largest s
+over all yaws, then the largest score. A yaw is tied with the best fit when it reaches the same s and its score lies
+within `MARGIN_TIE` of the best score. The pen axis is the wrist_3 axis, so the arm's joints other than wrist_3, and
+with them both margins, do not depend on the yaw; margins of one point at different yaws differ by the IK tolerance
+only, and `MARGIN_TIE` lies above that difference.
+
+`fit` works at the given pen yaw, which must be a yaw of the map and tied with the best fit; otherwise it raises.
+Among that yaw's centres whose score lies within `MARGIN_TIE` of the best score, it takes the centre nearest their
+centroid.
 
 Paper: the smallest ISO sheet from A5 to A2 holding the mapped rectangle plus `PAPER_MARGIN` on each side, centred on
 the mapped rectangle. When both orientations hold it, the long side runs along the rectangle's longer side.
@@ -45,6 +50,7 @@ ISO_SHEETS: tuple[tuple[str, float, float], ...] = (  # name, short side, long s
 PAPER_MARGIN: float = 0.01  # m, paper beyond the mapped region on each side
 PAPER_THICKNESS: float = 0.0005  # m
 BURGER_LIFT_HEIGHT: float = 0.09  # m, BURGER LIFT_Z (0.11) - CANVAS_TOP_Z (0.02)
+BURGER_RAMP_HEIGHT: float = 0.23  # m, painter-libero-single-v6 end-ramp top (0.25) - CANVAS_TOP_Z (0.02)
 SCALE_STEP: float = 0.01
 CENTRE_STEP: float = 0.001  # m
 MARGIN_TIE: float = 0.05  # band units (0.25 deg elbow, 1 mm wrist axis): candidates this close to the best are tied
@@ -77,6 +83,22 @@ class BurgerRegion:
 
 
 @dataclass(frozen=True)
+class YawFit:
+    yaw: float  # rad
+    scale: float  # largest feasible scale at this yaw; 0 when none
+    score: float  # largest minimum margin at that scale, band units; -inf when no scale is feasible
+    tied: bool  # same scale as the best fit and score within MARGIN_TIE of the best score
+
+
+@dataclass(frozen=True)
+class YawCandidates:
+    scale: float  # largest feasible scale at this yaw; 0 when none
+    ix: np.ndarray  # (N,) int, indices into the centre-x search grid of the feasible centres at that scale
+    iy: np.ndarray  # (N,) int, indices into the centre-y search grid
+    score: np.ndarray  # (N,) band units
+
+
+@dataclass(frozen=True)
 class GridBox:
     i0: int  # first and last scan-grid indices along x, inclusive
     i1: int
@@ -91,34 +113,30 @@ class CanvasFit:
         self._frame = frame
         self._limits = limits
 
-    def fit(self, region: BurgerRegion, paper_top_z: float) -> CanvasConfig:
+    def fit(self, region: BurgerRegion, paper_top_z: float, pen_yaw: float) -> CanvasConfig:
         grid = self._reach.grid
-        if abs(grid.z_draw - paper_top_z) > GRID_EPS:
-            raise ValueError(f"scan draw height {grid.z_draw} differs from the paper top {paper_top_z}")
-        s_max = (grid.z_lift - grid.z_draw) / BURGER_LIFT_HEIGHT
-        scales = np.arange(int(np.floor(s_max / SCALE_STEP + GRID_EPS)), 0, -1) * SCALE_STEP
-        cx = np.arange(grid.x[0], grid.x[-1] + GRID_EPS, CENTRE_STEP)
-        cy = np.arange(grid.y[0], grid.y[-1] + GRID_EPS, CENTRE_STEP)
-        best_scale = 0.0
-        feasible: dict[int, np.ndarray] = {}
-        for k in range(len(grid.yaws)):
-            for s in scales:
-                if s < best_scale - GRID_EPS:
-                    break
-                mask = self._feasible(k, region, float(s), paper_top_z, cx, cy)
-                if mask.any():
-                    if s > best_scale + GRID_EPS:
-                        best_scale = float(s)
-                        feasible = {}
-                    feasible[k] = mask
-                    break
-        if not feasible:
-            raise ValueError("no scale on the search grid places the region in ok cells inside the cam_high image")
-        k, centre = self._best_candidate(feasible, region, best_scale, cx, cy)
-        canvas_map = CanvasMap(scale=best_scale, burger_centre_xy=region.centre_xy(), ur3_centre_xy=centre,
-                               paper_top_z=paper_top_z)
+        k = self._yaw_index(pen_yaw)
+        candidates = self._search(region, paper_top_z)
+        fits = self._yaw_fits(candidates)
+        if not fits[k].tied:
+            best = max(fits, key=lambda f: (f.scale, f.score))
+            raise ValueError(f"pen yaw {np.degrees(pen_yaw):.1f} deg (scale {fits[k].scale}, score {fits[k].score:.4f})"
+                             f" is not tied with the best fit (yaw {np.degrees(best.yaw):.1f} deg, scale {best.scale},"
+                             f" score {best.score:.4f}, tolerance {MARGIN_TIE})")
+        best_score = max(f.score for f in fits if f.scale == fits[k].scale)
+        cx, cy = self._centre_grid()
+        chosen = candidates[k]
+        selected = chosen.score >= best_score - MARGIN_TIE
+        tied = np.column_stack([cx[chosen.ix], cy[chosen.iy]])[selected]
+        pick = tied[int(np.argmin(np.linalg.norm(tied - tied.mean(axis=0), axis=1)))]
+        canvas_map = CanvasMap(scale=chosen.scale, burger_centre_xy=region.centre_xy(),
+                               ur3_centre_xy=(float(pick[0]), float(pick[1])), paper_top_z=paper_top_z)
         return CanvasConfig(arm="right", pen_yaw=float(grid.yaws[k]), canvas_map=canvas_map,
                             paper=self.paper(region, canvas_map))
+
+    def yaw_fits(self, region: BurgerRegion, paper_top_z: float) -> tuple[YawFit, ...]:
+        """Per yaw of the map: its fit and whether it is tied with the best fit."""
+        return self._yaw_fits(self._search(region, paper_top_z))
 
     def region_box(self, region: BurgerRegion, canvas_map: CanvasMap) -> GridBox | None:
         """Scan-grid box enclosing the mapped region; None when the region leaves the scanned grid."""
@@ -207,25 +225,62 @@ class CanvasFit:
                          & (pixel[..., 1] >= 0.0) & (pixel[..., 1] <= height))
         return mask
 
-    def _best_candidate(self, feasible: dict[int, np.ndarray], region: BurgerRegion, s: float, cx: np.ndarray,
-                        cy: np.ndarray) -> tuple[int, tuple[float, float]]:
+    def _yaw_index(self, pen_yaw: float) -> int:
+        yaws = self._reach.grid.yaws
+        difference = np.abs((yaws - pen_yaw + np.pi) % (2 * np.pi) - np.pi)
+        k = int(np.argmin(difference))
+        if difference[k] > GRID_EPS:
+            raise ValueError(f"pen yaw {np.degrees(pen_yaw)} deg is not a yaw of the reachability map")
+        return k
+
+    def _centre_grid(self) -> tuple[np.ndarray, np.ndarray]:
+        grid = self._reach.grid
+        return (np.arange(grid.x[0], grid.x[-1] + GRID_EPS, CENTRE_STEP),
+                np.arange(grid.y[0], grid.y[-1] + GRID_EPS, CENTRE_STEP))
+
+    def _search(self, region: BurgerRegion, paper_top_z: float) -> list[YawCandidates]:
+        """Per yaw: the largest feasible scale and the score of every feasible centre at that scale."""
+        grid = self._reach.grid
+        if abs(grid.z_draw - paper_top_z) > GRID_EPS:
+            raise ValueError(f"scan draw height {grid.z_draw} differs from the paper top {paper_top_z}")
+        s_max = min((grid.z_lift - grid.z_draw) / BURGER_LIFT_HEIGHT, (grid.z_ramp - grid.z_draw) / BURGER_RAMP_HEIGHT)
+        scales = np.arange(int(np.floor(s_max / SCALE_STEP + GRID_EPS)), 0, -1) * SCALE_STEP
+        cx, cy = self._centre_grid()
+        empty = np.zeros(0, dtype=np.int64)
+        result = []
+        for k in range(len(grid.yaws)):
+            found = YawCandidates(scale=0.0, ix=empty, iy=empty, score=np.zeros(0))
+            for s in scales:
+                mask = self._feasible(k, region, float(s), paper_top_z, cx, cy)
+                if mask.any():
+                    ix, iy = np.nonzero(mask)
+                    found = YawCandidates(scale=float(s), ix=ix, iy=iy,
+                                          score=self._scores(k, region, float(s), cx[ix], cy[iy]))
+                    break
+            result.append(found)
+        return result
+
+    def _scores(self, k: int, region: BurgerRegion, s: float, cx: np.ndarray, cy: np.ndarray) -> np.ndarray:
+        """(N,) score of each centre (cx[n], cy[n]) at yaw index k and scale s."""
         grid = self._reach.grid
         lim = self._limits
         hx, hy = region.half_size_xy()
         i0, i1, _ = self._index_range(grid.x, cx - s * hx, cx + s * hx)
         j0, j1, _ = self._index_range(grid.y, cy - s * hy, cy + s * hy)
-        scores: dict[int, tuple[np.ndarray, np.ndarray, np.ndarray]] = {}  # yaw index -> (x index, y index, score)
-        for k in sorted(feasible):
-            normalized = np.minimum(self._reach.elbow_margin[k] / lim.elbow_band_deg,
-                                    self._reach.wrist_margin[k] / lim.wrist_axis_band)
-            ia, ib = np.nonzero(feasible[k])
-            boxes = np.stack([i0[ia], i1[ia], j0[ib], j1[ib]], axis=1)
-            unique, inverse = np.unique(boxes, axis=0, return_inverse=True)
-            box_score = np.array([normalized[b[0]:b[1] + 1, b[2]:b[3] + 1].min() for b in unique])
-            scores[k] = (ia, ib, box_score[inverse.reshape(-1)])
-        best = max(float(score.max()) for _, _, score in scores.values())
-        k = next(k for k in sorted(scores) if float(scores[k][2].max()) >= best - MARGIN_TIE)
-        ia, ib, score = scores[k]
-        tied = np.column_stack([cx[ia], cy[ib]])[score >= best - MARGIN_TIE]
-        pick = tied[int(np.argmin(np.linalg.norm(tied - tied.mean(axis=0), axis=1)))]
-        return k, (float(pick[0]), float(pick[1]))
+        normalized = np.minimum(self._reach.elbow_margin[k] / lim.elbow_band_deg,
+                                self._reach.wrist_margin[k] / lim.wrist_axis_band)
+        boxes = np.stack([i0, i1, j0, j1], axis=1)
+        unique, inverse = np.unique(boxes, axis=0, return_inverse=True)
+        box_score = np.array([normalized[b[0]:b[1] + 1, b[2]:b[3] + 1].min() for b in unique])
+        return box_score[inverse.reshape(-1)]
+
+    def _yaw_fits(self, candidates: list[YawCandidates]) -> tuple[YawFit, ...]:
+        yaws = self._reach.grid.yaws
+        scores = [float(c.score.max()) if c.score.size else -np.inf for c in candidates]
+        best_scale = max(c.scale for c in candidates)
+        if best_scale <= 0.0:
+            raise ValueError("no scale on the search grid places the region in ok cells inside the cam_high image")
+        best_score = max(score for c, score in zip(candidates, scores) if c.scale == best_scale)
+        return tuple(YawFit(yaw=float(yaw), scale=c.scale, score=score,
+                            tied=bool(c.scale == best_scale and score >= best_score - MARGIN_TIE))
+                     for yaw, c, score in zip(yaws, candidates, scores))

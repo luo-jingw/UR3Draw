@@ -1,4 +1,4 @@
-from ur3_draw.kinematics.canvas_fit import BurgerRegion, CanvasFit, GridBox
+from ur3_draw.kinematics.canvas_fit import BurgerRegion, CanvasFit, GridBox, YawFit
 from ur3_draw.kinematics.painter_frame import PainterFrame
 from ur3_draw.kinematics.pen_ik import IKResult, PenIK
 from ur3_draw.kinematics.reachability import ReachabilityMap, ReachabilityScan, ScanGrid
@@ -18,4 +18,5 @@ __all__ = [
     "ReachabilityScan",
     "RigLimits",
     "ScanGrid",
+    "YawFit",
 ]
