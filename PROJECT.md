@@ -38,6 +38,9 @@ layout matches the real rig. The literature context is the `vla-drawing-writing`
   - GPU budget: 12 GB of the RTX 5090 stay free for another user. GPU jobs of this account (this project and
     `ur3_cloth_sim` together) stay under about 14 GB. `nvidia-smi` is checked before a GPU job starts; a job that
     needs a different budget gets one set for that job.
+  - `ur3_cloth_sim` training of this account (openpi, `scripts/train_drift_net.py`) holds about 15 GB at 94–97 % GPU
+    load while it runs, which alone exceeds the 14 GB account budget. Processes in `nvidia-smi` are attributed with
+    `ps -o user= -p <pid>`. Sharing the GPU with that training slows ManiSkill generation by more than 10×.
   - BURGER runs in its own virtualenvs (`third_party/BURGER/.venv-cpu`, `.venv-maniskill`, `.venv-libero`,
     `.venv-lerobot-export`, Python 3.10, created by BURGER's setup scripts through `scripts/setup_burger.sh`). The
     project's own code runs in `.venv` (Python 3.12, MuJoCo 3.17.0, the MuJoCo version of `ur3_cloth_sim`'s `.venv`).
@@ -79,6 +82,10 @@ Rules that apply only to this project, in addition to `AGENTS.md`.
     7.29 GB extracted).
   - The directory is made read-only with `chmod -R a-w`; a re-run of the download script needs
     `chmod -R u+w data/burger_hf` first.
+  - BURGER runs on the SVG samples (`scripts/regenerate_svg_samples.sh`) write to
+    `data/generated/burger/{maniskill,libero}/svg_samples/<backend>/` (6.8 GB) through 132 links in
+    `data/generated/burger/svg_samples_flat/`. They need `--backend_option max_dots` of at least 2,532 (BURGER's
+    default 1,500 overflows), and ManiSkill runs with one GPU environment (ISSUE-005).
 - Assets copied from `ur3_cloth_sim` are read-only copies. `assets/PROVENANCE.md` records the source path and SHA-256
   of every copied file; `ur3_cloth_sim` is not under version control, so these hashes are the only record of the
   copied version. The copy (2026-11-19) holds only the files the MJCFs reference, 53.5 MB in git, of which the D435i

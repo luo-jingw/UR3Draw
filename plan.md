@@ -106,8 +106,12 @@ Plan Status: approved
   beyond the pinch site. `configs/pen.json` holds the pen geometry (tip offset 0.05 m, BURGER's LIBERO pen length;
   diameter 0.012 m). The real pen mount is not measured.
 - Paper: a white box 0.5 mm thick lying flat on the table top.
-- Orientation: fixed within an episode, as in BURGER. The pen axis is vertical and the yaw ψ about it is chosen by
-  the reachability scan.
+- Orientation: fixed within an episode, as in BURGER. The pen axis is vertical. The yaw ψ about it is 90°, the
+  right hand's yaw at teleoperation home (pinch y along world +y). The reachability scan does not separate yaws
+  (ISSUE-003); the fit checks that ψ lies in the set of yaws tied for the best fit.
+- Scan heights: the paper top, BURGER's lift height and the top of the `painter-libero-single-v6` end ramp
+  (BURGER z 0.11 and 0.25, i.e. 0.09 s_max and 0.23 s_max above the paper with s_max = 0.5), so every target the
+  generator draws lies in ok cells (ISSUE-004).
 - Canvas: a similarity map from BURGER's painter frame to the UR3 painter frame, with uniform scale s and a
   translation.
   - z is scaled about the canvas top. The ink threshold (15 mm), dot radius (4 mm) and dot thickness (3 mm) scale
@@ -420,13 +424,14 @@ class ScanGrid:
     y: np.ndarray
     z_draw: float              # paper top, painter frame
     z_lift: float              # paper top + 0.09 * s_max, s_max = 0.5
+    z_ramp: float              # paper top + 0.23 * s_max, top of the painter-libero-single-v6 end ramp
     yaws: np.ndarray           # rad
 
 @dataclass(frozen=True)
 class ReachabilityMap:
     grid: ScanGrid
-    ok: np.ndarray             # (n_yaw, n_x, n_y) bool: both heights converge, on branch, within boundary, no arm contacts
-    elbow_margin: np.ndarray   # (n_yaw, n_x, n_y) deg, minimum over both heights
+    ok: np.ndarray             # (n_yaw, n_x, n_y) bool: all three heights converge, on branch, within boundary, no arm contacts
+    elbow_margin: np.ndarray   # (n_yaw, n_x, n_y) deg, minimum over the three heights
     wrist_margin: np.ndarray   # (n_yaw, n_x, n_y) m
 
 class ReachabilityScan:
@@ -442,9 +447,10 @@ class BurgerRegion:            # configs/burger_region.json
 
 class CanvasFit:
     def __init__(self, reach: ReachabilityMap, cam_high: CameraLayout, frame: PainterFrame) -> None: ...
-    def fit(self, region: BurgerRegion, paper_top_z: float) -> CanvasConfig: ...
-    # largest s (then largest minimum margin) such that the mapped region lies in ok cells for one yaw
-    # and its corners project inside cam_high; paper = smallest ISO A5-A2 sheet holding the region plus 1 cm
+    def fit(self, region: BurgerRegion, paper_top_z: float, pen_yaw: float) -> CanvasConfig: ...
+    # at pen_yaw: largest s (then largest minimum margin) such that the mapped region lies in ok cells and its corners
+    # project inside cam_high; paper = smallest ISO A5-A2 sheet holding the region plus 1 cm. Raises when pen_yaw is
+    # not tied with the best yaw's fit.
 ```
 
 UR3 runtime (`ur3_draw/runtime/`):
@@ -472,7 +478,7 @@ class StepObservation:
     ink_count: int
 
 class UR3DrawingEnv:           # owns MjData of the drawing scene
-    def __init__(self, scene: DrawingScene, renderer: CameraRenderer, ink: InkPool, substeps: int) -> None: ...
+    def __init__(self, scene: DrawingScene, renderer: CameraRenderer, ink: InkPool, substeps: int, left_home: np.ndarray) -> None: ...  # left_home = WorkcellLayout.home_left
     def reset(self, q_right: np.ndarray) -> None: ...       # left arm at home, grippers at the pen closure, ink cleared
     def step(self, q_target_right: np.ndarray) -> None: ...  # ctrl, substeps, then InkPool.update
     def observe(self) -> StepObservation: ...
@@ -753,7 +759,7 @@ Phase 1.
 
 ## Phase 3
 
-Phase Status: active
+Phase Status: completed
 
 Round: 3
 
@@ -786,7 +792,8 @@ Phase 1 (backends), Phase 2 (`EpisodeProfiler`, published profiles).
 - `validate_file` result.
 - Per category: regenerated step count against the published p5 / p50 / p95; z levels; ink count; tip error
   mean / p95 from the episode attributes. Published `maniskill/single` profiles use the trimmed sequences; BURGER at
-  the pinned commit uses the corrected ManiSkill collector, so its episodes end without the hold and raise rows.
+  the pinned commit uses the corrected ManiSkill collector: its episodes end with one hold row in the robot-base frame
+  and no raise rows.
 - Rendered first and last frames of 5 categories per backend, as PNG.
 
 ## Phase 4
@@ -890,7 +897,7 @@ Phase 4 (`ArmScene`), Phase 2 (`configs/burger_region.json`).
 
 Phase Status: pending
 
-Round: 4
+Round: 5
 
 ### Goal
 
@@ -918,7 +925,7 @@ UR3 scene, UR3 runtime, drawing metrics, entry points.
 
 ### Dependencies
 
-Phase 5 (canvas, IK, monitor), Phase 3 (ManiSkill canonical of the SVG samples), Phase 2 (`TargetSequenceFactory`).
+Phase 8 (canvas), Phase 5 (IK, monitor), Phase 3 (ManiSkill canonical of the SVG samples), Phase 2 (`TargetSequenceFactory`).
 
 ### Observation
 
@@ -934,7 +941,7 @@ Phase 5 (canvas, IK, monitor), Phase 3 (ManiSkill canonical of the SVG samples),
 
 Phase Status: pending
 
-Round: 5
+Round: 6
 
 ### Goal
 
@@ -965,5 +972,43 @@ Phase 6, Phase 2 (downloaded `painter-libero-single-v6` categories).
   Chamfer to the targets; disk size.
 - LeRobot export summary and total wall time.
 
-Rounds: Phase 1 → Phases 2 and 4 → Phases 3 and 5 → Phase 6 → Phase 7. Phases 2 and 4, and Phases 3 and 5, modify
-disjoint files and can run through `parallelize`.
+## Phase 8
+
+Phase Status: active
+
+Round: 4
+
+### Goal
+
+Canvas refit with the end-ramp height in the scan and ψ = 90°; `configs/canvas.json` rewritten.
+
+### Files
+
+- `ur3_draw/kinematics/reachability.py` (`ScanGrid.z_ramp`, three heights)
+- `ur3_draw/kinematics/canvas_fit.py` (`fit(..., pen_yaw)`)
+- `scripts/scan_reachability.py`
+- `configs/canvas.json`
+- `docs/ur3_kinematics.md`
+
+### Structures
+
+`ScanGrid.z_ramp`; `CanvasFit.fit` with `pen_yaw`.
+
+### Affected Modules
+
+UR3 kinematics, configuration, entry points.
+
+### Dependencies
+
+Phase 5.
+
+### Observation
+
+- Per yaw: ok cells over the three heights.
+- Fit at ψ = 90°: scale, centre, paper, minimum margins, the best yaw's score and whether ψ = 90° is tied with it.
+- Warm-started IK and `LimitMonitor` over the 1,242 sequences of `configs/burger_region.json`: non-converged steps,
+  minimum elbow bend, steps below and inside the elbow band, maximum joint and tip speeds, the wrist_3 range.
+- `cam_high` render with the region and paper outlines, and the `right/wrist_cam` render at the region centre.
+
+Rounds: Phase 1 → Phases 2 and 4 → Phases 3 and 5 → Phase 8 → Phase 6 → Phase 7. Phases 2 and 4, and Phases 3 and 5,
+modify disjoint files and can run through `parallelize`.

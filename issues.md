@@ -185,3 +185,94 @@ within the boundary.
 the 1,242 sequences.
 
 ## Resolution
+
+# ISSUE-005
+
+Status: open
+
+Area: BURGER ManiSkill backend (Phase 3)
+
+## Observation
+
+`burger generate --backend maniskill --parallel 8` on the 132 SVG samples stops after 109 episodes in BURGER's
+collector check "Terminal hold action must use robot-base coordinates" (`burger/backends/maniskill/collector.py`,
+`np.allclose(action, tcp - root, atol=1e-5)`), at svg_index 99 (`school_bus`, the longest SVG with 2,531 waypoints),
+environment slot 7. With one environment the run completes.
+
+## Impact
+
+ManiSkill generation of the SVG samples runs with one GPU environment: 2,906 s for 150,428 rows, against about
+370 steps/s with 8 environments when the GPU is otherwise idle.
+
+## Evidence
+
+- Two identical 8-environment runs (`runs/phase3/maniskill_attempt2_hold_check/`,
+  `maniskill_attempt3_hold_check_rerun/`) stop at the same point with identical values: action (0.6472403, 0.1219870,
+  0.0985687), tcp − root (0.6472294, 0.1219850, 0.0985671). The 109 completed episodes have identical row and ink
+  counts in both runs.
+- (action − (tcp − root)) / (tcp − root) = 1.68e−5, 1.70e−5, 1.64e−5 on x, y, z: a uniform scaling of the position.
+- `school_bus` alone in one environment completes (`runs/phase3/maniskill_diag_school_bus/`).
+- The collector's base check uses `np.isclose(|q_w|, 1, atol=1e-6)` with numpy's default rtol 1e-5, so a root
+  quaternion with |q_w| up to about 1 + 1.1e−5 passes it. `DrawSVGParallelEnv._after_control_step` notes that
+  re-applying fetched float32 root poses accumulates drift of the fixed base; a partial reset calls
+  `scene._gpu_apply_all()` twice.
+
+## Hypotheses
+
+The root quaternion of a slot drifts from unit norm through the partial resets of the other slots during its
+episode. `Pose.inv()` conjugates without normalising, so `root⁻¹ · tcp` scales the position by |q|². The longest
+episode spans the most resets.
+
+## Next Experiment
+
+Outside BURGER, build `DrawSVGParallel-v1` with the same arguments and 8 environments, drive it with BURGER's
+collector loop, and log every slot's root quaternion norm at every reset. Compare the pen-tip painter positions of
+the 8-environment run with the 1-environment run for the same SVG.
+
+## Resolution
+
+# ISSUE-006
+
+Status: open
+
+Area: BURGER reproduction (Phase 3)
+
+## Observation
+
+Regenerated LIBERO episodes track the targets more tightly than the published `painter-libero-single-v6` episodes.
+After-step tracking error per episode on the 10 categories:
+
+| | Regenerated | Published (pooled p5 – p95) |
+|---|---|---|
+| Mean | 1.4–3.4 mm | 3.8–6.8 mm |
+| p95 | 1.8–4.9 mm | 11.5–12.2 mm |
+
+For the same SVG (episode 0) the means are 1.4–3.4 mm against 3.3–6.4 mm. The observed pen tips are 3.8–7.5 mm
+apart on average, although the targets are equal in float32.
+
+## Impact
+
+The pinned BURGER defaults do not reproduce the published LIBERO observations. Targets and step counts are
+reproduced.
+
+## Evidence
+
+- `runs/phase3/libero_episode0_comparison.csv`, `category_comparison.csv`, `published_measures.csv`.
+- All 1,110 published LIBERO episodes start with the pen tip at z = 0.120 m and xy in [0.565, 0.665] × [−0.050,
+  0.050] m. Regenerated episodes start at the rest pose (0.6150, 0.0000, 0.1172).
+- BURGER `docs/PUBLISHED_DATASET_REVIEW.md`: the LIBERO reference run reproduces the published actions bit for bit,
+  while "the observed state arrays differ on every row".
+
+## Hypotheses
+
+The published collection was generated with backend options other than the pinned defaults. Candidates are
+`tcp_init_random`, whose default box is x 0.615 ± 0.05, y ± 0.05, z 0.12, or a different controller or gains.
+Alternatively, it records the state at another time relative to the action.
+
+## Next Experiment
+
+Regenerate `<category>_001.svg` of the 10 categories with `tcp_init_random=1` and the published tail options
+(`end_lift_steps=20`, `end_lift_height=0.25`, `end_lift_ramp=1`), then compare the tracking statistics and the
+first-row pen tip with published episode 0. Then vary `arm_controller` and `gain_pos`.
+
+## Resolution
