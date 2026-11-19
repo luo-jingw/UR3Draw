@@ -3,7 +3,10 @@
 - Workcell scene: base scene + workcell (`WorkcellSpecBuilder`), the model `ur3_cloth_sim` builds from the same
   inputs.
 - Arm scene: workcell scene + the pen on the drawing arm (`PenSpecBuilder`), with the model ids of both arms and the
-  gripper closure that holds the pen.
+  gripper closure that holds the pen. Gravity compensation is the workcell's: `gravcomp` 1 on the arm bodies, none on
+  the gripper bodies.
+- Drawing scene: arm scene + the paper and the ink-dot pool (`SheetSpecBuilder`), with `gravcomp` 1 on every body of
+  both arms, grippers included, as `ur3_cloth_sim/pick_place_sim/sim_scene.py` sets it.
 
 The gripper closure is read from the finger lookup: for each lookup command c (0 = open, 1 = closed) the finger joints
 are set to the lookup row and the gap between the two finger pads is measured (`mj_geomDistance` between the pad
@@ -17,15 +20,18 @@ from pathlib import Path
 import mujoco
 import numpy as np
 
+from ur3_draw.config.canvas_config import CanvasConfig
 from ur3_draw.config.pen_config import PenConfig
 from ur3_draw.scene.arm_index import ArmIndex, build_arm_index
 from ur3_draw.scene.pen_spec import PenSpecBuilder
+from ur3_draw.scene.sheet_spec import SheetSpecBuilder
 from ur3_draw.scene.workcell_layout import WorkcellLayout
 from ur3_draw.scene.workcell_spec import WorkcellSpecBuilder
 
 DRAWING_ARM: str = "right"
 PAD_GEOMS: tuple[str, str] = ("left_tip_part_001", "right_tip_part_024")  # AG-105 finger pads, class "pad"
 PAD_DISTANCE_MAX: float = 0.3  # m, distance cap of mj_geomDistance, above the 0.145 m stroke
+ARM_PREFIXES: tuple[str, str] = ("left/", "right/")
 
 
 @dataclass(frozen=True)
@@ -34,6 +40,13 @@ class ArmScene:
     left: ArmIndex
     right: ArmIndex
     gripper_pen_ctrl: float  # fingers_actuator control whose finger-pad gap equals the pen diameter
+
+
+@dataclass(frozen=True)
+class DrawingScene:
+    arm_scene: ArmScene  # the drawing scene's model with the ids of both arms
+    ink_geom_ids: np.ndarray  # (capacity,) int, geoms "ink_0" ... "ink_<capacity-1>"
+    canvas: CanvasConfig
 
 
 class SceneFactory:
@@ -48,7 +61,22 @@ class SceneFactory:
     def arm_scene(self) -> ArmScene:
         spec = self._workcell_spec()
         PenSpecBuilder(DRAWING_ARM, self._pen).apply(spec)
+        return self._index(spec.compile())
+
+    def drawing_scene(self, canvas: CanvasConfig, ink_capacity: int) -> DrawingScene:
+        if canvas.arm != DRAWING_ARM:
+            raise ValueError(f"canvas arm {canvas.arm!r}, the pen is on {DRAWING_ARM!r}")
+        spec = self._workcell_spec()
+        PenSpecBuilder(DRAWING_ARM, self._pen).apply(spec)
+        SheetSpecBuilder(canvas, np.asarray(self._layout.right.pos, dtype=float), ink_capacity).apply(spec)
+        for body in spec.bodies:
+            if body.name.startswith(ARM_PREFIXES):
+                body.gravcomp = 1.0
         model = spec.compile()
+        ink = np.array([model.geom(f"ink_{i}").id for i in range(ink_capacity)], dtype=np.int64)
+        return DrawingScene(arm_scene=self._index(model), ink_geom_ids=ink, canvas=canvas)
+
+    def _index(self, model: mujoco.MjModel) -> ArmScene:
         right = build_arm_index(model, "right")
         return ArmScene(model=model, left=build_arm_index(model, "left"), right=right,
                         gripper_pen_ctrl=self._pen_ctrl(model, right))
