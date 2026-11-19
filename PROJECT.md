@@ -35,12 +35,11 @@ layout matches the real rig. The literature context is the `vla-drawing-writing`
 - Shared with (other users or projects on the same account or machine): Linux users `<user>`, `<user>`, `<user>`, `<user>`,
   `<user>`; the same account also runs `~/workspace/ur3_cloth_sim`.
 - Constraints imposed by the environment:
-  - GPU budget: 12 GB of the RTX 5090 stay free for another user. GPU jobs of this account (this project and
-    `ur3_cloth_sim` together) stay under about 14 GB. `nvidia-smi` is checked before a GPU job starts; a job that
-    needs a different budget gets one set for that job.
-  - `ur3_cloth_sim` training of this account (openpi, `scripts/train_drift_net.py`) holds about 15 GB at 94–97 % GPU
-    load while it runs, which alone exceeds the 14 GB account budget. Processes in `nvidia-smi` are attributed with
-    `ps -o user= -p <pid>`. Sharing the GPU with that training slows ManiSkill generation by more than 10×.
+  - GPU budget: at least 12 GB of the RTX 5090 stay free for another user at all times. This project's GPU jobs
+    together stay at or below 4 GB and may run while `ur3_cloth_sim` training of this account (openpi,
+    `scripts/train_drift_net.py`, about 15 GB at 94–97 % GPU load) runs. `nvidia-smi` is checked before a GPU job
+    starts, and processes are attributed with `ps -o user= -p <pid>`. Sharing the GPU with that training slows
+    ManiSkill generation by more than 10×.
   - BURGER runs in its own virtualenvs (`third_party/BURGER/.venv-cpu`, `.venv-maniskill`, `.venv-libero`,
     `.venv-lerobot-export`, Python 3.10, created by BURGER's setup scripts through `scripts/setup_burger.sh`). The
     project's own code runs in `.venv` (Python 3.12, MuJoCo 3.17.0, the MuJoCo version of `ur3_cloth_sim`'s `.venv`).

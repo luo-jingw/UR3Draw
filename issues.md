@@ -110,7 +110,7 @@ joint error and pen-tip displacement after 1 s.
 
 # ISSUE-003
 
-Status: open
+Status: resolved
 
 Area: UR3 kinematics (`ur3_draw/kinematics/canvas_fit.py`, Phase 5)
 
@@ -146,9 +146,23 @@ pen's visibility in `cam_high`, or the wrist-camera view.
 
 ## Resolution
 
+ψ = 90°, the right hand's yaw at teleoperation home (pinch y along world +y), recorded in plan.md → Constraints.
+The three-height scan (Phase 8) gives every yaw the same 2,182 ok points and a fit at s = 0.5, centre (0.295, 0.0) m,
+with scores 3.3972–3.3994 band units (best 3.39937 at 30°); all 24 yaws are tied within 0.05, and ψ = 90° scores
+3.39919. `CanvasFit.fit` takes the pen yaw and raises unless it is tied with the best fit.
+
+| ψ | wrist_3 at the canvas centre | wrist_3 over the 1,242 sequences | Pen pixels in `cam_high` |
+|---|---|---|---|
+| 0° | 1.180 rad | 0.689 … 1.524 rad | 106 |
+| 90° | −0.391 rad | −0.881 … −0.047 rad | 303 |
+| 120° | −0.914 rad | −1.405 … −0.571 rad | 390 |
+
+The wrist camera keeps the pen tip at (160.0, 128.3) px at every yaw. Evidence: `runs/phase5/exp/e2/`,
+`runs/phase8/scan_reachability.json`, `docs/ur3_kinematics.md`.
+
 # ISSUE-004
 
-Status: open
+Status: resolved
 
 Area: UR3 kinematics (`ur3_draw/kinematics/reachability.py`, Phases 5 and 7)
 
@@ -185,6 +199,24 @@ within the boundary.
 the 1,242 sequences.
 
 ## Resolution
+
+The scan's ok criterion includes the end-ramp top, paper top + 0.115 m = 0.23 s_max (Phase 8). The ok set shrinks
+from 2,791 to 2,182 points per yaw. The canvas centre moves from (0.335, 0.0) to (0.295, 0.0) m in the painter frame;
+s stays 0.5 and the paper stays A4.
+
+Over the 1,242 sequences at ψ = 90°, no warm-started step fails, no target lies outside ok cells, and no step leaves
+the rig boundary or the speed limits:
+
+| Measure | Two-height fit | Three-height fit |
+|---|---|---|
+| Minimum elbow bend on the LIBERO end ramps | 3.83° | 41.2° |
+| Steps in the elbow band | 20 | 0 |
+| Maximum joint speed | 2.93 rad/s | 0.625 rad/s |
+| Minimum wrist-axis distance | — | 0.130 m |
+
+The minimum box margins drop to 17.6° (elbow) and 0.068 m (wrist axis), a score of 3.40 band units against 4.97. The
+paper's near edge is 0.0315 m from the right mounting plate. Evidence: `runs/phase5/exp/e1/`, `runs/phase8/`,
+`docs/ur3_kinematics.md`.
 
 # ISSUE-005
 

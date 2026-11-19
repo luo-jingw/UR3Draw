@@ -435,7 +435,7 @@ class ReachabilityMap:
     wrist_margin: np.ndarray   # (n_yaw, n_x, n_y) m
 
 class ReachabilityScan:
-    def __init__(self, scene: ArmScene, ik: PenIK, monitor: LimitMonitor) -> None: ...
+    def __init__(self, scene: ArmScene, ik: PenIK, monitor: LimitMonitor, frame: PainterFrame, left_q: np.ndarray) -> None: ...
     def run(self, grid: ScanGrid) -> ReachabilityMap: ...
 
 @dataclass(frozen=True)
@@ -446,7 +446,8 @@ class BurgerRegion:            # configs/burger_region.json
     episodes: int                # sequences behind the region, all sources
 
 class CanvasFit:
-    def __init__(self, reach: ReachabilityMap, cam_high: CameraLayout, frame: PainterFrame) -> None: ...
+    def __init__(self, reach: ReachabilityMap, cam_high: CameraLayout, frame: PainterFrame, limits: RigLimits) -> None: ...
+    def yaw_fits(self, region: BurgerRegion, paper_top_z: float) -> tuple[YawFit, ...]: ...  # best fit per scan yaw
     def fit(self, region: BurgerRegion, paper_top_z: float, pen_yaw: float) -> CanvasConfig: ...
     # at pen_yaw: largest s (then largest minimum margin) such that the mapped region lies in ok cells and its corners
     # project inside cam_high; paper = smallest ISO A5-A2 sheet holding the region plus 1 cm. Raises when pen_yaw is
@@ -591,7 +592,7 @@ UR3:
 
 1. `SceneFactory(WorkcellLayout.load(...), PenConfig.load(configs/pen.json), scenes/drawing_base.xml)`.
 2. Scan: `ArmScene` → `PenIK`, `LimitMonitor` → `ReachabilityScan.run(ScanGrid)` → `ReachabilityMap` →
-   `CanvasFit.fit(BurgerRegion, paper_top_z)` → `CanvasConfig.save(configs/canvas.json)`.
+   `CanvasFit.fit(BurgerRegion, paper_top_z, pen_yaw)` → `CanvasConfig.save(configs/canvas.json)`.
 3. Generation (`scripts/generate_ur3.py`, N worker processes over disjoint sequence indices):
    - `SceneFactory.drawing_scene(CanvasConfig.load(...), capacity)` → `UR3DrawingEnv`.
    - Per `TargetSequence`, `EpisodeRunner.run`:
@@ -895,7 +896,7 @@ Phase 4 (`ArmScene`), Phase 2 (`configs/burger_region.json`).
 
 ## Phase 6
 
-Phase Status: pending
+Phase Status: active
 
 Round: 5
 
@@ -974,7 +975,7 @@ Phase 6, Phase 2 (downloaded `painter-libero-single-v6` categories).
 
 ## Phase 8
 
-Phase Status: active
+Phase Status: completed
 
 Round: 4
 
