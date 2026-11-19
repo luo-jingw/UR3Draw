@@ -671,7 +671,7 @@ None. The first commit needs the repository-local git identity (`PROJECT.md` →
 
 ## Phase 2
 
-Phase Status: pending
+Phase Status: active
 
 Round: 2
 
@@ -753,7 +753,7 @@ Phase 1 (backends), Phase 2 (`EpisodeProfiler`, published profiles).
 
 ## Phase 4
 
-Phase Status: pending
+Phase Status: active
 
 Round: 2
 
