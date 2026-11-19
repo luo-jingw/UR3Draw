@@ -97,6 +97,12 @@ Rules that apply only to this project, in addition to `AGENTS.md`.
 What a new contributor must read or know before making the first change.
 
 - `plan.md` holds the current plan; measured results go to `docs/`.
+- The project `.venv` is an editable install of the main checkout. Code run from a git worktree needs
+  `PYTHONPATH=<worktree root>` to import the worktree's packages. `.venv` has no matplotlib; figures are drawn with
+  Pillow.
+- Canvas geometry: the paper top is at world z 0.7505 m, i.e. painter z −0.0305 m, with the painter origin at the
+  right-arm base (−0.3, −0.36, 0.781). `configs/canvas.json` is written by `scripts/scan_reachability.py`, which takes
+  about 2.5 min with 12 processes.
 - The BURGER release covers data generation only (SVG → waypoints → simulator replay → canonical HDF5 → LeRobot v2.1).
   Prompt-to-image generation, the paper's data splits, policy training and evaluation, the DINOv3 metric and the
   real-robot code are not released.

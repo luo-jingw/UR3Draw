@@ -107,3 +107,81 @@ Phase 6: hold at teleoperation home in the drawing scene (`gravcomp` 1 on every 
 joint error and pen-tip displacement after 1 s.
 
 ## Resolution
+
+# ISSUE-003
+
+Status: open
+
+Area: UR3 kinematics (`ur3_draw/kinematics/canvas_fit.py`, Phase 5)
+
+## Observation
+
+The reachability scan does not determine the pen yaw ψ. 17 of 24 yaws have identical ok sets; the other 7
+(165°–225°) lose 1–14 cells to gripper contacts at painter x 0.03–0.08 m, y 0.45–0.47 m, far from the canvas.
+Inside the fitted canvas box, margins differ across yaws only at IK-tolerance level (0.003°, 0.09 mm). The fit chose
+ψ = 0 through a tie rule (tolerance 0.05 band units, then the smallest yaw index).
+
+## Impact
+
+ψ sets wrist_3 and therefore the orientation of the wrist camera and the gripper in every image, and how much of the
+pen `cam_high` sees. A tie rule based on the yaw index makes that choice arbitrary.
+
+## Evidence
+
+- `runs/phase5/scan_reachability.json`, `docs/ur3_kinematics.md`.
+- The pen axis is the wrist_3 axis: the pen tip is 3.0 µm from it, at 2.1e-6°.
+- Visible pen area in `cam_high` at the canvas centre: 108–417 px over yaw, with a period of 180° and maxima at 120°
+  and 300°; 111 px at ψ = 0.
+- Before the tie rule existed, numerical noise selected 330°.
+
+## Hypotheses
+
+The yaw needs a criterion outside reachability. Candidates: the right hand's yaw at teleoperation home (90°), the
+pen's visibility in `cam_high`, or the wrist-camera view.
+
+## Next Experiment
+
+`runs/phase5/exp/`: compare ψ = 0°, 90° and 120° at the fitted canvas. Measure margins, the wrist_3 range over the
+1,242 sequences, the visible pen area, and the wrist-camera view.
+
+## Resolution
+
+# ISSUE-004
+
+Status: open
+
+Area: UR3 kinematics (`ur3_draw/kinematics/reachability.py`, Phases 5 and 7)
+
+## Observation
+
+The scan checks two heights, the paper top and paper top + 0.045 m (BURGER's lift height at s = 0.5). The end
+ramp of `painter-libero-single-v6` episodes rises to BURGER z = 0.25 m, which maps to 0.115 m above the paper.
+Near the far canvas edge the ramp leaves the rig boundary:
+- 14 steps below the 15° elbow minimum (lowest 3.83°) in 10 episodes;
+- 20 steps in the elbow band;
+- 2 joint-speed violations (2.93 rad/s).
+
+19 episodes are affected, 2 in `alarm_clock` and 17 in `train`. All of them end 0.424–0.433 m from the base axis.
+
+## Impact
+
+Phase 7 retargets `painter-libero-single-v6`. Episodes that end near the far edge would contain rig-boundary
+violations. IK still converges on all 22,199 ramp steps.
+
+## Evidence
+
+`runs/phase5/trajectories.csv` and `docs/ur3_kinematics.md`: warm-started IK and `LimitMonitor` over the 1,242
+sequences of `configs/burger_region.json`. The SVG sequences, which end at 0.045 m above the paper, violate no
+limit (minimum elbow 52.3°, maximum joint speed 0.57 rad/s).
+
+## Hypotheses
+
+Requiring the ramp-top height in the scan's ok criterion moves or shrinks the fitted canvas, so that the ramp stays
+within the boundary.
+
+## Next Experiment
+
+`runs/phase5/exp/`: scan with a third height of paper top + 0.115 m, refit, and repeat the IK and limit check over
+the 1,242 sequences.
+
+## Resolution

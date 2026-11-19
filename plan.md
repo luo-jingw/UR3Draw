@@ -842,7 +842,7 @@ Phase 1.
 
 ## Phase 5
 
-Phase Status: active
+Phase Status: completed
 
 Round: 3
 
