@@ -384,3 +384,47 @@ MUJOCO_GL=egl .venv/bin/python scripts/generate_ur3.py published \
 
 Nine workers hold 3,834 MiB of GPU memory, within the 4 GB budget of `PROJECT.md`. The published-source run's
 canonical file and export are not kept; its measurements are in `runs/phase6/published_check/`.
+
+## Batch
+
+`scripts/generate_ur3_batch.sh` draws the 10 categories of `painter-real/real_10class_100` (alarm_clock, backpack,
+bicycle, birthday_cake, butterfly, elephant, guitar, horse, police_car, train; checked against its
+`meta/tasks.jsonl`), the first 100 episode indices of each category's `painter-libero-single-v6` directory, read whole.
+Run `libero_real10`: one canonical file per category, `data/generated/ur3/libero_real10/<category>.canonical.h5`, its
+language the episodes' task ("draw a <category>"), and the LeRobot export
+`data/generated/ur3/libero_real10/lerobot/<category>/`. Raw output: `runs/phase7/`.
+
+Commands:
+
+- `project`: rows of the selected episodes (`meta/episodes.jsonl`) times the bytes per row of the published-source
+  run of Phase 6 (canonical 40,941 B, LeRobot export 3,517 B); `projection.json`; exit status 2 unless the projection
+  lies below 150 GB.
+- `run [category ...]`: `project`; then per category `generate_ur3.py published --episodes 100` without `--export`,
+  with 9 workers, or fewer when the device's free memory minus 12,288 MiB and a 512 MiB margin does not hold 426 MiB
+  per worker; then, in the background and after the previous category's export has finished, BURGER's LeRobot export
+  and `burger check --lerobot`, beside the next category's generation. Device memory is sampled every second
+  (`gpu_device.csv`); each step's start and end go to `timeline.csv`. Then `summary`.
+- `summary`: `categories.csv` and `batch_summary.json`: per category the episodes written, the episodes with IK
+  non-convergence, rig-boundary or speed violations, band entries and arm contacts, tip error p95, coverage, the
+  Chamfer distance from the UR3 ink to the pen-down targets in BURGER's painter frame (as `compare_ink.py`), disk
+  bytes, times, GPU peaks and the `burger check` result; totals over the batch.
+
+### Projected size
+
+Recorded before the batch (`runs/phase7/projection.json`):
+
+| Category | Rows of the first 100 episodes | Longest episode |
+|---|---:|---:|
+| alarm_clock | 145,470 | 2,318 |
+| backpack | 200,058 | 2,566 |
+| bicycle | 143,191 | 1,772 |
+| birthday_cake | 131,604 | 1,875 |
+| butterfly | 106,897 | 1,334 |
+| elephant | 150,914 | 2,066 |
+| guitar | 115,253 | 1,418 |
+| horse | 168,290 | 2,179 |
+| police_car | 162,466 | 2,301 |
+| train | 193,102 | 2,515 |
+| Total | 1,517,245 | |
+
+Projection: canonical 62.12 GB + LeRobot export 5.34 GB = 67.45 GB, below the 150 GB stop rule.
