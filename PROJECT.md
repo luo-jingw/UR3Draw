@@ -89,6 +89,9 @@ Rules that apply only to this project, in addition to `AGENTS.md`.
     GPU memory (two EGL renderers) and up to 1.9 GB of RAM, so the 4 GB budget allows 9 workers. The script stops a
     run when free device memory drops below 12,288 MiB or the run exceeds 4,096 MiB. Canonical files take about
     40.9 KB per row (lzf-compressed images); LeRobot exports about 3.5 KB per row.
+  - The UR3 dataset of the 10 `real_10class_100` categories × 100 `painter-libero-single-v6` episodes is
+    `data/generated/ur3/libero_real10/` (68.2 GB): `<category>.canonical.h5` and `lerobot/<category>/`, written by
+    `scripts/generate_ur3_batch.sh run` in about 92 min.
 - Assets copied from `ur3_cloth_sim` are read-only copies. `assets/PROVENANCE.md` records the source path and SHA-256
   of every copied file; `ur3_cloth_sim` is not under version control, so these hashes are the only record of the
   copied version. The copy (2026-11-19) holds only the files the MJCFs reference, 53.5 MB in git, of which the D435i

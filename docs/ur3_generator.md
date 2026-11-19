@@ -428,3 +428,28 @@ Recorded before the batch (`runs/phase7/projection.json`):
 | Total | 1,517,245 | |
 
 Projection: canonical 62.12 GB + LeRobot export 5.34 GB = 67.45 GB, below the 150 GB stop rule.
+
+### Results
+
+Run `libero_real10` (`runs/phase7/categories.csv`, `batch_summary.json`, `timeline.csv`, `gpu_device.csv`). The
+language of each file is the published task string verbatim (`meta/tasks.jsonl`), e.g. "draw a alarm clock".
+
+| Category | Episodes | Steps | Workers | Tip error p95, p50 / max (mm) | Coverage, min | Chamfer to targets, p50 / max (mm) | Min elbow (°) | Max joint speed (rad/s) | Canonical (GB) | Export (GB) |
+|---|---:|---:|---:|---|---:|---|---:|---:|---:|---:|
+| alarm_clock | 100 | 145,470 | 9 | 5.66 / 6.00 | 1.000 | 0.96 / 1.01 | 43.6 | 0.623 | 6.05 | 0.55 |
+| backpack | 100 | 200,058 | 9 | 5.63 / 5.84 | 1.000 | 0.64 / 1.02 | 52.0 | 0.526 | 8.25 | 0.73 |
+| bicycle | 100 | 143,191 | 8 | 5.64 / 5.66 | 1.000 | 0.69 / 0.83 | 66.2 | 0.456 | 5.88 | 0.52 |
+| birthday_cake | 100 | 131,604 | 8 | 5.65 / 5.98 | 1.000 | 0.94 / 1.03 | 56.6 | 0.498 | 5.42 | 0.48 |
+| butterfly | 100 | 106,897 | 8 | 5.64 / 5.66 | 1.000 | 0.99 / 1.01 | 60.5 | 0.478 | 4.38 | 0.39 |
+| elephant | 100 | 150,914 | 7 | 5.66 / 5.98 | 1.000 | 0.96 / 0.98 | 47.6 | 0.560 | 6.27 | 0.57 |
+| guitar | 100 | 115,253 | 8 | 5.65 / 5.89 | 1.000 | 0.68 / 1.00 | 56.6 | 0.497 | 4.72 | 0.40 |
+| horse | 100 | 168,290 | 9 | 5.66 / 5.94 | 1.000 | 0.96 / 1.00 | 48.2 | 0.554 | 7.09 | 0.65 |
+| police_car | 100 | 162,466 | 9 | 5.85 / 5.96 | 1.000 | 1.00 / 1.04 | 55.9 | 0.501 | 6.64 | 0.59 |
+| train | 100 | 193,102 | 9 | 5.66 / 5.94 | 1.000 | 0.80 / 1.02 | 41.2 | 0.625 | 7.93 | 0.70 |
+
+- Episodes with IK non-convergence, rig-boundary or speed violations, elbow or wrist-axis band entries, or arm contacts: 0 of 1000.
+- `burger check --lerobot` passes for all 10 categories: every numeric row matches, and each episode's start, middle and end video frames decode. The LeRobot exports hold 1,000 episodes and 1,517,245 frames.
+- Disk: canonical 62.63 GB, LeRobot export 5.58 GB, 68.21 GB for the run directory, against the projected 67.45 GB.
+- Wall time 92.1 min. Generation took 23.1 min; export (76.9 min) and `burger check` (12.6 min) ran in the background beside the next category's generation.
+- Generation throughput was 829–1,493 steps/s per category, with 7–9 workers. The worker count drops below 9 when the device's free memory cannot hold another 426 MiB above the 12,288 MiB reserve and a 512 MiB margin.
+- GPU: this run peaked at 3,834 MiB. Device peak use was 19,900 MiB with the `ur3_cloth_sim` training running, and minimum free memory was 12,707 MiB over 5,448 one-second samples.
