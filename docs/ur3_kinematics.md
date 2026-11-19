@@ -2,8 +2,9 @@
 
 The package `ur3_draw.kinematics` holds the kinematics of the right (drawing) arm of the UR3 scene: the painter frame,
 pen-tip inverse kinematics at a fixed pen-down orientation, the real-rig boundary and speed monitor, the reachability
-scan, and the fit of BURGER's drawing region onto the reachable area. The fit writes `configs/canvas.json`, the
-canvas placement read through `ur3_draw.config.CanvasConfig`. The scene itself is described in `docs/ur3_scene.md`.
+scan, and the fit of BURGER's drawing region onto the reachable area at the pen yaw. The fit writes
+`configs/canvas.json`, the canvas placement read through `ur3_draw.config.CanvasConfig`. The scene itself is described
+in `docs/ur3_scene.md`.
 
 ## Frames and canvas
 
@@ -34,13 +35,13 @@ below and `arm` = "right". The saved file reloads to an equal `CanvasConfig`.
 | Key | Value |
 |---|---|
 | `arm` | `right` |
-| `pen_yaw` | 0.0 rad: the pen-tip site y axis (finger closing axis) along world +x |
+| `pen_yaw` | π/2 (1.5707963) rad: the pen-tip site y axis (finger closing axis) along world +y, the right hand's yaw at the teleoperation home |
 | `canvas_map.scale` | 0.5 |
 | `canvas_map.burger_centre_xy` | (0.510892, 0.000320) m, BURGER painter frame |
-| `canvas_map.ur3_centre_xy` | (0.335, 0.0) m, UR3 painter frame; world (0.035, −0.36) |
+| `canvas_map.ur3_centre_xy` | (0.295, 0.0) m, UR3 painter frame; world (−0.005, −0.36) |
 | `canvas_map.paper_top_z` | −0.0305 m, UR3 painter frame |
 | `paper.size_xy` | (0.297, 0.21) m: A4, long side along x |
-| `paper.centre_xy` | (0.335, 0.0) m |
+| `paper.centre_xy` | (0.295, 0.0) m |
 | `paper.thickness` | 0.0005 m |
 
 At this map BURGER's lift height (z = 0.11 m) lands 0.045 m above the paper top (painter z = 0.0145 m), and the top of
@@ -96,22 +97,29 @@ Values of the real rig (ur3-2arm commit 67819be, as used in `ur3_cloth_sim/pick_
 ## Reachability scan (`ReachabilityScan`)
 
 Grid (`ScanGrid`): painter x 0.03 … 0.55 m (53 points; the table edge is at painter x = 0.025 m), y −0.55 … 0.55 m
-(111 points), 0.01 m steps; 24 yaws, 0° … 345° in 15° steps; draw height z_draw = paper top (−0.0305 m), lift height
-z_lift = paper top + 0.045 m (0.0145 m), BURGER's 0.09 m lift scaled by s_max = 0.5.
+(111 points), 0.01 m steps; 24 yaws, 0° … 345° in 15° steps. Three heights, each BURGER height above the canvas top
+mapped at s_max = 0.5:
+
+| Height | BURGER z | Above the paper top | Painter z |
+|---|---|---|---|
+| `z_draw` | 0.02 (canvas top, drawing height) | 0 | −0.0305 m |
+| `z_lift` | 0.11 (lift height) | 0.045 m | 0.0145 m |
+| `z_ramp` | 0.25 (top of the `painter-libero-single-v6` end ramp) | 0.115 m | 0.0845 m |
 
 Per yaw and grid point:
 
-1. draw height: `solve_from_seeds`;
-2. lift height: `solve` warm-started from the draw solution, then `on_branch`;
-3. `margins` at both heights; the stored margins are the minimum over the two heights, NaN where a height does not
+1. `z_draw`: `solve_from_seeds`;
+2. `z_lift`: `solve` warm-started from the `z_draw` solution, then `on_branch`;
+3. `z_ramp`: `solve` warm-started from the `z_lift` solution, then `on_branch`;
+4. `margins` at the three heights; the stored margins are the minimum over the three, NaN where a height does not
    converge on the branch;
-4. contacts (`mj_collision`) of the right arm's 17 collision geoms with `table_top` or the left arm's collision geoms,
-   at both solutions. The left arm is at the teleoperation home; both grippers hold the pen closure:
+5. contacts (`mj_collision`) of the right arm's 17 collision geoms with `table_top` or the left arm's collision geoms,
+   at the three solutions. The left arm is at the teleoperation home; both grippers hold the pen closure:
    `left_main_joint` at `gripper_pen_ctrl` (0.861731) and the coupled finger joints from the model's joint equalities
    (±0.861731), the configuration `finger_lookup.npz` gives at that closure.
 
-A point is ok when both heights converge on the branch, both margins are ≥ 0 at both heights, and neither solution
-has such a contact.
+A point is ok when all three heights converge on the branch, both margins are ≥ 0 at every height, and no solution
+has such a contact. Every target of a sequence mapped at s ≤ 0.5 lies between `z_draw` and `z_ramp`.
 
 ## Canvas fit (`CanvasFit`)
 
@@ -123,12 +131,17 @@ sequences). Under scale s it maps to a rectangle 2s × (0.181821, 0.167237) m ce
   ok at that yaw; the four corners project inside the 640 × 360 `cam_high` image. The projection is a pinhole camera
   at the layout's `lens` with `CameraLayout.axes()`, vertical field of view 42.57° and square pixels
   (`CanvasFit.project`).
-- Search: s from s_max = (z_lift − z_draw) / 0.09 = 0.5 down in steps of 0.01; c_u on a 1 mm grid over the scanned
-  area. The largest feasible s is taken.
-- Among the feasible (yaw, c_u) at that s, the score of a candidate is the minimum over its enclosing box of
-  min(elbow margin / 5°, wrist-axis margin / 0.02 m), in band units. Candidates within 0.05 band units (0.25°, 1 mm)
-  of the best score are tied; the smallest tied yaw index is taken, then the tied centre nearest the centroid of that
-  yaw's tied centres.
+- Search per yaw: s from s_max down in steps of 0.01, s_max = min((z_lift − z_draw) / 0.09, (z_ramp − z_draw) / 0.23)
+  = 0.5; c_u on a 1 mm grid over the scanned area. A yaw's fit is its largest feasible s and, at that s, its score:
+  the largest over feasible centres of the minimum over the enclosing box of min(elbow margin / 5°, wrist-axis margin
+  / 0.02 m), in band units.
+- The best fit is the largest s over all yaws, then the largest score. A yaw is tied with it when it reaches the same
+  s and its score lies within 0.05 band units (0.25°, 1 mm) of the best score; the tolerance lies above the
+  yaw-to-yaw differences of the margins, which come from the IK tolerance. `CanvasFit.yaw_fits` returns every yaw's
+  fit with its tie.
+- `CanvasFit.fit(region, paper_top_z, pen_yaw)` raises unless `pen_yaw` is a yaw of the map and tied with the best
+  fit. At `pen_yaw` it takes, among the centres whose score lies within the tolerance of the best score, the centre
+  nearest their centroid.
 - Paper: the smallest ISO sheet from A5 to A2 (portrait or landscape) holding the mapped rectangle plus 0.01 m on each
   side, centred on it; when both orientations hold it, the long side runs along the rectangle's longer side.
 
@@ -178,8 +191,8 @@ class LimitMonitor:            # owns a scratch MjData
     def measure(self, q: np.ndarray, tip_world: np.ndarray, dt: float) -> LimitReport: ...  # (T, 6), (T, 3)
 
 # ur3_draw/kinematics/reachability.py
-ScanGrid(x, y, z_draw, z_lift, yaws)
-ReachabilityMap(grid, ok, elbow_margin, wrist_margin)   # (n_yaw, n_x, n_y)
+ScanGrid(x, y, z_draw, z_lift, z_ramp, yaws)
+ReachabilityMap(grid, ok, elbow_margin, wrist_margin)   # (n_yaw, n_x, n_y), over the three heights
 class ReachabilityScan:        # owns a scratch MjData for the contact check
     def __init__(self, scene: ArmScene, ik: PenIK, monitor: LimitMonitor, frame: PainterFrame,
                  left_q: np.ndarray) -> None: ...
@@ -192,10 +205,12 @@ BurgerRegion(xy_min, xy_max, sources, episodes)
     def load(path: Path) -> "BurgerRegion": ...
     def centre_xy(self) -> tuple[float, float]: ...
     def half_size_xy(self) -> tuple[float, float]: ...
+YawFit(yaw, scale, score, tied)
 GridBox(i0, i1, j0, j1)        # inclusive scan-grid index ranges
 class CanvasFit:
     def __init__(self, reach: ReachabilityMap, cam_high: CameraLayout, frame: PainterFrame, limits: RigLimits) -> None: ...
-    def fit(self, region: BurgerRegion, paper_top_z: float) -> CanvasConfig: ...
+    def fit(self, region: BurgerRegion, paper_top_z: float, pen_yaw: float) -> CanvasConfig: ...
+    def yaw_fits(self, region: BurgerRegion, paper_top_z: float) -> tuple[YawFit, ...]: ...
     def region_box(self, region: BurgerRegion, canvas_map: CanvasMap) -> GridBox | None: ...
     def region_corners(self, region: BurgerRegion, canvas_map: CanvasMap) -> np.ndarray: ...  # (4, 3) world
     def project(self, world: np.ndarray) -> np.ndarray: ...  # (..., 3) -> (..., 3): u, v px, depth m
@@ -208,139 +223,146 @@ class CanvasFit:
 ## Measurements
 
 Measured on 2026-11-19 with MuJoCo 3.17.0 (`.venv`), EGL rendering on the RTX 5090, by
-`scripts/scan_reachability.py` with 12 worker processes on the shared 32-thread host while another 12-process job
-ran (load average up to 11.6). Raw output: `runs/phase5/` (`scan_reachability.json`, `reachability.npz`,
-`trajectories.csv`, `map_ok.png`, `map_elbow_margin.png`, `map_wrist_margin.png`, `cam_high_region.png`).
+`scripts/scan_reachability.py` (pen yaw 90°) with 12 worker processes on the 32-thread host. Raw output:
+`runs/phase8/` (`scan_reachability.json`, `reachability.npz`, `trajectories.csv`, `map_ok.png`,
+`map_elbow_margin.png`, `map_wrist_margin.png`, `cam_high_region.png`, `wrist_cam_region.png`).
 
 ### Scan
 
-141,192 cells (5,883 grid points × 24 yaws), 83.3 s wall time; 5.97 ms of worker time per cell (two IK solves, the
-margins and two contact checks, or four failing seeded solves).
+141,192 cells (5,883 grid points × 24 yaws), 70.2 s wall time; 5.82 ms of worker time per cell (three IK solves,
+the margins and three contact checks, or four failing seeded solves).
 
-| Yaw (°) | ok | Converged at both heights | Within the boundary | Elbow below the boundary | Wrist axis below the boundary | Failing on contacts only |
+| Yaw | ok | Converged at the three heights | Within the boundary | Elbow below the boundary | Wrist axis below the boundary | Failing on contacts only |
 |---|---|---|---|---|---|---|
-| 0 … 150, 240 … 345 (17 yaws) | 2,791 | 2,883 | 2,791 | 92 | 0 | 0 |
-| 165 | 2,790 | 2,883 | 2,791 | 92 | 0 | 1 |
-| 180 | 2,783 | 2,883 | 2,791 | 92 | 0 | 8 |
-| 195 | 2,779 | 2,883 | 2,791 | 92 | 0 | 12 |
-| 210 | 2,777 | 2,883 | 2,791 | 92 | 0 | 14 |
-| 225 | 2,783 | 2,883 | 2,791 | 92 | 0 | 8 |
+| each of the 24 yaws | 2,182 | 2,280 | 2,182 | 98 | 0 | 0 |
 
-- The reachable set at both heights is the same 2,883 points (49.0 % of the grid) at every yaw: part of an annulus
-  about the base (`map_ok.png`). On the −y side it ends at painter y −0.27 … −0.33 m (depending on x); beyond, the IK
-  converges with the upper arm on the outer side of the base, off the branch. The 92 points outside the boundary form
-  the outer rim, 0.478 … 0.485 m from the base axis (ok points reach 0.477 m), where the elbow straightens.
-- The wrist-axis distance stays at least 0.042 m above its boundary (minimum margin 0.0424 m) at every reachable point.
-- Contacts appear only at yaws 165° … 225°, at painter x 0.03 … 0.08 m, y 0.45 … 0.47 m, far from the fitted region.
-- Margins of one point at different yaws: largest difference 0.110° (elbow) and 0.446 mm (wrist axis) over the grid,
-  0.0031° and 0.087 mm inside the fitted region's box. These are IK-tolerance differences: the joints other than
+- The ok set is the same 2,182 points (37.1 % of the grid) at every yaw: part of an annulus about the base, 0.113 …
+  0.424 m from the base axis, painter x 0.03 … 0.42 m (`map_ok.png`). For painter x 0.08 … 0.23 m it ends on the −y
+  side at y −0.26 … −0.31 m, 0.27 … 0.39 m from the base axis; beyond, the IK converges with the upper arm on the
+  outer side of the base, off the branch. The 98 points outside the boundary form the outer rim, 0.424 … 0.433 m from
+  the base axis, where the elbow straightens at the ramp height.
+- The wrist-axis distance stays at least 0.042 m above its boundary (minimum margin 0.0424 m) at every point that
+  converges at the three heights.
+- Margins of one point at different yaws: largest difference 0.234° (elbow) and 0.21 mm (wrist axis) over the grid,
+  0.0033° and 0.087 mm inside the fitted region's box. These are IK-tolerance differences: the joints other than
   wrist_3 do not depend on the yaw.
+
+### Yaw fits
+
+Every yaw fits at s = 0.5 with the centre (0.295, 0.0) m and a score of 3.3972 … 3.3994 band units. The best score,
+3.39937, is at 30°; all 24 yaws are tied with it. ψ = 90° scores 3.39919 and is tied.
 
 ### Seeded IK
 
-`solve_from_seeds` at the draw height on all 5,883 grid points at yaw 0°, one process:
+`solve_from_seeds` at the draw height on all 5,883 grid points at yaw 90°, one process:
 
 | Quantity | Value |
 |---|---|
-| Converged on the branch | 3,159 (53.7 %) |
-| Time per call, converged | mean 0.202 ms, p95 0.300 ms |
-| Time per call, not converged (4 seeds × 200 iterations) | mean 10.6 ms |
+| Converged on the branch | 3,159 (53.7 %); 2,280 of them converge on the branch at the three heights |
+| Time per call, converged | mean 0.151 ms, p95 0.246 ms |
+| Time per call, not converged (4 seeds × 200 iterations) | mean 10.3 ms |
 | First converging seed | seed 0 for all 3,159 points |
-| wrist_3 of the solutions | −0.657 … 2.855 rad |
+| wrist_3 of the solutions | −2.232 … 1.285 rad |
 
-276 of the converged points do not converge on the branch at the lift height; they lie 0.13 … 0.51 m from the base
-axis.
+### Yaw and pen visibility in `cam_high`
 
-### Yaw and pen visibility
-
-With the pen tip at the region centre, per yaw (`solve_from_seeds`, segmentation render of `cam_high`):
+With the pen tip at the canvas centre, per yaw (`solve_from_seeds`, segmentation render of `cam_high`):
 
 | Yaw (°) | 0 | 15 | 30 | 45 | 60 | 75 | 90 | 105 | 120 | 135 | 150 | 165 |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
-| wrist_3 (rad) | 1.229 | 0.967 | 0.705 | 0.443 | 0.182 | −0.080 | −0.342 | −0.604 | −0.866 | −1.127 | −1.389 | −1.651 |
-| Pen pixels | 111 | 109 | 109 | 108 | 123 | 205 | 309 | 411 | 417 | 341 | 229 | 139 |
+| wrist_3 (rad) | 1.180 | 0.918 | 0.656 | 0.395 | 0.133 | −0.129 | −0.391 | −0.653 | −0.914 | −1.176 | −1.438 | −1.700 |
+| Pen pixels | 106 | 105 | 105 | 105 | 120 | 204 | 303 | 389 | 390 | 311 | 211 | 126 |
 
 | Yaw (°) | 180 | 195 | 210 | 225 | 240 | 255 | 270 | 285 | 300 | 315 | 330 | 345 |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
-| wrist_3 (rad) | −1.913 | −2.175 | −2.436 | −2.698 | −2.960 | 3.061 | 2.799 | 2.538 | 2.276 | 2.014 | 1.752 | 1.491 |
-| Pen pixels | 112 | 108 | 109 | 108 | 124 | 205 | 311 | 412 | 417 | 341 | 230 | 140 |
+| wrist_3 (rad) | −1.961 | −2.223 | −2.485 | −2.747 | −3.009 | 3.013 | 2.751 | 2.489 | 2.227 | 1.965 | 1.704 | 1.442 |
+| Pen pixels | 106 | 104 | 105 | 105 | 120 | 204 | 305 | 389 | 389 | 311 | 211 | 126 |
 
 At every yaw all 12 sample points on the lowest 15 mm of the pen axis show the pen: the pen tip is visible from
-`cam_high` at every yaw. The visible pen area varies with the yaw from 108 to 417 pixels, with a period of 180°.
+`cam_high` at every yaw. The visible pen area varies with the yaw from 104 to 390 pixels, with a period of 180°.
 
-### Fit
+### Fit at ψ = 90°
 
 | Quantity | Value |
 |---|---|
-| Pen yaw | 0° (all 24 yaws tie; the smallest index is taken) |
 | Scale | 0.5, the search maximum s_max |
-| UR3 centre | (0.335, 0.0) m painter, (0.035, −0.36) m world |
+| UR3 centre | (0.295, 0.0) m painter, (−0.005, −0.36) m world |
 | Mapped region | 0.1818 × 0.1672 m (x × y) |
-| Enclosing box | x 0.24 … 0.43 m, y −0.09 … 0.09 m: 380 points, all ok |
-| Minimum elbow margin in the box | 28.14° (bend 48.14°), at the far corner (0.43, 0.09) m |
-| Minimum wrist-axis margin in the box | 0.0994 m (distance 0.169 m), at the near edge (0.24, 0.0) m |
-| Score | 4.97 band units (limited by the wrist axis) |
-| Paper | A4, 0.297 × 0.21 m (x × y), painter x 0.1865 … 0.4835 m, y −0.105 … 0.105 m |
-| Paper clearance | table edges: near (x) 0.1615 m, far 0.5015 m, −y 0.485 m, +y 0.905 m; right mounting plate 0.0715 m (along x); left plate 0.50 m |
-| Region corners in `cam_high` (px) | (127.3, 170.0), (94.6, 232.8), (190.0, 232.2), (208.5, 169.5); depth 0.81 … 0.96 m |
+| Enclosing box | x 0.20 … 0.39 m, y −0.09 … 0.09 m: 380 points, all ok |
+| Minimum elbow margin in the box | 17.62° (bend 37.62°), at the far corner (0.39, 0.09) m |
+| Minimum wrist-axis margin in the box | 0.0680 m (distance 0.138 m), at the near edge (0.20, 0.0) m |
+| Score | 3.3992 band units (limited by the wrist axis) |
+| Paper | A4, 0.297 × 0.21 m (x × y), painter x 0.1465 … 0.4435 m, y −0.105 … 0.105 m |
+| Paper clearance | table edges: near (x) 0.1215 m, far 0.5415 m, −y 0.485 m, +y 0.905 m; right mounting plate 0.0315 m (along x); left plate 0.50 m |
+| Region corners in `cam_high` (px) | (133.2, 158.6), (102.7, 217.2), (194.6, 216.6), (211.8, 158.1); depth 0.84 … 0.99 m |
 
 ### Camera model
 
 At the teleoperation home the left pinch site covers 19 pixels of a segmentation render of `cam_high` with every site
 group shown; their centroid is (467.71, 131.61) px and `CanvasFit.project` gives (467.14, 131.43) px, 0.60 px apart.
 
-### `cam_high` render at the region centre
+### Renders at the canvas centre
 
-`runs/phase5/cam_high_region.png`: arm scene, left arm at the teleoperation home, both grippers at the pen closure,
-right arm at `solve_from_seeds` of the region centre at the paper top, yaw 0°. Drawn on the image: the region outline
-(blue), the paper outline (white), the projected pen tip (orange circle). The region lies in the lower left of the
-image, in front of the right arm.
+Arm scene, left arm at the teleoperation home, both grippers at the pen closure, right arm at `solve_from_seeds` of
+the canvas centre at the paper top, yaw 90°. The arm scene holds no paper; the region outline (blue), the paper
+outline (white) and the pen tip (orange circle) are drawn on the images from their projections.
 
 | Quantity | Value |
 |---|---|
-| q_right (rad) | (1.2288, −1.4815, 1.6927, −1.7821, −1.5708, 1.2288) |
-| Position error | 4.2e-6 m |
-| Pen tip, painter frame | (0.33500, 0.00000, −0.03050) m |
-| Pen tip in the image | (156.2, 198.6) px |
-| Margins | elbow 76.99°, wrist axis 0.186 m |
+| q_right (rad) | (1.1801, −1.6574, 1.8690, −1.7824, −1.5708, −0.3907) |
+| Position error | 3.0e-6 m |
+| Pen tip, painter frame | (0.29500, 0.00000, −0.03050) m |
+| Margins | elbow 87.08°, wrist axis 0.149 m |
 | Contacts with the table or the left arm | 0 |
+| `cam_high_region.png` (640 × 360) | pen tip at (161.6, 185.3) px; the region lies in the lower left of the image, in front of the right arm |
+| `wrist_cam_region.png` (`right/wrist_cam`, 320 × 240) | pen tip at (160.0, 128.3) px, 0.254 m from the camera; all 12 samples on the lowest 15 mm of the pen axis show the pen (460 pen pixels); all 4 region corners and 2 of the 4 paper corners inside the image; the projected paper covers 36.3 % of the image, the gripper the upper part of it |
+
+The wrist camera has the MJCF's vertical field of view (70.88°, no sensor size); the projection uses the camera's pose
+in the rendered state. The camera turns with wrist_3 about the pen axis, so the pen tip has the same pixel at every
+yaw; at 0°, 90° and 120° it is at (160.0, 128.3) px (`runs/phase5/exp/e2/`).
 
 ### Target sequences through the fitted map
 
 Each sequence is mapped with `CanvasMap.to_ur3` and `PainterFrame.to_world`. The first target is solved with
-`solve_from_seeds`; every target is then solved with `solve` warm-started from the previous step's solution, at yaw 0°.
-`LimitMonitor.measure` runs on the solutions with the targets as tip positions and dt = 0.05 s. A target is outside
-the ok cells when its nearest grid point at the fitted yaw is not ok.
+`solve_from_seeds`; every target is then solved with `solve` warm-started from the previous step's solution, at yaw
+90°. `LimitMonitor.measure` runs on the solutions with the targets as tip positions and dt = 0.05 s. A target is
+outside the ok cells when its nearest grid point at the fitted yaw is not ok. Ramp steps are targets above BURGER's
+lift height, which in these sequences are the `painter-libero-single-v6` end ramps.
 
 | Quantity | SVG samples | `painter-libero-single-v6` (10 categories) |
 |---|---|---|
 | Sequences / steps | 132 / 150,296 | 1,110 / 1,685,385 |
-| First target converged (seeded), mean time | 132 / 132, 0.263 ms | 1,110 / 1,110, 0.253 ms |
+| First target converged (seeded), mean time | 132 / 132, 0.213 ms | 1,110 / 1,110, 0.186 ms |
 | Warm-started steps not converged / off the branch | 0 / 0 | 0 / 0 |
-| Largest position error | 9.91e-5 m | 9.998e-5 m |
-| Time per warm-started solve | mean 0.026 ms; largest per-sequence p95 0.071 ms; max 2.08 ms | mean 0.027 ms; largest per-sequence p95 0.047 ms; max 3.14 ms |
-| Pen-down targets (BURGER z < 0.035 m) / outside ok cells | 122,639 / 0 | 1,280,359 / 0 |
-| Targets outside the scan grid | 0 | 0 |
+| Largest position error | 9.98e-5 m | 9.99e-5 m |
+| Time per warm-started solve | mean 0.024 ms; largest per-sequence p95 0.042 ms; max 2.03 ms | mean 0.023 ms; largest per-sequence p95 0.046 ms; max 3.03 ms |
+| Targets outside ok cells / outside the scan grid | 0 / 0 | 0 / 0 |
+| Pen-down targets (BURGER z < 0.035 m) | 122,639 | 1,280,359 |
 | Highest target, painter z | 0.0145 m | 0.0845 m |
-| Steps above the scanned lift height / not converged | 0 / 0 | 22,199 / 0 |
-| Max joint speed / steps above 2.5 rad/s | 0.571 rad/s / 0 | 2.929 rad/s / 2 |
+| Ramp steps / not converged | 0 / 0 | 22,199 / 0 |
+| wrist_3 | −0.857 … −0.067 rad | −0.881 … −0.047 rad |
+| Max joint speed / steps above 2.5 rad/s | 0.448 rad/s / 0 | 0.625 rad/s / 0 |
 | Max tip speed / steps above 0.5 m/s | 0.080 m/s / 0 | 0.080 m/s / 0 |
-| Min elbow bend / steps below 15° / steps in the band | 52.3° / 0 / 0 | 3.83° / 14 / 20 |
-| Min wrist-axis distance / steps below 0.05 m / in the band | 0.163 m / 0 / 0 | 0.160 m / 0 / 0 |
+| Min elbow bend / steps below 15° / steps in the band | 68.6° / 0 / 0 | 41.2° / 0 / 0 |
+| Min wrist-axis distance / steps below 0.05 m / in the band | 0.133 m / 0 / 0 | 0.130 m / 0 / 0 |
 
-Every elbow and joint-speed violation of the published episodes lies on the end ramp (targets above the scanned lift
-height). The 14 steps below 15° are in 10 episodes, the 20 band steps and 2 joint-speed violations in 19 episodes
-(2 in `alarm_clock`, 17 in `train`) whose last target is 0.424 … 0.433 m from the base axis: at the far edge of the
-canvas the ramp's top, 0.115 m above the paper, nearly straightens the elbow.
+### End-ramp height in the ok criterion
+
+The two-height scan (paper top and lift height only, `runs/phase5/`) has 2,791 ok points at 17 of the 24 yaws and
+fits the canvas at (0.335, 0.0) m. At that fit the end ramps of 19 `painter-libero-single-v6` episodes, all ending
+0.424 … 0.433 m from the base axis, leave the rig boundary: 14 steps with the elbow bend below 15° (lowest 3.83°),
+20 steps in the band and 2 steps above 2.5 rad/s (2.93 rad/s). With the ramp height in the ok criterion the canvas
+lies 0.04 m closer to the base and no step leaves the boundary.
 
 ## Reproduction
 
 From the repository root:
 
 ```bash
-MUJOCO_GL=egl PYTHONPATH=. .venv/bin/python scripts/scan_reachability.py --workers 12
+MUJOCO_GL=egl PYTHONPATH=. .venv/bin/python scripts/scan_reachability.py --workers 12 --yaw-deg 90
 ```
 
-It writes `configs/canvas.json` and `runs/phase5/`; the scan takes about 1.5 min with 12 workers and the remaining
-steps about 1 min. `--reuse-scan` loads `runs/phase5/reachability.npz` instead of scanning. When the fitted scale is
-below 0.2 the config is written to `runs/phase5/canvas_candidate.json` only and the script exits with status 2.
+It writes `configs/canvas.json` and `runs/phase8/`; the scan takes about 1.2 min with 12 workers and the remaining
+steps about 1 min. `--reuse-scan` loads `reachability.npz` from `--out` instead of scanning. `--yaw-deg` must be a
+scan yaw tied with the best fit, otherwise the fit raises. When the fitted scale is below 0.2 the config is written
+to `canvas_candidate.json` under `--out` only and the script exits with status 2.
