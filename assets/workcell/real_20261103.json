@@ -1,0 +1,153 @@
+{
+ "name": "real_20261102",
+ "source": "the rig of 2026-11-03 (pick_and_place_quick_new revision 88bfa62): top camera switched to 640 x 360 (16:9) and re-aimed, pose refitted; table edges re-measured; everything else as real_20261102",
+ "frame": "Sim world: x across the table away from the robot bases, y towards the left arm, z up; table top at z = 0.75. From the package's table frame (x left->right arm, y towards the main camera, z up from the tabletop): x_sim = y_real - 0.32, y_sim = -x_real, z_sim = z_real + 0.75. The floor height (real 0.92 m below the tabletop) is not modelled.",
+ "robot": {
+  "arm_mjcf": "assets/ur3/ur3_ag105.xml",
+  "arm_mjcf_flat": "assets/ur3/ur3_ag105_flat.xml",
+  "finger_lookup": "assets/dh_ag105/finger_lookup.npz",
+  "robot_type": "dual_ur3_ag105145",
+  "provenance": "UR3 (not UR3e) + DH AG-105-145-W-S on both arms: measured (nameplates)"
+ },
+ "mounts": {
+  "left": {
+   "pos": [
+    -0.3,
+    0.36,
+    0.781
+   ],
+   "yaw": -1.5707963268,
+   "wrist_camera_yaw": 3.1415926536,
+   "provenance": "base centres 0.72 apart: measured; both arms moved 0.02 towards the camera: measured; base 0.031 above the table top: derived from fingertip contacts in pick_and_place_cube_quick (lowest fingertip point over 40 episodes, scripts/measure_mount_height.py); base yaw (identity in the table frame): estimated; wrist_camera_yaw pi: the left D405 bracket in the top frames of pick_and_place_cube_quick lies on the table side of the gripper at the teleoperation home, like the right one, while the arm model puts it on the robot side (bracket blob within 15 px of the predicted point in 27 % of 113 frames of 12 episodes with the camera rotated by pi, 0 % without)"
+  },
+  "right": {
+   "pos": [
+    -0.3,
+    -0.36,
+    0.781
+   ],
+   "yaw": -1.5707963268,
+   "wrist_camera_yaw": 0.0,
+   "provenance": "as left, except wrist_camera_yaw: the D405 bracket in the top frames of pick_and_place_cube_quick lies on the table side of the gripper at the teleoperation home, where the arm model puts it (bracket blob within 15 px of the predicted point in 37 % of 113 frames of 12 episodes, 7 % with the camera rotated by pi; scripts/fit_top_camera.py fits the bracket offset on this arm)"
+  }
+ },
+ "mount_plate": {
+  "size": [
+   0.23,
+   0.23,
+   0.031
+  ],
+  "provenance": "footprint: estimated; thickness: the base height above the table (derived, see mounts)"
+ },
+ "table": {
+  "centre_xy": [
+   0.205,
+   -0.15
+  ],
+  "size": [
+   0.96,
+   1.6,
+   0.035
+  ],
+  "top_z": 0.75,
+  "rgba": [
+   0.261,
+   0.253,
+   0.233,
+   1.0
+  ],
+  "provenance": "x: far edge (behind the bases) at -0.275, measured from the top frames of pick_and_place_quick_new revision 88bfa62 (2026-11-03; dark table / background boundary back-projected onto the table plane with the fitted top camera, histogram peak of 7898 column edges of 80 frames; scripts/measure_table_edge.py, results/pick_place_1103/table_edge.txt); the same method gives -0.345 on the 2026-11-02 frames and -0.365 on pick_and_place_cube_quick (earlier layouts); near edge at 0.685 as before (outside the top view). y: the +y side edge at 0.65, where the line y = 0.65 on the table plane, projected with the fitted camera, follows the table top's side edge in the real frames (results/pick_place_1103/table_side_edge.png: red 0.58, green 0.65, blue 0.70); the -y side edge is outside the top view (the table reaches the image's left border, y -0.85 at the far edge) and set at -0.95, beyond the view with the +-3 deg pan; thickness 0.035: estimated; rgba: matched to the top camera of pick_and_place_cube_quick under scenes/workcell_render.xml (scripts/compare_pick_place_render.py)"
+ },
+ "cam_high": {
+  "lens": [
+   0.706,
+   -0.0535,
+   1.3297
+  ],
+  "look_at": [
+   -0.0194,
+   -0.0462,
+   0.75
+  ],
+  "fovy_deg": 42.57,
+  "resolution": [
+   640,
+   360
+  ],
+  "post_size": 0.025,
+  "provenance": "pose: fitted from the top frames of pick_and_place_quick_new revision 88bfa62 (recorded 2026-11-03 at 640 x 360 after the camera was re-aimed; 80 episodes, one session: cubes at rest and carried, wrist brackets; scripts/fit_top_camera.py, results/pick_place_1103; roll +0.2 deg not modelled); look_at: optical axis on the table top; vertical FOV 42.57 deg: D435i colour, focal length 462 px at 640 x 360 (nominal; the 16:9 mode is the full sensor width, 69.4 deg horizontally; a fit with the focal length free gives 483 +- 5 px with the same residuals)"
+ },
+ "backdrop": {
+  "centre": [
+   0.74,
+   0.0,
+   0.98
+  ],
+  "size": [
+   0.015,
+   1.65,
+   1.5
+  ],
+  "rgba": [
+   0.072,
+   0.168,
+   0.11,
+   1.0
+  ],
+  "provenance": "green backdrop cloth 1.65 x 1.5 behind the camera: size estimated; colour scaled per channel so that its pixels in the simulated top camera match the real top frames of pick_and_place_quick_new (median RGB about (15, 35, 23))"
+ },
+ "teleop_home": {
+  "q": [
+   [
+    -1.658,
+    -1.6174,
+    -1.3916,
+    -1.7034,
+    1.5708,
+    3.0544
+   ],
+   [
+    1.658,
+    -1.5242,
+    1.3916,
+    -1.4382,
+    -1.5708,
+    0.0872
+   ]
+  ],
+  "provenance": "HOME_JOINTS_LEFT / HOME_JOINTS_RIGHT of the teleoperation node (github.com/luo-jingw/ur3-2arm, branch rotate-around-axis, commit 67819be, ros2_ws/src/vr_teleop/widowx_vr_teleop/dual_ur3_vr_teleop_with_rotate.py); equal to the first-frame joints of pick_and_place_cube_quick; pinch 0.124 above the table, fingers down, closing along y"
+ },
+ "reference_pose": {
+  "q": [
+   [
+    0.65,
+    -1.65,
+    1.25,
+    -1.1707963268,
+    -1.5707963268,
+    -0.9207963268
+   ],
+   [
+    1.9,
+    -1.65,
+    1.25,
+    -1.1707963268,
+    -1.5707963268,
+    0.3292036732
+   ]
+  ],
+  "wrist_3": [
+   [
+    -0.052,
+    0.219,
+    1.177
+   ],
+   [
+    -0.088,
+    -0.169,
+    1.177
+   ]
+  ],
+  "provenance": "home_arm_joints_rad of preview_layout.json (estimated, not a measured pose) and the wrist_3_link positions of snapshot/scene_snapshot.usdc at those joints, mapped to the sim frame and raised by 0.019 (the package places the bases 0.012 above the table, the layout 0.031)"
+ }
+}
