@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "vla-drawing-writing"
+version = "0.1.0"
+description = "Robot drawing simulation: BURGER reproduction and a UR3 drawing generator"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+  "numpy",
+  "h5py",
+  "scipy",
+  "pillow",
+  "svgpathtools",
+  "pyarrow",
+  "huggingface_hub",
+  "mujoco==3.17.0",
+  "burger",
+]
+
+[tool.setuptools.packages.find]
+include = ["burger_repro*", "ur3_draw*", "draw_metrics*"]
+
+[tool.uv]
+# compat: the editable install puts the repository root on sys.path, so packages added after installation import
+# without reinstalling.
+config-settings = { editable_mode = "compat" }
+
+[tool.uv.sources]
+burger = { path = "third_party/BURGER", editable = true }

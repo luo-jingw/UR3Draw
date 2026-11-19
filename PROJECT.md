@@ -1,0 +1,94 @@
+# PROJECT.md
+
+Project-specific context that supplements `AGENTS.md`.
+
+`AGENTS.md` is fixed across projects.
+`PROJECT.md` accumulates what is specific to this one.
+
+Update this file when a new project-specific constraint, environment
+detail, or convention is discovered during work.
+
+Do not duplicate:
+- verified architecture → `docs/`;
+- current work → `plan.md`;
+- unresolved problems → `issues.md`.
+
+## Template
+
+- Initialized from (source, version, or commit): explicit-agent 0.1.0 (964b9d9c376f)
+- Last synced to (source, version, or commit): explicit-agent 0.1.0 (964b9d9c376f)
+- Last applied migration id (see the template's `migrations.json`): 0
+
+## Purpose
+
+Simulation of robot drawing and writing as a testbed for learned controllers (VLA, world action models, LLM / VLM
+agents), independent of any particular model. The first stage reproduces the released BURGER data-generation pipeline
+and adds a drawing scene built from the dual-UR3 workcell assets of `~/workspace/ur3_cloth_sim`, whose
+layout matches the real rig. The literature context is the `vla-drawing-writing` topic of
+`~/workspace/Research` (`topics/vla-drawing-writing/`).
+
+## Environment
+
+- Platform / hardware: Linux host `<workstation>`, 32 CPU threads, 60 GB RAM, one RTX 5090 (32.6 GB), 812 GB free on
+  `/` (2026-11-18). NVIDIA Vulkan ICD at `/usr/share/vulkan/icd.d/nvidia_icd.json`; headless MuJoCo rendering uses
+  `MUJOCO_GL=egl`. uv 0.13.6.
+- Shared with (other users or projects on the same account or machine): Linux users `<user>`, `<user>`, `<user>`, `<user>`,
+  `<user>`; the same account also runs `~/workspace/ur3_cloth_sim`.
+- Constraints imposed by the environment:
+  - GPU budget: 12 GB of the RTX 5090 stay free for another user. GPU jobs of this account (this project and
+    `ur3_cloth_sim` together) stay under about 14 GB. `nvidia-smi` is checked before a GPU job starts; a job that
+    needs a different budget gets one set for that job.
+  - BURGER runs in its own virtualenvs (`third_party/BURGER/.venv-cpu`, `.venv-maniskill`, `.venv-libero`,
+    `.venv-lerobot-export`, Python 3.10, created by BURGER's setup scripts through `scripts/setup_burger.sh`). The
+    project's own code runs in `.venv` (Python 3.12, MuJoCo 3.17.0, the MuJoCo version of `ur3_cloth_sim`'s `.venv`).
+  - The RTX 5090 has compute capability 12.0 (sm_120). CUDA builds of torch need CUDA 12.8 or later (torch 2.7 or
+    later); `.venv-maniskill` uses torch 2.7.0+cu128 instead of BURGER's 2.6.0+cu124 (`docs/burger_reproduction.md`).
+  - SAPIEN stores its PhysX GPU library in `~/.sapien/physx/`, shared by every SAPIEN environment of this account.
+
+## Credentials
+
+Services that require a scoped identity in this project (git remotes,
+package registries, model hubs, cloud APIs).
+
+| Service | Scope | Source | Notes |
+|---|---|---|---|
+| Git identity | repository-local | not configured | no global identity exists on this account; a repository-local `user.name` / `user.email` is required before the first commit |
+| Git remote | — | — | the repository has no remote |
+| GitHub (BURGER clone) | public, anonymous | — | `https://github.com/Qxjyqzw/BURGER.git` |
+| Hugging Face Hub (BURGER dataset) | public, anonymous | — | `Zhaosying66/BURGER` is not gated; downloads run with `HF_HUB_DISABLE_IMPLICIT_TOKEN=1` |
+
+Do not assume a global or default identity applies.
+See `AGENTS.md` → Credentials and Environment Isolation.
+
+Do not record token values or other secrets here.
+
+The Hugging Face token and deploy credentials of `ur3_cloth_sim` are scoped to that project and are not used here.
+
+## Project-Specific Constraints
+
+Rules that apply only to this project, in addition to `AGENTS.md`.
+
+- Upstream sources are read-only: `third_party/BURGER/` is a clean checkout of the pinned commit. BURGER is used as a
+  library (`burger.pipeline.svg_trajectory`, `burger.data.canonical`) and through its CLI (`burger generate`,
+  `burger export`).
+- Downloaded data under `data/burger_hf/` is read-only after its checksums are verified. Generated data is written
+  under `data/generated/`.
+- Assets copied from `ur3_cloth_sim` are read-only copies. `assets/PROVENANCE.md` records the source path and SHA-256
+  of every copied file; `ur3_cloth_sim` is not under version control, so these hashes are the only record of the
+  copied version.
+- Licences:
+  - BURGER code: MIT. The BURGER dataset, its SVG samples and data derived from them: CC BY-NC 4.0 (non-commercial).
+    Some BURGER robot meshes: CC BY-NC (BURGER `THIRD_PARTY_NOTICES.md`).
+  - UR3 MJCF and meshes: `assets/ur3/LICENSE`. RealSense D435i model: Apache 2.0.
+  - DH AG-105-145 meshes: no licence stated by the manufacturer download or by the converting package.
+
+## Onboarding
+
+What a new contributor must read or know before making the first change.
+
+- `plan.md` holds the current plan; measured results go to `docs/`.
+- The BURGER release covers data generation only (SVG → waypoints → simulator replay → canonical HDF5 → LeRobot v2.1).
+  Prompt-to-image generation, the paper's data splits, policy training and evaluation, the DINOv3 metric and the
+  real-robot code are not released.
+- The workcell frame is the `ur3_cloth_sim` sim world: x across the table away from the robot bases, y towards the
+  left arm, z up, table top at z = 0.75 m (`assets/workcell/real_20261103.json`).
