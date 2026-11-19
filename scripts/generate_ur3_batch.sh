@@ -33,7 +33,8 @@
 #                      free over the batch.
 #
 # Usage (repository root): MUJOCO_GL=egl bash scripts/generate_ur3_batch.sh run
-#   RUN (default libero_real10) and OBS_ROOT (default runs/phase7) override the output locations.
+#   RUN (default libero_real10) and OBS_ROOT (default runs/phase7) override the output locations, EPISODES (default
+#   100) the episodes per category.
 set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PY="$ROOT_DIR/.venv/bin/python"
@@ -45,12 +46,13 @@ RUN="${RUN:-libero_real10}"
 RUN_DIR="$ROOT_DIR/data/generated/ur3/$RUN"
 OBS_ROOT="${OBS_ROOT:-$ROOT_DIR/runs/phase7}"
 CATEGORIES=(alarm_clock backpack bicycle birthday_cake butterfly elephant guitar horse police_car train)
-EPISODES=100
+EPISODES="${EPISODES:-100}"
 MAX_WORKERS=9
 WORKER_MIB=426        # GPU memory of one generate_ur3.py worker (docs/ur3_generator.md)
 MIN_FREE_MIB=12288    # device memory that stays free
 GPU_MARGIN_MIB=512    # headroom above MIN_FREE_MIB when sizing the workers
 STOP_BYTES=150000000000
+SAMPLER_PID=""
 
 COMMAND="${1:?Usage: bash scripts/generate_ur3_batch.sh <project|run|summary> [category...]}"
 shift
@@ -233,7 +235,7 @@ export_category() {
 }
 
 run() {
-  local selected=("$@") category workers t0 t1 export_pid="" sampler_pid
+  local selected=("$@") category workers t0 t1 export_pid=""
   (( ${#selected[@]} )) || selected=("${CATEGORIES[@]}")
   [[ "${MUJOCO_GL:-}" == egl ]] || { echo "set MUJOCO_GL=egl" >&2; exit 1; }
   project
@@ -242,8 +244,8 @@ run() {
       echo "$(stamp),$(nvidia-smi --query-gpu=memory.used,memory.total --format=csv,noheader,nounits | tr -d ' ')"
       sleep 1
     done ) >> "$OBS_ROOT/gpu_device.csv" &
-  sampler_pid=$!
-  trap 'kill "$sampler_pid" 2>/dev/null || true' EXIT
+  SAMPLER_PID=$!
+  trap 'kill "$SAMPLER_PID" 2>/dev/null || true' EXIT
   for category in "${selected[@]}"; do
     workers="$(workers_for_budget)"
     if (( workers < 1 )); then
