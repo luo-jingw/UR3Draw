@@ -285,3 +285,260 @@ frame, m.
 
 The region spans 0.364 m in x and 0.334 m in y, centred at (0.511, 0.000). For reference, the accepted, trimmed
 `maniskill/single` sequences (933, not a region source) have p0.5 (0.2906, −0.2205) and p99.5 (0.7302, 0.2213).
+
+## Regeneration
+
+Measured on 2026-11-19 with `scripts/regenerate_svg_samples.sh` (one `burger generate` run per backend, then
+`burger check`) and `scripts/profile_regenerated.py`. Raw outputs in `runs/phase3/`:
+
+- `<backend>/`: `generate.log`, `generation_summary.json`, `gpu_samples.csv`, `time_generate.txt`, `check.json`,
+  `disk_usage.tsv`;
+- `regenerated_episodes.csv` (one row per regenerated episode), `published_measures.csv` (one row per published target
+  sequence of the 10 downloaded categories), `category_comparison.csv`, `libero_episode0_comparison.csv`,
+  `svg_index.csv`, `profile_regenerated.json`, `frames/`;
+- stopped ManiSkill runs: `maniskill_attempt1_max_dots_1500/`, `maniskill_attempt2_hold_check/`,
+  `maniskill_attempt3_hold_check_rerun/`, and the single-SVG run `maniskill_diag_school_bus/`.
+
+### Settings
+
+| Setting | Value |
+|---|---|
+| Input | the 132 `svg_samples/single/<category>/<category>_001.svg`, linked into `data/generated/burger/svg_samples_flat/` |
+| `svg_index` | position in BURGER's sorted file list, `alarm_clock` 0 … `zebra` 131 (`runs/phase3/svg_index.csv`), the same in both runs |
+| Trajectory | BURGER generate defaults: `max_draw_dist` 0.008, `end_lift_z` 0.085, rotation on, fixed scaling, no xy noise |
+| Cameras | `agentview_rgb` and `eye_in_hand_rgb`, 128 × 128 (generate defaults) |
+| Seed | 0 |
+| Backend options | the backend defaults, except `max_dots` 2,532 |
+| Instruction | "draw the sketch" for every episode; `burger generate` takes one instruction per run |
+| Parallel | ManiSkill: 1 GPU environment; LIBERO: 4 worker processes |
+| Threads | `OMP_NUM_THREADS`, `MKL_NUM_THREADS`, `OPENBLAS_NUM_THREADS` = 1 |
+| Output | `data/generated/burger/<backend>/svg_samples/<backend>/`: `svg_samples.canonical.h5`, LeRobot export `svg_samples-<backend>/`, `generation_summary.json`; LIBERO also `work/` (BDDL file, worker logs) |
+
+The LIBERO defaults include the OSC_POSE controller, a 0.05 m pen, `end_lift_steps` 0 (an episode ends at its last
+waypoint), the rest pose at every episode start, and `store_states` (`arrays/backend_state`).
+
+Ink capacity. Both backends take ink dots from a pool of `max_dots` and stop with "Ink capacity exceeded" when an
+episode needs more. Each places at most one dot per control step. The longest SVG sample (`school_bus`, 2,531
+waypoints) has at most 2,532 steps, so a pool of 2,532 cannot run out. With the default 1,500 the ManiSkill run
+stopped at `backpack` (2,332 waypoints) after 10 completed episodes. The dots are visual only (ManiSkill: kinematic
+actors without collision shapes; LIBERO: geoms with `contype` 0); the 10 episodes completed with 1,500 dots have the
+same row and ink counts with 2,532. BURGER's `docs/USAGE.md` counts 11 SVG samples with more than 1,500 planned
+pen-down targets and recommends `max_dots` 3,000 for them.
+
+ManiSkill environments. With 8 GPU environments the ManiSkill run stopped twice, in two identical runs, after 109
+completed episodes, in BURGER's collector check of the terminal hold action (`collector.py`,
+`np.allclose(action, tcp - root, atol=1e-5)`):
+
+| | x | y | z |
+|---|---:|---:|---:|
+| hold action `(root⁻¹ · tcp).p` | 0.6472403 | 0.1219870 | 0.0985687 |
+| `tcp − root` | 0.6472294 | 0.1219850 | 0.0985671 |
+| difference / `tcp − root` | 1.68e−5 | 1.70e−5 | 1.64e−5 |
+
+The episode is `svg_index` 99 (`school_bus`, the longest SVG) in environment slot 7. Both runs report the same values,
+and the 109 completed episodes have identical row and ink counts in both. The difference is the same fraction of the
+position on all three axes: the pose composition scales the position by 1 + 1.7e−5. `school_bus` alone, in one
+environment, completes (2,532 rows, 2,022 ink dots). The regeneration therefore uses one environment.
+
+### Runs
+
+| | ManiSkill | LIBERO |
+|---|---|---|
+| Episodes / rows | 132 / 150,428 | 132 / 150,296 |
+| Parallel | 1 GPU environment | 4 worker processes |
+| Backend wall time (`generation_summary.json`) | 2,905.6 s | 326.2 s |
+| Steps/s | 51.8 | 460.8 |
+| LeRobot export wall time | 159.1 s | 184.2 s |
+| `validate_file(require_painter=True)` | 132 episodes, 150,428 steps, `agentview_rgb` + `eye_in_hand_rgb` | 132 episodes, 150,296 steps, `agentview_rgb` + `eye_in_hand_rgb` |
+| `burger check --expected_episodes 132 --lerobot` | passes: 150,428 LeRobot rows equal the canonical state and action; first, middle and last frame of each episode decoded | passes: the same for 150,296 rows |
+| GPU memory of the run, peak | 2,117 MiB | 1,524 MiB |
+| Device memory in use: first sample / peak; minimum free | 15,093 / 17,297 MiB; 15,310 MiB | 17,500 / 19,330 MiB; 13,277 MiB |
+| Maximum RSS (GNU time) | 4.90 GB | 1.36 GB |
+| `svg_samples.canonical.h5` | 3,310,973,288 B | 2,937,546,653 B |
+| LeRobot export `svg_samples-<backend>/` | 320,300,290 B | 221,338,466 B |
+| Run directory | 3,631,292,468 B | 3,158,918,951 B |
+
+GPU memory of a run is the sum over its processes in the `nvidia-smi` process table, sampled every second. The stopped
+ManiSkill runs peaked at 2,359 MiB (12 environments, 1,500 dots) and 2,361 MiB (8 environments, 2,532 dots).
+
+The GPU was shared with training processes of `ur3_cloth_sim` (`scripts/train_drift_net.py`, 15.0–15.1 GB, 94–97 %
+SM), present during 70 % of the 1 s samples of the ManiSkill run and through the whole LIBERO run; the LIBERO run
+overlapped the second 8-environment ManiSkill run. ManiSkill throughput depends on this sharing. In the
+8-environment run the rows of completed episodes grew by 27,393 in its first 15 minutes, with the training process
+present, and by 63,956 from 11:57:24 to 12:00:17 (173 s), the training process having ended at 11:58:27. In the
+one-environment run, consecutive episodes took 139 s for 984 rows and 12 s for 1,069 rows. LIBERO workers render with
+EGL and simulate on the CPU.
+
+### Episode content
+
+Episodes are stored as `episodes/ep_<svg_index>` in both canonical files; the `svg_file` attribute names the SVG
+(ManiSkill: the link in `svg_samples_flat/`, LIBERO: the file it points to). Keys of an episode with T rows:
+
+| Key | ManiSkill | LIBERO |
+|---|---|---|
+| `obs/agentview_rgb`, `obs/eye_in_hand_rgb` | (T, 128, 128, 3) uint8 | (T, 128, 128, 3) uint8 |
+| `obs/eef_pos`, `obs/eef_quat_wxyz`, `obs/joint_pos` | float32 | float64 |
+| `obs/pen_tip_world`, `obs/pen_tip_painter` | (T, 3) float32 | (T, 3) float64 |
+| `obs/ink_count` | (T,) int64 | (T,) int32 |
+| `obs/gripper_qpos` | — | (T, 2) |
+| `actions` | (T, 6) `maniskill_pd_ee_pose_abs` | (T, 7) `libero_osc_pose_delta` |
+| `arrays/targets_world` | (T, 3) | (T, 3) |
+| `arrays/waypoints_painter`, `arrays/waypoints_world` | (T − 1, 3) | (T, 3) |
+| `arrays/ink_dots_xyz` | — | (N, 3), world frame |
+| `arrays/commanded_targets_world`, `arrays/backend_state` | — | (T, 3), (T, 19) |
+
+The painter frame is `pen_tip_world − (pen_tip_world[0] − pen_tip_painter[0])`. The ManiSkill robot base is at
+(−0.615, 0, 0) in its world frame.
+
+Per-episode values over the 132 episodes, min / p50 / max (`runs/phase3/regenerated_episodes.csv`):
+
+| | ManiSkill | LIBERO |
+|---|---|---|
+| Rows | waypoints + 1 in all 132 | waypoints in all 132 |
+| Last row | hold row: target = TCP position in the robot-base frame, 11.42 / 11.45 / 11.50 mm from the last waypoint | last waypoint |
+| `targets_world` in the painter frame against `waypoints_painter`, max \|Δ\| | 3.8e−8 m (float32) | 8.3e−17 m |
+| Five most frequent target z | 0.02, 0.11, 0.0275, 0.035, 0.0425 m in 130; 0.02, 0.0275, 0.035, 0.0425, 0.05 m in 2 | the same |
+| Pen-down fraction | 0.611 / 0.827 / 0.965 | 0.611 / 0.828 / 0.967 |
+| Step length max | 11.42 / 11.45 / 11.50 mm (the step to the hold row) | 7.50 / 7.90 / 8.00 mm |
+| First pen tip, painter frame | (0.6150, 0.0000, 0.1232) m in every episode | (0.6150, 0.0000, 0.1172) m in every episode |
+| Ink dots | 382 / 894.5 / 2,045 | 384 / 902 / 2,052 |
+| Tip error mean (attribute) | 2.75 / 5.02 / 6.88 mm (`tip_error_after_step_mean_m`) | 0.68 / 2.71 / 6.90 mm (`tip_error_mean_m`) |
+| Tip error p95 (attribute) | 3.64 / 11.66 / 12.35 mm | 1.17 / 3.86 / 6.15 mm |
+| Tip error max (attribute) | not recorded | 78.8 / 242.3 / 312.9 mm |
+| Pen-down tip error mean (attribute) | not recorded | 0.19 / 0.78 / 2.57 mm |
+| Ink coverage (attribute) | not recorded | 0.988 / 1.000 / 1.000 |
+
+- The tip-error attributes are the after-step error: the pen tip after step t against the target of row t. The
+  same quantity recomputed from `obs/pen_tip_painter` (rows 0 … T − 2) differs from the attribute mean by at most
+  0.005 mm (ManiSkill) and 0.016 mm (LIBERO). In every episode of both backends the largest recomputed error is
+  after step 0, the first move from the start pose towards the first waypoint.
+- Ink rows: in every episode of both backends `obs/ink_count` rises by at most 1 per row, it rises exactly at the rows
+  t ≥ 1 whose recorded pen tip is below 0.035 m, and its last value equals the `ink_count` attribute (no dot after the
+  last recorded row). The count of rows t ≥ 1 with the pen tip below 0.035 m therefore equals the ink count; the
+  published episodes are compared through this count.
+- Ink positions: ManiSkill stores none. It places a dot at the TCP position fetched after a control step
+  (`_after_control_step`), and no physics step runs before the next row records `pen_tip_world`. LIBERO stores
+  `arrays/ink_dots_xyz`; the dots rebuilt from `obs/pen_tip_world` at the rows where `obs/ink_count` rises differ
+  from it by 0.17 / 0.56 / 0.60 mm in xy (max per episode). LIBERO places the dot from site positions computed before
+  the last physics substep: `mj_step` leaves `site_xpos` at the state before integration, and
+  `_place_ink_if_touching` calls `mj_kinematics` only after placing the dot. Dot centres lie at z = 0.0215 m in the
+  painter frame (canvas top + half the dot thickness).
+- For the same SVG, LIBERO places 1–26 more dots than ManiSkill (p50 6).
+
+### Against the published episodes
+
+The published data carry no ink counts and no tip-error attributes. For a published target sequence
+(`TargetSequenceFactory.from_published`: `painter-libero-single-v6` whole, `maniskill/single` trimmed, 933 accepted
+episodes) the pen tip of row t is `state[t, :3] − (−0.615, 0, 0)`. Ink is the number of rows t ≥ 1 up to the last
+target row with the pen tip below 0.035 m (the quantity equal to the ink count in every regenerated episode); the
+tracking error is the after-step error over the target rows that have a next state. Regenerated values are compared
+with the published p5 / p50 / p95 of the same category; the regenerated ManiSkill row count includes the hold row.
+
+Rows:
+
+| Category | ManiSkill | LIBERO | `painter-libero-single-v6` p5 / p50 / p95 | `maniskill/single` p5 / p50 / p95 |
+|---|---:|---:|---|---|
+| alarm_clock | 1,081 | 1,080 | 1,104 / 1,383 / 2,004 | 871 / 1,044 / 1,524 |
+| backpack | 2,333 | 2,332 | 1,366 / 2,052 / 2,390 | 1,098 / 1,785 / 2,043 |
+| bicycle | 1,484 | 1,483 | 1,190 / 1,431 / 1,702 | 942 / 1,136 / 1,383 |
+| birthday_cake | 1,381 | 1,380 | 816 / 1,418 / 1,760 | 644 / 1,150 / 1,484 |
+| butterfly | 1,197 | 1,196 | 931 / 1,067 / 1,243 | 717 / 807 / 925 |
+| elephant | 1,548 | 1,547 | 1,205 / 1,528 / 1,847 | 883 / 1,079 / 1,214 |
+| guitar | 1,160 | 1,159 | 860 / 1,178 / 1,348 | 618 / 884 / 994 |
+| horse | 1,275 | 1,274 | 1,352 / 1,691 / 1,974 | 845 / 1,120 / 1,242 |
+| police_car | 1,655 | 1,654 | 1,372 / 1,586 / 1,981 | 992 / 1,140 / 1,566 |
+| train | 1,600 | 1,599 | 1,502 / 1,958 / 2,441 | 1,147 / 1,558 / 1,938 |
+
+Ink:
+
+| Category | ManiSkill | LIBERO | `painter-libero-single-v6` p5 / p50 / p95 | `maniskill/single` p5 / p50 / p95 |
+|---|---:|---:|---|---|
+| alarm_clock | 900 | 907 | 874 / 1,036 / 1,562 | 832 / 988 / 1,468 |
+| backpack | 1,998 | 2,010 | 1,109 / 1,788 / 2,045 | 1,065 / 1,738 / 1,978 |
+| bicycle | 1,238 | 1,246 | 936 / 1,161 / 1,388 | 905 / 1,098 / 1,337 |
+| birthday_cake | 1,236 | 1,240 | 677 / 1,156 / 1,486 | 632 / 1,098 / 1,441 |
+| butterfly | 886 | 896 | 725 / 816 / 928 | 675 / 761 / 877 |
+| elephant | 1,130 | 1,144 | 891 / 1,078 / 1,216 | 820 / 997 / 1,110 |
+| guitar | 869 | 881 | 629 / 886 / 1,001 | 580 / 832 / 936 |
+| horse | 907 | 920 | 859 / 1,138 / 1,263 | 766 / 1,025 / 1,125 |
+| police_car | 1,187 | 1,200 | 1,006 / 1,150 / 1,546 | 926 / 1,075 / 1,496 |
+| train | 1,259 | 1,268 | 1,151 / 1,559 / 1,933 | 1,086 / 1,471 / 1,863 |
+
+Tracking error, mm (regenerated: per-episode mean / p95; published: p5 / p50 / p95 of the per-episode mean):
+
+| Category | ManiSkill | LIBERO | `painter-libero-single-v6` | `maniskill/single` |
+|---|---|---|---|---|
+| alarm_clock | 5.03 / 11.61 | 2.24 / 3.94 | 3.81 / 5.51 / 6.27 | 3.77 / 5.64 / 6.89 |
+| backpack | 3.68 / 11.54 | 2.00 / 3.43 | 3.63 / 4.17 / 5.54 | 3.04 / 3.98 / 5.98 |
+| bicycle | 4.11 / 11.56 | 2.15 / 3.46 | 3.79 / 4.35 / 5.10 | 3.72 / 4.33 / 5.21 |
+| birthday_cake | 3.23 / 11.55 | 1.44 / 1.83 | 3.45 / 5.03 / 5.97 | 2.81 / 4.93 / 6.22 |
+| butterfly | 5.99 / 11.93 | 2.76 / 4.19 | 5.43 / 5.96 / 6.56 | 5.21 / 6.03 / 7.01 |
+| elephant | 5.95 / 12.06 | 2.70 / 4.42 | 5.75 / 6.36 / 6.97 | 6.06 / 7.14 / 8.87 |
+| guitar | 4.75 / 11.57 | 1.70 / 4.45 | 4.42 / 5.03 / 7.11 | 4.36 / 5.28 / 7.35 |
+| horse | 6.11 / 11.79 | 3.45 / 4.89 | 5.78 / 6.48 / 7.08 | 6.38 / 7.86 / 9.34 |
+| police_car | 6.09 / 12.24 | 1.38 / 3.92 | 4.99 / 5.85 / 6.51 | 5.33 / 6.87 / 8.27 |
+| train | 5.24 / 11.96 | 2.49 / 3.74 | 4.01 / 5.05 / 6.31 | 3.81 / 5.42 / 7.28 |
+
+Over all published sequences of the 10 categories, the per-episode p95 of the tracking error has p5 / p50 / p95 of
+11.5 / 11.6 / 12.0 mm in `painter-libero-single-v6` (1,110) and 3.6 / 16.9 / 52.5 mm in `maniskill/single` (933).
+
+`runs/phase3/category_comparison.csv` lists every `EpisodeProfile` field with the fraction of published episodes at or
+below the regenerated value. Summary over the 10 categories:
+
+- Rows and ink against `painter-libero-single-v6`: fractions 0.01–0.90 for rows (lowest: `alarm_clock`, `horse`)
+  and 0.08–0.89 for ink (lowest: `horse`). Against `maniskill/single` the regenerated row counts lie above the
+  published median (fractions 0.55–1.00); the published ManiSkill lifts are single steps.
+- Pen-down fraction, step length p50 / p95 / max and pen-down extent against `painter-libero-single-v6`:
+  fractions 0.00–0.96, except the ManiSkill step maximum (the 11.4–11.5 mm step to the hold row), which exceeds
+  every published step maximum (7.5–8.0 mm). Against `maniskill/single` every regenerated pen-down fraction is
+  below every published one of its category (published 0.943–0.998) and every regenerated step maximum is below
+  every published one (published 90.0–100.0 mm).
+- Tracking error: the regenerated LIBERO mean is below every published episode of its category in both collections
+  (fraction 0); its p95 (1.8–4.9 mm) has fractions 0.000–0.009 (`painter-libero-single-v6`) and 0.000–0.094
+  (`maniskill/single`). The regenerated ManiSkill mean has fractions 0.02–0.70 in both collections, its p95
+  (11.5–12.2 mm) 0.25–1.00 against `painter-libero-single-v6`.
+
+All 132 categories against the `maniskill/single` manifest (frames / episodes − 6 per category): regenerated rows /
+manifest mean has min / p5 / p50 / p95 / max of 0.699 / 0.888 / 1.219 / 1.524 / 1.676 (ManiSkill) and 0.698 / 0.887 /
+1.218 / 1.523 / 1.675 (LIBERO), the ratios of the SVG waypoint counts.
+
+### LIBERO episode 0 of the 10 categories
+
+Published `painter-libero-single-v6` episode 0 of each of the 10 categories draws `<category>_001.svg`. Its rows
+against the regenerated LIBERO episode of the same SVG, row by row over the regenerated rows; published pen-tip
+positions are `state[:, :3] − (−0.615, 0, 0)`, regenerated ones the exported state `obs/pen_tip_painter +
+(−0.615, 0, 0)` in float32; ink is the number of rows t ≥ 1 whose pen tip lies below 0.035 m:
+
+| Category | Rows: regenerated / published | Target rows equal in float32 | Pen-tip distance, row 0 / mean / p95 / max (mm) | Ink: regenerated / published | Tracking error mean: regenerated / published (mm) | Tracking error p95: regenerated / published (mm) |
+|---|---|---:|---|---|---|---|
+| alarm_clock | 1,080 / 1,100 | 1,080 | 48.2 / 5.4 / 12.2 / 84.5 | 907 / 899 | 2.2 / 5.5 | 3.9 / 11.5 |
+| backpack | 2,332 / 2,352 | 2,332 | 52.0 / 4.5 / 12.2 / 174.4 | 2,010 / 1,997 | 2.0 / 3.9 | 3.4 / 11.5 |
+| bicycle | 1,483 / 1,503 | 1,483 | 26.8 / 4.8 / 12.5 / 128.7 | 1,246 / 1,237 | 2.2 / 4.4 | 3.5 / 11.5 |
+| birthday_cake | 1,380 / 1,400 | 1,380 | 28.6 / 3.8 / 12.3 / 108.2 | 1,240 / 1,236 | 1.4 / 3.3 | 1.8 / 11.6 |
+| butterfly | 1,196 / 1,216 | 1,196 | 22.9 / 6.6 / 12.4 / 130.0 | 896 / 885 | 2.8 / 6.3 | 4.2 / 11.6 |
+| elephant | 1,547 / 1,567 | 1,547 | 31.9 / 6.5 / 12.6 / 131.3 | 1,144 / 1,128 | 2.7 / 6.4 | 4.4 / 11.7 |
+| guitar | 1,159 / 1,179 | 1,159 | 63.1 / 5.1 / 12.5 / 63.1 | 881 / 869 | 1.7 / 5.1 | 4.5 / 11.6 |
+| horse | 1,274 / 1,294 | 1,274 | 47.2 / 7.5 / 12.7 / 173.1 | 920 / 907 | 3.4 / 6.3 | 4.9 / 11.6 |
+| police_car | 1,654 / 1,674 | 1,654 | 42.2 / 6.3 / 12.6 / 102.0 | 1,200 / 1,187 | 1.4 / 5.8 | 3.9 / 12.2 |
+| train | 1,599 / 1,619 | 1,599 | 19.9 / 6.0 / 12.7 / 136.0 | 1,268 / 1,257 | 2.5 / 5.8 | 3.7 / 11.8 |
+
+- Targets: every regenerated row equals the published action row in float32, both `arrays/targets_world` in the
+  painter frame (largest difference 2.97e−8 m, float32 rounding) and `arrays/waypoints_painter`. The published
+  episode has 20 more rows, the lift ramp to 0.25 m; the regenerated episode ends at the last waypoint
+  (`end_lift_steps` 0).
+- Pen tip: no row is equal in float32. Published episodes start with the pen tip at z = 0.120 m and xy in
+  [0.565, 0.665] × [−0.050, 0.050] m (all 1,110 episodes); regenerated episodes start at the rest pose
+  (0.6150, 0.0000, 0.1172) m. The largest distance lies in rows 0–10, before the first pen-down target (row 11);
+  distances above 50 mm occur only in rows 0–19.
+- Ink: the regenerated episode inks 4–16 more rows than the published one over the same rows.
+- Tracking error (after step: the pen tip of row t + 1 against the target of row t): the regenerated mean is 0.24–0.55
+  of the published one; the published p95 is 11.5–12.2 mm in every category, the regenerated p95 1.8–4.9 mm.
+
+### Frames
+
+`runs/phase3/frames/<backend>_<category>.png` for `alarm_clock`, `bicycle`, `butterfly`, `guitar` and `train`: four
+panels, `agentview_rgb` first row, `agentview_rgb` last row, `eye_in_hand_rgb` first row, `eye_in_hand_rgb` last row,
+each the stored 128 × 128 frame enlarged 3 × by pixel repetition. In all ten montages the first frames show the arm
+at its start pose over a blank canvas, and the last frames show the red drawing on the canvas; the LIBERO wrist
+camera shows part of it, the ManiSkill wrist camera most or all of it. The last row precedes the final action, so the
+dot of that step is not in it.
