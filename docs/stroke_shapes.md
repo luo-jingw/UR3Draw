@@ -583,3 +583,9 @@ The BCSS images (github.com/Rvosuke/BCSS, `instances/`) carry no licence for red
 local clone, and the gallery crops stay outside the repository and `runs/`. `runs/brush_model_eval/phase2/` holds
 `bcss.json`, `glyphs.json` (counts, skip reasons and the tables of every category, including those not shown here),
 `records.csv.gz` (one row per measured or skipped part), the logs and the overlays.
+
+`glyphs` and `overlays` also read obs dirs of the dragged model (the recorded `dragged` object rebuilt as a
+`DraggedFootprintConfig`) and of the contact path (`motion.contact_path`); their mask labels are the technique followed
+by "/dragged" and "+path" or "+path(arc_threshold_deg=X)". The `records.csv.gz` column `boundary` holds the limb
+boundary index of each corner and hook, so an ink part joins the target's part of the same stroke (per-stroke
+differences in `docs/ur3_brush.md` → Measurements → Contact path for the dragged model).

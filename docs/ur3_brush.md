@@ -523,7 +523,7 @@ press depths, and `scripts/write_glyphs.py` runs them on the brush rig and write
 character each.
 
 Files: `ur3_draw/brush_planning/` (`glyph_placement.py`, `stroke_profile.py`, `press_planner.py`,
-`stroke_ends.py`, `stroke_technique.py`, `target_builder.py`, `plan_replay.py`, `glyph_planner.py`,
+`stroke_ends.py`, `stroke_technique.py`, `contact_path.py`, `target_builder.py`, `plan_replay.py`, `glyph_planner.py`,
 `glyph_episode.py`), `draw_metrics/glyph_overlap.py`, `draw_metrics/stroke_width.py`,
 `draw_metrics/stroke_end_overlap.py`, `draw_metrics/brush_episode_measures.py`, `ur3_draw/runtime/drawing_rig.py`
 (`Workcell`, `DrawingRig`, `docs/ur3_generator.md`), `scripts/write_glyphs.py`, `scripts/report_stroke_ends.py`,
@@ -696,6 +696,103 @@ median.
 `PlanInkReplay(canvas, frame).replay(plan, ink)` feeds the planned tip path (row xy at the paper top minus the planned
 depth) to an ink model without the arm: the ink under ideal tracking.
 
+### Contact path
+
+With the dragged model the handle path is not the ink path: the contact trails the handle by the lag
+r(d) = lag_touch + k_lag · min(d, max_depth) (section Footprint model). The contact path places the handle so that the
+contact follows the stroke samples instead. It is selected per plan: `BrushTargetBuilder(..., contact_path)` with a
+`ContactPathPlanner`, `GlyphPlanner(..., contact_path)` with `ContactPathSettings`, `write_glyphs.py --contact-path`.
+It needs the dragged model (`BrushConfig.dragged`, which sets the lag); without it the rows are those of the sections
+above, and plans of either model without a contact path are bitwise unchanged.
+
+`ContactPathPlanner(spacing, arc_threshold_deg).handle_rows(contact_xy, depth, lag)` → `ContactRows`
+(`ur3_draw/brush_planning/contact_path.py`; `spacing` = `MotionSettings.spacing`, 2 mm):
+
+- Inverse pursuit. Under tension the model tows the contact along the line to the handle until it is at the lag
+  (step 3 of the model). A handle at h = c + r t, with t the path's unit tangent at the contact c, pulls the contact
+  along t, i.e. along the path. On a straight segment from c_(k−1) to c_k the rows c_(k−1) + r_(k−1) t and
+  c_k + r_k t and every sub-step between them lie on the segment's line, at distance r_(k−1) + a (|c_k − c_(k−1)| +
+  r_k − r_(k−1)) from c_(k−1) while the interpolated lag is r_(k−1) + a (r_k − r_(k−1)), a ∈ (0, 1]: the contact
+  is under tension and reaches c_k exactly, for any depth profile along the segment.
+- Tangent: the bisector t_k = unit(e_k + e_(k+1)) of the incoming and outgoing segment directions at an interior
+  sample; sample 0 takes its outgoing segment, the last sample its incoming one. Synthetic paths at 2 mm samples,
+  driven through the model at 8 sub-steps per row from a trailing touch-down (`runs/brush_model_eval/phase4/
+  tangent_probe.txt`, threshold 35°): on straight lines the contact lands on every sample (0.000 mm, also with the
+  depth ramped 2 → 10 → 0.5 mm); on half circles of radius 5–40 mm at depths 2, 5 and 10 mm it stays 0.016–0.24 mm
+  (mean per path) and at most 0.34 mm from its sample, 0.10 mm mean with the depth varying 2 → 10 → 2 mm on a 10 mm
+  radius; at corners of 30–135° at most 0.32 mm. The incoming chord as tangent gives 2–4 times the error on circles
+  (0.049–0.47 mm mean, 0.82 mm at most). A lateral contact error decays over about one lag of travel (the tractrix
+  of the pursuit).
+- Corner: at an interior sample whose turn θ_k from e_k to e_(k+1) exceeds `arc_threshold_deg`, the sample's row puts
+  the handle on the incoming direction, c_k + r_k e_k, and n = ⌈r_k |θ_k| / spacing⌉ arc rows swing it on the circle
+  of radius r_k about the planted contact, row j at c_k + r_k R(θ_k j / n) e_k, at the sample's depth (GUO25 折笔).
+  The sub-steps between arc rows run on chords inside that circle, so the contact reads as loose and holds at c_k;
+  after the arc the handle leads along e_(k+1). A reversal (θ = 180°) swings counter-clockwise.
+- `ContactRows`: `handle_xy` (M, 2), `depth` (M,) (the depth of the sample a row serves), `sample_of_row` (M,),
+  `arc` (M,) — per sample its row, then its arc rows.
+
+Limits of the construction:
+- It holds the contact on the path only when the contact starts on c_0 with the deflection trailing −t_0; the
+  builder's touch-down below establishes this under ideal tracking.
+- Depth changes along a curve change the lag between samples; only straight segments are exact for any depth
+  profile.
+- Where the lag shrinks faster than the path advances (r_k − r_(k−1) < −|c_k − c_(k−1)|: the depth falls by more
+  than |c_k − c_(k−1)| / k_lag, 3.3 mm per 2 mm sample), the handle moves back towards the contact; the contact holds
+  and the press level grows. This happens at 0.8 % (`none`) and 1.1 % (`ends`) of the body sample steps of the 50
+  characters × 4 sources at 15 cm.
+- An arc keeps the contact planted only while each arc row stays within the lag of the actual contact: it swings
+  about the planned c_k, so a contact displaced from c_k by e (tracking error, an earlier deviation) is towed by up
+  to e.
+- The arc rows are loose: the press level grows by 0.083 per row (8 sub-steps × 1/160 s / 0.6 s), so a corner of
+  turn θ at depth d grows the belly by up to 0.083 ⌈r(d) θ / spacing⌉ (a 90° corner at d = 5 mm: 4 rows, +0.33; a
+  150° hook at d = 7 mm: 7 rows, +0.58). The bristle tip turns with the handle and sweeps the sector of radius
+  k_tip d about c_k from −e_k to −e_(k+1), on the outer side behind the corner.
+- Turns at or below the threshold are taken without an arc and pull the contact off the path by an amount that grows
+  with the turn. A polyline vertex of the median usually falls between two samples, so a sharp corner can be split
+  into two turns of about half its angle (a 90° corner into two of about 45°).
+
+`BrushTargetBuilder` with a contact path (`target_builder.py`). The contact samples of a stroke are its written
+samples: without a technique the samples of the median; with a technique the entry samples, the body samples and the
+exit samples (`StrokeTechnique` rows that move). Rows held at a sample (the `dwell_steps` rows of `none`; the press,
+dwell and hold rows of `ends`) follow that sample's row. The entry and exit templates are kept and placed as
+follows, with u the deflection the brush keeps from the previous stroke and t_0 the lead direction of the first
+contact sample c_0 (depth d_0):
+
+1. touch-down: travel and approach to above h = c_0 − r(d_t) u, d_t = min(`plunge_step`, d_0), one row down to d_t
+   there; the contact lands on c_0 (model step 2). u is the planning model's deflection after `reset` for the first
+   stroke of a plan (read as the bristle direction of a touch-down footprint), and −t of the last pressed row of the
+   previous stroke afterwards;
+2. at d_t the handle swings about c_0 on the circle of radius r(d_t) from −u to t_0 (the shorter way; ⌈r(d_t) |angle|
+   / spacing⌉ rows), then plunges to d_0 at `plunge_step` per row with the handle at c_0 + r(d) t_0, so the contact
+   stays planted while the lag grows; the last plunge row is the first contact row. The swing runs at the touch depth
+   so that the bristle tip sweeps a radius of k_tip d_t (0.53 mm) rather than k_tip d_0;
+3. per contact sample its `ContactRows` row, the rows held at it (depth d′ at c_k + r(d′) t_k, t_k the lead of its
+   row, so a deeper press leaves the contact planted), then its arc rows;
+4. rise: from the last row's depth d_L to 0 at `rise_step` per row with the handle at c + r(d) t of the last contact
+   sample (the contact stays planted while the lag shrinks), then up to `approach_height` at `rise_step` and to
+   `lift_height` at `travel_step`.
+
+Without this placement the touch-down contact lands r(d_t) u from the handle and the rise in place tows the contact
+forward by r(d_L) − r(0.5 mm). A stroke whose first contact sample has depth 0 starts above its first row and touches
+down at the first pressed row with the kept deflection (none occurred in the measured sets). The rows of
+`PlannedStroke.rows` are the rows of the body samples (the contact is on its sample there), the samples and profiles
+are those of the plan without a contact path.
+
+Depth inversion with the contact path: along the body rows the contact moves along the path and the deflection is
+−t_k, the trailing direction the naive inversion assumes (`PressPlanner`, `direction` False). The direction planner
+simulates the deflection with the handle on the samples at the probe depth `max_depth`, a path the handle does not
+take with the contact path. Measured with `BrushInk` on the contact-path rows (20 characters × 4 sources, 15 cm,
+`runs/brush_model_eval/phase4/bristle_check.txt`): the naive deflection differs from the replayed one by 1.2–1.3°
+mean, 6.6–6.8° p95, 17° at most (the bisector against the incoming heading), with the replayed swept width per depth
+equal to the planned one (ratio 1.000 at p5 and p95); the direction planner's by 15.4–16.1° mean, 52–55° p95, up to
+179°, with ratio 0.97 mean and 0.75–0.76 at p5. The contact path therefore uses the naive inversion; the direction
+planner remains selectable and is measured below.
+
+`ContactPathSettings.default()`: `arc_threshold_deg` 35°, chosen from the sweep in Measurements → Contact path:
+vertex contact error 0.08 mm mean (0.01 / 0.21 / 0.33 mm at 20 / 50 / 70°) with 5.3 arc samples and 24 arc rows per
+character at 15 cm, against 15.0 and 42 at 20°; 20° brings the 折 outer corner 0.1 W closer to its target and swells
+hooks and shoulders slightly more; 50° and above leave corners split into two turns of about 45° without an arc.
+
 ### Measures
 
 - `GlyphRasterizer(frame).mask(glyph, placement, raster)`: the union of the stroke outlines (nonzero winding per
@@ -720,7 +817,8 @@ depth) to an ink model without the arm: the ink under ideal tracking.
   where recorded; a `motion` without `technique` is `none`) and reports every end measure at both end-point sets
   (`original`, `extended`), per end class (`exposed` / `hidden` heads, `tapered` / `returning` tails, from
   `StrokeEndAnalyzer(StrokeEndSettings.default())` for either technique), with the steps per character, grouped by
-  technique ("none", "ends", or "ends(...)" listing the settings that differ from `TechniqueSettings.default()`),
+  technique ("none", "ends", or "ends(...)" listing the settings that differ from `TechniqueSettings.default()`,
+  followed by "+path" for a contact path with `ContactPathSettings.default()` or "+path(...)" for another),
   end points, source and box. It refuses a recorded `end_settings` other than the default, which `GlyphPlanner` uses.
   The groups do not separate brushes or planner modes, so runs of different models or planners are measured in
   separate invocations.
@@ -729,7 +827,8 @@ depth) to an ink model without the arm: the ink under ideal tracking.
   (arm; row t from the observation of row t + 1, the last row not rebuilt; the rebuilt mask is compared with
   `arrays/paper_mask`). On the row of each body sample the contact is `BrushInk.footprint().centre_xy` (the belly
   centre; the handle axis for the kinematic model). Per sample: its distance to the stroke's planned sample polyline
-  (the median the handle follows, extended for `ends`) and to the sample itself; NaN (lifted) without a footprint
+  (the median the handle follows without a contact path and the contact follows with one, extended for `ends`) and
+  to the sample itself; NaN (lifted) without a footprint
   on the row. Corners: the turn at a sample is the angle between the chords over 4 mm of arc before and after it (none
   within 4 mm of an end); a run of samples turning more than 45° holds one vertex (its largest turn); a corner
   window holds the samples from a vertex to 10 mm of arc after it. Per (model, technique, ink, box, source) and the
@@ -744,12 +843,15 @@ per episode, with `--planner naive|direction`, `--technique none|ends` and `--br
 `generation` attribute does). With `ends`, the
 technique options `--contact-depth`, `--press-step`, `--reverse-length`, `--head-factor`, `--head-dwell-rows`,
 `--return-length` and `--tail-hold-rows` set `TechniqueSettings` (defaults `TechniqueSettings.default()`).
+`--contact-path` (dragged brush) plans with the contact path, `--arc-threshold-deg` setting its threshold (default
+`ContactPathSettings.default()`).
 `--cache-dir` reads registered glyphs through the registration cache. Each episode carries the brush episode keys
 plus `arrays/press_depth_planned` (T,) and `arrays/stroke_index` (T,), and the attributes `char`, `font`,
 `placement` (top-left painter xy, size), `planner`, `motion`, `glyph_overlap`, `replay_overlap`, `clipped_share` and
 `width_error`. `motion` (`GlyphPlanner.motion_record`, also in `summary.json`) holds the `MotionSettings` fields,
 `technique` ("none" or "ends"), and `technique_settings` and `end_settings` (`TechniqueSettings`,
-`StrokeEndSettings`; null for "none"). The file's language is "write the character with a brush"; the character is
+`StrokeEndSettings`; null for "none"); with a contact path also `contact_path` (`ContactPathSettings`), absent
+without one. The file's language is "write the character with a brush"; the character is
 the attribute `char`. The episode source is `{"kind": "svg", "path": "glyph:<font>:<char>"}`. A failed registration
 skips the job (`failures.json`). `--replay-only` measures the replay ink without the arm and writes no canonical
 file. Per-episode measures: `episodes.jsonl`; per sample: `samples.npz`; per row: `rows.npz`; per glyph stroke
@@ -822,6 +924,16 @@ class StrokeTechniquePlanner:
                   max_depth: float) -> tuple[TechniqueRows, np.ndarray]: ...
     def exit_rows(self, samples: StrokeSamples, path: TechniquePath, depth: np.ndarray) -> TechniqueRows: ...
 
+# ur3_draw/brush_planning/contact_path.py
+ContactPathSettings(arc_threshold_deg)  # ContactPathSettings.default(): 35 deg
+ContactRows(handle_xy: np.ndarray, depth: np.ndarray, sample_of_row: np.ndarray, arc: np.ndarray)  # (M, 2), (M,) x 3
+class ContactPathPlanner:
+    def __init__(self, spacing: float, arc_threshold_deg: float) -> None: ...  # threshold in [0, 180)
+    def handle_rows(self, contact_xy: np.ndarray, depth: np.ndarray, lag: np.ndarray) -> ContactRows: ...
+    def arc_directions(self, start: np.ndarray, turn: float, radius: float) -> np.ndarray: ...  # (n, 2) unit
+    @staticmethod
+    def signed_angle(a: np.ndarray, b: np.ndarray) -> float: ...  # rad, (-pi, pi], a reversal is +pi
+
 # ur3_draw/brush_planning/target_builder.py
 MotionSettings(spacing, travel_step, lift_height, approach_height, approach_step, plunge_step, rise_step,
                dwell_steps, depth_lead_steps)
@@ -830,13 +942,15 @@ BrushPlan(targets_burger, depth, stroke_index, strokes)
 class BrushTargetBuilder:
     def __init__(self, profiler: StrokeProfiler, planner: PressPlanner, model: FootprintModel,
                  canvas: CanvasConfig, motion: MotionSettings, technique: StrokeTechniquePlanner | None = None,
-                 ends: StrokeEndAnalyzer | None = None) -> None: ...
+                 ends: StrokeEndAnalyzer | None = None,
+                 contact_path: ContactPathPlanner | None = None) -> None: ...  # contact_path: planner.config.dragged set
     def build(self, glyphs: list[tuple[Glyph, GlyphPlacement]]) -> BrushPlan: ...
 
 # ur3_draw/brush_planning/glyph_planner.py
 class GlyphPlanner:
     def __init__(self, cell: Workcell, motion: MotionSettings, planner_mode: str,
-                 technique: TechniqueSettings | None = None) -> None: ...
+                 technique: TechniqueSettings | None = None,
+                 contact_path: ContactPathSettings | None = None) -> None: ...
     planner_record: dict[str, str | int]  # the `planner` episode attribute
     motion_record: dict[str, object]  # the `motion` episode attribute
     def placement(self, size: float) -> GlyphPlacement: ...
@@ -868,7 +982,9 @@ With the direction term, `PressPlanner` resets the footprint model it is given b
 The planning footprint model is `GlyphPlanner`'s own instance (`build_footprint_model(cell.brush, INK_SUBSTEP_DT)`),
 separate from the one `BrushInk` stamps with.
 `StrokeEnds` and `StrokeTechnique` are computed per stroke and not stored; the technique and its settings of an
-episode are its `motion` attribute.
+episode are its `motion` attribute. With a contact path the deflection kept between strokes is predicted inside one
+`build` (from the planning model after `reset`, then from the plan's own rows) and not stored; the contact path
+settings of an episode are `motion.contact_path`.
 
 ### Measurements
 
@@ -1583,6 +1699,211 @@ Images and video (glyph-overlap colours as above; handle path green, contact pat
   episode `ep_0` of `data/generated/ur3/technique_phase5/video_ends_15_lxgw_wenkai.canonical.h5` (kinematic) with the
   same script (0 differing pixels, the dot at the belly centre).
 
+#### Contact path for the dragged model
+
+Measured on 2026-11-20, MuJoCo 3.17.0; ideal tracking on the CPU (30 replay processes at once, load average up to
+43 on 32 threads), the arm with EGL on the RTX 5090 (24 processes; no other GPU job ran during them). Configurations:
+`configs/brush.json` (kinematic), `configs/brush_dragged.json` without the contact path (the existing planner,
+"no path") and with it ("path", `ContactPathSettings.default()` unless a threshold is given), `--technique none` and
+`ends` (`TechniqueSettings.default()`), naive planner unless stated. Characters: the 50 of
+`runs/technique_eval/phase2/chars50_seed0.txt` × the four main sources (198 episodes per cell; 订 and 识 fail
+registration in Noto Serif SC) at 15 and 7 cm under ideal tracking; its first 20 (`chars20_arm.txt`, 79 episodes per
+cell) on the arm at 7 cm. Raw output: `runs/brush_model_eval/phase4/` (`bitwise/`, `ideal/`, `arm/`, `ends/`,
+`contact/`, `shapes/`, `table/`, `check/`, `overlays/`, `images/`, `tables_15.md`, `tables_7.md`, `tables_arm.md`
+with every source, `bristle_check.txt`, `tangent_probe.txt`, `scripts/`).
+
+Unchanged without a contact path:
+- Plans of 永你好世界 × the four sources × 6 and 15 cm × naive and direction × `none` and `ends`: all 10,728 arrays of
+  the 160 kinematic plans and all 10,728 of the 160 dragged plans without a contact path (46,098 / 45,066 rows) are
+  bitwise equal to commit `16704ce` (`bitwise/baseline{,_dragged}_master_16704ce.npz`, `scripts/plan_arrays.py`); the
+  motion records are included, so a plan without a contact path records no `contact_path`.
+- The re-run of the "no path" cells and their kinematic references reproduces the measurements of section Existing
+  planner with the dragged-contact model: `report_planning.py ends` 20 rows × 250 fields per model and planner,
+  largest difference 0; `contact` largest difference 9e-16 mm.
+- `report_stroke_shapes.py glyphs` on inputs of `docs/stroke_shapes.md` (LXGW WenKai, 15 cm, 25 targets and both
+  techniques' 600 ink masks of `runs/technique_eval/phase5/ideal/`): the 12,753 records equal those of
+  `runs/brush_model_eval/phase2/records.csv.gz` in every column, plus the new `boundary`; `synthetic` prints
+  `runs/brush_model_eval/phase2/synthetic.log` byte for byte (`check/`).
+
+Whole glyph, ideal tracking (IoU / precision / recall; steps per character):
+
+| Box | Source | Technique | Kinematic | Dragged, no path | Dragged, path | Steps (same order) |
+|---|---|---|---|---|---|---|
+| 15 cm | `makemeahanzi` | `none` | 0.887 / 0.938 / 0.942 | 0.643 / 0.776 / 0.789 | 0.874 / 0.912 / 0.954 | 879 / 879 / 911 |
+| 15 cm | `makemeahanzi` | `ends` | 0.886 / 0.936 / 0.943 | 0.691 / 0.843 / 0.793 | 0.875 / 0.911 / 0.956 | 857 / 857 / 890 |
+| 15 cm | `ma_shan_zheng` | `none` | 0.858 / 0.926 / 0.921 | 0.628 / 0.755 / 0.789 | 0.837 / 0.888 / 0.936 | 934 / 934 / 983 |
+| 15 cm | `ma_shan_zheng` | `ends` | 0.860 / 0.925 / 0.925 | 0.664 / 0.792 / 0.804 | 0.855 / 0.901 / 0.944 | 858 / 858 / 905 |
+| 15 cm | `lxgw_wenkai` | `none` | 0.878 / 0.940 / 0.930 | 0.710 / 0.829 / 0.831 | 0.870 / 0.924 / 0.936 | 1029 / 1029 / 1061 |
+| 15 cm | `lxgw_wenkai` | `ends` | 0.888 / 0.939 / 0.942 | 0.763 / 0.881 / 0.851 | 0.906 / 0.957 / 0.944 | 940 / 940 / 972 |
+| 15 cm | `noto_serif_sc` | `none` | 0.828 / 0.933 / 0.881 | 0.674 / 0.831 / 0.779 | 0.841 / 0.936 / 0.892 | 1036 / 1036 / 1080 |
+| 15 cm | `noto_serif_sc` | `ends` | 0.845 / 0.932 / 0.900 | 0.718 / 0.870 / 0.804 | 0.863 / 0.947 / 0.907 | 990 / 990 / 1032 |
+| 15 cm | main four | `none` | 0.863 / 0.934 / 0.919 | 0.664 / 0.798 / 0.797 | 0.856 / 0.915 / 0.930 | 969 / 969 / 1008 |
+| 15 cm | main four | `ends` | 0.870 / 0.933 / 0.928 | 0.709 / 0.846 / 0.813 | 0.875 / 0.929 / 0.938 | 910 / 910 / 949 |
+| 15 cm, direction | main four | `none` | 0.854 / 0.967 / 0.879 | 0.675 / 0.818 / 0.793 | 0.856 / 0.933 / 0.913 | 955 / 961 / 999 |
+| 15 cm, direction | main four | `ends` | 0.862 / 0.966 / 0.889 | 0.718 / 0.863 / 0.810 | 0.870 / 0.939 / 0.922 | 910 / 910 / 948 |
+| 7 cm | main four | `none` | 0.847 / 0.920 / 0.914 | 0.612 / 0.785 / 0.734 | 0.858 / 0.925 / 0.923 | 678 / 678 / 709 |
+| 7 cm | main four | `ends` | 0.851 / 0.913 / 0.926 | 0.647 / 0.812 / 0.760 | 0.871 / 0.930 / 0.933 | 679 / 679 / 711 |
+| 7 cm, direction | main four | `none` | 0.838 / 0.963 / 0.866 | 0.618 / 0.815 / 0.718 | 0.833 / 0.943 / 0.878 | 671 / 673 / 704 |
+| 7 cm, direction | main four | `ends` | 0.845 / 0.954 / 0.880 | 0.654 / 0.839 / 0.746 | 0.842 / 0.939 / 0.891 | 679 / 679 / 710 |
+
+End discs, ideal tracking, four sources pooled (radius 0.04 em; mean per end of IoU / precision / recall):
+
+| Box | End points | Configuration | Technique | Head disc | Tail disc | EXPOSED heads | HIDDEN heads | TAPERED tails | RETURNING tails |
+|---|---|---|---|---|---|---|---|---|---|
+| 15 cm | ORIGINAL | kinematic | `none` | 0.821 / 0.891 / 0.916 | 0.851 / 0.959 / 0.882 | 0.827 / 0.910 / 0.903 | 0.807 / 0.845 / 0.947 | 0.757 / 0.888 / 0.838 | 0.889 / 0.988 / 0.899 |
+| 15 cm | ORIGINAL | kinematic | `ends` | 0.830 / 0.887 / 0.928 | 0.872 / 0.947 / 0.917 | 0.838 / 0.906 / 0.919 | 0.808 / 0.842 / 0.952 | 0.797 / 0.866 / 0.909 | 0.901 / 0.979 / 0.920 |
+| 15 cm | ORIGINAL | no path | `none` | 0.582 / 0.596 / 0.967 | 0.417 / 0.959 / 0.435 | 0.597 / 0.616 / 0.957 | 0.544 / 0.547 / 0.992 | 0.411 / 0.965 / 0.425 | 0.419 / 0.957 / 0.439 |
+| 15 cm | ORIGINAL | no path | `ends` | 0.622 / 0.654 / 0.942 | 0.550 / 0.968 / 0.567 | 0.646 / 0.685 / 0.932 | 0.563 / 0.578 / 0.965 | 0.555 / 0.976 / 0.567 | 0.548 / 0.966 / 0.567 |
+| 15 cm | ORIGINAL | path | `none` | 0.763 / 0.791 / 0.963 | 0.861 / 0.978 / 0.880 | 0.778 / 0.813 / 0.953 | 0.727 / 0.735 / 0.987 | 0.806 / 0.980 / 0.821 | 0.883 / 0.977 / 0.904 |
+| 15 cm | ORIGINAL | path | `ends` | 0.814 / 0.867 / 0.939 | 0.863 / 0.915 / 0.941 | 0.834 / 0.903 / 0.922 | 0.766 / 0.781 / 0.981 | 0.851 / 0.951 / 0.890 | 0.867 / 0.901 / 0.962 |
+| 15 cm | EXTENDED | kinematic | `ends` | 0.793 / 0.856 / 0.917 | 0.840 / 0.941 / 0.887 | 0.802 / 0.877 / 0.905 | 0.770 / 0.805 / 0.947 | 0.775 / 0.870 / 0.878 | 0.865 / 0.969 / 0.890 |
+| 15 cm | EXTENDED | no path | `ends` | 0.539 / 0.566 / 0.945 | 0.473 / 0.951 / 0.496 | 0.565 / 0.600 / 0.929 | 0.475 / 0.481 / 0.985 | 0.483 / 0.959 / 0.500 | 0.469 / 0.947 / 0.494 |
+| 15 cm | EXTENDED | path | `ends` | 0.776 / 0.835 / 0.929 | 0.821 / 0.890 / 0.921 | 0.797 / 0.874 / 0.908 | 0.724 / 0.740 / 0.979 | 0.804 / 0.932 / 0.855 | 0.828 / 0.873 / 0.947 |
+| 7 cm | ORIGINAL | kinematic | `ends` | 0.790 / 0.844 / 0.926 | 0.832 / 0.901 / 0.918 | 0.802 / 0.863 / 0.919 | 0.761 / 0.797 / 0.944 | 0.746 / 0.792 / 0.929 | 0.866 / 0.944 / 0.913 |
+| 7 cm | ORIGINAL | no path | `ends` | 0.568 / 0.624 / 0.870 | 0.439 / 0.955 / 0.455 | 0.581 / 0.646 / 0.859 | 0.536 / 0.572 / 0.897 | 0.482 / 0.949 / 0.501 | 0.422 / 0.958 / 0.437 |
+| 7 cm | ORIGINAL | path | `none` | 0.785 / 0.827 / 0.947 | 0.838 / 0.979 / 0.856 | 0.794 / 0.847 / 0.934 | 0.761 / 0.776 / 0.978 | 0.782 / 0.982 / 0.795 | 0.861 / 0.978 / 0.880 |
+| 7 cm | ORIGINAL | path | `ends` | 0.798 / 0.854 / 0.930 | 0.830 / 0.871 / 0.949 | 0.810 / 0.881 / 0.913 | 0.768 / 0.789 / 0.972 | 0.788 / 0.855 / 0.910 | 0.848 / 0.877 / 0.964 |
+
+Contact on the row of each body sample, distance to the median (mm, mean / p95; four sources pooled; `report_planning.py
+contact`, positions from `scripts/contact_detail.py`). The kinematic contact is the handle axis (0 everywhere):
+
+| Tracking, box | Configuration | Technique | All samples | Vertices (n) | 10 mm after a vertex | First 1 mm | Last 1 mm | Contact to own sample | Max |
+|---|---|---|---|---|---|---|---|---|---|
+| ideal, 15 cm | no path | `none` | 0.63 / 1.89 | 0.74 / 1.78 (717) | 1.53 / 3.43 | 1.61 / 1.80 | 0.36 / 1.17 | 5.78 / 8.73 | 5.95 |
+| ideal, 15 cm | no path | `ends` | 0.59 / 1.82 | 0.70 / 1.75 (758) | 1.50 / 3.42 | 1.64 / 1.80 | 0.13 / 0.42 | 5.66 / 8.63 | 6.02 |
+| ideal, 15 cm | path | `none` | 0.03 / 0.15 | 0.08 / 0.33 (717) | 0.06 / 0.25 | 0.00 / 0.02 | 0.01 / 0.03 | 0.03 / 0.15 | 0.48 |
+| ideal, 15 cm | path | `ends` | 0.03 / 0.14 | 0.08 / 0.34 (758) | 0.06 / 0.26 | 0.00 / 0.01 | 0.00 / 0.02 | 0.03 / 0.15 | 0.55 |
+| ideal, 15 cm, direction | path | `none` / `ends` | 0.03 / 0.15; 0.03 / 0.14 | 0.07 / 0.32; 0.08 / 0.34 | 0.06 / 0.24; 0.06 / 0.24 | 0.00 / 0.02; 0.00 / 0.01 | 0.01 / 0.03; 0.00 / 0.02 | 0.03 / 0.15; 0.03 / 0.14 | 0.42; 0.45 |
+| ideal, 7 cm | no path | `ends` | 0.53 / 1.80 | 0.34 / 1.03 (646) | 0.91 / 2.04 | 1.65 / 1.80 | 0.21 / 0.65 | 3.40 / 4.79 | 3.44 |
+| ideal, 7 cm | path | `none` | 0.04 / 0.17 | 0.03 / 0.24 (578) | 0.04 / 0.20 | 0.01 / 0.02 | 0.01 / 0.03 | 0.04 / 0.17 | 0.35 |
+| ideal, 7 cm | path | `ends` | 0.03 / 0.16 | 0.04 / 0.25 (646) | 0.04 / 0.20 | 0.00 / 0.02 | 0.01 / 0.03 | 0.04 / 0.17 | 0.35 |
+| arm, 7 cm | kinematic | `none` / `ends` | 0.18 / 0.61; 0.17 / 0.59 | 0.38 / 0.78; 0.38 / 0.78 | 0.58 / 1.22; 0.56 / 1.20 | — | — | 2.46 / 3.00; 2.50 / 3.00 | 1.47; 1.48 |
+| arm, 7 cm | no path | `none` / `ends` | 0.70 / 1.73; 0.66 / 1.89 | 0.38 / 1.38; 0.46 / 1.43 | 1.02 / 2.46; 1.05 / 2.47 | — | — | 5.67 / 7.32; 5.69 / 7.30 | 3.61; 3.32 |
+| arm, 7 cm | path | `none` / `ends` | 0.31 / 1.04; 0.29 / 1.05 | 0.44 / 0.98; 0.47 / 0.95 | 0.56 / 1.18; 0.54 / 1.18 | — | — | 2.51 / 3.01; 2.49 / 3.00 | 2.29; 1.87 |
+
+Lifted body samples on the arm (no footprint on the row): 257 of 12,836 (`none`) and 442 of 13,872 (`ends`) with the
+path, 363 and 835 for both models without it. The ink rebuilt from the stored tips equals `arrays/paper_mask` in every
+arm episode (0 differing pixels).
+
+Arc threshold sweep, ideal tracking, 15 cm, four sources pooled (rows, arc samples and arc rows per character; 折
+corner and hook columns: ink − own target per stroke, median [IQR] (mean |difference|), section 折 corners below):
+
+| Technique | Threshold | Whole glyph | Contact all / vertices / 10 mm after (mean / p95, mm) | Rows | Arc samples | Arc rows | 折 mitre inset | 横折 shoulder before | Hook bend ratio |
+|---|---|---|---|---|---|---|---|---|---|
+| `none` | no path | 0.664 / 0.798 / 0.797 | 0.63 / 1.89; 0.74 / 1.78; 1.53 / 3.43 | 969 | — | — | +0.64 [+0.25, +1.25] (0.95) | −0.01 [−0.64, +0.08] (0.35) | −0.15 [−0.44, −0.08] (0.36) |
+| `none` | 20° | 0.854 / 0.909 / 0.935 | 0.02 / 0.11; 0.01 / 0.04; 0.03 / 0.12 | 1027 | 15.0 | 42.4 | +0.20 [−0.07, +0.87] (1.10) | +0.17 [+0.03, +0.37] (0.31) | +0.27 [+0.12, +0.41] (0.35) |
+| `none` | 35° | 0.856 / 0.915 / 0.930 | 0.03 / 0.15; 0.08 / 0.33; 0.06 / 0.25 | 1008 | 5.3 | 23.8 | +0.29 [−0.01, +0.86] (1.14) | +0.13 [−0.01, +0.27] (0.28) | +0.23 [+0.01, +0.43] (0.32) |
+| `none` | 50° | 0.857 / 0.920 / 0.926 | 0.04 / 0.17; 0.21 / 0.47; 0.12 / 0.40 | 1000 | 2.6 | 16.0 | +0.36 [+0.06, +0.92] (1.04) | +0.13 [−0.03, +0.26] (0.28) | +0.06 [−0.03, +0.40] (0.27) |
+| `none` | 70° | 0.858 / 0.926 / 0.922 | 0.04 / 0.19; 0.33 / 0.60; 0.17 / 0.50 | 995 | 1.4 | 11.0 | +0.39 [+0.07, +0.89] (0.97) | +0.13 [−0.01, +0.26] (0.28) | +0.02 [−0.03, +0.10] (0.19) |
+| `ends` | no path | 0.709 / 0.846 / 0.813 | 0.59 / 1.82; 0.70 / 1.75; 1.50 / 3.42 | 910 | — | — | +0.59 [+0.32, +1.17] (1.01) | −0.01 [−0.68, +0.05] (0.33) | −0.16 [−0.39, −0.08] (0.34) |
+| `ends` | 20° | 0.873 / 0.922 / 0.943 | 0.02 / 0.10; 0.01 / 0.03; 0.03 / 0.12 | 968 | 15.0 | 42.0 | +0.19 [−0.01, +0.86] (0.91) | +0.18 [+0.02, +0.33] (0.29) | +0.25 [+0.13, +0.45] (0.38) |
+| `ends` | 35° | 0.875 / 0.929 / 0.938 | 0.03 / 0.14; 0.08 / 0.34; 0.06 / 0.26 | 949 | 5.2 | 23.3 | +0.30 [+0.05, +0.92] (0.95) | +0.13 [−0.00, +0.26] (0.28) | +0.22 [+0.02, +0.45] (0.36) |
+| `ends` | 50° | 0.877 / 0.935 / 0.934 | 0.03 / 0.16; 0.21 / 0.46; 0.12 / 0.39 | 941 | 2.6 | 15.7 | +0.37 [+0.11, +0.97] (0.92) | +0.12 [−0.02, +0.24] (0.27) | +0.07 [−0.02, +0.43] (0.30) |
+| `ends` | 70° | 0.878 / 0.940 / 0.930 | 0.04 / 0.18; 0.33 / 0.59; 0.16 / 0.48 | 936 | 1.4 | 10.8 | +0.39 [+0.15, +0.99] (0.81) | +0.12 [−0.03, +0.23] (0.26) | +0.02 [−0.02, +0.11] (0.22) |
+
+Head and tail discs do not change with the threshold (ORIGINAL head 0.759–0.765 / 0.809–0.817 IoU, tail 0.861–0.863
+for `none` / `ends`).
+
+折 corners (`report_stroke_shapes.py glyphs` with the `LimbSegmenter` segmentation of each typed stroke, corners
+in range; each ink corner joined to the corner of its own target at the same limb boundary, ink − target; median
+[IQR] (mean |difference|); `scripts/shape_diff.py`, `shapes/diff_*.md` with every source):
+
+| Box | Configuration | Technique | Corners | Shoulder before | Shoulder after | Mitre inset | 横折: n, mitre inset |
+|---|---|---|---|---|---|---|---|
+| 15 cm | kinematic | `none` | 249 | −0.03 [−0.41, +0.01] (0.27) | −0.13 [−0.30, −0.03] (0.25) | +0.28 [+0.13, +0.60] (0.59) | 181, +0.23 [+0.13, +0.46] |
+| 15 cm | kinematic | `ends` | 249 | −0.03 [−0.40, +0.00] (0.28) | −0.15 [−0.30, −0.03] (0.25) | +0.28 [+0.11, +0.62] (0.55) | 181, +0.23 [+0.11, +0.48] |
+| 15 cm | no path | `none` | 244 | −0.06 [−0.50, +0.06] (0.35) | −0.21 [−0.48, −0.06] (0.29) | +0.64 [+0.25, +1.25] (0.95) | 178, +0.60 [+0.29, +0.99] |
+| 15 cm | no path | `ends` | 244 | −0.06 [−0.50, +0.04] (0.34) | −0.21 [−0.47, −0.06] (0.30) | +0.59 [+0.32, +1.17] (1.01) | 178, +0.53 [+0.34, +0.98] |
+| 15 cm | path | `none` | 249 | +0.12 [−0.05, +0.26] (0.30) | −0.07 [−0.25, +0.06] (0.24) | +0.29 [−0.01, +0.86] (1.14) | 181, +0.20 [−0.04, +0.57] |
+| 15 cm | path | `ends` | 249 | +0.12 [−0.09, +0.24] (0.29) | −0.05 [−0.24, +0.04] (0.23) | +0.30 [+0.05, +0.92] (0.95) | 181, +0.27 [+0.02, +0.62] |
+| 15 cm, direction | path | `ends` | 249 | +0.07 [−0.17, +0.20] (0.27) | −0.02 [−0.20, +0.12] (0.26) | +0.18 [−0.08, +0.55] (1.00) | 181, +0.16 [−0.07, +0.40] |
+| 7 cm | kinematic | `ends` | 249 | −0.06 [−0.43, +0.00] (0.28) | −0.15 [−0.30, −0.02] (0.26) | +0.27 [+0.11, +0.57] (0.53) | 181, +0.24 [+0.13, +0.48] |
+| 7 cm | no path | `ends` | 212 | −0.06 [−0.58, +0.02] (0.35) | −0.20 [−0.49, −0.04] (0.32) | +0.43 [+0.10, +0.83] (0.68) | 173, +0.47 [+0.20, +0.85] |
+| 7 cm | path | `none` | 249 | +0.16 [−0.01, +0.35] (0.32) | −0.09 [−0.28, −0.00] (0.22) | +0.25 [−0.03, +0.96] (1.02) | 181, +0.18 [−0.07, +0.65] |
+| 7 cm | path | `ends` | 249 | +0.16 [−0.05, +0.30] (0.30) | −0.07 [−0.31, +0.01] (0.21) | +0.30 [+0.03, +0.82] (2.02) | 181, +0.23 [+0.02, +0.59] |
+
+Per source at 15 cm with `ends` (mitre inset, ink − target median: kinematic / no path / path): Make Me a Hanzi
++0.29 / +0.61 / +0.72, Ma Shan Zheng +0.12 / +0.34 / −0.04, LXGW WenKai +0.21 / +0.47 / +0.21, Noto Serif SC
++0.51 / +1.14 / +0.56. The mean |difference| of the mitre inset is dominated by a few corners whose outer edge lines
+are nearly parallel, which puts the mitre point far out (ISSUE-034); the medians are robust to them. Raw 横折 values
+at 15 cm (median [IQR], `ends`): target shoulder before 0.08 [0.04, 0.62], mitre inset 0.34 [0.00, 0.92]; kinematic
+0.08 [0.04, 0.16], 0.57 [0.38, 1.11]; no path 0.10 [0.06, 0.15], 0.95 [0.71, 1.26]; path 0.32 [0.19, 0.59], 0.60
+[0.35, 1.17] (0.38 / 0.52 at 20°); BCSS 0.08 [0.03, 0.50], 0.58 [0.24, 0.82]. Hooks (bend ratio, ink − target,
+`ends`, 15 cm): kinematic +0.12 [−0.02, +0.29], no path −0.16 [−0.39, −0.08], path +0.22 [+0.02, +0.45] (ink median
+1.51 against the target's 1.33 and BCSS 1.13 [1.04, 1.20]).
+
+Arm, 20 characters × 4 sources, 7 cm, naive planner (whole glyph IoU / precision / recall; end discs at the ORIGINAL
+end points, four sources pooled; `tables_arm.md` per source and the EXTENDED points):
+
+| Configuration | Technique | Whole glyph (arm) | Ideal tracking IoU, same plans | Head disc | Tail disc | Width error mean / mean abs / p95 abs (mm) | Lateral offset (mm) | Depth error mean / p95 (mm) | Tip error mean / p95 (mm) | IK, limits | Steps / char |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| kinematic | `none` | 0.735 / 0.902 / 0.799 | 0.841 | 0.707 / 0.891 / 0.779 | 0.544 / 0.962 / 0.560 | +0.39 / 1.08 / 4.00 | 1.07 | 0.56 / 1.45 | 2.91 / 5.55 | 0, 0 | 739 |
+| kinematic | `ends` | 0.758 / 0.900 / 0.827 | 0.846 | 0.689 / 0.896 / 0.760 | 0.780 / 0.920 / 0.841 | +0.40 / 0.99 / 3.40 | 0.88 | 0.56 / 1.73 | 2.95 / 5.55 | 0, 0 | 742 |
+| no path | `none` | 0.577 / 0.814 / 0.662 | 0.609 | 0.554 / 0.633 / 0.801 | 0.177 / 0.933 / 0.187 | +0.31 / 1.66 / 6.55 | 1.94 | 0.56 / 1.45 | 2.91 / 5.55 | 0, 0 | 739 |
+| no path | `ends` | 0.608 / 0.837 / 0.688 | 0.644 | 0.550 / 0.661 / 0.767 | 0.352 / 0.948 / 0.363 | +0.14 / 1.51 / 5.80 | 1.52 | 0.56 / 1.73 | 2.95 / 5.55 | 0, 0 | 742 |
+| path | `none` | 0.758 / 0.922 / 0.810 | 0.857 | 0.633 / 0.807 / 0.734 | 0.567 / 0.980 / 0.577 | +0.18 / 1.00 / 3.70 | 0.87 | 0.50 / 1.33 | 2.85 / 5.55 | 0, 0 | 773 |
+| path | `ends` | 0.790 / 0.937 / 0.834 | 0.870 | 0.635 / 0.836 / 0.724 | 0.792 / 0.949 / 0.828 | +0.02 / 0.77 / 2.75 | 0.61 | 0.50 / 1.50 | 2.89 / 5.55 | 0, 0 | 777 |
+
+- Whole glyph: the contact path raises the dragged IoU under ideal tracking from 0.664 to 0.856 (`none`) and from
+  0.709 to 0.875 (`ends`) at 15 cm, and from 0.612 / 0.647 to 0.858 / 0.871 at 7 cm, against 0.863 / 0.870 and
+  0.847 / 0.851 for the kinematic model; on the arm from 0.577 / 0.608 to 0.758 / 0.790, against 0.735 / 0.758
+  kinematic. It costs 31–39 rows per character (4–5 %): the touch-down swings, the arcs and the retreating rises.
+- Contact: on the body rows the contact lies 0.03–0.04 mm from the median on average (p95 0.14–0.17 mm, at most
+  0.55 mm) at both boxes, 0.08 mm at corner vertices at 15 cm, 0.00–0.01 mm over the first and last 1 mm of each
+  stroke and 0.03–0.04 mm from its own sample, against 0.53–0.63 mm (1.6 mm over the first 1 mm, 3.4–5.8 mm from its
+  own sample) without the path. On the arm the contact stays 0.29–0.31 mm from the median and 2.5 mm from its own
+  sample, as far as the kinematic handle axis is from its own (2.5 mm; tip error 2.9 mm mean).
+- Ends: the tails reach the end (ORIGINAL tail disc 0.861–0.863 against 0.417–0.550 without the path and 0.851–0.872
+  kinematic). Heads gain (head disc 0.763 / 0.814 against 0.582 / 0.622) but keep a lower precision than the
+  kinematic heads (0.791 / 0.867 against 0.891 / 0.887): the touch-down, plunge and dwell hold the contact on the head
+  end while the press level grows (`none`: a plunge to the original median end's depth and 2 dwell rows), a blob
+  centred on the head end. The `ends` hold rows at RETURNING tails grow the belly (RETURNING tail precision 0.901
+  against 0.979 kinematic). On the arm the path heads have precision 0.807–0.836 and recall 0.724–0.734 against
+  0.891–0.896 and 0.760–0.779 kinematic.
+- 折 corners: per stroke the path ink's mitre inset is within +0.29 / +0.30 W (median) of its target, as the
+  kinematic ink (+0.28), against +0.59 / +0.64 without the path; at 7 cm +0.25 / +0.30 against +0.43 / +0.48. The
+  path adds a shoulder before the corner (+0.12 W at 15 cm, +0.16 W at 7 cm; raw 0.32 W against 0.08 for the target
+  and BCSS): while the handle swings, the bristle tip sweeps round the planted contact on the outer side behind the
+  corner. The Noto Serif SC corners keep the largest differences in every configuration (their target's Song
+  triangle).
+- Hooks: the arc at a hook's bend holds the contact loose for ⌈r θ / spacing⌉ rows at the depth of the bend (7 rows
+  for 150° at d = 7 mm); the bend swells (bend ratio +0.22 W against the target, 1.51 against 1.33). At 50–70°
+  fewer turns exceed the threshold at one sample (1.4–2.6 arc samples per character against 5.3) and the swelling
+  drops to +0.02–0.07.
+- Depth inversion: with the path the naive and direction planners give the same IoU at 15 cm (0.856 `none`, 0.875 /
+  0.870 `ends`); at 7 cm naive is higher (0.858 / 0.871 against 0.833 / 0.842). The direction planner's narrower ink
+  (per-sample width error +0.03 / +0.01 mm mean against +0.53 / +0.36 mm naive at 15 cm, `table/ideal_*.json`) trades
+  recall for precision; its simulated deflection is not the one on the path (section Contact path).
+- Arm tracking does not degrade: tip error 2.85–2.89 mm mean (2.91–2.95 without the path), depth error 0.50 mm mean,
+  IK, contacts and limits 0 in every cell.
+
+Images (glyph-overlap colours as above; handle path green, contact path red):
+- `images/ideal_15cm_arc{20,35,70}/<source>.png`, ideal tracking at 15 cm, 口永我司九: kinematic, no path, path,
+  for `none` and `ends`. With the path the red contact runs on the median through the corners, the tails are inked to
+  the end and the 横折 outer corners of 口, 司 and 九 are filled; the remaining blue spills are the head blobs of
+  `none` (smaller with `ends`), round blobs at the hooks of 永 (竖钩) and 我 (斜钩, and the 提 in Make Me a Hanzi), and
+  small bumps above the 横 before 折 corners.
+- `overlays/ends_15/<source>_15cm_{corners,hooks,ends}.png` (`report_stroke_shapes.py overlays`, `ends`, target,
+  kinematic, no path, path at 20, 35 and 70°): LXGW WenKai 横折 insets 0.47–0.60 with the path at 35° (target 0.27–0.36,
+  kinematic 0.42–0.55, no path 0.60–0.80), a pointed bump of 0.21–0.33 W above the 横 just before the corner (0.30–0.42
+  at 20°); in Noto Serif SC the bump coincides with the Song corner triangle (shoulder 1.25–1.50 against the target's
+  1.14–1.47). Make Me a Hanzi hooks: the inscribed bend discs of the 竖钩 and 横折钩 of 永, 我 and 司 read 2.0–2.5 W
+  with the path at 20–35° (target 1.42–1.69), 1.53–1.69 at 70° except 我 竖钩 (2.49, a turn above 70° at one
+  sample); the shallower 斜钩 and 横斜钩 bends of 我 and 九 read 1.2–1.5 at every threshold.
+- `images/zoom/noto_kou_br.png` (Noto Serif SC 口 at 15 cm, `none`): where the median's direction wiggles, the handle
+  zigzags by about the lag times the turn while the contact stays smooth.
+- `images/arm_7cm/<source>.png`, the arm at 7 cm, 九喘咳降窖: the path ink follows the glyph like the kinematic ink;
+  the green handle traces show the touch-down swings and the retreating rises as short whiskers at stroke ends; small
+  blobs remain at heads and at some 折 corners (Make Me a Hanzi 咳 口, 降 阝).
+
+Runtime and storage: a replay process of 50 characters at 15 cm took 15–31 s with 30 processes at once (plan 10.6 ms
+per character with the path against 5.7 ms without, `none`; 23.8 against 18.7 ms, `ends`); an arm process of 20
+characters at 7 cm 145–159 s with 24 at once, 432 MiB of GPU memory each. `report_planning.py ends` 0.57–0.68 s per arm
+episode (8–12 workers), 0.7–1.1 s per ideal episode with 5 workers per invocation and 8 invocations at once; `contact`
+261 s for 2,376 ideal episodes (5 workers). `report_stroke_shapes.py glyphs` 266–384 s per planner with 5 workers.
+The 24 arm files took 14.83 GB (41.6 KB per row) and were removed after measuring; their measures are in `ends/arm_*`,
+`contact/arm.json`, `table/arm_*` and `arm/`.
+
 ## Reproduction
 
 From the repository root (worktree: add `PYTHONPATH=<worktree>`):
@@ -1732,4 +2053,30 @@ PYTHONPATH=$PWD .venv/bin/python $P/scripts/yw_images.py ideal 15 $P/images/idea
 MUJOCO_GL=egl .venv/bin/python scripts/brush_episode_video.py \
     data/generated/ur3/brush_phase3/yw_dragged_ends_15.canonical.h5 ep_4 \
     "LXGW WenKai「永」 字框 15 cm  技法 ends  拖曳接触模型" $P/videos/永_lxgw_wenkai_15cm_ends_dragged.mp4
+```
+
+Contact path (`P=runs/brush_model_eval/phase4`, `C=data/generated/ur3/phase5_glyph_cache`). The pre-change plan
+baselines were written at commit `16704ce` by `$P/scripts/plan_arrays.py save` (with `--brush
+configs/brush_dragged.json` for the dragged one). `run_ideal.sh` runs one replay process per configuration, box and
+source (cells `name:kin|drag:technique:planner:arc|-`), `measure_ideal.sh` the measures of one box, `run_arm.sh` and
+`measure_arm.sh` the arm check:
+
+```bash
+.venv/bin/python $P/scripts/plan_arrays.py compare $P/bitwise/baseline_master_16704ce.npz
+.venv/bin/python $P/scripts/plan_arrays.py compare $P/bitwise/baseline_dragged_master_16704ce.npz --brush configs/brush_dragged.json
+OMP_NUM_THREADS=1 .venv/bin/python scripts/write_glyphs.py --chars "$(cat runs/technique_eval/phase2/chars50_seed0.txt)" \
+    --fonts lxgw_wenkai --sizes 0.15 --planner naive --technique ends --brush configs/brush_dragged.json \
+    --contact-path --cache-dir $C --replay-only --obs-dir $P/ideal/path35_ends_naive_15_lxgw_wenkai
+bash $P/scripts/run_ideal.sh "15" path20_none_naive:drag:none:naive:20 drag_ends_naive:drag:ends:naive:-
+W=5 bash $P/scripts/measure_ideal.sh 15
+.venv/bin/python $P/scripts/shape_diff.py $P/shapes/diff_naive_15.json $P/shapes/ideal_naive_15/records.csv.gz
+PYTHONPATH=$PWD .venv/bin/python $P/scripts/contact_detail.py $P/contact/detail_naive_15.json $P/ideal/*_naive_15_*/
+.venv/bin/python $P/scripts/tables.py $P 15 35 > $P/tables_15.md
+bash $P/scripts/run_arm.sh && bash $P/scripts/measure_arm.sh && .venv/bin/python $P/scripts/arm_tables.py $P
+PYTHONPATH=$PWD .venv/bin/python $P/scripts/bristle_check.py runs/technique_eval/phase2/chars50_seed0.txt 20
+.venv/bin/python $P/scripts/tangent_probe.py
+PYTHONPATH=$PWD .venv/bin/python $P/scripts/corner_images.py ideal 15 $P/images/ideal_15cm_arc35 --arc 35
+OMP_NUM_THREADS=1 PYTHONPATH=. .venv/bin/python scripts/report_stroke_shapes.py overlays --chars 口永我司九 \
+    --fonts lxgw_wenkai --size 0.15 --dirs $P/ideal/{kin,drag,path20,path35,path70}_ends_naive_15_lxgw_wenkai \
+    --cache-dir $C --out-dir $P/overlays/ends_15
 ```
