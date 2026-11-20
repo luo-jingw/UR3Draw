@@ -336,8 +336,8 @@ Files: `ur3_draw/brush_planning/` (`glyph_placement.py`, `stroke_profile.py`, `p
 `glyph_episode.py`), `draw_metrics/glyph_overlap.py`, `draw_metrics/stroke_width.py`,
 `draw_metrics/stroke_end_overlap.py`, `draw_metrics/brush_episode_measures.py`, `ur3_draw/runtime/drawing_rig.py`
 (`Workcell`, `DrawingRig`, `docs/ur3_generator.md`), `scripts/write_glyphs.py`, `scripts/report_stroke_ends.py`,
-`scripts/report_planning.py`. The episode of one glyph (`GlyphEpisodeFactory`) is shared with the batch generator
-(`docs/glyph_batch.md`).
+`scripts/report_planning.py`, `scripts/brush_episode_video.py`. The episode of one glyph (`GlyphEpisodeFactory`) is
+shared with the batch generator (`docs/glyph_batch.md`).
 
 ### Placement
 
@@ -518,6 +518,12 @@ depth) to an ink model without the arm: the ink under ideal tracking.
   (radius 0.04 em: 2.4 mm at 6 cm, 6.0 mm at 15 cm). End points are either the original median ends or the extended
   median ends (`StrokeEnds.median`). The tail width error is the ink width minus the own-outline width across the
   median at stations within 0.01 em of the tail end, with the share of inked stations.
+- `report_planning.py ends` rebuilds each episode's plan from its `motion` attribute (the technique and its settings
+  where recorded; a `motion` without `technique` is `none`) and reports every end measure at both end-point sets
+  (`original`, `extended`), per end class (`exposed` / `hidden` heads, `tapered` / `returning` tails, from
+  `StrokeEndAnalyzer(StrokeEndSettings.default())` for either technique), with the steps per character, grouped by
+  technique ("none", "ends", or "ends(...)" listing the settings that differ from `TechniqueSettings.default()`),
+  end points, source and box. It refuses a recorded `end_settings` other than the default, which `GlyphPlanner` uses.
 
 ### `scripts/write_glyphs.py`
 
@@ -536,6 +542,21 @@ skips the job (`failures.json`). `--replay-only` measures the replay ink without
 file. Per-episode measures: `episodes.jsonl`; per sample: `samples.npz`; per row: `rows.npz`; per glyph stroke
 (`ends.npz`, either technique): the original and extended median end points (painter m), the extension statuses,
 the entry and exit kinds, the extensions and the head, body and tail half-widths (m).
+
+### `scripts/brush_episode_video.py`
+
+`brush_episode_video.py <canonical.h5> <episode> <title> <out.mp4>` renders one stored brush episode (`<episode>` a
+group under `episodes`, e.g. `ep_0`) as 1520 × 450 frames: header "UR3 毛笔 <title> step i/N" with the recording rate,
+then `cam_high` (scaled 2×), the wrist camera (1.5×) and a 400 px top-down panel of the paper around the em box
+(1 cm margin). Frame t is observation row t, the state before step t. The top-down ink is the episode's own ink model:
+`BrushInk` of the brush scene with the file's generation brush, reset before row 0 and updated at row t ≥ 1 with
+`obs/pen_tip_world[t]`, the tip after step t − 1. While the brush presses, the footprint of that update is outlined in
+red (belly disc and bristle tip from the ink record's `bristle_dir`, `footprint_radius` and press depth). The video
+runs at twice the control rate (40 fps), holds the last frame for 1 s and is encoded as H.264 yuv420p with
+`+faststart` (CRF 23) by the ffmpeg binary of `third_party/BURGER/.venv-lerobot-export` (imageio-ffmpeg). The tip
+after the last step is not stored, so the last update is not rebuilt; the script prints the stored press depth after
+the last step, the count of pixels where the rebuilt mask differs from `arrays/paper_mask`, both inked pixel counts and
+the largest difference between the rebuilt and stored press depth per step.
 
 ### Interfaces
 
@@ -811,11 +832,12 @@ the ink misses are tinted):
 Measured on 2026-11-20, MuJoCo 3.17.0, EGL on the RTX 5090 (no other GPU jobs; up to 15 replay or 10 episode
 processes at once), default brush, direction planner. Raw output: `runs/technique_eval/phase2/` (`bitwise/`,
 `stroke_plots/`, `grid15/`, `arm6/`, `images_15cm/`); arm episodes of `none` and the default:
-`data/generated/ur3/technique_phase2/arm6_{none,h4_ret0_contact10}_<source>.canonical.h5`. `report_planning.py ends`
-rebuilds plans without a technique and reads `motion` as `MotionSettings` only, so the end discs here were computed
-with its `EndMeasurer.ink_ends` and `EndReport` on plans rebuilt with the recorded technique
-(`runs/technique_eval/phase2/scripts/end_eval.py`). The whole-glyph IoU of the rebuilt plans equals the stored
-`replay_overlap` and `glyph_overlap` in every episode.
+`data/generated/ur3/technique_phase2/arm6_{none,h4_ret0_contact10}_<source>.canonical.h5`. The end discs here were
+computed by `runs/technique_eval/phase2/scripts/end_eval.py`, which applies `report_planning.py`'s `EndMeasurer` and
+`EndReport` to plans rebuilt with the recorded technique. On those two arm runs `report_planning.py ends` gives the
+same values (5,840 numeric fields of the `none` and default rows, both end-point sets, arm and ideal ink; largest
+difference 0; `runs/technique_eval/phase5/check/phase2_arm6.json`). The whole-glyph IoU of the rebuilt plans equals the
+stored `replay_overlap` and `glyph_overlap` in every episode.
 
 Bitwise check: `--technique none` against the planner of commit `1a87bc9` (before the technique), 永你好世界 × the
 four main sources × 6 and 15 cm × naive and direction planner: 80 plans, 45,927 rows; all 5,360 arrays
@@ -944,6 +966,244 @@ single stroke ends in `zoom/` (the 竖钩 hook of 永, the 斜钩 hook of 我, t
 - Song serifs that lie on one side of the stroke (the triangle at the right end of Noto Serif SC 横, the wedge to the
   right of the head of 永's 撇) stay un-inked in both: the median does not pass through them.
 
+#### Stroke-end technique against the current planner
+
+Measured on 2026-11-20, MuJoCo 3.17.0, EGL on the RTX 5090 (no other GPU jobs; 18 episode and 16 replay processes
+started at once), default brush, direction planner: `--technique none` against `--technique ends` with
+`TechniqueSettings.default()`. Raw output: `runs/technique_eval/phase5/` (`ideal/`, `arm/` obs dirs, `ideal_ends.json`,
+`arm_ends.json`, `arm_table_{none,ends}.json`, `tables.md`, `sheets/`, `check/`); videos and final papers:
+`runs/technique_eval/videos/`.
+
+- Ideal tracking: the 300 GB2312 level-1 characters of run `phase5_batch` (seed 0, `chars300_seed0.txt`) × the four main
+  sources × 7 and 15 cm, `--replay-only`. 1,191 episodes per technique and box: registration fails for 沁袒莹 (LXGW
+  WenKai), 门 (Ma Shan Zheng) and 策订识嗜袒 (Noto Serif SC).
+- Arm: 60 of these characters (positions `sorted(random.Random(0).sample(range(300), 60))`, `chars60_arm.txt`) × the
+  four sources × 7 and 15 cm, `arrays/paper_mask`. 238 episodes per technique and box (沁 and 订 fail).
+- Metrics: `report_planning.py ends`. End discs of radius 0.04 em (2.8 mm at 7 cm, 6.0 mm at 15 cm) against the
+  whole-glyph raster; cells are IoU / precision / recall, the mean per end. End classes come from
+  `StrokeEndAnalyzer(StrokeEndSettings.default())` for both techniques. ORIGINAL end points are the first and last
+  points of the glyph's median, EXTENDED those of the median extended to the outline. Whole-glyph overlap and steps do
+  not depend on the end points.
+- The rebuilt plans reproduce the stored whole-glyph overlap and row count of every episode (maximum differences 0 in
+  all 80 groups of both files).
+
+Whole glyph and steps per character (IoU / precision / recall, mean per episode):
+
+| Source | Box | Technique | Ideal tracking, 300 characters: IoU / P / R | Steps / char | Arm, 60 characters: IoU / P / R | Steps / char | Ideal tracking of the 60 arm characters: IoU / P / R | Episodes ideal / arm |
+|---|---|---|---|---|---|---|---|---|
+| `makemeahanzi` | 7 cm | `none` | 0.854 / 0.963 / 0.882 | 626 | 0.707 / 0.937 / 0.742 | 648 | 0.855 / 0.964 / 0.883 | 300 / 60 |
+| `makemeahanzi` | 7 cm | `ends` | 0.851 / 0.950 / 0.890 | 648 | 0.733 / 0.931 / 0.774 | 672 | 0.852 / 0.951 / 0.891 | 300 / 60 |
+| `makemeahanzi` | 15 cm | `none` | 0.875 / 0.969 / 0.900 | 866 | 0.819 / 0.968 / 0.842 | 895 | 0.877 / 0.970 / 0.901 | 300 / 60 |
+| `makemeahanzi` | 15 cm | `ends` | 0.876 / 0.967 / 0.903 | 849 | 0.829 / 0.969 / 0.852 | 880 | 0.878 / 0.968 / 0.903 | 300 / 60 |
+| `ma_shan_zheng` | 7 cm | `none` | 0.841 / 0.955 / 0.876 | 647 | 0.742 / 0.950 / 0.772 | 670 | 0.841 / 0.955 / 0.876 | 299 / 60 |
+| `ma_shan_zheng` | 7 cm | `ends` | 0.843 / 0.948 / 0.884 | 650 | 0.771 / 0.948 / 0.805 | 672 | 0.844 / 0.948 / 0.885 | 299 / 60 |
+| `ma_shan_zheng` | 15 cm | `none` | 0.846 / 0.959 / 0.878 | 910 | 0.811 / 0.965 / 0.835 | 940 | 0.847 / 0.959 / 0.879 | 299 / 60 |
+| `ma_shan_zheng` | 15 cm | `ends` | 0.849 / 0.957 / 0.883 | 856 | 0.825 / 0.964 / 0.851 | 885 | 0.852 / 0.957 / 0.885 | 299 / 60 |
+| `lxgw_wenkai` | 7 cm | `none` | 0.858 / 0.970 / 0.881 | 691 | 0.770 / 0.956 / 0.798 | 722 | 0.861 / 0.970 / 0.885 | 297 / 59 |
+| `lxgw_wenkai` | 7 cm | `ends` | 0.869 / 0.963 / 0.899 | 684 | 0.793 / 0.955 / 0.824 | 715 | 0.872 / 0.964 / 0.901 | 297 / 59 |
+| `lxgw_wenkai` | 15 cm | `none` | 0.872 / 0.973 / 0.893 | 1005 | 0.842 / 0.974 / 0.861 | 1049 | 0.876 / 0.974 / 0.897 | 297 / 59 |
+| `lxgw_wenkai` | 15 cm | `ends` | 0.885 / 0.972 / 0.908 | 932 | 0.858 / 0.974 / 0.878 | 973 | 0.888 / 0.972 / 0.911 | 297 / 59 |
+| `noto_serif_sc` | 7 cm | `none` | 0.803 / 0.962 / 0.829 | 686 | 0.709 / 0.948 / 0.737 | 720 | 0.806 / 0.963 / 0.831 | 295 / 59 |
+| `noto_serif_sc` | 7 cm | `ends` | 0.820 / 0.953 / 0.855 | 699 | 0.741 / 0.944 / 0.774 | 733 | 0.824 / 0.955 / 0.857 | 295 / 59 |
+| `noto_serif_sc` | 15 cm | `none` | 0.819 / 0.966 / 0.843 | 995 | 0.785 / 0.968 / 0.806 | 1045 | 0.823 / 0.967 / 0.847 | 295 / 59 |
+| `noto_serif_sc` | 15 cm | `ends` | 0.837 / 0.964 / 0.864 | 963 | 0.809 / 0.968 / 0.831 | 1009 | 0.841 / 0.965 / 0.867 | 295 / 59 |
+| `main four` | 7 cm | `none` | 0.839 / 0.962 / 0.867 | 663 | 0.732 / 0.948 / 0.762 | 690 | 0.841 / 0.963 / 0.869 | 1191 / 238 |
+| `main four` | 7 cm | `ends` | 0.846 / 0.954 / 0.882 | 670 | 0.759 / 0.944 / 0.794 | 698 | 0.848 / 0.954 / 0.884 | 1191 / 238 |
+| `main four` | 15 cm | `none` | 0.853 / 0.967 / 0.879 | 944 | 0.814 / 0.969 / 0.836 | 982 | 0.856 / 0.968 / 0.881 | 1191 / 238 |
+| `main four` | 15 cm | `ends` | 0.862 / 0.965 / 0.890 | 900 | 0.830 / 0.969 / 0.853 | 936 | 0.865 / 0.966 / 0.892 | 1191 / 238 |
+
+End discs, the four main sources pooled (S3: 8 sectors, mean per end; stroke = mean of the per-stroke head and tail
+mean):
+
+| Tracking, characters | Box | End points | Technique | Head disc | Tail disc | EXPOSED heads | HIDDEN heads | TAPERED tails | RETURNING tails | S3 head / tail / stroke |
+|---|---|---|---|---|---|---|---|---|---|---|
+| ideal, 300 | 7 cm | ORIGINAL | `none` | 0.785 / 0.898 / 0.868 | 0.785 / 0.985 / 0.794 | 0.787 / 0.912 / 0.856 | 0.781 / 0.866 / 0.895 | 0.659 / 0.967 / 0.675 | 0.838 / 0.992 / 0.843 | 0.959 / 0.958 / 0.959 |
+| ideal, 300 | 7 cm | ORIGINAL | `ends` | 0.791 / 0.867 / 0.902 | 0.811 / 0.919 / 0.872 | 0.798 / 0.879 / 0.897 | 0.774 / 0.840 / 0.912 | 0.723 / 0.840 / 0.840 | 0.848 / 0.952 / 0.885 | 0.962 / 0.966 / 0.964 |
+| ideal, 300 | 7 cm | EXTENDED | `none` | 0.734 / 0.862 / 0.832 | 0.711 / 0.947 / 0.720 | 0.731 / 0.874 / 0.811 | 0.743 / 0.834 / 0.881 | 0.558 / 0.890 / 0.570 | 0.774 / 0.970 / 0.782 | 0.931 / 0.914 / 0.922 |
+| ideal, 300 | 7 cm | EXTENDED | `ends` | 0.751 / 0.830 / 0.891 | 0.774 / 0.891 / 0.854 | 0.757 / 0.842 / 0.883 | 0.738 / 0.801 / 0.909 | 0.684 / 0.798 / 0.831 | 0.810 / 0.929 / 0.864 | 0.952 / 0.967 / 0.959 |
+| ideal, 300 | 15 cm | ORIGINAL | `none` | 0.809 / 0.909 / 0.886 | 0.807 / 0.983 / 0.817 | 0.811 / 0.920 / 0.876 | 0.806 / 0.882 / 0.910 | 0.681 / 0.960 / 0.700 | 0.859 / 0.993 / 0.865 | 0.964 / 0.962 / 0.963 |
+| ideal, 300 | 15 cm | ORIGINAL | `ends` | 0.825 / 0.904 / 0.907 | 0.842 / 0.970 / 0.862 | 0.831 / 0.915 / 0.901 | 0.812 / 0.878 / 0.920 | 0.755 / 0.936 / 0.795 | 0.878 / 0.984 / 0.890 | 0.966 / 0.967 / 0.966 |
+| ideal, 300 | 15 cm | EXTENDED | `none` | 0.757 / 0.872 / 0.850 | 0.735 / 0.947 / 0.745 | 0.753 / 0.882 / 0.830 | 0.767 / 0.850 / 0.894 | 0.582 / 0.888 / 0.597 | 0.797 / 0.971 / 0.805 | 0.937 / 0.919 / 0.928 |
+| ideal, 300 | 15 cm | EXTENDED | `ends` | 0.786 / 0.875 / 0.890 | 0.805 / 0.961 / 0.830 | 0.791 / 0.889 / 0.881 | 0.773 / 0.843 / 0.910 | 0.717 / 0.927 / 0.759 | 0.841 / 0.976 / 0.859 | 0.955 / 0.969 / 0.962 |
+| arm, 60 | 7 cm | ORIGINAL | `none` | 0.698 / 0.927 / 0.742 | 0.496 / 0.979 / 0.503 | 0.689 / 0.940 / 0.723 | 0.720 / 0.894 / 0.787 | 0.385 / 0.953 / 0.396 | 0.541 / 0.989 / 0.545 | 0.945 / 0.887 / 0.916 |
+| arm, 60 | 7 cm | ORIGINAL | `ends` | 0.688 / 0.927 / 0.735 | 0.760 / 0.934 / 0.804 | 0.663 / 0.946 / 0.693 | 0.746 / 0.883 / 0.833 | 0.669 / 0.812 / 0.795 | 0.796 / 0.982 / 0.808 | 0.944 / 0.958 / 0.951 |
+| arm, 60 | 7 cm | EXTENDED | `none` | 0.656 / 0.901 / 0.709 | 0.411 / 0.910 / 0.418 | 0.637 / 0.912 / 0.677 | 0.701 / 0.874 / 0.783 | 0.278 / 0.806 / 0.285 | 0.464 / 0.951 / 0.471 | 0.916 / 0.819 / 0.867 |
+| arm, 60 | 7 cm | EXTENDED | `ends` | 0.664 / 0.916 / 0.720 | 0.742 / 0.923 / 0.795 | 0.636 / 0.938 / 0.671 | 0.729 / 0.864 / 0.833 | 0.649 / 0.794 / 0.791 | 0.779 / 0.974 / 0.796 | 0.925 / 0.957 / 0.941 |
+| arm, 60 | 15 cm | ORIGINAL | `none` | 0.781 / 0.930 / 0.833 | 0.682 / 0.985 / 0.689 | 0.774 / 0.940 / 0.817 | 0.795 / 0.905 / 0.870 | 0.568 / 0.964 / 0.581 | 0.728 / 0.994 / 0.732 | 0.964 / 0.937 / 0.950 |
+| arm, 60 | 15 cm | ORIGINAL | `ends` | 0.784 / 0.933 / 0.835 | 0.803 / 0.977 / 0.817 | 0.775 / 0.946 / 0.813 | 0.806 / 0.903 / 0.887 | 0.724 / 0.941 / 0.759 | 0.834 / 0.992 / 0.840 | 0.964 / 0.963 / 0.963 |
+| arm, 60 | 15 cm | EXTENDED | `none` | 0.735 / 0.900 / 0.799 | 0.597 / 0.940 / 0.604 | 0.722 / 0.909 / 0.773 | 0.767 / 0.879 / 0.861 | 0.451 / 0.871 / 0.460 | 0.655 / 0.968 / 0.661 | 0.937 / 0.871 / 0.904 |
+| arm, 60 | 15 cm | EXTENDED | `ends` | 0.753 / 0.917 / 0.816 | 0.771 / 0.974 / 0.787 | 0.743 / 0.934 / 0.789 | 0.777 / 0.878 / 0.878 | 0.685 / 0.939 / 0.718 | 0.806 / 0.988 / 0.814 | 0.948 / 0.962 / 0.955 |
+
+Ends per technique and box: 300 characters: 11,260 heads (7,884 EXPOSED, 3,376 HIDDEN) and 11,260 tails (3,287
+TAPERED, 7,973 RETURNING); 60 characters on the arm: 2,345 heads (1,641 / 704) and 2,345 tails (668 / 1,677).
+
+End discs per source, ideal tracking, 300 characters (tail width error: ink minus own-outline width within 0.01 em of
+the tail end, mean, with the share of inked stations):
+
+| Source | Box | End points | Technique | Head disc | Tail disc | EXPOSED heads | HIDDEN heads | TAPERED tails | RETURNING tails | S3 stroke | Tail width error 0–0.01 em (mm, inked share) |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| `makemeahanzi` | 7 cm | ORIGINAL | `none` | 0.812 / 0.909 / 0.889 | 0.824 / 0.985 / 0.834 | 0.825 / 0.944 / 0.867 | 0.798 / 0.865 / 0.916 | 0.736 / 0.967 / 0.755 | 0.872 / 0.995 / 0.876 | 0.981 | -0.36 (1.00) |
+| `makemeahanzi` | 7 cm | ORIGINAL | `ends` | 0.801 / 0.870 / 0.911 | 0.801 / 0.884 / 0.892 | 0.817 / 0.895 / 0.903 | 0.780 / 0.839 / 0.921 | 0.703 / 0.794 / 0.857 | 0.855 / 0.933 / 0.910 | 0.984 | -0.01 (1.00) |
+| `makemeahanzi` | 7 cm | EXTENDED | `none` | 0.790 / 0.889 / 0.882 | 0.815 / 0.984 / 0.825 | 0.810 / 0.934 / 0.859 | 0.765 / 0.834 / 0.909 | 0.726 / 0.972 / 0.742 | 0.863 / 0.991 / 0.870 | 0.971 | -0.29 (0.72) |
+| `makemeahanzi` | 7 cm | EXTENDED | `ends` | 0.776 / 0.842 / 0.910 | 0.790 / 0.862 / 0.901 | 0.800 / 0.875 / 0.902 | 0.746 / 0.801 / 0.920 | 0.689 / 0.770 / 0.866 | 0.845 / 0.911 / 0.921 | 0.971 | +0.40 (1.00) |
+| `makemeahanzi` | 15 cm | ORIGINAL | `none` | 0.846 / 0.926 / 0.910 | 0.848 / 0.983 / 0.859 | 0.859 / 0.955 / 0.895 | 0.829 / 0.890 / 0.928 | 0.755 / 0.959 / 0.779 | 0.898 / 0.995 / 0.902 | 0.985 | -0.56 (1.00) |
+| `makemeahanzi` | 15 cm | ORIGINAL | `ends` | 0.849 / 0.921 / 0.918 | 0.854 / 0.964 / 0.880 | 0.864 / 0.949 / 0.906 | 0.831 / 0.888 / 0.932 | 0.773 / 0.929 / 0.820 | 0.898 / 0.982 / 0.912 | 0.987 | -0.45 (1.00) |
+| `makemeahanzi` | 15 cm | EXTENDED | `none` | 0.823 / 0.906 / 0.902 | 0.842 / 0.982 / 0.853 | 0.845 / 0.945 / 0.888 | 0.795 / 0.859 / 0.920 | 0.746 / 0.963 / 0.767 | 0.893 / 0.992 / 0.900 | 0.973 | -0.54 (0.69) |
+| `makemeahanzi` | 15 cm | EXTENDED | `ends` | 0.826 / 0.901 / 0.911 | 0.849 / 0.957 / 0.880 | 0.850 / 0.937 / 0.901 | 0.796 / 0.856 / 0.923 | 0.770 / 0.925 / 0.820 | 0.892 / 0.975 / 0.913 | 0.977 | +0.06 (1.00) |
+| `ma_shan_zheng` | 7 cm | ORIGINAL | `none` | 0.764 / 0.850 / 0.889 | 0.812 / 0.984 / 0.822 | 0.765 / 0.851 / 0.887 | 0.762 / 0.846 / 0.894 | 0.653 / 0.971 / 0.669 | 0.860 / 0.988 / 0.868 | 0.911 | -0.61 (0.97) |
+| `ma_shan_zheng` | 7 cm | ORIGINAL | `ends` | 0.764 / 0.826 / 0.913 | 0.823 / 0.926 / 0.880 | 0.766 / 0.827 / 0.913 | 0.759 / 0.823 / 0.912 | 0.719 / 0.840 / 0.843 | 0.855 / 0.952 / 0.891 | 0.916 | -0.28 (1.00) |
+| `ma_shan_zheng` | 7 cm | EXTENDED | `none` | 0.729 / 0.823 / 0.873 | 0.755 / 0.961 / 0.767 | 0.731 / 0.825 / 0.871 | 0.724 / 0.818 / 0.879 | 0.543 / 0.906 / 0.555 | 0.819 / 0.978 / 0.831 | 0.920 | -0.77 (0.65) |
+| `ma_shan_zheng` | 7 cm | EXTENDED | `ends` | 0.731 / 0.793 / 0.908 | 0.787 / 0.903 / 0.860 | 0.734 / 0.794 / 0.908 | 0.722 / 0.788 / 0.906 | 0.670 / 0.792 / 0.830 | 0.823 / 0.937 / 0.870 | 0.939 | +0.11 (1.00) |
+| `ma_shan_zheng` | 15 cm | ORIGINAL | `none` | 0.782 / 0.855 / 0.907 | 0.835 / 0.983 / 0.845 | 0.784 / 0.856 / 0.906 | 0.778 / 0.851 / 0.910 | 0.678 / 0.965 / 0.698 | 0.882 / 0.989 / 0.890 | 0.915 | -1.14 (0.99) |
+| `ma_shan_zheng` | 15 cm | ORIGINAL | `ends` | 0.790 / 0.851 / 0.920 | 0.854 / 0.971 / 0.875 | 0.793 / 0.852 / 0.921 | 0.782 / 0.846 / 0.919 | 0.749 / 0.938 / 0.790 | 0.886 / 0.981 / 0.901 | 0.917 | -0.97 (1.00) |
+| `ma_shan_zheng` | 15 cm | EXTENDED | `none` | 0.746 / 0.827 / 0.891 | 0.779 / 0.962 / 0.792 | 0.748 / 0.829 / 0.890 | 0.739 / 0.822 / 0.895 | 0.570 / 0.904 / 0.587 | 0.843 / 0.979 / 0.855 | 0.926 | -1.44 (0.64) |
+| `ma_shan_zheng` | 15 cm | EXTENDED | `ends` | 0.752 / 0.817 / 0.910 | 0.819 / 0.962 / 0.845 | 0.757 / 0.821 / 0.911 | 0.738 / 0.808 / 0.908 | 0.701 / 0.922 / 0.748 | 0.855 / 0.974 / 0.875 | 0.941 | -0.68 (1.00) |
+| `lxgw_wenkai` | 7 cm | ORIGINAL | `none` | 0.829 / 0.924 / 0.891 | 0.784 / 0.986 / 0.792 | 0.844 / 0.940 / 0.893 | 0.779 / 0.874 / 0.883 | 0.629 / 0.963 / 0.646 | 0.841 / 0.994 / 0.845 | 0.978 | -0.53 (0.98) |
+| `lxgw_wenkai` | 7 cm | ORIGINAL | `ends` | 0.831 / 0.899 / 0.917 | 0.835 / 0.942 / 0.879 | 0.847 / 0.915 / 0.919 | 0.780 / 0.847 / 0.911 | 0.755 / 0.884 / 0.839 | 0.864 / 0.963 / 0.893 | 0.983 | -0.27 (1.00) |
+| `lxgw_wenkai` | 7 cm | EXTENDED | `none` | 0.771 / 0.891 / 0.848 | 0.679 / 0.937 / 0.686 | 0.783 / 0.907 / 0.845 | 0.733 / 0.838 / 0.860 | 0.473 / 0.860 / 0.482 | 0.754 / 0.965 / 0.760 | 0.921 | -1.03 (0.44) |
+| `lxgw_wenkai` | 7 cm | EXTENDED | `ends` | 0.787 / 0.858 / 0.906 | 0.795 / 0.913 / 0.859 | 0.801 / 0.874 / 0.905 | 0.740 / 0.804 / 0.909 | 0.713 / 0.837 / 0.829 | 0.824 / 0.941 / 0.869 | 0.970 | +0.05 (1.00) |
+| `lxgw_wenkai` | 15 cm | ORIGINAL | `none` | 0.850 / 0.935 / 0.905 | 0.805 / 0.985 / 0.814 | 0.863 / 0.946 / 0.907 | 0.808 / 0.895 / 0.898 | 0.650 / 0.958 / 0.670 | 0.862 / 0.995 / 0.866 | 0.982 | -0.90 (0.99) |
+| `lxgw_wenkai` | 15 cm | ORIGINAL | `ends` | 0.863 / 0.930 / 0.923 | 0.856 / 0.976 / 0.873 | 0.877 / 0.943 / 0.925 | 0.819 / 0.889 / 0.916 | 0.765 / 0.942 / 0.803 | 0.889 / 0.988 / 0.898 | 0.985 | -0.76 (1.00) |
+| `lxgw_wenkai` | 15 cm | EXTENDED | `none` | 0.792 / 0.901 / 0.863 | 0.702 / 0.940 / 0.708 | 0.802 / 0.914 / 0.860 | 0.761 / 0.860 / 0.875 | 0.496 / 0.864 / 0.507 | 0.777 / 0.968 / 0.782 | 0.928 | -2.05 (0.42) |
+| `lxgw_wenkai` | 15 cm | EXTENDED | `ends` | 0.821 / 0.898 / 0.906 | 0.815 / 0.970 / 0.835 | 0.834 / 0.912 / 0.906 | 0.776 / 0.850 / 0.905 | 0.723 / 0.941 / 0.759 | 0.848 / 0.981 / 0.863 | 0.972 | -0.85 (1.00) |
+| `noto_serif_sc` | 7 cm | ORIGINAL | `none` | 0.735 / 0.911 / 0.801 | 0.720 / 0.984 / 0.727 | 0.724 / 0.921 / 0.780 | 0.772 / 0.882 / 0.867 | 0.600 / 0.966 / 0.612 | 0.775 / 0.992 / 0.780 | 0.964 | -0.74 (0.97) |
+| `noto_serif_sc` | 7 cm | ORIGINAL | `ends` | 0.766 / 0.874 / 0.865 | 0.786 / 0.925 / 0.838 | 0.764 / 0.881 / 0.855 | 0.772 / 0.853 / 0.894 | 0.721 / 0.854 / 0.820 | 0.816 / 0.958 / 0.846 | 0.974 | -0.45 (1.00) |
+| `noto_serif_sc` | 7 cm | EXTENDED | `none` | 0.646 / 0.845 / 0.722 | 0.592 / 0.903 / 0.600 | 0.618 / 0.844 / 0.680 | 0.732 / 0.847 / 0.849 | 0.452 / 0.812 / 0.461 | 0.657 / 0.945 / 0.665 | 0.877 | -1.26 (0.40) |
+| `noto_serif_sc` | 7 cm | EXTENDED | `ends` | 0.710 / 0.827 / 0.839 | 0.722 / 0.887 / 0.796 | 0.701 / 0.832 / 0.821 | 0.739 / 0.813 / 0.893 | 0.664 / 0.802 / 0.793 | 0.748 / 0.926 / 0.797 | 0.958 | -0.17 (1.00) |
+| `noto_serif_sc` | 15 cm | ORIGINAL | `none` | 0.759 / 0.920 / 0.820 | 0.740 / 0.982 / 0.748 | 0.748 / 0.930 / 0.799 | 0.793 / 0.890 / 0.886 | 0.624 / 0.959 / 0.639 | 0.793 / 0.992 / 0.798 | 0.971 | -1.38 (0.99) |
+| `noto_serif_sc` | 15 cm | ORIGINAL | `ends` | 0.798 / 0.913 / 0.867 | 0.803 / 0.969 / 0.821 | 0.795 / 0.923 / 0.854 | 0.804 / 0.883 / 0.904 | 0.729 / 0.936 / 0.763 | 0.837 / 0.985 / 0.848 | 0.976 | -1.22 (1.00) |
+| `noto_serif_sc` | 15 cm | EXTENDED | `none` | 0.668 / 0.855 / 0.740 | 0.613 / 0.904 / 0.622 | 0.641 / 0.855 / 0.699 | 0.750 / 0.855 / 0.865 | 0.478 / 0.812 / 0.490 | 0.676 / 0.946 / 0.684 | 0.884 | -2.54 (0.39) |
+| `noto_serif_sc` | 15 cm | EXTENDED | `ends` | 0.744 / 0.884 / 0.831 | 0.736 / 0.957 / 0.759 | 0.736 / 0.896 / 0.811 | 0.765 / 0.848 / 0.893 | 0.663 / 0.922 / 0.699 | 0.770 / 0.973 / 0.787 | 0.958 | -1.34 (1.00) |
+
+End discs per source, arm, 60 characters:
+
+| Source | Box | End points | Technique | Head disc | Tail disc | EXPOSED heads | HIDDEN heads | TAPERED tails | RETURNING tails | S3 stroke | Tail width error 0–0.01 em (mm, inked share) |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| `makemeahanzi` | 7 cm | ORIGINAL | `none` | 0.692 / 0.935 / 0.734 | 0.486 / 0.971 / 0.494 | 0.660 / 0.969 / 0.676 | 0.730 / 0.893 / 0.804 | 0.422 / 0.939 / 0.438 | 0.519 / 0.987 / 0.523 | 0.938 | -1.46 (0.33) |
+| `makemeahanzi` | 7 cm | ORIGINAL | `ends` | 0.681 / 0.939 / 0.721 | 0.744 / 0.902 / 0.809 | 0.625 / 0.977 / 0.634 | 0.748 / 0.893 / 0.826 | 0.632 / 0.756 / 0.795 | 0.801 / 0.976 / 0.816 | 0.969 | -0.10 (1.00) |
+| `makemeahanzi` | 7 cm | EXTENDED | `none` | 0.684 / 0.924 / 0.734 | 0.446 / 0.973 / 0.454 | 0.651 / 0.964 / 0.668 | 0.724 / 0.875 / 0.813 | 0.375 / 0.955 / 0.387 | 0.482 / 0.982 / 0.488 | 0.931 | -0.90 (0.00) |
+| `makemeahanzi` | 7 cm | EXTENDED | `ends` | 0.671 / 0.931 / 0.718 | 0.754 / 0.896 / 0.826 | 0.616 / 0.976 / 0.625 | 0.737 / 0.875 / 0.830 | 0.633 / 0.750 / 0.807 | 0.816 / 0.971 / 0.836 | 0.954 | -0.01 (0.90) |
+| `makemeahanzi` | 15 cm | ORIGINAL | `none` | 0.801 / 0.943 / 0.846 | 0.706 / 0.984 / 0.714 | 0.788 / 0.967 / 0.811 | 0.816 / 0.913 / 0.888 | 0.629 / 0.961 / 0.647 | 0.745 / 0.995 / 0.748 | 0.973 | -1.62 (0.82) |
+| `makemeahanzi` | 15 cm | ORIGINAL | `ends` | 0.796 / 0.953 / 0.833 | 0.803 / 0.974 / 0.820 | 0.775 / 0.979 / 0.788 | 0.822 / 0.921 / 0.888 | 0.733 / 0.934 / 0.774 | 0.839 / 0.994 / 0.843 | 0.982 | -0.59 (1.00) |
+| `makemeahanzi` | 15 cm | EXTENDED | `none` | 0.785 / 0.927 / 0.842 | 0.680 / 0.985 / 0.687 | 0.778 / 0.960 / 0.804 | 0.795 / 0.887 / 0.888 | 0.600 / 0.970 / 0.613 | 0.721 / 0.993 / 0.725 | 0.952 | -1.84 (0.01) |
+| `makemeahanzi` | 15 cm | EXTENDED | `ends` | 0.778 / 0.940 / 0.825 | 0.806 / 0.973 / 0.824 | 0.764 / 0.975 / 0.780 | 0.795 / 0.897 / 0.880 | 0.730 / 0.935 / 0.771 | 0.845 / 0.992 / 0.851 | 0.969 | -0.28 (0.99) |
+| `ma_shan_zheng` | 7 cm | ORIGINAL | `none` | 0.704 / 0.903 / 0.762 | 0.539 / 0.981 / 0.547 | 0.702 / 0.907 / 0.758 | 0.708 / 0.889 / 0.777 | 0.389 / 0.960 / 0.399 | 0.583 / 0.987 / 0.590 | 0.864 | -1.95 (0.39) |
+| `ma_shan_zheng` | 7 cm | ORIGINAL | `ends` | 0.706 / 0.898 / 0.772 | 0.786 / 0.942 / 0.829 | 0.697 / 0.912 / 0.749 | 0.733 / 0.858 / 0.841 | 0.668 / 0.808 / 0.810 | 0.821 / 0.981 / 0.835 | 0.907 | -0.48 (1.00) |
+| `ma_shan_zheng` | 7 cm | EXTENDED | `none` | 0.672 / 0.885 / 0.742 | 0.463 / 0.925 / 0.472 | 0.668 / 0.890 / 0.734 | 0.684 / 0.872 / 0.765 | 0.234 / 0.754 / 0.240 | 0.530 / 0.975 / 0.539 | 0.859 | -1.54 (0.01) |
+| `ma_shan_zheng` | 7 cm | EXTENDED | `ends` | 0.688 / 0.882 / 0.765 | 0.758 / 0.927 / 0.811 | 0.682 / 0.898 / 0.743 | 0.708 / 0.836 / 0.832 | 0.618 / 0.763 / 0.794 | 0.798 / 0.975 / 0.816 | 0.925 | -0.32 (0.97) |
+| `ma_shan_zheng` | 15 cm | ORIGINAL | `none` | 0.768 / 0.890 / 0.850 | 0.717 / 0.986 / 0.725 | 0.767 / 0.894 / 0.845 | 0.768 / 0.879 / 0.863 | 0.567 / 0.969 / 0.580 | 0.760 / 0.991 / 0.767 | 0.903 | -2.70 (0.79) |
+| `ma_shan_zheng` | 15 cm | ORIGINAL | `ends` | 0.774 / 0.890 / 0.858 | 0.830 / 0.976 / 0.846 | 0.773 / 0.897 / 0.848 | 0.776 / 0.866 / 0.888 | 0.729 / 0.936 / 0.769 | 0.860 / 0.988 / 0.869 | 0.918 | -1.31 (1.00) |
+| `ma_shan_zheng` | 15 cm | EXTENDED | `none` | 0.737 / 0.867 / 0.833 | 0.642 / 0.946 / 0.651 | 0.735 / 0.870 / 0.826 | 0.742 / 0.858 / 0.852 | 0.399 / 0.824 / 0.408 | 0.713 / 0.982 / 0.722 | 0.899 | -2.74 (0.31) |
+| `ma_shan_zheng` | 15 cm | EXTENDED | `ends` | 0.749 / 0.868 / 0.849 | 0.794 / 0.970 / 0.814 | 0.750 / 0.878 / 0.839 | 0.745 / 0.840 / 0.878 | 0.668 / 0.919 / 0.714 | 0.831 / 0.985 / 0.843 | 0.942 | -1.13 (0.96) |
+| `lxgw_wenkai` | 7 cm | ORIGINAL | `none` | 0.759 / 0.943 / 0.797 | 0.508 / 0.985 / 0.513 | 0.771 / 0.959 / 0.798 | 0.722 / 0.888 / 0.792 | 0.352 / 0.959 / 0.362 | 0.563 / 0.994 / 0.566 | 0.936 | -1.64 (0.57) |
+| `lxgw_wenkai` | 7 cm | ORIGINAL | `ends` | 0.727 / 0.947 / 0.763 | 0.792 / 0.958 / 0.818 | 0.718 / 0.968 / 0.737 | 0.756 / 0.880 / 0.847 | 0.701 / 0.870 / 0.781 | 0.824 / 0.989 / 0.831 | 0.970 | -0.44 (1.00) |
+| `lxgw_wenkai` | 7 cm | EXTENDED | `none` | 0.712 / 0.920 / 0.758 | 0.403 / 0.886 / 0.407 | 0.720 / 0.939 / 0.753 | 0.686 / 0.858 / 0.773 | 0.222 / 0.737 / 0.227 | 0.467 / 0.938 / 0.471 | 0.857 | -1.37 (0.00) |
+| `lxgw_wenkai` | 7 cm | EXTENDED | `ends` | 0.711 / 0.938 / 0.755 | 0.776 / 0.952 / 0.807 | 0.704 / 0.963 / 0.727 | 0.736 / 0.858 / 0.846 | 0.702 / 0.862 / 0.793 | 0.802 / 0.984 / 0.812 | 0.949 | -0.32 (0.97) |
+| `lxgw_wenkai` | 15 cm | ORIGINAL | `none` | 0.830 / 0.951 / 0.866 | 0.681 / 0.987 / 0.687 | 0.839 / 0.964 / 0.866 | 0.798 / 0.909 / 0.868 | 0.529 / 0.962 / 0.543 | 0.735 / 0.996 / 0.738 | 0.971 | -2.07 (0.87) |
+| `lxgw_wenkai` | 15 cm | ORIGINAL | `ends` | 0.824 / 0.956 / 0.858 | 0.816 / 0.982 / 0.827 | 0.826 / 0.970 / 0.847 | 0.816 / 0.907 / 0.893 | 0.723 / 0.950 / 0.753 | 0.849 / 0.994 / 0.853 | 0.982 | -1.09 (1.00) |
+| `lxgw_wenkai` | 15 cm | EXTENDED | `none` | 0.779 / 0.926 / 0.828 | 0.573 / 0.924 / 0.577 | 0.787 / 0.942 / 0.822 | 0.755 / 0.873 / 0.848 | 0.378 / 0.840 / 0.384 | 0.641 / 0.954 / 0.646 | 0.903 | -2.82 (0.11) |
+| `lxgw_wenkai` | 15 cm | EXTENDED | `ends` | 0.795 / 0.939 / 0.841 | 0.783 / 0.983 / 0.794 | 0.800 / 0.959 / 0.828 | 0.780 / 0.877 / 0.883 | 0.685 / 0.961 / 0.705 | 0.818 / 0.991 / 0.825 | 0.966 | -1.19 (0.96) |
+| `noto_serif_sc` | 7 cm | ORIGINAL | `none` | 0.637 / 0.926 / 0.677 | 0.452 / 0.981 / 0.457 | 0.611 / 0.933 / 0.646 | 0.710 / 0.907 / 0.765 | 0.369 / 0.960 / 0.375 | 0.490 / 0.990 / 0.494 | 0.925 | -1.78 (0.51) |
+| `noto_serif_sc` | 7 cm | ORIGINAL | `ends` | 0.638 / 0.926 / 0.684 | 0.718 / 0.934 / 0.760 | 0.600 / 0.937 / 0.634 | 0.746 / 0.892 / 0.826 | 0.682 / 0.828 / 0.795 | 0.734 / 0.983 / 0.745 | 0.959 | -0.72 (1.00) |
+| `noto_serif_sc` | 7 cm | EXTENDED | `none` | 0.557 / 0.874 / 0.603 | 0.331 / 0.855 / 0.338 | 0.509 / 0.870 / 0.548 | 0.691 / 0.886 / 0.758 | 0.251 / 0.740 / 0.256 | 0.368 / 0.907 / 0.375 | 0.822 | -1.56 (0.00) |
+| `noto_serif_sc` | 7 cm | EXTENDED | `ends` | 0.586 / 0.913 / 0.641 | 0.682 / 0.915 / 0.734 | 0.535 / 0.926 / 0.574 | 0.732 / 0.874 / 0.829 | 0.647 / 0.807 / 0.770 | 0.699 / 0.965 / 0.717 | 0.937 | -0.52 (0.97) |
+| `noto_serif_sc` | 15 cm | ORIGINAL | `none` | 0.724 / 0.935 / 0.769 | 0.626 / 0.985 / 0.631 | 0.703 / 0.943 / 0.741 | 0.782 / 0.912 / 0.849 | 0.533 / 0.967 / 0.543 | 0.668 / 0.994 / 0.672 | 0.956 | -2.52 (0.82) |
+| `noto_serif_sc` | 15 cm | ORIGINAL | `ends` | 0.744 / 0.936 / 0.790 | 0.762 / 0.977 / 0.774 | 0.724 / 0.947 / 0.759 | 0.800 / 0.905 / 0.878 | 0.712 / 0.943 / 0.741 | 0.785 / 0.993 / 0.790 | 0.971 | -1.66 (1.00) |
+| `noto_serif_sc` | 15 cm | EXTENDED | `none` | 0.640 / 0.880 / 0.693 | 0.493 / 0.905 / 0.499 | 0.600 / 0.875 / 0.643 | 0.753 / 0.891 / 0.836 | 0.389 / 0.825 / 0.395 | 0.540 / 0.941 / 0.547 | 0.863 | -3.22 (0.08) |
+| `noto_serif_sc` | 15 cm | EXTENDED | `ends` | 0.690 / 0.922 / 0.748 | 0.700 / 0.970 / 0.715 | 0.661 / 0.936 / 0.704 | 0.774 / 0.883 / 0.872 | 0.648 / 0.940 / 0.673 | 0.724 / 0.984 / 0.734 | 0.945 | -1.71 (0.95) |
+
+Width error, ink minus own-outline width (mm), against the distance from the end along the median (ORIGINAL or
+EXTENDED median as the end points), the four main sources pooled; cells mean (share of inked stations), stations at
+a crossing or outside their own outline excluded:
+
+| Tracking, characters | Box | End points | Technique | End | 0.00–0.01 em | 0.01–0.02 em | 0.02–0.03 em | 0.03–0.04 em | 0.04–0.06 em | 0.06–0.08 em | 0.08–0.12 em |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| ideal, 300 | 7 cm | ORIGINAL | `none` | head | +0.06 (0.99) | -0.11 (1.00) | -0.15 (1.00) | -0.25 (1.00) | -0.23 (1.00) | -0.12 (1.00) | -0.11 (1.00) |
+| ideal, 300 | 7 cm | ORIGINAL | `ends` | head | +0.22 (1.00) | -0.05 (1.00) | -0.17 (1.00) | -0.23 (1.00) | -0.20 (1.00) | -0.12 (1.00) | -0.10 (1.00) |
+| ideal, 300 | 7 cm | ORIGINAL | `none` | tail | -0.56 (0.98) | -0.49 (1.00) | -0.40 (1.00) | -0.38 (1.00) | -0.30 (1.00) | -0.19 (1.00) | -0.10 (1.00) |
+| ideal, 300 | 7 cm | ORIGINAL | `ends` | tail | -0.26 (1.00) | -0.37 (1.00) | -0.38 (1.00) | -0.35 (1.00) | -0.29 (1.00) | -0.18 (1.00) | -0.08 (1.00) |
+| ideal, 300 | 7 cm | EXTENDED | `none` | head | +0.11 (0.78) | -0.21 (0.90) | -0.24 (0.95) | -0.28 (0.97) | -0.34 (0.98) | -0.19 (0.99) | -0.15 (1.00) |
+| ideal, 300 | 7 cm | EXTENDED | `ends` | head | +0.73 (1.00) | +0.09 (1.00) | -0.09 (1.00) | -0.24 (1.00) | -0.26 (1.00) | -0.17 (1.00) | -0.13 (1.00) |
+| ideal, 300 | 7 cm | EXTENDED | `none` | tail | -0.83 (0.55) | -0.96 (0.80) | -0.79 (0.89) | -0.63 (0.93) | -0.50 (0.96) | -0.33 (0.98) | -0.16 (0.99) |
+| ideal, 300 | 7 cm | EXTENDED | `ends` | tail | +0.10 (1.00) | -0.36 (1.00) | -0.43 (1.00) | -0.47 (1.00) | -0.38 (1.00) | -0.29 (1.00) | -0.13 (1.00) |
+| ideal, 300 | 15 cm | ORIGINAL | `none` | head | +0.09 (1.00) | -0.29 (1.00) | -0.43 (1.00) | -0.52 (1.00) | -0.51 (1.00) | -0.37 (1.00) | -0.33 (1.00) |
+| ideal, 300 | 15 cm | ORIGINAL | `ends` | head | +0.14 (1.00) | -0.26 (1.00) | -0.39 (1.00) | -0.49 (1.00) | -0.49 (1.00) | -0.35 (1.00) | -0.32 (1.00) |
+| ideal, 300 | 15 cm | ORIGINAL | `none` | tail | -0.99 (0.99) | -0.87 (1.00) | -0.77 (1.00) | -0.72 (1.00) | -0.62 (1.00) | -0.48 (1.00) | -0.37 (1.00) |
+| ideal, 300 | 15 cm | ORIGINAL | `ends` | tail | -0.85 (1.00) | -0.84 (1.00) | -0.77 (1.00) | -0.71 (1.00) | -0.62 (1.00) | -0.48 (1.00) | -0.36 (1.00) |
+| ideal, 300 | 15 cm | EXTENDED | `none` | head | +0.25 (0.79) | -0.53 (0.91) | -0.61 (0.95) | -0.67 (0.97) | -0.71 (0.98) | -0.48 (0.99) | -0.38 (1.00) |
+| ideal, 300 | 15 cm | EXTENDED | `ends` | head | +0.94 (1.00) | -0.15 (1.00) | -0.35 (1.00) | -0.48 (1.00) | -0.60 (1.00) | -0.41 (1.00) | -0.36 (1.00) |
+| ideal, 300 | 15 cm | EXTENDED | `none` | tail | -1.63 (0.54) | -1.86 (0.81) | -1.50 (0.89) | -1.22 (0.93) | -0.98 (0.96) | -0.74 (0.98) | -0.47 (0.99) |
+| ideal, 300 | 15 cm | EXTENDED | `ends` | tail | -0.69 (1.00) | -1.16 (1.00) | -1.00 (1.00) | -0.87 (1.00) | -0.76 (1.00) | -0.63 (1.00) | -0.42 (1.00) |
+| arm, 60 | 7 cm | ORIGINAL | `none` | head | -0.38 (0.90) | -0.42 (0.99) | -0.54 (0.99) | -0.69 (1.00) | -0.69 (1.00) | -0.46 (1.00) | -0.17 (1.00) |
+| arm, 60 | 7 cm | ORIGINAL | `ends` | head | -0.45 (0.91) | -0.51 (0.99) | -0.61 (0.99) | -0.75 (1.00) | -0.73 (1.00) | -0.47 (1.00) | -0.18 (1.00) |
+| arm, 60 | 7 cm | ORIGINAL | `none` | tail | -1.70 (0.45) | -1.51 (0.83) | -1.26 (0.95) | -1.04 (0.98) | -0.75 (0.99) | -0.41 (0.99) | -0.19 (0.98) |
+| arm, 60 | 7 cm | ORIGINAL | `ends` | tail | -0.44 (1.00) | -0.52 (1.00) | -0.54 (1.00) | -0.58 (1.00) | -0.55 (0.99) | -0.38 (0.99) | -0.19 (0.98) |
+| arm, 60 | 7 cm | EXTENDED | `none` | head | -0.47 (0.55) | -0.62 (0.87) | -0.59 (0.94) | -0.67 (0.97) | -0.81 (0.98) | -0.61 (0.99) | -0.29 (0.99) |
+| arm, 60 | 7 cm | EXTENDED | `ends` | head | -0.42 (0.55) | -0.57 (0.96) | -0.57 (0.99) | -0.68 (0.99) | -0.84 (1.00) | -0.65 (1.00) | -0.32 (1.00) |
+| arm, 60 | 7 cm | EXTENDED | `none` | tail | -1.33 (0.00) | -2.18 (0.22) | -1.94 (0.68) | -1.65 (0.83) | -1.21 (0.93) | -0.73 (0.97) | -0.35 (0.98) |
+| arm, 60 | 7 cm | EXTENDED | `ends` | tail | -0.29 (0.95) | -0.50 (1.00) | -0.52 (1.00) | -0.57 (1.00) | -0.65 (1.00) | -0.56 (0.99) | -0.30 (0.99) |
+| arm, 60 | 15 cm | ORIGINAL | `none` | head | -0.37 (0.98) | -0.67 (1.00) | -0.85 (1.00) | -1.03 (1.00) | -1.05 (1.00) | -0.72 (1.00) | -0.40 (1.00) |
+| arm, 60 | 15 cm | ORIGINAL | `ends` | head | -0.52 (0.99) | -0.77 (1.00) | -0.90 (1.00) | -1.04 (1.00) | -1.03 (1.00) | -0.71 (1.00) | -0.41 (1.00) |
+| arm, 60 | 15 cm | ORIGINAL | `none` | tail | -2.22 (0.82) | -1.74 (1.00) | -1.41 (1.00) | -1.15 (1.00) | -0.92 (1.00) | -0.58 (1.00) | -0.38 (1.00) |
+| arm, 60 | 15 cm | ORIGINAL | `ends` | tail | -1.16 (1.00) | -1.18 (1.00) | -1.13 (1.00) | -1.04 (1.00) | -0.88 (1.00) | -0.58 (1.00) | -0.37 (1.00) |
+| arm, 60 | 15 cm | EXTENDED | `none` | head | -0.28 (0.74) | -0.95 (0.90) | -0.99 (0.95) | -1.11 (0.97) | -1.27 (0.99) | -0.92 (0.99) | -0.55 (0.99) |
+| arm, 60 | 15 cm | EXTENDED | `ends` | head | -0.11 (0.86) | -0.78 (1.00) | -0.90 (1.00) | -1.04 (1.00) | -1.22 (1.00) | -0.88 (1.00) | -0.53 (1.00) |
+| arm, 60 | 15 cm | EXTENDED | `none` | tail | -2.65 (0.12) | -3.16 (0.69) | -2.56 (0.83) | -2.06 (0.90) | -1.47 (0.95) | -0.99 (0.98) | -0.56 (0.99) |
+| arm, 60 | 15 cm | EXTENDED | `ends` | tail | -1.07 (0.96) | -1.44 (1.00) | -1.31 (1.00) | -1.32 (1.00) | -1.13 (1.00) | -0.84 (1.00) | -0.49 (1.00) |
+
+On the arm (`report_planning.py table --ink ink`, the four sources pooled, `arm_table_{none,ends}.json`):
+
+| Box | Technique | Per-sample width error mean / mean abs / p95 abs (mm) | Tip-set band mean / mean abs (mm) | Depth error mean / p95 (mm) | Tip error mean / p95 (mm) | IK non-converged | Limit counts | Steps / char |
+|---|---|---|---|---|---|---|---|---|
+| 7 cm | `none` | −0.21 / 0.84 / 2.85 | +2.65 / 3.25 | 0.53 / 1.36 | 2.93 / 5.55 | 0 | 0 | 690 |
+| 7 cm | `ends` | −0.16 / 0.76 / 2.35 | +1.51 / 2.04 | 0.52 / 1.68 | 2.95 / 5.55 | 0 | 0 | 698 |
+| 15 cm | `none` | −0.57 / 1.03 / 3.30 | +0.91 / 2.85 | 0.63 / 1.85 | 3.02 / 5.75 | 0 | 0 | 982 |
+| 15 cm | `ends` | −0.52 / 1.02 / 3.10 | +0.73 / 2.41 | 0.70 / 2.48 | 3.23 / 5.79 | 0 | 0 | 936 |
+
+The per-sample width error is taken at each technique's own samples (the extended median for `ends`).
+
+- Whole glyph: `ends` raises arm IoU in every source and box, by 0.023–0.032 at 7 cm and 0.010–0.024 at 15 cm (pooled
+  0.732 → 0.759 and 0.814 → 0.830; pooled recall 0.762 → 0.794 and 0.836 → 0.853, pooled precision 0.948 → 0.944 and
+  0.969 → 0.969). Under ideal tracking pooled IoU rises 0.839 → 0.846 (7 cm) and 0.853 → 0.862 (15 cm); Make Me a Hanzi
+  at 7 cm is the one cell where it falls (0.854 → 0.851, precision 0.963 → 0.950).
+- Tails: arm tail-disc recall rises from 0.418 to 0.795 (7 cm) and 0.604 to 0.787 (15 cm) at the EXTENDED end points,
+  0.503 → 0.804 and 0.689 → 0.817 at the ORIGINAL ones. Within 0.01 em of the extended tail the arm ink is 1.33 mm (7
+  cm, no station inked) and 2.65 mm (15 cm, 12 % inked) narrower than the outline with `none`, 0.29 mm (95 %) and 1.07
+  mm (96 %) with `ends`.
+- TAPERED tails at 7 cm: precision falls from 0.967 to 0.840 under ideal tracking and from 0.953 to 0.812 on the arm
+  (ORIGINAL end points); within 0.01 em of the extended tail the ideal-tracking ink of all tails is 0.10 mm wider than
+  the outline (`none`: 0.83 mm narrower, 55 % of the stations inked). At 15 cm precision moves 0.960 → 0.936 (ideal) and
+  0.964 → 0.941 (arm) at the ORIGINAL end points and rises at the EXTENDED ones (0.888 → 0.927, 0.871 → 0.939).
+- Heads: on the arm, EXPOSED-head recall at 7 cm is 0.723 → 0.693 (ORIGINAL) and 0.677 → 0.671 (EXTENDED); at 15 cm it
+  is 0.817 → 0.813 at the ORIGINAL end points and rises at the EXTENDED ones (0.773 → 0.789). HIDDEN-head recall rises
+  in every pooled cell (arm 0.787 → 0.833 and 0.870 → 0.887 at the ORIGINAL end points). Under ideal tracking head-disc
+  precision at 7 cm falls from 0.898 to 0.867 (ORIGINAL) and 0.862 to 0.830 (EXTENDED); at 15 cm it moves by at most
+  0.005 and Ma Shan Zheng stays lowest (0.851–0.855 ORIGINAL).
+- S3 (stroke) rises with `ends` in every pooled cell, most at the EXTENDED end points (arm 0.867 → 0.941 at 7 cm, 0.904
+  → 0.955 at 15 cm).
+- Steps per character: `ends` takes 4.7 % fewer at 15 cm (944 → 900 under ideal tracking, 982 → 936 on the arm) and 1 %
+  more at 7 cm (663 → 670, 690 → 698).
+- On the arm the depth error p95 rises with `ends` (1.36 → 1.68 mm at 7 cm, 1.85 → 2.48 mm at 15 cm) and the tip error
+  mean at 15 cm by 0.21 mm; IK, contacts and limit counts stay 0.
+
+Images and videos (glyph-overlap colours: ink on the glyph black, glyph not inked pink, ink outside the glyph blue):
+- `runs/technique_eval/phase5/sheets/<box>cm_<source>.png`: 12 characters (every fifth of the 60, `chars12_sheet.txt`; 订
+  is missing in Noto Serif SC), each as ideal `none` | ideal `ends` | arm `none` | arm `ends` with IoU / precision /
+  recall. With `ends` the stroke tips reach the outline ends that `none` leaves pink: the top 横 of 南 in LXGW WenKai and
+  Noto Serif SC, whose original median stops 22–24 mm (LXGW WenKai) and 35–36 mm (Noto Serif SC) short of each end at 15
+  cm, and the left 点 of 拉's 立 (13–17 mm at each end). Pink stays in both at the Song serif triangles at 横 ends, at the
+  lower-left corner of 口 in 哎 and 咽 (Noto Serif SC), and as a band along one side of the arm strokes. Under ideal
+  tracking at 7 cm, Make Me a Hanzi strokes carry a blue rim at their tips with `ends` (撇 and 捺 tips, 横 ends).
+- `runs/technique_eval/videos/{永,心,我}_lxgw_wenkai_15cm_{none,ends}.mp4` (arm, LXGW WenKai, 15 cm; 10.9–21.3 s, 0.27–0.56
+  MB): `scripts/brush_episode_video.py` on
+  `data/generated/ur3/technique_phase5/video_{none,ends}_15_lxgw_wenkai.canonical.h5`, episodes `ep_0` 永, `ep_1` 心,
+  `ep_2` 我. The rebuilt ink differs from `arrays/paper_mask` in 0 pixels and the rebuilt press depth from
+  `arrays/press_depth` by 0 in all six; the stored depth after the last step is 0.
+- `runs/technique_eval/videos/{永,心,我}_lxgw_wenkai_15cm_arm.png`: the final arm papers, `none` left and `ends` right. Arm
+  IoU 0.817 → 0.836 (永), 0.842 → 0.859 (心), 0.828 → 0.861 (我). With `ends` the ink reaches the right end of 我's long 横
+  (a pink blob with `none`), the tip of 心's 卧钩 and the tips of 永's 点, 撇 and 竖钩 hook. The blue wedges at the upper left
+  of heads and the pink band along the lower side of strokes remain in both.
+
 ## Reproduction
 
 From the repository root (worktree: add `PYTHONPATH=<worktree>`):
@@ -1009,3 +1269,55 @@ The settings of every grid and arm run are in `$P/grid15/settings.txt` and `$P/a
 `write_glyphs.py` options). The pre-change baseline was written by `plan_arrays.py save` at commit `1a87bc9`. The
 arm canonical files of settings other than `none` and the default were removed after measuring; their measures are
 in `$P/arm6/end_metrics.json` and `$P/arm6/<setting>_<source>/`.
+
+Stroke-end technique against the current planner (`P=runs/technique_eval/phase5`,
+`C=data/generated/ur3/phase5_glyph_cache`). `bash $P/scripts/run_all.sh` starts every episode run, one process per
+technique, box and source (16 arm, 16 replay and 2 video processes, about 6.5 min wall; an arm process of 60
+characters took 291–397 s, a replay process of 300 characters 68–146 s):
+
+```bash
+OMP_NUM_THREADS=1 .venv/bin/python scripts/write_glyphs.py --chars "$(cat $P/chars300_seed0.txt)" \
+    --fonts noto_serif_sc --sizes 0.07 --planner direction --technique ends --cache-dir $C --replay-only \
+    --obs-dir $P/ideal/ends_7_noto_serif_sc
+MUJOCO_GL=egl OMP_NUM_THREADS=1 .venv/bin/python scripts/write_glyphs.py --chars "$(cat $P/chars60_arm.txt)" \
+    --fonts noto_serif_sc --sizes 0.15 --planner direction --technique none --cache-dir $C --run technique_phase5 \
+    --name arm_none_15_noto_serif_sc --obs-dir $P/arm/none_15_noto_serif_sc
+OMP_NUM_THREADS=1 .venv/bin/python scripts/report_planning.py ends --workers 20 --cache-dir $C \
+    --out $P/ideal_ends.json --dirs $P/ideal/{none,ends}_{7,15}_{makemeahanzi,ma_shan_zheng,lxgw_wenkai,noto_serif_sc}
+OMP_NUM_THREADS=1 .venv/bin/python scripts/report_planning.py ends --workers 16 --cache-dir $C --out $P/arm_ends.json \
+    --canonical-files data/generated/ur3/technique_phase5/arm_{none,ends}_{7,15}_{makemeahanzi,ma_shan_zheng,lxgw_wenkai,noto_serif_sc}.canonical.h5
+.venv/bin/python $P/scripts/tables.py $P/ideal_ends.json $P/arm_ends.json > $P/tables.md
+.venv/bin/python scripts/report_planning.py table --by size --ink ink --pool arm_ends --out $P/arm_table_ends.json \
+    --dirs $P/arm/ends_{7,15}_{makemeahanzi,ma_shan_zheng,lxgw_wenkai,noto_serif_sc}
+MUJOCO_GL=egl .venv/bin/python scripts/brush_episode_video.py \
+    data/generated/ur3/technique_phase5/video_ends_15_lxgw_wenkai.canonical.h5 ep_0 \
+    "LXGW WenKai「永」 字框 15 cm  技法 ends" runs/technique_eval/videos/永_lxgw_wenkai_15cm_ends.mp4
+PYTHONPATH=$PWD .venv/bin/python $P/scripts/ink_sheets.py pairs \
+    data/generated/ur3/technique_phase5/video_{none,ends}_15_lxgw_wenkai.canonical.h5 runs/technique_eval/videos
+PYTHONPATH=$PWD .venv/bin/python $P/scripts/ink_sheets.py sheet data/generated/ur3/technique_phase5/arm_{none,ends}_7_lxgw_wenkai.canonical.h5 \
+    $P/sheets/7cm_lxgw_wenkai.png --chars "$(cat $P/chars12_sheet.txt)"
+```
+
+Reproduction checks of `report_planning.py ends` (`$P/check/`): on the inputs of `runs/technique_metrics/`
+`phase4_robot.json`, `phase4_replay_w0.json` (3,840 numeric fields each) and `phase5_batch.json` (1,920), and on the
+Phase 2 `none` and default arm files (5,840 fields of `runs/technique_eval/phase2/arm6/end_metrics.json`), every
+field of the earlier rows is equal (largest difference 0):
+
+```bash
+OMP_NUM_THREADS=1 .venv/bin/python scripts/report_planning.py ends --workers 8 --out $P/check/phase4_robot.json \
+    --canonical-files data/generated/ur3/phase4_planning/grid_default_direction_{6,15}_{makemeahanzi,ma_shan_zheng,lxgw_wenkai,noto_serif_sc,zhi_mang_xing}.canonical.h5
+OMP_NUM_THREADS=1 .venv/bin/python scripts/report_planning.py ends --workers 8 --out $P/check/phase4_replay_w0.json \
+    --dirs runs/phase4_planning/replay/default_dir_w0
+OMP_NUM_THREADS=1 .venv/bin/python scripts/report_planning.py ends --workers 16 --cache-dir $C \
+    --out $P/check/phase5_batch.json --canonical-files data/generated/ur3/phase5_batch/*/chunk_*.canonical.h5
+OMP_NUM_THREADS=1 .venv/bin/python scripts/report_planning.py ends --workers 8 --cache-dir $C \
+    --out $P/check/phase2_arm6.json --canonical-files \
+    data/generated/ur3/technique_phase2/arm6_{none,h4_ret0_contact10}_{makemeahanzi,ma_shan_zheng,lxgw_wenkai,noto_serif_sc}.canonical.h5
+.venv/bin/python $P/scripts/compare_rows.py phase3 runs/technique_metrics/phase4_robot.json $P/check/phase4_robot.json
+.venv/bin/python $P/scripts/compare_rows.py phase2 runs/technique_eval/phase2/arm6/end_metrics.json \
+    $P/check/phase2_arm6.json none=none h4_ret0_contact10=ends
+```
+
+The 16 arm canonical files (33.3 GB, 41.7–43.1 KB per row) were removed after measuring; their measures are in
+`$P/arm_ends.json`, `$P/arm_table_{none,ends}.json` and `$P/arm/`. The video files
+`data/generated/ur3/technique_phase5/video_{none,ends}_15_lxgw_wenkai.canonical.h5` (158 MB) are kept.
