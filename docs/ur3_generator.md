@@ -73,7 +73,9 @@ The arm and gripper ids (`ArmIndex`) and `gripper_pen_ctrl` are those of the arm
 - `UR3CanonicalOutput(path, language, backend_config, brush)`: wraps BURGER's `CanonicalWriter`; `add(episode)` stores
   the episode as `ep_<svg_index>`; `close()` completes the file and returns `num_episodes` and `total_steps` of
   `validate_file(require_painter=True)`. `brush` is None for the pen tool; for the brush tool the file's robot is
-  `ur3_ag105145_brush` and its generation record `{"tool": "brush", "brush": BrushConfig}`.
+  `ur3_ag105145_brush` and its generation record `{"tool": "brush", "brush": <brush record>}`. The brush record
+  (`UR3CanonicalOutput.brush_record(brush)`) holds the `BrushConfig` fields and the `dragged` object only when
+  `BrushConfig.dragged` is set (`docs/ur3_brush.md`).
 
 14-D layout (real dataset): left arm joints shoulder_pan … wrist_3 (6), left gripper closure, right arm joints (6),
 right gripper closure. A closure is a finger-lookup command c (0 = open, 1 = closed), the `fingers_actuator` control
@@ -210,6 +212,8 @@ UR3BackendConfig(layout_path, layout_sha256, pen, canvas, mujoco_version, subste
                  ik_iterations, ik_tol_pos, ik_tol_rot, ik_damping, ik_max_step)
 class UR3CanonicalOutput:
     def __init__(self, path: Path, language: str, backend_config: UR3BackendConfig, brush: BrushConfig | None) -> None: ...
+    @staticmethod
+    def brush_record(brush: BrushConfig) -> dict[str, object]: ...  # asdict without `dragged` when it is None
     def add(self, episode: canonical.Episode) -> None: ...
     def close(self) -> dict[str, int]: ...
 

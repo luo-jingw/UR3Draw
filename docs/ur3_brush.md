@@ -1,9 +1,10 @@
 # UR3 Brush
 
-The brush is the second tool of the UR3 drawing scene, beside the pen (`docs/ur3_generator.md`). Its ink is a
-kinematic footprint model driven by the tip position and the press depth. The footprints are stamped into a paper
-ink raster, and the raster is shown through a paper texture that `cam_high` and the right wrist camera render. The
-arm, IK, rig limits and canvas fit are those of the pen: the brush tip is the same site at the same offset.
+The brush is the second tool of the UR3 drawing scene, beside the pen (`docs/ur3_generator.md`). Its ink comes from a
+footprint model driven by the tip position and the press depth: the kinematic model or the dragged-contact model,
+selected by the brush configuration (section Footprint model). The footprints are stamped into a paper ink raster,
+and the raster is shown through a paper texture that `cam_high` and the right wrist camera render. The arm, IK, rig
+limits and canvas fit are those of the pen: the brush tip is the same site at the same offset.
 
 Files: `configs/brush.json`, `configs/brush_dragged.json`, `ur3_draw/config/brush_config.py`,
 `ur3_draw/config/dragged_footprint_config.py`, `ur3_draw/brush/` (`footprint_protocol.py`, `footprint_model.py`,
@@ -63,9 +64,33 @@ right.
 belly centre towards the bristle tip), `polygon_xy` (convex outline, counter-clockwise) and `handle_xy` (the handle
 axis). `build_footprint_model(config, substep_dt)` (`ur3_draw/brush/footprint_factory.py`) is the only place that
 selects a model: `BrushFootprintModel(config)` when `BrushConfig.dragged` is None, otherwise
-`DraggedFootprintModel(config.dragged, config.max_depth, substep_dt)`. `substep_dt` is the time of one update; in
-`BrushInk` it is 1 / 160 s (20 Hz control, 8 sub-steps). World xy in metres, press depth d = paper top − tip-site z,
-d clipped to `max_depth`; the handle xy is the tip site's xy (the handle is vertical).
+`DraggedFootprintModel(config.dragged, config.max_depth, substep_dt)`. `substep_dt` is the time of one update. World
+xy in metres, press depth d = paper top − tip-site z, d clipped to `max_depth`; the handle xy is the tip site's xy
+(the handle is vertical).
+
+### Model selection
+
+`BrushConfig.dragged` selects the model: absent from the brush JSON (`configs/brush.json`), the kinematic model;
+present (`configs/brush_dragged.json`), the dragged-contact model with its parameters. Every consumer builds the model
+with `build_footprint_model` or receives it as a `FootprintModel`:
+
+| Consumer | Model |
+|---|---|
+| `BrushInk` (`ur3_draw/runtime/brush_ink.py`) | `build_footprint_model(config, INK_SUBSTEP_DT)`; `INK_SUBSTEP_DT` = 1 / (`CONTROL_FREQ` · `INK_SUBSTEPS`) = 1 / 160 s, from the control rate of `ur3_draw/runtime/episode_runner.py` (20 Hz) and the 8 ink sub-steps per control step |
+| `GlyphPlanner` | `build_footprint_model(cell.brush, INK_SUBSTEP_DT)`, passed to its `BrushTargetBuilder` |
+| `BrushTargetBuilder`, `PressPlanner.profile` / `depths`, `StrokeTechniquePlanner.plan` | a `FootprintModel` argument |
+| `scripts/report_planning.py` (`arc`; `ends`, `contact` and `images` rebuild the recorded brush) | the factory, or `BrushInk` / `GlyphPlanner` of the recorded brush |
+| `scripts/brush_episode_video.py` | `BrushInk` of the recorded brush; the panel outline is `BrushInk.footprint().polygon_xy` |
+| `scripts/probe_footprint.py` | the factory per configuration |
+
+`scripts/write_glyphs.py --brush configs/brush_dragged.json` writes episodes with the dragged model.
+`scripts/generate_ur3.py --tool brush` and `scripts/generate_glyph_batch.py` read `configs/brush.json`.
+
+Records: the `generation` attribute of a brush file and the `brush` object of `write_glyphs.py`'s `summary.json` hold
+`UR3CanonicalOutput.brush_record(brush)`: the `BrushConfig` fields, plus the `dragged` object only when it is set, so a
+kinematic brush is recorded as before the dragged model existed (files written at commits `287c0e4` to `b967e85`
+carry `"dragged": null`). `report_planning.py` (`EndInputs.brush`) and `brush_episode_video.py` rebuild the
+`dragged` object as a `DraggedFootprintConfig` and read a record without it, or with null, as kinematic.
 
 ### Kinematic model
 
@@ -239,14 +264,16 @@ end, so a blob of radius 1.5 W (press_ratio 3 at full growth) reads 2.84.
   1. 8 sub-steps from the previous step's tip (one for the first update after `reset`). The tip xy is interpolated.
      The depth is interpolated while pressed at both ends; otherwise the sub-steps before the last have depth 0 and
      the last has the step's depth.
-  2. `BrushFootprintModel.advance` per sub-step; each footprint is stamped into the `PaperRaster`.
+  2. The footprint model's `advance` per sub-step (`build_footprint_model(config, INK_SUBSTEP_DT)`, section Footprint
+     model); each footprint is stamped into the `PaperRaster`.
   3. The texels over the stamped bounding box are written into `model.tex_data`; `texture_id` is returned.
   4. Tuft visual from the step's depth d (clipped to `max_depth`): the visible length is L − d and the radius grows by
      √(L / (L − d)) (constant ellipsoid volume). The centre moves d / 2 towards the ferrule, so the tuft ends at the
      paper top. The geom's `geom_size` and `geom_pos` change and `kinematics` is returned.
   5. Recorded: press depth after the step (0 in the air), the last footprint's bristle direction ((0, 0) in the air)
      and its belly radius (0 in the air).
-  `count()` counts the updates that stamped a footprint. `coverage` is the share of points on inked raster pixels.
+  `count()` counts the updates that stamped a footprint. `footprint()` is the footprint of the latest update's last
+  sub-step (None after `reset` and in the air). `coverage` is the share of points on inked raster pixels.
 - `CameraRenderer` owns one explicit view per camera: GL context, `MjrContext` (font scale 150, offscreen),
   `MjvScene`, default `MjvOption`, fixed `MjvCamera`. It renders with the steps of `mujoco.Renderer`.
   `upload_texture(id)` runs `mjr_uploadTexture` in every camera's context.
@@ -264,7 +291,8 @@ Brush episodes carry the pen episode keys, without `arrays/ink_dots_xyz`, plus:
 | `obs/ink_count` | (T,) int32 | inking updates before row t |
 
 The canonical file's robot is `ur3_ag105145_brush` and its `generation` attribute is
-`{"tool": "brush", "brush": <BrushConfig>}`. Pen files keep robot `ur3_ag105145_pen` and generation `{}`.
+`{"tool": "brush", "brush": <brush record>}` (`UR3CanonicalOutput.brush_record`: the `BrushConfig` fields, `dragged`
+only when set). Pen files keep robot `ur3_ag105145_pen` and generation `{}`.
 `scripts/generate_ur3.py --tool brush` writes such files.
 
 ## Interfaces
@@ -319,9 +347,12 @@ class SceneFactory:
     def brush_scene(self, canvas: CanvasConfig, brush: BrushConfig) -> DrawingScene: ...
 
 # ur3_draw/runtime/brush_ink.py
+INK_SUBSTEPS: int = 8  # footprint updates per control step
+INK_SUBSTEP_DT: float  # 1 / (CONTROL_FREQ * INK_SUBSTEPS) s, the substep_dt of the footprint model
 class BrushInk:  # InkModel
     def __init__(self, model: mujoco.MjModel, texture_id: int, tuft_geom_id: int, canvas: CanvasConfig,
-                 frame: PainterFrame, config: BrushConfig) -> None: ...
+                 frame: PainterFrame, config: BrushConfig) -> None: ...  # build_footprint_model(config, INK_SUBSTEP_DT)
+    def footprint(self) -> BrushFootprint | None: ...  # last sub-step's footprint of the latest update
 ```
 
 `SheetSpecBuilder`, `DrawingScene`, `CameraRenderer`, `InkModel`, `InkPool`, `UR3DrawingEnv`, `EpisodeRunner` and
@@ -330,7 +361,8 @@ class BrushInk:  # InkModel
 State ownership: `BrushFootprintModel` owns the bristle direction and the last tip xy. `DraggedFootprintModel` owns
 the contact, the deflection and the press level. `build_footprint_model` alone maps a `BrushConfig` to a model.
 `PaperRaster` owns the mask.
-`BrushInk` owns the paper texture's `model.tex_data`, the tuft's `geom_size` and `geom_pos`, and the step records.
+`BrushInk` owns its footprint model, the paper texture's `model.tex_data`, the tuft's `geom_size` and `geom_pos`, and
+the step records.
 
 ## Measurements
 
@@ -515,14 +547,21 @@ to the stroke's own outline polygon.
 ### Press planner
 
 `PressPlanner(config, direction, substeps).profile(samples, model)` → `PressProfile`; `depths` returns its depth.
+`model` is the brush's `FootprintModel` (section Footprint model → Model selection).
 
 - Heading h_k: from sample k − 1 to k (sample 0: towards sample 1).
-- `direction` False (naive, the prototype's rule): bristles taken to trail the heading, swept width 2 k_radius d, so
-  d = (w/2) / k_radius.
+- `direction` False (naive, the prototype's rule): bristles taken to trail the heading, `swept_width(d, h, −h)`:
+  2 k_radius d for the kinematic model, so d = (w/2) / k_radius; 2 k_width d for the dragged model (its belly at
+  press level 0), so d = (w/2) / k_width.
 - `direction` True: the footprint model is advanced along the samples as `BrushInk` advances it (touch-down at
-  sample 0 with the bristles at the tip set, then `substeps` = 8 interpolated updates per sample interval). Each
-  sample is inverted with its own simulated bristle direction u_k: d_k = w_k / (`swept_width(max_depth, h_k, u_k)` /
-  `max_depth`). The swept width is proportional to the depth up to `max_depth`.
+  sample 0 in the model's reset state: the kinematic tip set, the dragged `init_angle_deg` deflection; then
+  `substeps` = 8 interpolated updates per sample interval), all at the probe depth `max_depth`. Each sample is
+  inverted with its own simulated bristle direction u_k: d_k = w_k / (`swept_width(max_depth, h_k, u_k)` /
+  `max_depth`). The swept width is proportional to the depth up to `max_depth`. The kinematic turning does not
+  depend on the depth, so the simulated direction is the one `BrushInk` produces (Measurements, existing planner with
+  the dragged-contact model: 0.00° under ideal tracking). The dragged deflection follows the contact's pursuit at the
+  lag of the probe depth (9.9 mm at 14 mm), longer than the lag at the written depth, so it re-aligns more slowly
+  than in `BrushInk` (9.4–9.7° apart on average at 15 cm).
 - d is clipped to [0, `max_depth`]; a sample whose width exceeds the swept width at `max_depth` is clipped.
 
 Where the heading passes the tip-set direction (ISSUE-009), the simulated bristle direction swings across the stroke.
@@ -683,11 +722,26 @@ depth) to an ink model without the arm: the ink under ideal tracking.
   `StrokeEndAnalyzer(StrokeEndSettings.default())` for either technique), with the steps per character, grouped by
   technique ("none", "ends", or "ends(...)" listing the settings that differ from `TechniqueSettings.default()`),
   end points, source and box. It refuses a recorded `end_settings` other than the default, which `GlyphPlanner` uses.
+  The groups do not separate brushes or planner modes, so runs of different models or planners are measured in
+  separate invocations.
+- Contact (`report_planning.py contact`, same inputs as `ends`): the plans are rebuilt as in `ends`, their tips are fed
+  to `BrushInk` of the recorded brush (ideal tracking), and for canonical files the stored tips `obs/pen_tip_world`
+  (arm; row t from the observation of row t + 1, the last row not rebuilt; the rebuilt mask is compared with
+  `arrays/paper_mask`). On the row of each body sample the contact is `BrushInk.footprint().centre_xy` (the belly
+  centre; the handle axis for the kinematic model). Per sample: its distance to the stroke's planned sample polyline
+  (the median the handle follows, extended for `ends`) and to the sample itself; NaN (lifted) without a footprint
+  on the row. Corners: the turn at a sample is the angle between the chords over 4 mm of arc before and after it (none
+  within 4 mm of an end); a run of samples turning more than 45° holds one vertex (its largest turn); a corner
+  window holds the samples from a vertex to 10 mm of arc after it. Per (model, technique, ink, box, source) and the
+  four main sources pooled: samples and lifted samples, mean / p95 / max of the distance to the median over all
+  samples, at the vertices and in the windows, and of the distance to the own sample.
 
 ### `scripts/write_glyphs.py`
 
 Characters × sources (`makemeahanzi` and the registered fonts of the font catalog) × em box sizes, one character
-per episode, with `--planner naive|direction`, `--technique none|ends` and `--brush <config>`. With `ends`, the
+per episode, with `--planner naive|direction`, `--technique none|ends` and `--brush <config>` (the footprint model:
+`configs/brush.json` kinematic, `configs/brush_dragged.json` dragged; `summary.json` records the brush as the
+`generation` attribute does). With `ends`, the
 technique options `--contact-depth`, `--press-step`, `--reverse-length`, `--head-factor`, `--head-dwell-rows`,
 `--return-length` and `--tail-hold-rows` set `TechniqueSettings` (defaults `TechniqueSettings.default()`).
 `--cache-dir` reads registered glyphs through the registration cache. Each episode carries the brush episode keys
@@ -709,8 +763,10 @@ group under `episodes`, e.g. `ep_0`) as 1520 × 450 frames: header "UR3 毛笔 <
 then `cam_high` (scaled 2×), the wrist camera (1.5×) and a 400 px top-down panel of the paper around the em box
 (1 cm margin). Frame t is observation row t, the state before step t. The top-down ink is the episode's own ink model:
 `BrushInk` of the brush scene with the file's generation brush, reset before row 0 and updated at row t ≥ 1 with
-`obs/pen_tip_world[t]`, the tip after step t − 1. While the brush presses, the footprint of that update is outlined in
-red (belly disc and bristle tip from the ink record's `bristle_dir`, `footprint_radius` and press depth). The video
+`obs/pen_tip_world[t]`, the tip after step t − 1 (the footprint model of the recorded brush, section Footprint model
+→ Model selection). While the brush presses, the footprint of that update's last sub-step (`BrushInk.footprint()`) is
+drawn from the model's own outline `polygon_xy` in red, with the handle axis `handle_xy` as a blue dot: the dot is the
+belly centre for the kinematic model and leads the trailing footprint for the dragged model. The video
 runs at twice the control rate (40 fps), holds the last frame for 1 s and is encoded as H.264 yuv420p with
 `+faststart` (CRF 23) by the ffmpeg binary of `third_party/BURGER/.venv-lerobot-export` (imageio-ffmpeg). The tip
 after the last step is not stored, so the last update is not rebuilt; the script prints the stored press depth after
@@ -738,8 +794,8 @@ class StrokeProfiler:
 PressProfile(depth, target_width, heading, bristle_dir, width_per_depth, clipped)  # per sample
 class PressPlanner:
     def __init__(self, config: BrushConfig, direction: bool, substeps: int) -> None: ...
-    def depths(self, samples: StrokeSamples, model: BrushFootprintModel) -> np.ndarray: ...
-    def profile(self, samples: StrokeSamples, model: BrushFootprintModel) -> PressProfile: ...
+    def depths(self, samples: StrokeSamples, model: FootprintModel) -> np.ndarray: ...
+    def profile(self, samples: StrokeSamples, model: FootprintModel) -> PressProfile: ...
 
 # ur3_draw/brush_planning/stroke_ends.py
 StrokeEndSettings(tangent_arc, profile_spacing, body_span, head_reach, tail_reach, hidden_ratio, tapered_ratio)
@@ -759,7 +815,7 @@ StrokeTechnique(path, samples, profile, entry, body, sample_rows, exit)
 class StrokeTechniquePlanner:
     def __init__(self, settings: TechniqueSettings) -> None: ...
     def plan(self, samples: StrokeSamples, ends: StrokeEnds, em: float, planner: PressPlanner,
-             model: BrushFootprintModel) -> StrokeTechnique: ...
+             model: FootprintModel) -> StrokeTechnique: ...
     def path(self, samples: StrokeSamples, ends: StrokeEnds, em: float) -> TechniquePath: ...
     def entry_rows(self, samples: StrokeSamples, path: TechniquePath) -> TechniqueRows: ...
     def body_rows(self, samples: StrokeSamples, path: TechniquePath, inverted: PressProfile, depth: np.ndarray,
@@ -772,7 +828,7 @@ MotionSettings(spacing, travel_step, lift_height, approach_height, approach_step
 PlannedStroke(glyph, stroke, samples, profile, rows)
 BrushPlan(targets_burger, depth, stroke_index, strokes)
 class BrushTargetBuilder:
-    def __init__(self, profiler: StrokeProfiler, planner: PressPlanner, model: BrushFootprintModel,
+    def __init__(self, profiler: StrokeProfiler, planner: PressPlanner, model: FootprintModel,
                  canvas: CanvasConfig, motion: MotionSettings, technique: StrokeTechniquePlanner | None = None,
                  ends: StrokeEndAnalyzer | None = None) -> None: ...
     def build(self, glyphs: list[tuple[Glyph, GlyphPlacement]]) -> BrushPlan: ...
@@ -809,6 +865,8 @@ class StrokeWidthProbe:
 
 State ownership: `BrushPlan` owns the planned depth per row and is written only by `BrushTargetBuilder.build`.
 With the direction term, `PressPlanner` resets the footprint model it is given before and after the simulation.
+The planning footprint model is `GlyphPlanner`'s own instance (`build_footprint_model(cell.brush, INK_SUBSTEP_DT)`),
+separate from the one `BrushInk` stamps with.
 `StrokeEnds` and `StrokeTechnique` are computed per stroke and not stored; the technique and its settings of an
 episode are its `motion` attribute.
 
@@ -1363,6 +1421,168 @@ Images and videos (glyph-overlap colours: ink on the glyph black, glyph not inke
   (a pink blob with `none`), the tip of 心's 卧钩 and the tips of 永's 点, 撇 and 竖钩 hook. The blue wedges at the upper left
   of heads and the pink band along the lower side of strokes remain in both.
 
+#### Existing planner with the dragged-contact model
+
+Measured on 2026-11-20, MuJoCo 3.17.0, EGL on the RTX 5090 (no other GPU jobs; another user's short CPU jobs; 24 arm
+and 8 replay processes started at once). The existing planner and techniques run with `configs/brush.json`
+(kinematic) and `configs/brush_dragged.json` (dragged), `--technique none` and `ends` (`TechniqueSettings.default()`).
+Raw output: `runs/brush_model_eval/phase3/` (`bitwise/`, `check/`, `ideal/`, `arm/`, `yw/` obs dirs, `ends/`,
+`contact/`, `table/` JSON, `tables.md` with every source and both planners, `bristle_check.txt`, `images/`, `videos/`,
+`scripts/`).
+
+The kinematic configuration is unchanged by the model selection:
+- Plans: 永你好世界 × the four main sources × 6 and 15 cm × naive and direction × `none` and `ends`, 160 plans (45,927
+  rows `none`, 45,058 `ends`): all 10,728 arrays (`targets_burger`, `depth`, `stroke_index`; per stroke the samples,
+  the six `PressProfile` fields and the sample rows; the planner and motion records) are bitwise equal to commit
+  `b967e85` (`bitwise/baseline_master_b967e85.npz`, `compare_kinematic.txt`).
+- Arm: 永 in LXGW WenKai at 15 cm, direction, `none` and `ends`: all 18 episode datasets (`arrays/paper_mask`
+  included) and all 23 episode attributes are bitwise equal to `b967e85` and to episode `ep_0` of
+  `data/generated/ur3/technique_phase5/video_{none,ends}_15_lxgw_wenkai.canonical.h5`, written before the dragged model.
+  The `generation` attribute and the `summary.json` brush record equal those files' byte for byte (`b967e85` wrote
+  `"dragged": null`; `compare_arm.txt`).
+- `report_planning.py ends` reproduces `runs/technique_eval/phase5/ideal_ends.json` (4,764 episodes, 40 rows, 10,000
+  numeric fields) and `video_ends.json` (6 episodes, 8 rows, 2,000 fields): largest difference 0; the rebuilt plans
+  give the stored overlaps and row counts in every group (`check/`).
+- Plan and replay time, 20 LXGW WenKai characters at 15 cm, `ends`, one process: 55 / 188 ms per character before and
+  after.
+
+Dragged baseline runs:
+- Ideal tracking: the 50 characters of `runs/technique_eval/phase2/chars50_seed0.txt` × the four main sources ×
+  15 cm, `--replay-only`, naive and direction planner; 198 episodes per cell (订 and 识 fail registration in Noto
+  Serif SC).
+- Arm: its first 20 characters (`chars20_arm.txt`) × the four sources × 7 cm, direction planner; 79 episodes per cell
+  (订 fails). The kinematic runs of the same sets are the reference.
+- 永 and 我 × the four sources × 7 and 15 cm on the arm, and under ideal tracking at 15 cm, for the images and the video.
+
+Whole glyph (IoU / precision / recall, mean per episode):
+
+| Source | Technique | Ideal 15 cm, naive: kinematic / dragged IoU | Ideal 15 cm, direction: kinematic | dragged | Arm 7 cm: kinematic | dragged | Ideal 7 cm (arm set): kinematic / dragged IoU |
+|---|---|---|---|---|---|---|---|
+| `makemeahanzi` | `none` | 0.887 / 0.643 | 0.874 / 0.969 / 0.899 | 0.650 / 0.789 / 0.787 | 0.697 / 0.935 / 0.731 | 0.529 / 0.815 / 0.600 | 0.848 / 0.581 |
+| `makemeahanzi` | `ends` | 0.886 / 0.691 | 0.875 / 0.967 / 0.902 | 0.698 / 0.856 / 0.790 | 0.723 / 0.929 / 0.765 | 0.560 / 0.830 / 0.631 | 0.847 / 0.612 |
+| `ma_shan_zheng` | `none` | 0.858 / 0.628 | 0.848 / 0.959 / 0.880 | 0.644 / 0.782 / 0.784 | 0.736 / 0.948 / 0.766 | 0.579 / 0.837 / 0.652 | 0.838 / 0.601 |
+| `ma_shan_zheng` | `ends` | 0.860 / 0.664 | 0.851 / 0.956 / 0.886 | 0.677 / 0.814 / 0.801 | 0.762 / 0.946 / 0.796 | 0.603 / 0.850 / 0.674 | 0.840 / 0.628 |
+| `lxgw_wenkai` | `none` | 0.878 / 0.710 | 0.873 / 0.974 / 0.894 | 0.720 / 0.847 / 0.827 | 0.758 / 0.954 / 0.786 | 0.630 / 0.870 / 0.694 | 0.854 / 0.665 |
+| `lxgw_wenkai` | `ends` | 0.888 / 0.763 | 0.885 / 0.973 / 0.907 | 0.771 / 0.894 / 0.848 | 0.780 / 0.953 / 0.812 | 0.664 / 0.897 / 0.718 | 0.863 / 0.705 |
+| `noto_serif_sc` | `none` | 0.828 / 0.674 | 0.818 / 0.967 / 0.841 | 0.685 / 0.855 / 0.774 | 0.692 / 0.943 / 0.722 | 0.578 / 0.870 / 0.632 | 0.795 / 0.612 |
+| `noto_serif_sc` | `ends` | 0.845 / 0.718 | 0.836 / 0.966 / 0.861 | 0.727 / 0.888 / 0.800 | 0.725 / 0.940 / 0.760 | 0.620 / 0.884 / 0.674 | 0.813 / 0.655 |
+| main four | `none` | 0.863 / 0.664 | 0.854 / 0.967 / 0.879 | 0.675 / 0.818 / 0.793 | 0.721 / 0.945 / 0.752 | 0.579 / 0.848 / 0.645 | 0.834 / 0.615 |
+| main four | `ends` | 0.870 / 0.709 | 0.862 / 0.966 / 0.889 | 0.718 / 0.863 / 0.810 | 0.748 / 0.942 / 0.783 | 0.612 / 0.865 / 0.674 | 0.841 / 0.650 |
+
+Steps per character (main four): ideal 15 cm 955 (kinematic) and 961 (dragged) with `none` and the direction planner,
+969 with naive, 910 with `ends` for both models and planners; arm 7 cm 732–733 (`none`) and 742 (`ends`).
+
+End discs, the four main sources pooled (radius 0.04 em; mean per end of IoU / precision / recall; ends per technique:
+ideal 1,897 heads (1,345 EXPOSED, 552 HIDDEN) and 1,897 tails (540 TAPERED, 1,357 RETURNING), arm 836 heads (591 /
+245) and 836 tails (238 / 598); naive and the ideal tracking of the arm set in `tables.md`):
+
+| Tracking | End points | Model | Technique | Head disc | Tail disc | EXPOSED heads | HIDDEN heads | TAPERED tails | RETURNING tails | S3 stroke |
+|---|---|---|---|---|---|---|---|---|---|---|
+| ideal, 15 cm, direction | ORIGINAL | kinematic | `none` | 0.812 / 0.906 / 0.891 | 0.819 / 0.985 / 0.828 | 0.815 / 0.922 / 0.879 | 0.806 / 0.868 / 0.922 | 0.701 / 0.962 / 0.720 | 0.866 / 0.994 / 0.871 | 0.963 |
+| ideal, 15 cm, direction | ORIGINAL | kinematic | `ends` | 0.826 / 0.901 / 0.911 | 0.848 / 0.971 / 0.868 | 0.832 / 0.916 / 0.902 | 0.812 / 0.864 / 0.933 | 0.764 / 0.937 / 0.804 | 0.881 / 0.985 / 0.893 | 0.966 |
+| ideal, 15 cm, direction | ORIGINAL | dragged | `none` | 0.585 / 0.603 / 0.960 | 0.414 / 0.964 / 0.430 | 0.600 / 0.623 / 0.950 | 0.548 / 0.554 / 0.984 | 0.409 / 0.971 / 0.421 | 0.416 / 0.962 / 0.433 | 0.745 |
+| ideal, 15 cm, direction | ORIGINAL | dragged | `ends` | 0.623 / 0.660 / 0.933 | 0.548 / 0.972 / 0.563 | 0.648 / 0.690 / 0.926 | 0.564 / 0.586 / 0.951 | 0.553 / 0.978 / 0.564 | 0.546 / 0.969 / 0.562 | 0.890 |
+| ideal, 15 cm, direction | EXTENDED | kinematic | `none` | 0.766 / 0.873 / 0.862 | 0.757 / 0.955 / 0.767 | 0.766 / 0.888 / 0.842 | 0.768 / 0.836 / 0.909 | 0.618 / 0.907 / 0.633 | 0.813 / 0.974 / 0.820 | 0.936 |
+| ideal, 15 cm, direction | EXTENDED | kinematic | `ends` | 0.790 / 0.872 / 0.897 | 0.815 / 0.963 / 0.840 | 0.797 / 0.890 / 0.885 | 0.776 / 0.829 / 0.927 | 0.734 / 0.928 / 0.777 | 0.847 / 0.976 / 0.865 | 0.962 |
+| ideal, 15 cm, direction | EXTENDED | dragged | `none` | 0.510 / 0.538 / 0.940 | 0.348 / 0.838 / 0.371 | 0.530 / 0.567 / 0.922 | 0.462 / 0.469 / 0.985 | 0.323 / 0.822 / 0.339 | 0.358 / 0.844 / 0.383 | 0.748 |
+| ideal, 15 cm, direction | EXTENDED | dragged | `ends` | 0.544 / 0.574 / 0.939 | 0.471 / 0.955 / 0.492 | 0.569 / 0.607 / 0.923 | 0.485 / 0.493 / 0.976 | 0.482 / 0.964 / 0.497 | 0.467 / 0.951 / 0.489 | 0.858 |
+| arm, 7 cm, direction | ORIGINAL | kinematic | `none` | 0.693 / 0.924 / 0.738 | 0.502 / 0.979 / 0.509 | 0.688 / 0.941 / 0.722 | 0.704 / 0.883 / 0.779 | 0.405 / 0.956 / 0.417 | 0.540 / 0.988 / 0.545 | 0.920 |
+| arm, 7 cm, direction | ORIGINAL | kinematic | `ends` | 0.680 / 0.924 / 0.729 | 0.763 / 0.935 / 0.806 | 0.659 / 0.948 / 0.688 | 0.731 / 0.868 / 0.828 | 0.686 / 0.821 / 0.807 | 0.793 / 0.981 / 0.806 | 0.954 |
+| arm, 7 cm, direction | ORIGINAL | dragged | `none` | 0.543 / 0.649 / 0.756 | 0.170 / 0.941 / 0.176 | 0.553 / 0.662 / 0.755 | 0.520 / 0.616 / 0.758 | 0.112 / 0.893 / 0.116 | 0.192 / 0.960 / 0.199 | 0.841 |
+| arm, 7 cm, direction | ORIGINAL | dragged | `ends` | 0.544 / 0.672 / 0.736 | 0.350 / 0.962 / 0.358 | 0.556 / 0.698 / 0.726 | 0.516 / 0.610 / 0.760 | 0.390 / 0.948 / 0.400 | 0.334 / 0.967 / 0.341 | 0.887 |
+| arm, 7 cm, direction | EXTENDED | kinematic | `none` | 0.663 / 0.902 / 0.715 | 0.424 / 0.927 / 0.431 | 0.650 / 0.917 / 0.689 | 0.693 / 0.868 / 0.780 | 0.320 / 0.836 / 0.327 | 0.466 / 0.964 / 0.473 | 0.879 |
+| arm, 7 cm, direction | EXTENDED | kinematic | `ends` | 0.665 / 0.915 / 0.721 | 0.747 / 0.927 / 0.796 | 0.643 / 0.942 / 0.676 | 0.719 / 0.851 / 0.830 | 0.679 / 0.806 / 0.814 | 0.774 / 0.975 / 0.789 | 0.943 |
+| arm, 7 cm, direction | EXTENDED | dragged | `none` | 0.500 / 0.605 / 0.750 | 0.178 / 0.540 / 0.188 | 0.506 / 0.621 / 0.735 | 0.487 / 0.567 / 0.787 | 0.116 / 0.333 / 0.122 | 0.203 / 0.622 / 0.214 | 0.688 |
+| arm, 7 cm, direction | EXTENDED | dragged | `ends` | 0.509 / 0.627 / 0.734 | 0.287 / 0.945 / 0.298 | 0.519 / 0.656 / 0.711 | 0.486 / 0.556 / 0.791 | 0.311 / 0.946 / 0.323 | 0.278 / 0.945 / 0.289 | 0.869 |
+
+Contact on the row of each body sample, distance to the planned median (mm, mean / p95; `report_planning.py
+contact`, the four main sources pooled; per source in `tables.md`):
+
+| Tracking | Planner | Model | Technique | Samples (lifted) | All samples | Corners: vertices, mean / p95 at them | Corner windows: samples, mean / p95 | Largest | Contact to its own sample |
+|---|---|---|---|---|---|---|---|---|---|
+| ideal, 15 cm | naive | dragged | `none` | 61,904 (0) | 0.63 / 1.89 | 717, 0.74 / 1.78 | 4,191, 1.53 / 3.43 | 5.95 | 5.78 / 8.73 |
+| ideal, 15 cm | naive | dragged | `ends` | 66,972 (0) | 0.59 / 1.82 | 758, 0.70 / 1.75 | 4,444, 1.50 / 3.42 | 6.02 | 5.66 / 8.63 |
+| ideal, 15 cm | direction | dragged | `none` | 61,904 (0) | 0.59 / 1.80 | 717, 0.76 / 1.77 | 4,191, 1.48 / 2.90 | 5.35 | 5.67 / 8.52 |
+| ideal, 15 cm | direction | dragged | `ends` | 66,972 (0) | 0.55 / 1.80 | 758, 0.72 / 1.75 | 4,444, 1.45 / 2.88 | 5.41 | 5.56 / 8.44 |
+| ideal, 15 cm | either | kinematic | either | as dragged | 0.00 / 0.00 | 0.00 / 0.00 | 0.00 / 0.00 | 0.00 | 0.00 / 0.00 |
+| ideal, 7 cm (arm set) | direction | dragged | `none` | 12,836 (0) | 0.53 / 1.74 | 233, 0.31 / 0.91 | 1,303, 0.79 / 1.70 | 2.63 | 3.28 / 4.59 |
+| ideal, 7 cm (arm set) | direction | dragged | `ends` | 13,872 (0) | 0.50 / 1.80 | 263, 0.35 / 0.99 | 1,479, 0.79 / 1.73 | 2.68 | 3.25 / 4.55 |
+| arm, 7 cm | direction | kinematic | `none` | 12,836 (380) | 0.18 / 0.61 | 233, 0.38 / 0.77 | 1,303, 0.58 / 1.22 | 1.50 | 2.46 / 3.00 |
+| arm, 7 cm | direction | kinematic | `ends` | 13,872 (835) | 0.17 / 0.59 | 263, 0.38 / 0.78 | 1,479, 0.55 / 1.19 | 1.46 | 2.50 / 3.00 |
+| arm, 7 cm | direction | dragged | `none` | 12,836 (377) | 0.68 / 1.71 | 233, 0.36 / 1.19 | 1,303, 1.03 / 2.32 | 3.01 | 5.57 / 7.24 |
+| arm, 7 cm | direction | dragged | `ends` | 13,872 (835) | 0.63 / 1.82 | 263, 0.42 / 1.36 | 1,479, 1.04 / 2.29 | 3.14 | 5.60 / 7.22 |
+
+By position along the stroke (dragged, direction, ideal tracking at 15 cm, the first 60 episodes:
+`contact/by_position.txt`), mean / p95 / max (mm): first 2 mm of arc 1.57 / 1.79 / 1.80 (`none`) and 1.52 / 1.80 / 1.80
+(`ends`); 2–6 mm 1.17 / 1.79 / 1.80 and 0.96 / 1.80 / 1.80; from 12 mm to 6 mm before the tail 0.44 / 1.93 / 4.45 and
+0.46 / 1.95 / 4.43; the last 6 mm 0.36 / 1.18 / 3.73 and 0.28 / 0.91 / 2.62.
+
+On the arm (`report_planning.py table --ink ink`, the four sources pooled, `table/arm_*.json`):
+
+| Model | Technique | Per-sample width error mean / mean abs / p95 abs (mm) | Lateral offset (mm) | Missed share | Depth error mean / p95 (mm) | Tip error mean / p95 (mm) | IK non-converged | Limit counts | Steps / char |
+|---|---|---|---|---|---|---|---|---|---|
+| kinematic | `none` | −0.18 / 0.91 / 3.25 | 1.00 | 0.011 | 0.53 / 1.37 | 2.93 / 5.55 | 0 | 0 | 732 |
+| kinematic | `ends` | −0.14 / 0.80 / 2.75 | 0.79 | 0.004 | 0.53 / 1.67 | 2.94 / 5.55 | 0 | 0 | 742 |
+| dragged | `none` | −0.11 / 1.52 / 5.50 | 1.86 | 0.025 | 0.55 / 1.39 | 2.92 / 5.55 | 0 | 0 | 733 |
+| dragged | `ends` | −0.20 / 1.42 / 5.00 | 1.42 | 0.014 | 0.54 / 1.69 | 2.94 / 5.55 | 0 | 0 | 742 |
+
+Under ideal tracking at 15 cm (direction) the per-sample width error is −0.41 / 0.79 / 2.35 mm (kinematic `none`) and
++0.56 / 2.69 / 10.60 mm (dragged `none`), −0.36 / 0.83 / 2.55 and +0.20 / 2.30 / 8.75 mm with `ends`
+(`table/ideal_*.json`).
+
+- Whole glyph: the dragged model lowers pooled IoU under ideal tracking at 15 cm by 0.18 (`none`, 0.854 → 0.675) and
+  0.14 (`ends`, 0.862 → 0.718) with the direction planner, by 0.20 and 0.16 with naive; on the arm at 7 cm by 0.14
+  (0.721 → 0.579, 0.748 → 0.612). Precision falls more than recall (0.967 → 0.818, recall 0.879 → 0.793). `ends`
+  raises the dragged IoU by 0.04–0.05 under ideal tracking and 0.03 on the arm, as for the kinematic model. From ideal
+  tracking to the arm at 7 cm the dragged IoU falls by 0.036–0.038, the kinematic by 0.093–0.113.
+- Heads: the dragged head discs have precision 0.60–0.66 and recall 0.93–0.96 (kinematic 0.90 / 0.89–0.91) at the
+  ORIGINAL end points under ideal tracking. The first plunge row (0.5 mm) touches down with the contact at
+  r(0.5 mm) = 1.8 mm along the reset deflection (view angle 150°: up and left in the top-down view). The plunge in
+  place and the 2 dwell rows of `none` keep the handle within the lag, so the contact holds there and the press level
+  grows by 0.083 per held row (a plunge to 5 mm reaches press level 0.76 and the dwell 0.93, with the contact
+  1.80 mm from the handle throughout), so the head gets a disc of up to twice the dragged radius beside the head,
+  outside the glyph. `ends` touches down at 1.0 mm contact depth after 2 plunge rows and
+  leaves smaller, teardrop-shaped blobs. The contact stays at that touch-down point for the first samples: 1.52–1.57 mm
+  mean distance to the median over the first 2 mm of arc, at most 1.80 mm, which sets the pooled p95 of 1.80 mm.
+- Tails: tail-disc recall falls to 0.43 (`none`) and 0.56 (`ends`) against 0.83 and 0.87 (ideal, ORIGINAL), 0.18
+  and 0.36 against 0.51 and 0.81 on the arm. The contact trails the handle by the lag (contact to its own sample
+  5.6–5.7 mm mean at 15 cm, 3.3 mm at 7 cm, against r = 1.5 + 0.6 d mm), so the ink stops about one lag before the
+  last sample. On the arm the tip also lags its target, and the contact is 5.6 mm from its own sample at 7 cm.
+- `ends` at TAPERED tails holds 4 rows at the tail end; the held contact grows a round blob there (the 撇 tails in the
+  video and the 永 / 我 images), where the kinematic model stamps the same footprint.
+- Corners: the contact cuts the inside of a corner; in the 10 mm after a vertex its distance to the median is
+  1.45–1.53 mm mean and 2.9–3.4 mm p95 at 15 cm (0.79 / 1.7 mm at 7 cm), the largest 5.4–6.0 mm. Along the middle
+  of the strokes the mean is 0.44–0.46 mm.
+- Direction planner: the simulated deflection at `max_depth` differs from the deflection `BrushInk` produces on the
+  same rows by 9.7° mean, 34.7° p95 and up to 179.7° (`none`; 9.4°, 33.5°, 180.0° `ends`), against 0.00° for the
+  kinematic model (`bristle_check.txt`: 20 characters × the four sources at 15 cm, 26,084 and 28,263 samples). With
+  the replayed deflection the swept width per depth is 0.991–0.992 of the planned one on average and 0.84–0.85 at
+  the 5th percentile. The direction planner gives the dragged model 0.009–0.011 more IoU than naive.
+- Arm tracking does not depend on the model: tip error 2.92–2.94 mm mean, 5.55 mm p95; depth error 0.53–0.55 mm mean;
+  IK, contacts and limit counts 0 in every cell. The ink rebuilt from the stored tips equals `arrays/paper_mask` in
+  every arm episode of both models (`report_planning.py contact`).
+- Runtime with 24 arm and 8 replay processes at once: an arm process of 20 characters at 7 cm took 193–215 s, a
+  replay process of 200 episodes at 15 cm 199–226 s. `report_planning.py ends`: 0.36–0.40 s per ideal episode and
+  0.56–0.59 s per arm episode (4 or 8 workers); `contact`: 26–29 s for 396 ideal episodes with 4 workers. Each
+  process held 432 MiB of GPU memory.
+- Storage: the 16 arm files took 9.7 GB (0.57–0.63 GB each, 41.7 KB per row); the 永 / 我 files 1.5 GB. They were
+  removed after measuring except `data/generated/ur3/brush_phase3/yw_dragged_ends_15.canonical.h5` (226 MB, the
+  video episodes).
+
+Images and video (glyph-overlap colours as above; handle path green, contact path red):
+- `images/{ideal_15cm,arm_7cm,arm_15cm}/<source>.png`: 永 and 我, glyph | kinematic `none` | kinematic `ends` |
+  dragged `none` | dragged `ends` with IoU / precision / recall. With the dragged model every stroke head carries a
+  blue disc up and to the left of the head (largest in Ma Shan Zheng, whose strokes are pressed deepest), the stroke
+  tails and hook tips stay pink for about one lag, the outer corners of 横折 and 横折钩 are pink while the red contact
+  path cuts inside, and the 撇 tails held by `ends` end in round blobs. At 7 cm the blobs are smaller and the dragged
+  strokes narrower than the kinematic ones.
+- `videos/永_lxgw_wenkai_15cm_ends_dragged.mp4` (arm, 15.6 s, 0.40 MB) from episode `ep_4` of
+  `yw_dragged_ends_15.canonical.h5`: the red outline is the dragged teardrop trailing the blue handle dot, its tip
+  pointing back along the stroke. The rebuilt ink differs from `arrays/paper_mask` in 0 of 997,920 pixels and the
+  rebuilt press depth from `arrays/press_depth` by 0. `videos/永_lxgw_wenkai_15cm_ends_kinematic.mp4` renders
+  episode `ep_0` of `data/generated/ur3/technique_phase5/video_ends_15_lxgw_wenkai.canonical.h5` (kinematic) with the
+  same script (0 differing pixels, the dot at the belly centre).
+
 ## Reproduction
 
 From the repository root (worktree: add `PYTHONPATH=<worktree>`):
@@ -1480,3 +1700,36 @@ OMP_NUM_THREADS=1 .venv/bin/python scripts/report_planning.py ends --workers 8 -
 The 16 arm canonical files (33.3 GB, 41.7–43.1 KB per row) were removed after measuring; their measures are in
 `$P/arm_ends.json`, `$P/arm_table_{none,ends}.json` and `$P/arm/`. The video files
 `data/generated/ur3/technique_phase5/video_{none,ends}_15_lxgw_wenkai.canonical.h5` (158 MB) are kept.
+
+Existing planner with the dragged-contact model (`P=runs/brush_model_eval/phase3`,
+`C=data/generated/ur3/phase5_glyph_cache`). The pre-change baselines were written at commit `b967e85` by
+`$P/scripts/plan_arrays.py save` and the two `base_*` arm runs below. `bash $P/scripts/run_all.sh` starts every
+episode run (16 arm processes of 20 characters, 8 of 永我, 8 replay processes of 200 episodes; about 4 min wall) and
+`bash $P/scripts/measure_all.sh` runs `ends` and `contact` per model and planner (about 1.5 min):
+
+```bash
+.venv/bin/python $P/scripts/plan_arrays.py compare $P/bitwise/baseline_master_b967e85.npz
+MUJOCO_GL=egl OMP_NUM_THREADS=1 .venv/bin/python scripts/write_glyphs.py --chars 永 --fonts lxgw_wenkai --sizes 0.15 \
+    --planner direction --technique ends --cache-dir $C --run brush_phase3 --name after_ends_15_lxgw_wenkai \
+    --obs-dir $P/bitwise/after_ends_15_lxgw_wenkai
+.venv/bin/python $P/scripts/compare_canonical.py data/generated/ur3/brush_phase3/after_ends_15_lxgw_wenkai.canonical.h5 \
+    ep_0 data/generated/ur3/technique_phase5/video_ends_15_lxgw_wenkai.canonical.h5 ep_0
+OMP_NUM_THREADS=1 .venv/bin/python scripts/report_planning.py ends --workers 24 --cache-dir $C \
+    --out $P/check/ideal_ends.json \
+    --dirs runs/technique_eval/phase5/ideal/{none,ends}_{7,15}_{makemeahanzi,ma_shan_zheng,lxgw_wenkai,noto_serif_sc}
+.venv/bin/python $P/scripts/compare_ends.py runs/technique_eval/phase5/ideal_ends.json $P/check/ideal_ends.json
+OMP_NUM_THREADS=1 .venv/bin/python scripts/write_glyphs.py --chars "$(cat runs/technique_eval/phase2/chars50_seed0.txt)" \
+    --fonts makemeahanzi,ma_shan_zheng,lxgw_wenkai,noto_serif_sc --sizes 0.15 --planner direction --technique ends \
+    --brush configs/brush_dragged.json --cache-dir $C --replay-only --obs-dir $P/ideal/dragged_ends_direction_15
+MUJOCO_GL=egl OMP_NUM_THREADS=1 .venv/bin/python scripts/write_glyphs.py --chars "$(cat runs/technique_eval/phase2/chars20_arm.txt)" \
+    --fonts lxgw_wenkai --sizes 0.07 --planner direction --technique none --brush configs/brush_dragged.json \
+    --cache-dir $C --run brush_phase3 --name arm7_dragged_none_lxgw_wenkai --obs-dir $P/arm/dragged_none_7_lxgw_wenkai
+OMP_NUM_THREADS=1 .venv/bin/python scripts/report_planning.py contact --workers 4 --cache-dir $C \
+    --out $P/contact/ideal_dragged_direction.json --dirs $P/ideal/dragged_{none,ends}_direction_15
+.venv/bin/python $P/scripts/tables.py $P > $P/tables.md
+PYTHONPATH=$PWD .venv/bin/python $P/scripts/bristle_check.py runs/technique_eval/phase2/chars50_seed0.txt 20
+PYTHONPATH=$PWD .venv/bin/python $P/scripts/yw_images.py ideal 15 $P/images/ideal_15cm
+MUJOCO_GL=egl .venv/bin/python scripts/brush_episode_video.py \
+    data/generated/ur3/brush_phase3/yw_dragged_ends_15.canonical.h5 ep_4 \
+    "LXGW WenKai「永」 字框 15 cm  技法 ends  拖曳接触模型" $P/videos/永_lxgw_wenkai_15cm_ends_dragged.mp4
+```
