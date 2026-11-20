@@ -189,6 +189,15 @@ What a new contributor must read or know before making the first change.
     the dragged-contact model. The dragged model depends on `substep_dt`, 1/160 s in `BrushInk` (20 Hz, 8 sub-steps).
   - `scripts/probe_footprint.py` runs the canonical motions on the CPU: about 9 s for two configurations, 7 s more
     for `--sweep`.
+  - `BrushInk` and `GlyphPlanner` build their models with `build_footprint_model(config, INK_SUBSTEP_DT)`
+    (`INK_SUBSTEP_DT` in `brush_ink.py`, from `CONTROL_FREQ`). Brush records go through
+    `UR3CanonicalOutput.brush_record`, which omits `dragged` when it is None; files written at `287c0e4`–`b967e85`
+    carry `"dragged": null`. `report_planning.py` and `brush_episode_video.py` read both forms.
+  - `report_planning.py contact` (contact-to-median distance) takes 26–29 s per 396 episodes with 4 workers; neither
+    `ends` nor `contact` separates models or planners, so each is run per configuration.
+  - Run `data/generated/ur3/brush_phase3/` holds only `yw_dragged_ends_15.canonical.h5` (226 MB: 永, 我 × 4 sources,
+    dragged, `ends`, 15 cm; the LXGW 永 video is `ep_4`).
+  - The BURGER ffmpeg binary (v9) takes `-fps_mode` and rejects `-vsync`.
 - Stroke-shape metrics (`docs/stroke_shapes.md`): `scripts/report_stroke_shapes.py glyphs` takes 136–138 s with 16
   processes (`OMP_NUM_THREADS=1`) for 300 characters × 4 sources × 2 boxes plus 16 replay dirs; `bcss` 11.6 s for 100
   images. The BCSS sample images have no redistribution licence: they are passed by path from outside the repository

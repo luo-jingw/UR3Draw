@@ -1110,3 +1110,69 @@ Windows scaled to the limb length; compare each stroke's ink with its own target
 raw values; measure the hook direction on the ink.
 
 ## Resolution
+
+# ISSUE-035
+
+Status: open
+
+Area: press planning with the dragged footprint (`ur3_draw/brush_planning/press_planner.py`)
+
+## Observation
+
+The direction planner simulates the bristle direction at `max_depth`, where the dragged lag is 9.9 mm, while the
+written depths give 3–6 mm. Planned and replayed deflection differ by 9.4–9.7° on average (p95 34–35°, up to 180°);
+the replayed swept width per depth is 0.99 of the planned value on average and 0.84–0.85 at p5. For the kinematic
+model the difference is 0.00°. The direction planner gains 0.009–0.011 IoU over the naive one with the dragged model.
+
+## Impact
+
+Depths inverted with the dragged model's deflection are off where the deflection is still turning.
+
+## Evidence
+
+`runs/brush_model_eval/phase3/bristle_check.txt`, `tables.md`.
+
+## Hypotheses
+
+The deflection depends on the depth through the lag; a fixed probe depth cannot match it.
+
+## Next Experiment
+
+Simulate the deflection at the inverted depths (fixed-point iteration), or along the contact path (plan Phase 4);
+compare width error and IoU.
+
+## Resolution
+
+# ISSUE-036
+
+Status: open
+
+Area: existing planner with the dragged footprint
+
+## Observation
+
+With `configs/brush_dragged.json` and the existing planner (50 characters × 4 sources at 15 cm, ideal tracking,
+direction planner), whole-glyph IoU falls from 0.854 to 0.675 (`none`) and from 0.862 to 0.718 (`ends`); on the arm at
+7 cm from 0.721 to 0.579 and from 0.748 to 0.612. Head-disc precision falls from about 0.90 to 0.60–0.66: the plunge
+and the 2 dwell rows hold the handle, so the press level reaches 0.76–0.93 and a disc spills up-left of each head.
+Tails stop one lag short (tail-disc recall 0.83 → 0.43, original end points); the contact cuts corners by 1.45–1.53 mm
+on average 10 mm after a corner; `ends` tail holds grow round blobs on TAPERED tails.
+
+## Impact
+
+The dragged model is not usable with the handle-path planner; plan Phases 4 and 5 target these effects.
+
+## Evidence
+
+`runs/brush_model_eval/phase3/tables.md`, `images/`, `contact/`; `docs/ur3_brush.md` → Measurements.
+
+## Hypotheses
+
+The planner places the handle on the median and holds it at touch-down; the dragged contact trails it by the lag and
+grows while held.
+
+## Next Experiment
+
+Contact-path handle rows (Phase 4) and entry and exit templates for the dragged model (Phase 5).
+
+## Resolution

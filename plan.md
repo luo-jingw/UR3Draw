@@ -301,7 +301,7 @@ None.
 
 ## Phase 3
 
-Phase Status: active
+Phase Status: completed
 
 Round: 2
 
@@ -342,7 +342,7 @@ Phase 1.
 
 ## Phase 4
 
-Phase Status: pending
+Phase Status: active
 
 Round: 3
 
@@ -354,6 +354,7 @@ The handle path that makes the dragged contact follow the median, with corner ar
 
 - `ur3_draw/brush_planning/contact_path.py` (new), `ur3_draw/brush_planning/target_builder.py`,
   `ur3_draw/brush_planning/__init__.py`
+- `scripts/report_stroke_shapes.py` (read dragged `brush` records as `report_planning.py` does)
 - `docs/ur3_brush.md`
 
 ### Structures
