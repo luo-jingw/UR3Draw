@@ -224,3 +224,62 @@ PRC template does not cover.
 
 Repeated batch runs over the same fonts, or a need for non-PRC stroke orders.
 
+# OPT-008
+
+Status: proposed
+
+Area: brush footprint model
+
+## Observation
+
+The kinematic footprint centres the belly on the handle axis. The MuJoCo flex tuft's footprint lies 2.5–8.2 mm
+behind the axis, and its tail grows less than linearly with depth. Fitted to flex_qs, the lead residual stays at
+7.6 mm RMS while the width residual drops to 0.47 mm.
+
+## Opportunity
+
+- Add a footprint offset behind the axis and a tail that saturates with depth.
+- Calibrate against real brush strokes on the rig at known depths and headings.
+
+## Expected Mechanism
+
+Hypothesis: the offset and the saturating tail capture how a pressed tuft trails the handle.
+
+## Required Evidence
+
+Lead, tail and width residuals against a converged physical tuft or real strokes.
+
+## Promotion Condition
+
+A converged physical tuft (ISSUE-017) or real brush measurements are available.
+
+# OPT-009
+
+Status: proposed
+
+Area: simulation throughput
+
+## Observation
+
+MuJoCo Warp reproduces MuJoCo CPU on the bristle tuft to 7.4e-7 m with the Newton solver. It runs 30,239
+world-steps/s at 256 worlds in 1,034 MiB of GPU memory, against 1,284 steps/s for one CPU process.
+
+## Opportunity
+
+Run the UR3 robot scene in batches of MuJoCo Warp worlds.
+
+## Expected Mechanism
+
+Hypothesis: the same MJCF in Warp batches gives an order of magnitude more episodes per hour within the GPU budget.
+Camera rendering and texture updates stay on the CPU path, so they need their own measurement.
+
+## Required Evidence
+
+- Episodes per hour.
+- Determinism across worlds: identical Warp worlds drifted apart by up to 1.1e-4 in raw qpos units.
+- Rendering cost.
+
+## Promotion Condition
+
+Batch generation throughput becomes the limit.
+

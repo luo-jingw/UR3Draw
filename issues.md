@@ -652,3 +652,78 @@ None recorded.
 Check the OFL FAQ and the Arphic Public License text on derived data before any dataset is distributed.
 
 ## Resolution
+
+# ISSUE-017
+
+Status: open
+
+Area: physical bristle-tuft models (plan Phase 3)
+
+## Observation
+
+None of the physical tufts is a reliable reference for brush footprints.
+
+- Chain tufts (MuJoCo chains, wet chains, the cable plugin, PyBullet) are bistable after the vertical press. They
+  either splay (width 22–37 mm, lead +7 to +19 mm) or fold back (lead −5 to −16 mm). Timestep, stiffness, friction
+  or the engine switch between the states.
+- The MuJoCo flex tuft (flex_qs) gives continuous strokes whose width grows with depth (1.4–5.8 mm for d = 2–14 mm),
+  but it is not converged axially: 11 and 21 sections give lead −6.8 and +1.2 mm at d = 10 mm.
+- Touchdown penetration reaches 0.8–7.2 mm in MuJoCo, the same on CPU and Warp.
+
+## Impact
+
+The footprint parameters fitted to flex_qs are an alternative to compare against, not a calibration.
+
+## Evidence
+
+`docs/engine_comparison.md`; `runs/phase3_engines/analysis/footprint_maps.png` and the sensitivity tables;
+`runs/phase3_engines/footprint_fit.json`.
+
+## Hypotheses
+
+- Converging bristles without bristle–bristle contact buckle in an arbitrary direction at the vertical press.
+- MuJoCo's contact stiffness scales with mass, while the bristles act as rigid struts along their length.
+
+## Next Experiment
+
+- Parallel, non-overlapping bristles with self-collision, or a press that starts while already moving.
+- A flex tuft with 31 sections and a convergence check at every depth.
+- A rod model with bend and twist stiffness: Newton's `add_rod` with `SolverVBD`, which is installed but was not
+  run.
+
+## Resolution
+
+# ISSUE-018
+
+Status: open
+
+Area: alternative engines (plan Phase 3)
+
+## Observation
+
+- **Genesis:** ran 0.3–3.5 steps/s on the CPU and 0.2–0.9 on the GPU for the 1,083-DOF tuft, and completed no
+  scenario case. One Genesis probe held 2,668 MiB of GPU memory for about 10 minutes, above Phase 3's 2.5 GB cap.
+  The project total stayed below 4 GB and more than 12 GB of the device stayed free.
+- **PyBullet:** `changeTexture` changes no rendered pixel. Reloading a texture creates a new one on every update.
+
+## Impact
+
+Neither engine can replace MuJoCo for the brush scene in its current form.
+
+## Evidence
+
+`docs/engine_comparison.md`, `runs/phase3_engines/genesis/`, `runs/phase3_engines/pybullet/`.
+
+## Hypotheses
+
+- Genesis solves one 1,083-DOF tree with dense algebra, and one entity per bristle overflows the 1,200-pair broad
+  phase.
+- PyBullet's texture memory grows with each reload.
+
+## Next Experiment
+
+- Genesis with non-overlapping bristles as separate entities, or the CG solver with many GPU environments, under
+  the GPU cap.
+- PyBullet memory against the number of texture reloads.
+
+## Resolution

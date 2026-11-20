@@ -46,6 +46,18 @@ layout matches the real rig. The literature context is the `vla-drawing-writing`
   - The RTX 5090 has compute capability 12.0 (sm_120). CUDA builds of torch need CUDA 12.8 or later (torch 2.7 or
     later); `.venv-maniskill` uses torch 2.7.0+cu128 instead of BURGER's 2.6.0+cu124 (`docs/burger_reproduction.md`).
   - SAPIEN stores its PhysX GPU library in `~/.sapien/physx/`, shared by every SAPIEN environment of this account.
+  - Engine environments for the comparison in `docs/engine_comparison.md` are created by
+    `scripts/setup_engine_envs.sh` under `third_party/engines/` (9.5 GB in total):
+    - `genesis`: Python 3.12, genesis-world 1.4.7, torch 2.9.1+cu128 (Genesis warns that torch below 2.8 is
+      unsupported), and mujoco 4.0.1 as Genesis's MJCF parser;
+    - `pybullet`: Python 3.11, because PyPI has no cp312 wheel; pybullet 3.2.7;
+    - `newton`: Python 3.12, newton[sim] 1.8.0, warp-lang 1.19.0, mujoco-warp 3.17.0. Its Warp kernel cache is
+      `third_party/engines/newton/warp_cache`.
+  - GPU memory of the alternatives:
+    - Genesis held 2,668 MiB for one environment even with `QD_DEVICE_MEMORY_GB=0.25`;
+    - MuJoCo Warp used 682–1,034 MiB for 1–256 worlds of the bristle tuft;
+    - Isaac Sim 6.0 requires a GPU with at least 16 GB, so it does not fit this project's budget.
+  - Linux user `<user>` runs GPU jobs of about 2.3–4.8 GB on this machine.
 
 ## Credentials
 
