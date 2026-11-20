@@ -1,0 +1,111 @@
+"""The repository's workcell and the drawing rig built from it, shared by the generator and the brush scripts.
+
+- `Workcell(root, brush)`: the workcell layout, pen config, canvas config, painter frame and scene factory read from
+  the repository at `root` (`LAYOUT`, `PEN`, `CANVAS`, `BASE_SCENE`, relative to `root`), and the brush config of the
+  brush tool. `paper_top` is the world z of the paper top, `paper_centre` the world xy of the paper centre.
+  `backend_config` is the `UR3BackendConfig` of canonical files written with this workcell.
+- `DrawingRig(cell, scene, renderer, ink)`: `UR3DrawingEnv`, `PenIK`, `LimitMonitor` and `EpisodeRunner` on a drawing
+  scene with its camera renderer and ink model. `DrawingRig.build(cell, capacity, backend, tool)` makes the tool's
+  scene (`tool_scene`), a `CameraRenderer` of `cam_high` and the wrist camera at the backend's image sizes and the
+  tool's ink model (`tool_ink`: `InkPool` for the pen, `BrushInk` for the brush), in that order.
+
+`capacity` is the pen's ink-dot pool; the brush scene has none and ignores it.
+"""
+
+import hashlib
+from pathlib import Path
+
+import mujoco
+import numpy as np
+
+from ur3_draw.config.brush_config import BrushConfig
+from ur3_draw.config.canvas_config import CanvasConfig
+from ur3_draw.config.pen_config import PenConfig
+from ur3_draw.kinematics.painter_frame import PainterFrame
+from ur3_draw.kinematics.pen_ik import PenIK
+from ur3_draw.kinematics.rig_limits import LimitMonitor, RigLimits
+from ur3_draw.runtime.brush_ink import BrushInk
+from ur3_draw.runtime.camera_renderer import CameraRenderer
+from ur3_draw.runtime.canonical_output import UR3BackendConfig
+from ur3_draw.runtime.drawing_env import CAM_HIGH, WRIST_CAMERA, UR3DrawingEnv
+from ur3_draw.runtime.episode_runner import CONTROL_FREQ, EpisodeRunner
+from ur3_draw.runtime.ink_model import InkModel
+from ur3_draw.runtime.ink_pool import InkPool
+from ur3_draw.scene.scene_factory import DrawingScene, SceneFactory
+from ur3_draw.scene.workcell_layout import WorkcellLayout
+
+LAYOUT: str = "assets/workcell/real_20261103.json"  # relative to the repository root
+PEN: str = "configs/pen.json"
+BRUSH: str = "configs/brush.json"
+CANVAS: str = "configs/canvas.json"
+BASE_SCENE: str = "scenes/drawing_base.xml"
+TOOLS: tuple[str, str] = ("pen", "brush")
+SUBSTEPS: int = 30  # physics steps of 1/600 s per 20 Hz control step
+IK_ITERATIONS: int = 200  # ur3_cloth_sim/ur3_cloth/arm_ik.py defaults
+IK_TOL_POS: float = 1e-4  # m
+IK_TOL_ROT: float = 1e-3  # rad
+IK_DAMPING: float = 1e-4
+IK_MAX_STEP: float = 0.2  # rad
+
+
+class Workcell:
+    """Layout, configs, painter frame and the scene factory of the repository at `root`."""
+
+    def __init__(self, root: Path, brush: BrushConfig) -> None:
+        self.root = root
+        self.layout = WorkcellLayout.load(root / LAYOUT)
+        self.pen = PenConfig.load(root / PEN)
+        self.brush = brush
+        self.canvas = CanvasConfig.load(root / CANVAS)
+        self.frame = PainterFrame(origin_world=np.asarray(self.layout.right.pos, dtype=float))
+        self.factory = SceneFactory(self.layout, self.pen, root / BASE_SCENE)
+        self.paper_top = float(self.frame.origin_world[2]) + self.canvas.canvas_map.paper_top_z
+        self.paper_centre = self.frame.origin_world[:2] + np.asarray(self.canvas.paper.centre_xy)
+
+    def backend_config(self, cam_high: tuple[int, int], wrist: tuple[int, int]) -> UR3BackendConfig:
+        return UR3BackendConfig(
+            layout_path=LAYOUT, layout_sha256=hashlib.sha256((self.root / LAYOUT).read_bytes()).hexdigest(),
+            pen=self.pen, canvas=self.canvas, mujoco_version=mujoco.__version__, substeps=SUBSTEPS,
+            cam_high_size=cam_high, wrist_size=wrist, ik_iterations=IK_ITERATIONS, ik_tol_pos=IK_TOL_POS,
+            ik_tol_rot=IK_TOL_ROT, ik_damping=IK_DAMPING, ik_max_step=IK_MAX_STEP)
+
+
+class DrawingRig:
+    """Drawing scene of one tool with its renderer, ink model, environment, IK, monitor and episode runner."""
+
+    def __init__(self, cell: Workcell, scene: DrawingScene, renderer: CameraRenderer, ink: InkModel) -> None:
+        model = scene.arm_scene.model
+        if abs(SUBSTEPS * model.opt.timestep - 1.0 / CONTROL_FREQ) > 1e-12:
+            raise ValueError(f"{SUBSTEPS} substeps of {model.opt.timestep} s do not make 1 / {CONTROL_FREQ} s")
+        self.scene = scene
+        self.renderer = renderer
+        self.ink = ink
+        self.env = UR3DrawingEnv(scene, renderer, ink, SUBSTEPS, cell.layout.home_left)
+        self.ik = PenIK(scene.arm_scene, IK_ITERATIONS, IK_TOL_POS, IK_TOL_ROT, IK_DAMPING, IK_MAX_STEP)
+        self.monitor = LimitMonitor(scene.arm_scene, RigLimits())
+        self.runner = EpisodeRunner(self.env, self.ik, self.monitor, cell.canvas, cell.frame, ink)
+
+    @staticmethod
+    def build(cell: Workcell, capacity: int, backend: UR3BackendConfig, tool: str) -> "DrawingRig":
+        scene = DrawingRig.tool_scene(cell, capacity, tool)
+        renderer = CameraRenderer(scene.arm_scene.model,
+                                  {CAM_HIGH: backend.cam_high_size, WRIST_CAMERA: backend.wrist_size})
+        return DrawingRig(cell, scene, renderer, DrawingRig.tool_ink(cell, scene, tool))
+
+    @staticmethod
+    def tool_scene(cell: Workcell, capacity: int, tool: str) -> DrawingScene:
+        if tool not in TOOLS:
+            raise ValueError(f"tool {tool!r}, expected one of {TOOLS}")
+        if tool == "pen":
+            return cell.factory.drawing_scene(cell.canvas, capacity)
+        return cell.factory.brush_scene(cell.canvas, cell.brush)
+
+    @staticmethod
+    def tool_ink(cell: Workcell, scene: DrawingScene, tool: str) -> InkModel:
+        model = scene.arm_scene.model
+        if tool == "pen":
+            return InkPool(model, scene.ink_geom_ids, cell.canvas, cell.frame)
+        return BrushInk(model, scene.paper_texture_id, scene.tuft_geom_id, cell.canvas, cell.frame, cell.brush)
+
+    def close(self) -> None:
+        self.renderer.close()
