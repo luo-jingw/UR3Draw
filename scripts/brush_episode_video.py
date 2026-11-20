@@ -1,0 +1,208 @@
+"""Video of one stored brush episode: cam_high | wrist | top-down ink rebuilt step by step from the stored tip path.
+
+Usage (repository root):
+  .venv/bin/python scripts/brush_episode_video.py <canonical.h5> <episode> <title> <out.mp4>
+
+`<episode>` is a group under `episodes` (e.g. `ep_0`). Frame t shows observation row t of the episode, the state
+before step t (`EpisodeRunner`): `obs/agentview_rgb` (cam_high, scaled 2x), `obs/eye_in_hand_rgb` (wrist, scaled
+1.5x), and the paper seen from above. The top-down ink is the episode's own ink model, `BrushInk` of the brush scene
+(`DrawingRig.tool_ink`) with the brush recorded in the file's `generation` attribute: reset before row 0, then at
+row t >= 1 updated with `obs/pen_tip_world[t]`, the tool tip after step t - 1, so frame t shows the ink of steps
+0 ... t - 1 as the cameras do. The red outline is the footprint of that update while the brush presses: the convex
+hull of the belly disc (`bristle_dir`, `footprint_radius` of the ink record) and the bristle tip at radius +
+`k_tail` x depth (`ur3_draw/brush/footprint_model.py`). The panel is a square crop of the paper raster around the em
+box (`placement` attribute) with `CROP_MARGIN` on each side.
+
+The tip after the last step is not stored, so the last step's update is not rebuilt; its stored press depth
+(`arrays/press_depth`, last row) is printed. After the last frame the rebuilt mask is compared with the stored
+`arrays/paper_mask`: the count of differing pixels, the inked pixel counts, and the largest difference between the
+rebuilt and stored press depth per step are printed.
+
+The header reads "UR3 毛笔 <title> step i/N" and the recording rate; the video runs at twice the control rate
+(`control_freq` file attribute, 20 Hz: 40 fps) and holds the last frame for `FINAL_HOLD_S`. Frames are 1520 x 450
+(header 50, panels 400), encoded as H.264 yuv420p with `+faststart` by the ffmpeg binary of the BURGER LeRobot export
+environment (`FFMPEG`).
+"""
+
+import argparse
+import json
+import subprocess
+from dataclasses import dataclass
+from pathlib import Path
+
+import h5py
+import numpy as np
+from PIL import Image, ImageDraw, ImageFont
+
+from ur3_draw.brush.paper_raster import INK, PaperRaster
+from ur3_draw.config.brush_config import BrushConfig
+from ur3_draw.runtime.brush_ink import BrushInk
+from ur3_draw.runtime.drawing_rig import DrawingRig, Workcell
+
+REPOSITORY_ROOT: Path = Path(__file__).resolve().parents[1]
+FFMPEG: Path = REPOSITORY_ROOT / ("third_party/BURGER/.venv-lerobot-export/lib/python3.10/site-packages/imageio_ffmpeg/"
+                                  "binaries/ffmpeg-linux-x86_64-v9.0.2")
+LABEL_FONT: Path = Path("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc")
+LABEL_FONT_INDEX: int = 2  # Simplified Chinese face of the collection
+HEADER: int = 50  # px
+PANEL: int = 400  # px, panel height and top-down panel side
+CAM_HIGH_PX: tuple[int, int] = (640, 360)  # width, height on the frame
+WRIST_PX: tuple[int, int] = (480, 360)
+FRAME_PX: tuple[int, int] = (CAM_HIGH_PX[0] + WRIST_PX[0] + PANEL, PANEL + HEADER)
+SPEED: float = 2.0  # video frames per second / control rate
+FINAL_HOLD_S: float = 1.0
+CRF: int = 23
+CROP_MARGIN: float = 0.01  # m around the em box
+OUTLINE_ARC: int = 32  # arc segments of the drawn footprint outline
+BACKGROUND_RGB: tuple[int, int, int] = (16, 16, 16)
+PAPER_RGB: np.ndarray = np.array([247, 243, 232], dtype=np.uint8)
+INK_RGB: np.ndarray = np.array([24, 22, 20], dtype=np.uint8)
+OUTLINE_RGB: tuple[int, int, int] = (200, 60, 40)
+TEXT_RGB: tuple[int, int, int] = (235, 235, 235)
+LABEL_RGB: tuple[int, int, int] = (255, 255, 0)
+
+
+@dataclass(frozen=True)
+class StoredEpisode:
+    tip_world: np.ndarray  # (T, 3) world m, tool tip of each observation row
+    cam_high: np.ndarray  # (T, H, W, 3) uint8
+    wrist: np.ndarray  # (T, H, W, 3) uint8
+    paper_mask: np.ndarray  # (rows, cols) uint8, the ink after the episode
+    press_depth: np.ndarray  # (T,) m, press depth after each step
+    brush: BrushConfig
+    top_left_xy: np.ndarray  # (2,) painter m of the em box
+    size: float  # m, em box side
+    control_freq: float  # Hz
+    glyph_overlap: dict[str, float]
+
+    @staticmethod
+    def load(path: Path, episode: str) -> "StoredEpisode":
+        with h5py.File(path, "r") as f:
+            record = json.loads(f.attrs["generation"])["brush"]
+            g = f["episodes"][episode]
+            placement = json.loads(g.attrs["placement"])
+            return StoredEpisode(
+                tip_world=g["obs/pen_tip_world"][()], cam_high=g["obs/agentview_rgb"][()],
+                wrist=g["obs/eye_in_hand_rgb"][()], paper_mask=g["arrays/paper_mask"][()],
+                press_depth=g["arrays/press_depth"][()],
+                brush=BrushConfig(**{**record, "ink_rgb": tuple(record["ink_rgb"])}),
+                top_left_xy=np.asarray(placement["top_left_xy"], dtype=float), size=float(placement["size"]),
+                control_freq=float(f.attrs["control_freq"]), glyph_overlap=json.loads(g.attrs["glyph_overlap"]))
+
+
+class TopDownPanel:
+    """The square crop of the paper raster around the em box, drawn with the current footprint outline."""
+
+    def __init__(self, raster: PaperRaster, origin_xy: np.ndarray, top_left_xy: np.ndarray, size: float,
+                 brush: BrushConfig) -> None:
+        lo = np.floor(raster.world_to_px(origin_xy + top_left_xy - CROP_MARGIN)).astype(int)
+        hi = np.ceil(raster.world_to_px(origin_xy + top_left_xy + size + CROP_MARGIN)).astype(int)
+        self.side = int(max(hi - lo))
+        self.r0, self.c0 = int(lo[0]), int(lo[1])
+        self.raster = raster
+        self.brush = brush
+
+    def outline(self, centre_xy: np.ndarray, depth: float, bristle_dir: np.ndarray, radius: float) -> np.ndarray:
+        """(K, 2) world xy: the hull of the belly disc and the bristle tip, as `BrushFootprintModel` outlines it."""
+        reach = radius + self.brush.k_tail * min(depth, self.brush.max_depth)
+        phi = float(np.arctan2(bristle_dir[1], bristle_dir[0]))
+        half = float(np.arccos(min(1.0, radius / reach)))
+        angles = np.linspace(phi + half, phi + 2.0 * np.pi - half, OUTLINE_ARC + 1)
+        arc = centre_xy + radius * np.stack([np.cos(angles), np.sin(angles)], axis=1)
+        return np.vstack([(centre_xy + reach * bristle_dir)[None, :], arc])
+
+    def image(self, mask: np.ndarray, outline_xy: np.ndarray | None) -> Image.Image:
+        crop = np.zeros((self.side, self.side), dtype=np.uint8)
+        rows, cols = mask.shape
+        a0, b0 = max(self.r0, 0), max(self.c0, 0)
+        a1, b1 = min(self.r0 + self.side, rows), min(self.c0 + self.side, cols)
+        crop[a0 - self.r0:a1 - self.r0, b0 - self.c0:b1 - self.c0] = mask[a0:a1, b0:b1]
+        rgb = np.where(crop[..., None] == INK, INK_RGB, PAPER_RGB).astype(np.uint8)
+        panel = Image.fromarray(rgb).resize((PANEL, PANEL), Image.LANCZOS)
+        if outline_xy is not None:
+            px = self.raster.world_to_px(outline_xy)
+            scale = PANEL / self.side
+            ImageDraw.Draw(panel).polygon([((c - self.c0) * scale, (r - self.r0) * scale) for r, c in px],
+                                          outline=OUTLINE_RGB, width=2)
+        return panel
+
+
+class FrameComposer:
+    def __init__(self, title: str, rate_text: str) -> None:
+        self.title = title
+        self.rate_text = rate_text
+        self.font = ImageFont.truetype(str(LABEL_FONT), 20, index=LABEL_FONT_INDEX)
+        self.small = ImageFont.truetype(str(LABEL_FONT), 15, index=LABEL_FONT_INDEX)
+
+    def frame(self, cam_high: np.ndarray, wrist: np.ndarray, panel: Image.Image, step: int, steps: int) -> bytes:
+        frame = Image.new("RGB", FRAME_PX, BACKGROUND_RGB)
+        top = HEADER + (PANEL - CAM_HIGH_PX[1]) // 2
+        frame.paste(Image.fromarray(cam_high).resize(CAM_HIGH_PX, Image.BILINEAR), (0, top))
+        frame.paste(Image.fromarray(wrist).resize(WRIST_PX, Image.BILINEAR), (CAM_HIGH_PX[0], top))
+        frame.paste(panel, (CAM_HIGH_PX[0] + WRIST_PX[0], HEADER))
+        draw = ImageDraw.Draw(frame)
+        draw.text((12, 12), f"UR3 毛笔  {self.title}   step {step}/{steps}   {self.rate_text}", fill=TEXT_RGB,
+                  font=self.font)
+        draw.text((12, PANEL + 26), "cam_high", fill=LABEL_RGB, font=self.small)
+        draw.text((CAM_HIGH_PX[0] + 12, PANEL + 26), "右腕相机", fill=LABEL_RGB, font=self.small)
+        draw.text((CAM_HIGH_PX[0] + WRIST_PX[0] + 8, PANEL + 26), "纸面俯视（红框：当前笔触）", fill=LABEL_RGB,
+                  font=self.small)
+        return np.asarray(frame).tobytes()
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("canonical", type=Path)
+    parser.add_argument("episode")
+    parser.add_argument("title")
+    parser.add_argument("out", type=Path)
+    args = parser.parse_args()
+    stored = StoredEpisode.load(args.canonical, args.episode)
+    cell = Workcell(REPOSITORY_ROOT, stored.brush)
+    ink = DrawingRig.tool_ink(cell, DrawingRig.tool_scene(cell, 1, "brush"), "brush")
+    if not isinstance(ink, BrushInk):
+        raise TypeError("the brush scene has no BrushInk")
+    raster = PaperRaster(cell.paper_centre, np.asarray(cell.canvas.paper.size_xy), stored.brush.paper_px_per_m)
+    panel = TopDownPanel(raster, cell.frame.origin_world[:2], stored.top_left_xy, stored.size, stored.brush)
+    fps = SPEED * stored.control_freq
+    composer = FrameComposer(args.title, f"{stored.control_freq:.0f} Hz 录制，{SPEED:.0f} 倍速")
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    encoder = subprocess.Popen(
+        [str(FFMPEG), "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s",
+         f"{FRAME_PX[0]}x{FRAME_PX[1]}", "-r", f"{fps:g}", "-i", "-", "-c:v", "libx264", "-pix_fmt", "yuv420p",
+         "-crf", str(CRF), "-movflags", "+faststart", str(args.out)], stdin=subprocess.PIPE)
+    if encoder.stdin is None:
+        raise RuntimeError("ffmpeg has no stdin")
+    steps = len(stored.tip_world)
+    ink.reset()
+    frame = b""
+    for t in range(steps):
+        outline = None
+        if t > 0:
+            ink.update(stored.tip_world[t])
+        record = ink.record()
+        if t > 0 and record.press_depth[-1] > 0.0:
+            outline = panel.outline(stored.tip_world[t, :2], float(record.press_depth[-1]), record.bristle_dir[-1],
+                                    float(record.footprint_radius[-1]))
+        frame = composer.frame(stored.cam_high[t], stored.wrist[t], panel.image(record.paper_mask, outline), t + 1,
+                               steps)
+        encoder.stdin.write(frame)
+    for _ in range(int(round(FINAL_HOLD_S * fps))):
+        encoder.stdin.write(frame)
+    encoder.stdin.close()
+    if encoder.wait() != 0:
+        raise RuntimeError(f"ffmpeg exited with {encoder.returncode}")
+    record = ink.record()
+    rebuilt = record.paper_mask
+    differing = int((rebuilt != stored.paper_mask).sum())
+    depth_diff = float(np.max(np.abs(record.press_depth - stored.press_depth[:steps - 1]))) if steps > 1 else 0.0
+    print(f"{args.out}: {steps} rows, {steps / fps + FINAL_HOLD_S:.1f} s at {fps:g} fps, "
+          f"{args.out.stat().st_size / 1e6:.2f} MB")
+    print(f"rebuilt ink against arrays/paper_mask: {differing} differing px of {rebuilt.size}; inked px rebuilt "
+          f"{int((rebuilt == INK).sum())}, stored {int((stored.paper_mask == INK).sum())}; press depth per step max "
+          f"|rebuilt - stored| {depth_diff:.3e} m over steps 0..{steps - 2}; stored depth after the last step "
+          f"{stored.press_depth[-1]:.3e} m; glyph overlap {stored.glyph_overlap}")
+
+
+if __name__ == "__main__":
+    main()
