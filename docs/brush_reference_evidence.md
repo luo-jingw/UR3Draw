@@ -134,7 +134,7 @@ stroke.
 | Pursuit of the contact at the lag r(d) | step 3 (tension); the steady trail on a handle circle is asin(r / ρ) (`docs/ur3_brush.md` → Canonical-motion probe) | KAR24, LIN20 |
 | Deflection kept across lifts | kept unchanged, without decay: the hysteresis persists across repeats and depends on wetness (KAR24, no rate); WANG20 resets the tip only by an ink-stone routine; no source measures a decay over air travel or time | KAR24, WANG20 |
 | Entry direction from the approach path | not a footprint-model mechanism: the contact lands along the kept deflection and then pursues the handle, so the planner sets the entry direction through the approach and back-moves | IJCAI18 videos (toes follow the approach); GUO25 逆锋入笔 |
-| Twist | `set_yaw`: a yaw change Δψ rotates a pressed contact about the handle axis by twist_gain · Δψ and the deflection kept in the air by Δψ; the pursuit then pulls a twisted contact back towards trailing over about one lag of travel. The runtime (`BrushInk`), the planner and the IK keep the yaw fixed (`CanvasConfig.pen_yaw`), so no episode uses it | LO06 (gain about 1); GUO25 (assumption); CS25, WM21 (practice) |
+| Twist | `set_yaw`: a yaw change Δψ rotates a pressed contact about the handle axis by twist_gain · Δψ and the deflection kept in the air by Δψ; the pursuit then pulls a twisted contact back towards trailing over about one lag of travel. `BrushInk` passes the tool's simulated yaw and the IK turns the tool by `BrushPlan.yaw`; the planners plan no twist yet, so episodes stay within 0.03° of `CanvasConfig.pen_yaw` | LO06 (gain about 1); GUO25 (assumption); CS25, WM21 (practice) |
 
 ### Mechanisms that need a tilted handle
 

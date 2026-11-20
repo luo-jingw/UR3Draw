@@ -7,13 +7,14 @@ kinematic `BrushFootprintModel` when `BrushConfig.dragged` is None, otherwise th
 (`ur3_draw/runtime/episode_runner.py`) divided into `INK_SUBSTEPS` updates.
 
 Press depth d = paper-top height - tip-site z (world m); the brush is pressed when d > 0. Each `update` with the
-post-step tip:
+post-step tip and its yaw psi (rad about world z, `InkModel`):
 1. Sub-steps from the previous step's tip to this one (`INK_SUBSTEPS`, the first update after `reset` has one):
    the tip xy is interpolated linearly; the depth is interpolated while the brush is pressed at both ends, otherwise
    the sub-steps before the last have depth 0 and the last has this step's depth (touch-down and lift happen at a
-   step boundary).
-2. Each sub-step advances the footprint model (`FootprintModel.advance`); each footprint is stamped into
-   `PaperRaster`.
+   step boundary); the yaw is interpolated linearly over the yaw change wrapped to [-pi, pi], psi_prev + a *
+   remainder(psi - psi_prev, 2 pi) at a = k / `INK_SUBSTEPS`.
+2. Each sub-step sets the footprint model's yaw (`FootprintModel.set_yaw`, the first call after `reset` sets the
+   model's reference) and advances it (`FootprintModel.advance`); each footprint is stamped into `PaperRaster`.
 3. The texels over the stamped footprints' bounding box are written into the paper texture, `model.tex_data` of
    `texture_id`: each texel shows the raster pixel under its centre (texel columns along world +x, rows along world
    -y, `SheetSpecBuilder.add_textured_paper`), in `BrushConfig.ink_rgb` where that pixel is inked and in the paper
@@ -22,13 +23,15 @@ post-step tip:
    radius grows by sqrt(L / (L - d)) (constant ellipsoid volume), and its centre moves d / 2 back along the brush
    axis, so the visible tuft ends at the paper top while its ferrule end stays fixed. `InkChange.kinematics` is set
    when the tuft changed.
-5. Recorded: d after the step (0 in the air), the bristle direction of the step's last footprint ((0, 0) in the air)
-   and its belly radius (0 in the air). `footprint()` returns that last footprint (None in the air).
+5. Recorded: d after the step (0 in the air), the bristle direction of the step's last footprint ((0, 0) in the air),
+   its belly radius (0 in the air) and psi as given. `footprint()` returns that last footprint (None in the air).
 
 `BrushInk` owns the footprint model, the paper texture pixels, the tuft's `model.geom_size` and `model.geom_pos`,
 the step records and the inking count (updates that stamped at least one footprint). Coverage is the share of target
 points on inked raster pixels; points off the paper are not covered.
 """
+
+import math
 
 import mujoco
 import numpy as np
@@ -80,10 +83,12 @@ class BrushInk:
         self._tuft_depth = 0.0
         self._last_xy: np.ndarray | None = None
         self._last_depth = 0.0
+        self._last_yaw = 0.0
         self._count = 0
         self._depth: list[float] = []
         self._dir: list[np.ndarray] = []
         self._radius: list[float] = []
+        self._yaw: list[float] = []
 
     def reset(self) -> InkChange:
         self._raster.reset()
@@ -93,19 +98,23 @@ class BrushInk:
         self._set_tuft(0.0)
         self._last_xy = None
         self._last_depth = 0.0
+        self._last_yaw = 0.0
         self._count = 0
         self._depth.clear()
         self._dir.clear()
         self._radius.clear()
+        self._yaw.clear()
         return InkChange(kinematics=True, texture_id=self._texture_id)
 
-    def update(self, tip_world: np.ndarray) -> InkChange:
+    def update(self, tip_world: np.ndarray, tip_yaw: float) -> InkChange:
         xy = np.array(tip_world[:2], dtype=float)
         depth = self._paper_top - float(tip_world[2])
+        yaw = float(tip_yaw)
         box_lo = np.array([np.inf, np.inf])
         box_hi = np.array([-np.inf, -np.inf])
         last = None
-        for sub_xy, sub_depth in self._substeps(xy, depth):
+        for sub_xy, sub_depth, sub_yaw in self._substeps(xy, depth, yaw):
+            self._footprints.set_yaw(sub_yaw)
             footprint = self._footprints.advance(sub_xy, sub_depth)
             last = footprint
             if footprint is None:
@@ -116,6 +125,7 @@ class BrushInk:
             box_hi = np.maximum(box_hi, px.max(axis=0))
         self._last_xy = xy
         self._last_depth = depth
+        self._last_yaw = yaw
         self._footprint = last
         stamped = bool(np.all(np.isfinite(box_lo)))
         if stamped:
@@ -124,6 +134,7 @@ class BrushInk:
         self._depth.append(max(0.0, depth))
         self._dir.append(last.bristle_dir if last is not None else np.zeros(2))
         self._radius.append(last.radius if last is not None else 0.0)
+        self._yaw.append(yaw)
         tuft_changed = self._set_tuft(min(max(depth, 0.0), self._config.max_depth))
         return InkChange(kinematics=tuft_changed, texture_id=self._texture_id if stamped else None)
 
@@ -150,12 +161,14 @@ class BrushInk:
         return InkRecord(dots_xyz=None, press_depth=np.array(self._depth, dtype=float),
                          bristle_dir=np.array(self._dir, dtype=float).reshape(-1, 2),
                          footprint_radius=np.array(self._radius, dtype=float),
-                         paper_mask=self._raster.mask().copy())
+                         paper_mask=self._raster.mask().copy(), yaw=np.array(self._yaw, dtype=float))
 
-    def _substeps(self, xy: np.ndarray, depth: float) -> list[tuple[np.ndarray, float]]:
+    def _substeps(self, xy: np.ndarray, depth: float, yaw: float) -> list[tuple[np.ndarray, float, float]]:
+        """(tip xy, depth, yaw) of each sub-step from the previous update to this one (module docstring, step 1)."""
         if self._last_xy is None:
-            return [(xy, depth)]
+            return [(xy, depth, yaw)]
         pressed = self._last_depth > 0.0 and depth > 0.0
+        turn = math.remainder(yaw - self._last_yaw, 2.0 * math.pi)
         steps = []
         for k in range(1, INK_SUBSTEPS + 1):
             a = k / INK_SUBSTEPS
@@ -164,7 +177,7 @@ class BrushInk:
                 sub_depth = (1.0 - a) * self._last_depth + a * depth
             else:
                 sub_depth = depth if k == INK_SUBSTEPS else 0.0
-            steps.append((sub_xy, sub_depth))
+            steps.append((sub_xy, sub_depth, self._last_yaw + a * turn))
         return steps
 
     def _write_texels(self, box_lo: np.ndarray, box_hi: np.ndarray) -> None:

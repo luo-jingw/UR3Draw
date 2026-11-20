@@ -9,8 +9,8 @@ Per job (character, source, size), in one process:
    `--planner naive` or `direction`; `--technique none`, or `ends` with `TechniqueSettings` from the technique
    options, `ur3_draw/brush_planning/stroke_technique.py`),
    the ideal-tracking ink of `PlanInkReplay` on the rig's `BrushInk` (no arm), the episode on the brush
-   `DrawingRig` with `arrays/press_depth_planned`, `arrays/stroke_index` and the attributes `char`, `font`,
-   `placement`, `planner`, `motion` (motion settings, technique and its settings), `glyph_overlap`,
+   `DrawingRig` with `arrays/press_depth_planned`, `arrays/yaw_planned`, `arrays/stroke_index` and the attributes
+   `char`, `font`, `placement`, `planner`, `motion` (motion settings, technique and its settings), `glyph_overlap`,
    `replay_overlap`, `clipped_share` and `width_error`.
 3. Measures (`episodes.jsonl`, `samples.npz`, `rows.npz`, `ends.npz`):
    - glyph overlap (iou, precision, recall) of `arrays/paper_mask` and of the replay mask against the glyph raster
@@ -21,7 +21,8 @@ Per job (character, source, size), in one process:
      ink, with the ink runs' lateral offsets. A sample is at a crossing when the whole glyph's run is longer than
      the own stroke's by more than `CROSSING_MARGIN`;
    - per row (`rows.npz`): planned depth, press depth after the step (`arrays/press_depth`), the planned depth rate
-     |d_t - d_(t-1)| and the stroke index;
+     |d_t - d_(t-1)|, the stroke index, and the planned and executed tool yaw (`arrays/yaw_planned`,
+     `arrays/yaw`, rad about world z);
    - per glyph stroke (`ends.npz`, for either technique): `StrokeEndAnalyzer(StrokeEndSettings.default())` of the
      stroke, placed with the episode's placement: the first and last point of the glyph's median and of the extended
      median (painter m), the extension statuses, the entry and exit kinds, the extensions and the head, body and tail
@@ -244,7 +245,8 @@ def main() -> None:
             result = factory.make(job, glyph)
             if result.episode is not None:
                 row_table.add(episode=np.full(len(result.plan.depth), job.index), planned=result.plan.depth,
-                              actual=result.episode.arrays["press_depth"], stroke=result.plan.stroke_index)
+                              actual=result.episode.arrays["press_depth"], stroke=result.plan.stroke_index,
+                              yaw_planned=result.episode.arrays["yaw_planned"], yaw=result.episode.arrays["yaw"])
             columns = result.samples.columns()
             sample_table.add(episode=np.full(len(result.samples.stroke), job.index), **columns)
             ends = stroke_ends(analyzer, glyph, result.placement)

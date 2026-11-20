@@ -48,6 +48,11 @@ otherwise -1. `depth_lead_steps` > 0 shifts the commanded z (not xy) earlier by 
 the z of planned row t + lead (the last row's beyond the end), a lag-aware target for the position servo (ISSUE-012).
 `BrushPlan.depth` stays the planned depth of each row.
 
+`BrushPlan.yaw` is the tool's yaw offset per row (rad, about the vertical brush axis, counter-clockwise in world xy)
+from `CanvasConfig.pen_yaw`: the episode runner's IK target of row t is `PenIK.pen_down_quat(pen_yaw + yaw[t])` and
+the ideal-tracking replay gives the footprint model the yaw pen_yaw + yaw[t] (`PlanInkReplay`). `build` plans no
+twist: the yaw offset is 0 on every row.
+
 The rows are converted with `CanvasMap.to_burger`, so `EpisodeRunner` maps them back to the UR3 painter frame.
 """
 
@@ -99,6 +104,7 @@ class BrushPlan:
     depth: np.ndarray  # (T,) m, planned press depth, 0 in the air
     stroke_index: np.ndarray  # (T,) int, running stroke number over the plan, -1 in the air
     strokes: tuple[PlannedStroke, ...]  # in drawing order; `stroke_index` values index this tuple
+    yaw: np.ndarray  # (T,) rad, tool yaw offset from `CanvasConfig.pen_yaw` per row
 
 
 class _Rows:
@@ -209,7 +215,7 @@ class BrushTargetBuilder:
             lead = np.minimum(np.arange(len(painter)) + m.depth_lead_steps, len(painter) - 1)
             commanded[:, 2] = painter[lead, 2]
         return BrushPlan(targets_burger=self.canvas.canvas_map.to_burger(commanded), depth=planned_depth,
-                         stroke_index=stroke_index, strokes=tuple(strokes))
+                         stroke_index=stroke_index, strokes=tuple(strokes), yaw=np.zeros(len(painter)))
 
     def _plan_stroke(self, g: int, s: int, stroke: GlyphStroke, placement: GlyphPlacement) -> _StrokePlan:
         spacing = self.motion.spacing

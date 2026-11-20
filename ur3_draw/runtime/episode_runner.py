@@ -1,20 +1,22 @@
 """One UR3 drawing episode from a pen-tip target sequence in BURGER's painter frame.
 
-Flow of `EpisodeRunner.run(sequence, index)` for T targets:
+Flow of `EpisodeRunner.run(sequence, index, yaw_offset)` for T targets and T yaw offsets (rad):
 1. `CanvasMap.to_ur3` -> UR3 painter frame (`arrays/waypoints_painter`) -> `PainterFrame.to_world`
-   (`arrays/targets_world`).
-2. `PenIK.solve_from_seeds(targets_world[0])` at `PenIK.pen_down_quat(pen_yaw)`; `UR3DrawingEnv.reset` at its q.
+   (`arrays/targets_world`). Orientation target of step t: `PenIK.pen_down_quat(pen_yaw + yaw_offset[t])`, the tool
+   vertical and turned about its own axis by the offset from `CanvasConfig.pen_yaw`.
+2. `PenIK.solve_from_seeds(targets_world[0])` at the orientation of step 0; `UR3DrawingEnv.reset` at its q.
    The IK warm start, owned here, begins at that solution.
 3. For t = 0 ... T-1, BURGER's LIBERO order: `observe()` is row t (the state before step t); `PenIK.solve(targets_world[t],
-   quat, warm start)`, whose q becomes the warm start and the right arm's joint target; `step(q)`. After the step:
-   arm contacts, and (from the next observation) the tracking error against `targets_world[t]`. One observation after
-   the last step gives the error of step T-1 and is not recorded.
+   quat of step t, warm start)`, whose q becomes the warm start and the right arm's joint target; `step(q)`. After the
+   step: arm contacts, and (from the next observation) the tracking error against `targets_world[t]`. One observation
+   after the last step gives the error of step T-1 and is not recorded.
 4. `LimitMonitor.measure` on the commanded joints (the IK solutions sent to the arm) with the targets as tip positions
    and dt = 1 / `CONTROL_FREQ`: the command the real rig would receive.
 5. Ink: `InkModel.coverage` of the pen-down targets, BURGER z < `TOUCH_Z_THRESHOLD` (0.035 m), in world xy (pen:
    BURGER's definition, a dot within 2 * `BRUSH_RADIUS` * s, 8 mm in BURGER; brush: on an inked paper-raster pixel),
    and `InkModel.record`, whose non-None fields become the episode arrays `ink_dots_xyz`, `press_depth`,
-   `bristle_dir`, `footprint_radius` and `paper_mask`.
+   `bristle_dir`, `footprint_radius`, `paper_mask` and `yaw` (brush: the tool yaw after each step, as given to the
+   ink).
 
 Tracking errors are Euclidean pen-tip distances in metres; the pen-down mean is over the pen-down targets (0 when there
 are none, as in BURGER). `ik_nonconverged` counts warm-started solves that do not converge.
@@ -59,14 +61,18 @@ class EpisodeRunner:
         self._canvas = canvas
         self._frame = frame
         self._ink = ink
-        self._quat = PenIK.pen_down_quat(canvas.pen_yaw)
 
-    def run(self, sequence: TargetSequence, index: int) -> tuple[Episode, EpisodeMetrics]:
+    def run(self, sequence: TargetSequence, index: int, yaw_offset: np.ndarray) -> tuple[Episode, EpisodeMetrics]:
+        """`yaw_offset` (T,) rad: the tool yaw of each step relative to `CanvasConfig.pen_yaw`."""
         env = self._env
         painter = self._canvas.canvas_map.to_ur3(sequence.targets)
         world = self._frame.to_world(painter)
         steps = len(world)
-        first = self._ik.solve_from_seeds(world[0], self._quat)
+        offsets = np.asarray(yaw_offset, dtype=float)
+        if offsets.shape != (steps,):
+            raise ValueError(f"yaw offsets of shape {offsets.shape}, expected ({steps},)")
+        quats = [PenIK.pen_down_quat(self._canvas.pen_yaw + float(offset)) for offset in offsets]
+        first = self._ik.solve_from_seeds(world[0], quats[0])
         env.reset(first.q)
         warm = first.q
         record = EpisodeRecord(steps, env.observe())
@@ -80,7 +86,7 @@ class EpisodeRunner:
                 observation = env.observe()
                 record.add(t, observation)
                 tip_after[t - 1] = observation.pen_tip_world
-            result = self._ik.solve(world[t], self._quat, warm)
+            result = self._ik.solve(world[t], quats[t], warm)
             warm = result.q
             nonconverged += int(not result.converged)
             q_cmd[t] = result.q
@@ -113,7 +119,7 @@ class EpisodeRunner:
     def _ink_arrays(ink: InkRecord) -> dict[str, np.ndarray]:
         """The non-None ink record fields under their episode array names."""
         named = (("ink_dots_xyz", ink.dots_xyz), ("press_depth", ink.press_depth), ("bristle_dir", ink.bristle_dir),
-                 ("footprint_radius", ink.footprint_radius), ("paper_mask", ink.paper_mask))
+                 ("footprint_radius", ink.footprint_radius), ("paper_mask", ink.paper_mask), ("yaw", ink.yaw))
         return {name: value for name, value in named if value is not None}
 
 

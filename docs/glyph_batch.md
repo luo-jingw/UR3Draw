@@ -31,7 +31,7 @@ One character of one font, in a worker process that built the rig, the sources a
 | Ideal-tracking ink | `PlanInkReplay.replay` | replay mask on the rig's `BrushInk` | `replay_s` |
 | Simulation | `EpisodeRunner.run` | IK, 20 Hz × 30 substeps, `BrushInk`, `cam_high` and wrist camera every row | `run_s` |
 | Measures | `BrushEpisodeMeasures` | glyph raster, overlap of the replay and episode ink, width and depth errors | `measure_s` |
-| Canonical output | `UR3CanonicalOutput.add` | `ep_<index>` with the brush arrays, `arrays/press_depth_planned`, `arrays/stroke_index` and the attributes `char`, `font`, `placement`, `planner`, `motion`, `glyph_overlap`, `replay_overlap`, `clipped_share`, `width_error` | `write_s` |
+| Canonical output | `UR3CanonicalOutput.add` | `ep_<index>` with the brush arrays, `arrays/press_depth_planned`, `arrays/yaw_planned`, `arrays/stroke_index` and the attributes `char`, `font`, `placement`, `planner`, `motion`, `glyph_overlap`, `replay_overlap`, `clipped_share`, `width_error` | `write_s` |
 | QA | `JobLog.categories`, `report_glyph_batch.py` | job categories, overlap distributions, contact sheet | — |
 
 `GlyphEpisodeFactory` is also the episode construction of `scripts/write_glyphs.py`. Run on 永你心 in

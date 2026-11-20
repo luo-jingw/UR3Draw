@@ -3,14 +3,16 @@
 `GlyphEpisodeFactory(planner, replay_ink, rig).make(job, glyph)` -> `GlyphEpisode`:
 1. `GlyphPlanner.placement` with the job's em box size, centred on the canvas centre.
 2. `GlyphPlanner.plan` -> `BrushPlan` (`plan_s`).
-3. Ideal-tracking ink: `PlanInkReplay` on `replay_ink` (no arm), its paper mask (`replay_s`).
+3. Ideal-tracking ink: `PlanInkReplay` on `replay_ink` (no arm, the planned tips and yaw), its paper mask
+   (`replay_s`).
 4. With a rig: the plan's targets as a `TargetSequence` (language `LANGUAGE`, source
-   `{"kind": "svg", "path": "glyph:<font>:<char>"}`), `EpisodeRunner.run` (`run_s`).
+   `{"kind": "svg", "path": "glyph:<font>:<char>"}`), `EpisodeRunner.run` with the plan's yaw offsets (`run_s`).
 5. Measures (`BrushEpisodeMeasures`, `measure_s`): the glyph raster, the per-sample table, the clipped share of the
    samples, the glyph overlap of the replay mask and of `arrays/paper_mask`, the width summaries and the press-depth
    summary.
-6. With a rig, the episode gets `arrays/press_depth_planned` (the plan's depth per row) and `arrays/stroke_index`,
-   and the attributes `char`, `font`, `placement` (top-left painter xy and size), `planner`, `motion`
+6. With a rig, the episode gets `arrays/press_depth_planned` (the plan's depth per row), `arrays/yaw_planned` (the
+   planned tool yaw per row, pen_yaw + `BrushPlan.yaw`, rad about world z) and `arrays/stroke_index`, and the
+   attributes `char`, `font`, `placement` (top-left painter xy and size), `planner`, `motion`
    (`GlyphPlanner.motion_record`: the motion settings, the technique and its settings), `glyph_overlap`,
    `replay_overlap`, `clipped_share` and `width_error`.
 
@@ -87,7 +89,7 @@ class GlyphEpisodeFactory:
             sequence = TargetSequence(targets=plan.targets_burger, language=LANGUAGE,
                                       source=TargetSource(kind="svg", path=f"glyph:{job.font}:{job.char}",
                                                           episode_index=-1, trimmed_rows=0))
-            episode, metrics = self.rig.runner.run(sequence, job.index)
+            episode, metrics = self.rig.runner.run(sequence, job.index, plan.yaw)
         t3 = time.perf_counter()
         glyph_mask, stroke_masks = self.measures.glyph_masks(glyph, placement)
         ink_mask = episode.arrays["paper_mask"] if episode is not None else None
@@ -101,6 +103,7 @@ class GlyphEpisodeFactory:
             width = BrushEpisodeMeasures.width_summary(samples, samples.ink_width, samples.ink_offset)
             depth = BrushEpisodeMeasures.depth_summary(plan.depth, episode.arrays["press_depth"])
             episode.arrays["press_depth_planned"] = plan.depth
+            episode.arrays["yaw_planned"] = self.replay.yaws(plan)
             episode.arrays["stroke_index"] = plan.stroke_index
             episode.meta.update(char=job.char, font=job.font,
                                 placement=dict(top_left_xy=placement.top_left_xy.tolist(), size=placement.size),

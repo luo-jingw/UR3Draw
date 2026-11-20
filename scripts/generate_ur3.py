@@ -202,7 +202,7 @@ class Worker:
                 if sequence.language != config.language:
                     raise ValueError(f"sequence {job.index}: language {sequence.language!r}, file {config.language!r}")
                 t0 = time.perf_counter()
-                episode, metrics = rig.runner.run(sequence, job.index)
+                episode, metrics = rig.runner.run(sequence, job.index, np.zeros(len(sequence.targets)))
                 t1 = time.perf_counter()
                 output.add(episode)
                 t2 = time.perf_counter()

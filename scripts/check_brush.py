@@ -380,8 +380,8 @@ class TextureCheck:
         centroids = []
         for dx, dy, depth in MARKERS:
             xy = cell.paper_centre + np.array([dx, dy])
-            self._upload(renderers, ink.update(np.array([*xy, cell.paper_top - depth])))
-            self._upload(renderers, ink.update(np.array([*xy, cell.paper_top + 0.02])))
+            self._upload(renderers, ink.update(np.array([*xy, cell.paper_top - depth]), cell.canvas.pen_yaw))
+            self._upload(renderers, ink.update(np.array([*xy, cell.paper_top + 0.02]), cell.canvas.pen_yaw))
             footprint = model_footprints.advance(xy, depth)
             model_footprints.advance(xy, -0.02)
             centroids.append(np.array([*polygon_centroid(footprint.polygon_xy), cell.paper_top]))
@@ -484,7 +484,7 @@ class TextureCheck:
             data.qpos[right.qpos_adr] = ik.solve_from_seeds(target, quat).q
             mujoco.mj_forward(model, data)
             tip = data.site_xpos[right.pen_tip_site_id].copy()
-            if ink.update(tip).kinematics:
+            if ink.update(tip, cell.canvas.pen_yaw).kinematics:
                 mujoco.mj_kinematics(model, data)
             axis = data.geom_xmat[g].reshape(3, 3)[:, 2]  # from the ferrule towards the tip
             half = float(model.geom_size[g, 2])
@@ -492,7 +492,7 @@ class TextureCheck:
             results.append(TuftResult(depth_mm=1e3 * (cell.paper_top - tip[2]), visible_length_mm=2e3 * half,
                                       radius_mm=1e3 * float(model.geom_size[g, 0]),
                                       lower_end_above_paper_mm=1e3 * (float(lower[2]) - cell.paper_top)))
-            ink.update(tip + np.array([0.0, 0.0, 0.05]))
+            ink.update(tip + np.array([0.0, 0.0, 0.05]), cell.canvas.pen_yaw)
         return results
 
 
@@ -530,9 +530,9 @@ class TimedInk:
     def reset(self) -> InkChange:
         return self._inner.reset()
 
-    def update(self, tip_world: np.ndarray) -> InkChange:
+    def update(self, tip_world: np.ndarray, tip_yaw: float) -> InkChange:
         t0 = time.perf_counter()
-        change = self._inner.update(tip_world)
+        change = self._inner.update(tip_world, tip_yaw)
         self.update_s += time.perf_counter() - t0
         return change
 
@@ -673,7 +673,7 @@ class EpisodeCheck:
                 renderer.render_s = renderer.upload_s = ink.update_s = 0.0
                 renderer.uploads = 0
                 t0 = time.perf_counter()
-                episode, metrics = runner.run(sequence, 0)
+                episode, metrics = runner.run(sequence, 0, np.zeros(len(sequence.targets)))
                 run_s = time.perf_counter() - t0
                 sample = GpuMemory.sample(os.getpid())  # the episode's two renderers only
                 gpu_mib, used, total = max(gpu_mib, sample[0]), max(used, sample[1]), sample[2]

@@ -57,9 +57,10 @@ Sections:
 
 - `contact [--canonical-files F1 ...] [--dirs D1 ...] [--cache-dir C] [--workers W] [--out J]`: where the
   footprint's contact (`BrushFootprint.centre_xy`, the belly centre; the handle axis for the kinematic model) lies on
-  the row of each body sample of the plans rebuilt as in `ends`. Under ideal tracking the plan's tips are fed to
-  `BrushInk` of the recorded brush; for canonical files also the stored tips (`obs/pen_tip_world`), and the rebuilt
-  mask is compared with `arrays/paper_mask`. Per sample: the distance from the contact to the stroke's planned sample
+  the row of each body sample of the plans rebuilt as in `ends`. Under ideal tracking the plan's tips and yaw
+  (`PlanInkReplay`) are fed to `BrushInk` of the recorded brush; for canonical files also the stored tips
+  (`obs/pen_tip_world`) and tool yaw (`arrays/yaw`; the episode's `pen_yaw` at every step in files written before the
+  yaw was stored), and the rebuilt mask is compared with `arrays/paper_mask`. Per sample: the distance from the contact to the stroke's planned sample
   polyline (the median the handle follows without a contact path and the contact path with one, extended for `ends`)
   and to the sample itself. Corners
   (`MedianGeometry.corners`): a run of samples whose turn between the chords over `CORNER_ARM` of arc before and
@@ -1018,20 +1019,21 @@ class EpisodeContact:
 
 class ContactMeasurer:
     """Per process: an `EndMeasurer` for the glyphs, brush tools and rebuilt plans; per episode the footprint centre
-    after the row of each body sample (`BrushInk.footprint`), under ideal tracking (the plan's tips, `PlanInkReplay`)
-    and, for canonical files, from the stored tips (`obs/pen_tip_world[t]` is the tip after step t - 1, so row t is
-    rebuilt from row t + 1's observation, and the last row is not rebuilt)."""
+    after the row of each body sample (`BrushInk.footprint`), under ideal tracking (the plan's tips and yaw,
+    `PlanInkReplay`) and, for canonical files, from the stored tips and yaw (`obs/pen_tip_world[t]` is the tip after
+    step t - 1, so row t is rebuilt from row t + 1's observation and `arrays/yaw[t]`, and the last row is not
+    rebuilt)."""
 
     def __init__(self, settings: EndSettings) -> None:
         self.plans = EndMeasurer(settings)
 
     @staticmethod
-    def centres(ink: BrushInk, tips_after_rows: np.ndarray, rows: int) -> np.ndarray:
+    def centres(ink: BrushInk, tips_after_rows: np.ndarray, yaws_after_rows: np.ndarray, rows: int) -> np.ndarray:
         """(rows, 2) world footprint centre after each row; NaN while lifted and for rows without a tip."""
         out = np.full((rows, 2), np.nan)
         ink.reset()
-        for t, tip in enumerate(tips_after_rows):
-            ink.update(tip)
+        for t, (tip, yaw) in enumerate(zip(tips_after_rows, yaws_after_rows, strict=True)):
+            ink.update(tip, float(yaw))
             footprint = ink.footprint()
             if footprint is not None:
                 out[t] = footprint.centre_xy
@@ -1042,15 +1044,17 @@ class ContactMeasurer:
         origin = tools.cell.frame.origin_world[:2]
         rows = len(plan.depth)
         paths: dict[str, tuple[np.ndarray, int | None]] = {
-            "replay": (ContactMeasurer.centres(tools.ink, tools.replay.tips_world(plan), rows), None)}
+            "replay": (ContactMeasurer.centres(tools.ink, tools.replay.tips_world(plan), tools.replay.yaws(plan),
+                                               rows), None)}
         if episode.canonical is not None:
             with h5py.File(episode.canonical, "r") as f:
                 g = f["episodes"][episode.episode]
                 tips = g["obs/pen_tip_world"][()]
                 stored = g["arrays/paper_mask"][()]
+                yaws = g["arrays/yaw"][()] if "yaw" in g["arrays"] else np.full(len(tips), float(g.attrs["pen_yaw"]))
             if len(tips) != rows:
                 raise ValueError(f"{episode.canonical} {episode.episode}: {len(tips)} rows, plan {rows}")
-            centres = ContactMeasurer.centres(tools.ink, tips[1:], rows)
+            centres = ContactMeasurer.centres(tools.ink, tips[1:], yaws[:-1], rows)
             paths["arm"] = (centres, int((tools.ink.record().paper_mask != stored).sum()))
         model = CONTACT_MODELS[episode.brush.dragged is not None]
         out = []

@@ -32,13 +32,15 @@ The arm and gripper ids (`ArmIndex`) and `gripper_pen_ctrl` are those of the arm
   width). `render(data, camera)` returns (H, W, 3) uint8 with row 0 at the top of the image.
   `upload_texture(texture_id)` copies one texture of `model.tex_data` to every camera's context. `close()` releases
   the OpenGL contexts.
-- `InkModel` (`ink_model.py`): the ink interface, `reset()` and `update(tip_world)` return an `InkChange`
+- `InkModel` (`ink_model.py`): the ink interface, `reset()` and `update(tip_world, tip_yaw)` return an `InkChange`
   (`kinematics`: geom poses changed; `texture_id`: a texture changed), `count()`, `coverage(pressed_targets_xy)`,
-  `record()` → `InkRecord`. Implementations: `InkPool` (pen) and `BrushInk` (brush, `docs/ur3_brush.md`).
+  `record()` → `InkRecord`. `tip_yaw` is the tool's yaw about world z (rad): the angle of the tip site's y axis in
+  world xy, the convention of `PenIK.pen_down_quat` and `CanvasConfig.pen_yaw`. Implementations: `InkPool` (pen,
+  ignores the yaw) and `BrushInk` (brush, `docs/ur3_brush.md`).
 - `InkPool(model, geom_ids, canvas, frame)`: owns the ink count, the dot positions and the pool geoms' `geom_pos` and
-  alpha. `update(tip_world)` places one dot when the tip lies below paper top + s × 15 mm (world z 0.758 m; BURGER: dot
-  thickness 3 mm + touch tolerance 12 mm above the canvas top): geom `ink_<count>` moves to (tip x, tip y, paper top +
-  s × 1.5 mm) with alpha 1, and the change has `kinematics` set. It places at most one dot per call and raises when
+  alpha. `update(tip_world, tip_yaw)` places one dot when the tip lies below paper top + s × 15 mm (world z
+  0.758 m; BURGER: dot thickness 3 mm + touch tolerance 12 mm above the canvas top): geom `ink_<count>` moves to (tip
+  x, tip y, paper top + s × 1.5 mm) with alpha 1, and the change has `kinematics` set. It places at most one dot per call and raises when
   the pool is full. `reset()` parks all dots. `coverage` is BURGER's (below); `record().dots_xyz` holds the dot
   centres.
 - `UR3DrawingEnv(scene, renderer, ink, substeps, left_home)`: owns the `MjData`.
@@ -47,16 +49,20 @@ The arm and gripper ids (`ArmIndex`) and `gripper_pen_ctrl` are those of the arm
     joint equalities); servo controls equal to these joints; `InkModel.reset`; `mj_forward`; `upload_texture` when the
     reset changed a texture.
   - `step(q_target_right)`: the right arm's six servo controls, `substeps` × `mj_step`, `mj_forward` (sites, cameras
-    and contacts of the post-step state), `InkModel.update` with the post-step tool tip, then `mj_kinematics` when the
-    change has `kinematics` set and `CameraRenderer.upload_texture` when it has a `texture_id`, so the next
-    observation shows the ink.
+    and contacts of the post-step state), `InkModel.update` with the post-step tool tip and `tool_yaw()`, then
+    `mj_kinematics` when the change has `kinematics` set and `CameraRenderer.upload_texture` when it has a
+    `texture_id`, so the next observation shows the ink.
+  - `tool_yaw()`: the tip site's yaw in the current state, atan2 of the world y and x components of its y axis, in
+    (−π, π].
   - `observe()` → `StepObservation`: `cam_high` and `right/wrist_cam` images, the right pinch site position and
     quaternion (wxyz), the pen-tip site position, the 14-D joint state and the ink count.
   - `command(q_target_right)` → (14,): the joint targets and gripper commands `step` applies.
   - `arm_contacts()`: contacts of the right arm's 17 collision geoms with `table_top` or the left arm's collision
     geoms in the post-step state.
-- `EpisodeRunner(env, ik, monitor, canvas, frame, ink)`: `run(sequence, index)` → (`canonical.Episode`,
-  `EpisodeMetrics`). It owns the IK warm start.
+- `EpisodeRunner(env, ik, monitor, canvas, frame, ink)`: `run(sequence, index, yaw_offset)` → (`canonical.Episode`,
+  `EpisodeMetrics`), `yaw_offset` (T,) rad the tool yaw of each step relative to `pen_yaw` (zeros in
+  `scripts/generate_ur3.py` and `scripts/check_brush.py`; `BrushPlan.yaw` in the glyph episodes). It owns the IK warm
+  start.
 - `Workcell(root, brush)` (`drawing_rig.py`): the layout (`assets/workcell/real_20261103.json`), `configs/pen.json`,
   `configs/canvas.json`, the painter frame and the `SceneFactory` of the repository at `root`, with the brush config
   of the brush tool; `paper_top` (world z) and `paper_centre` (world xy); `backend_config(cam_high, wrist)`.
@@ -85,14 +91,16 @@ divided by its upper control limit 0.931244. The lookup's `left_main_joint` colu
 
 ### Episode flow
 
-`EpisodeRunner.run(sequence, index)` for a sequence of T targets in BURGER's painter frame:
+`EpisodeRunner.run(sequence, index, yaw_offset)` for a sequence of T targets in BURGER's painter frame and T yaw
+offsets:
 
 1. `CanvasMap.to_ur3` → UR3 painter frame (`arrays/waypoints_painter`) → `PainterFrame.to_world`
-   (`arrays/targets_world`).
-2. `PenIK.solve_from_seeds(targets_world[0], pen_down_quat(ψ))`, ψ = 90°; `reset` at its q. The warm start begins at
-   this solution.
+   (`arrays/targets_world`). The orientation target of step t is `pen_down_quat(ψ + yaw_offset[t])`, ψ = `pen_yaw` =
+   90°: the tool vertical, turned about its own axis by the offset.
+2. `PenIK.solve_from_seeds(targets_world[0], quat of step 0)`; `reset` at its q. The warm start begins at this
+   solution.
 3. For t = 0 … T − 1, in the order of BURGER's LIBERO backend: `observe()` is row t (the state before step t);
-   `PenIK.solve(targets_world[t], quat, warm start)`; its q becomes the warm start and the right arm's target
+   `PenIK.solve(targets_world[t], quat of step t, warm start)`; its q becomes the warm start and the right arm's target
    (`actions[t]` = `command(q)`); `step(q)`; arm contacts of the post-step state. The after-step tracking error of
    step t is |pen tip after step t − `targets_world[t]`|, read from row t + 1, and for step T − 1 from one further
    observation that is not recorded.
@@ -101,7 +109,7 @@ divided by its upper control limit 0.931244. The lookup's `left_main_joint` colu
 5. Coverage: `InkModel.coverage` of the pen-down targets (BURGER z < 0.035 m) in world xy; for the pen
    `InkMetrics.coverage` against the dots, radius 2 × 4 mm × s = 4 mm. The pen-down mean tracking error uses the same
    targets; both are 0 without pen-down targets, as in BURGER. The non-None fields of `InkModel.record()` become the
-   arrays `ink_dots_xyz` (pen), `press_depth`, `bristle_dir`, `footprint_radius` and `paper_mask` (brush).
+   arrays `ink_dots_xyz` (pen), `press_depth`, `bristle_dir`, `footprint_radius`, `paper_mask` and `yaw` (brush).
 
 Control runs at 20 Hz (`CONTROL_FREQ`): 30 substeps of 1/600 s per step; `scripts/generate_ur3.py` checks the
 product.
@@ -175,10 +183,10 @@ class CameraRenderer:
 
 # ur3_draw/runtime/ink_model.py
 InkChange(kinematics: bool, texture_id: int | None)
-InkRecord(dots_xyz, press_depth, bristle_dir, footprint_radius, paper_mask)  # None where the tool has no such data
+InkRecord(dots_xyz, press_depth, bristle_dir, footprint_radius, paper_mask, yaw)  # None where the tool has no such data
 class InkModel(Protocol):
     def reset(self) -> InkChange: ...
-    def update(self, tip_world: np.ndarray) -> InkChange: ...
+    def update(self, tip_world: np.ndarray, tip_yaw: float) -> InkChange: ...  # post-step tip (3,) m, yaw rad
     def count(self) -> int: ...
     def coverage(self, pressed_targets_xy: np.ndarray) -> float: ...
     def record(self) -> InkRecord: ...
@@ -195,6 +203,7 @@ class UR3DrawingEnv:
     def reset(self, q_right: np.ndarray) -> None: ...
     def step(self, q_target_right: np.ndarray) -> None: ...
     def command(self, q_target_right: np.ndarray) -> np.ndarray: ...  # (14,)
+    def tool_yaw(self) -> float: ...  # rad, (-pi, pi], tip site y axis in world xy
     def observe(self) -> StepObservation: ...
     def arm_contacts(self) -> int: ...
 
@@ -205,7 +214,8 @@ EpisodeMetrics(tip_error_mean, tip_error_p95, tip_error_max, tip_error_pen_down_
 class EpisodeRunner:
     def __init__(self, env: UR3DrawingEnv, ik: PenIK, monitor: LimitMonitor, canvas: CanvasConfig,
                  frame: PainterFrame, ink: InkModel) -> None: ...
-    def run(self, sequence: TargetSequence, index: int) -> tuple[canonical.Episode, EpisodeMetrics]: ...
+    def run(self, sequence: TargetSequence, index: int,
+            yaw_offset: np.ndarray) -> tuple[canonical.Episode, EpisodeMetrics]: ...  # (T,) rad from pen_yaw
 
 # ur3_draw/runtime/canonical_output.py
 UR3BackendConfig(layout_path, layout_sha256, pen, canvas, mujoco_version, substeps, cam_high_size, wrist_size,

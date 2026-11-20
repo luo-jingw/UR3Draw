@@ -8,9 +8,11 @@ left arm holds `left_home` (the teleoperation home); both grippers hold the tool
   equalities on it); the servo controls equal these joints; ink cleared (`InkModel.reset`); `mj_forward`; the ink's
   texture uploaded when the reset returns one.
 - `step(q_target_right)`: the right arm's six servo controls, `substeps` physics steps, `mj_forward` so that sites,
-  cameras and contacts belong to the post-step state, `InkModel.update` with the post-step tool tip, then
-  `mj_kinematics` when the ink changed geom poses and `CameraRenderer.upload_texture` when it changed a texture, so
-  the next observation shows the ink.
+  cameras and contacts belong to the post-step state, `InkModel.update` with the post-step tool tip and its yaw
+  (`tool_yaw`), then `mj_kinematics` when the ink changed geom poses and `CameraRenderer.upload_texture` when it
+  changed a texture, so the next observation shows the ink.
+- `tool_yaw()`: the yaw of the tool-tip site about world z in the current state, atan2 of its y axis's world y and x
+  components, in (-pi, pi]: the convention of `PenIK.pen_down_quat` (site y along (cos yaw, sin yaw, 0)).
 - `observe()`: both camera images and the drawing arm's pinch site, tool tip (site `<arm>/pen_tip`) and the 14-D joint
   state.
 - `command(q_target_right)`: the 14-D command `step` applies.
@@ -90,11 +92,16 @@ class UR3DrawingEnv:
         d.ctrl[self._right.actuator_ids] = q_target_right
         mujoco.mj_step(m, d, nstep=self._substeps)
         mujoco.mj_forward(m, d)
-        change = self._ink.update(d.site_xpos[self._right.pen_tip_site_id])
+        change = self._ink.update(d.site_xpos[self._right.pen_tip_site_id], self.tool_yaw())
         if change.kinematics:
             mujoco.mj_kinematics(m, d)
         if change.texture_id is not None:
             self._renderer.upload_texture(change.texture_id)
+
+    def tool_yaw(self) -> float:
+        """rad about world z, (-pi, pi]: the angle of the tool-tip site's y axis in world xy."""
+        y_axis = self._data.site_xmat[self._right.pen_tip_site_id].reshape(3, 3)[:, 1]
+        return float(np.arctan2(y_axis[1], y_axis[0]))
 
     def command(self, q_target_right: np.ndarray) -> np.ndarray:
         """(14,) the joint targets and gripper commands `step(q_target_right)` applies, real dataset layout."""

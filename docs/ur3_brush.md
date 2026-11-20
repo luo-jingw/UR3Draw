@@ -68,7 +68,8 @@ axis). `build_footprint_model(config, substep_dt)` (`ur3_draw/brush/footprint_fa
 selects a model: `BrushFootprintModel(config)` when `BrushConfig.dragged` is None, otherwise
 `DraggedFootprintModel(config.dragged, config.max_depth, substep_dt)`. `substep_dt` is the time of one update. World
 xy in metres, press depth d = paper top − tip-site z, d clipped to `max_depth`; the handle xy is the tip site's xy
-(the handle is vertical).
+(the handle is vertical) and the handle yaw the tip site's yaw about world z (the angle of its y axis in world xy,
+the convention of `PenIK.pen_down_quat` and `CanvasConfig.pen_yaw`).
 
 ### Model selection
 
@@ -144,8 +145,10 @@ Twist (`set_yaw(ψ)`): the first call after `reset` sets the reference yaw; each
 it by twist_gain · Δψ (p unchanged; the next update continues from the rotated contact, so the pursuit pulls a twisted
 contact back towards trailing over about one lag of travel), and, while lifted, the kept deflection u by Δψ: in the air
 the bunch hangs from the ferrule and turns with the handle, and twist_gain describes the planted contact turning
-against the paper's friction. `BrushInk`, the planners and the IK keep the yaw fixed (`CanvasConfig.pen_yaw`) and do
-not call `set_yaw`, so episodes do not use the twist.
+against the paper's friction. `BrushInk` passes the tool's simulated yaw to `set_yaw` before every update (section
+Runtime); the episode runner's IK turns the tool to `CanvasConfig.pen_yaw` + `BrushPlan.yaw` per row. The planners
+plan no twist (`BrushPlan.yaw` 0), so the yaw of their episodes stays within 0.03° of `pen_yaw` (Measurements →
+Handle twist from the plan to the ink).
 
 `swept_width(d, h, u)` = ρ₀ + max(ρ₀, k_tip · d · |u · n|) with ρ₀ = k_width · d (p = 0, no compression). In
 `BrushInk` a touch-down or a lift happens at a row boundary (the sub-steps of a row that starts or ends lifted are
@@ -175,7 +178,7 @@ configuration `rev` (the Phase 4 parameters plus the four new mechanisms at thei
 | `tip_growth` | 1 | CCD-BSM pressed footprints are teardrops of 1.4–1.7 | the pressed footprint keeps the dragged teardrop's length / width (probe: 1.40 after holds of 0–0.6 s, against 1.54 → 1.03 without). Grid: alone it lowers the 15 cm IoU from 0.856 to 0.814 (`none`) and from 0.875 to 0.842 (`ends`): the plunge and dwell of a plain entry press a teardrop whose tip grows back along the stroke past the head. Around `rev`, tip_growth 0.5 gives 0.844 / 0.878 against 0.832 / 0.877 at 1 |
 | `tip_compression` | 1 | KAR24: when the motion turns by more than 90° the bunch "loses tension and bends due to compressive forces" while the tip still points away from the root; their model blends the footprint toward the pressed footprint | the tip folds into the belly as the handle reaches the contact: the one-sided ink of a back-move past the held contact returning 0.5 / 1 / 2 mm beside it falls from 2.35 / 3.35 / 5.25 to 0.95 / 1.90 / 3.75 mm at d 8 mm (probe); a remainder is the pursuit of a contact displaced sideways by the offset. No measurable effect on the grid (the contact path never moves the handle into the bristles) |
 | `swing_growth` | 0 | the press-growth evidence comes from holds with the handle standing (IJCAI18); brush-written hook bends do not swell (BCSS 1.13 [1.04, 1.20] W, below the 1.32 W of a constant-width bend) and 横折 outer corners carry almost no shoulder (BCSS 0.06 W) | a swing about the planted contact (the contact path's corner arcs) no longer grows the belly: largest belly during a probe arc 1.02–1.04 of steady against 1.33–1.75. Grid: alone it raises the 15 cm IoU from 0.856 to 0.861 (`none`) and 0.875 to 0.879 (`ends`) and moves the hook bend from +0.22 to +0.08 W against its target. Around `rev`, swing_growth 0.5 gives 0.813 / 0.859 against 0.832 / 0.877 at 0 |
-| `twist_gain` | 1 | rotating a running brush by 30° about its axis rotated the footprint by 30° (LO06, one trial); GUO25 sets the tip angle through the handle's self-rotation (assumption); CS25, WM21 (practice) | LO06's gain; probe: at rest the deflection turns by exactly the yaw step. No episode sets the yaw yet |
+| `twist_gain` | 1 | rotating a running brush by 30° about its axis rotated the footprint by 30° (LO06, one trial); GUO25 sets the tip angle through the handle's self-rotation (assumption); CS25, WM21 (practice) | LO06's gain; probe: at rest the deflection turns by exactly the yaw step. The planners plan no twist yet (`BrushPlan.yaw` 0) |
 | `init_angle_deg` | 150 | a vertical press leaves a teardrop pointing as the brush's state sets it (WM21 Fig. 2); the tip points left-front at 起笔 (WM21); deflection persists after a stroke (KAR24) | the kinematic tip-set direction: view left, 30° above horizontal |
 
 ### Canonical-motion probe
@@ -338,22 +341,25 @@ end, so a blob of radius 1.5 W reads below 3.
 
 ## Runtime
 
-- `InkModel` (`ur3_draw/runtime/ink_model.py`): `reset() → InkChange`, `update(tip_world) → InkChange`, `count()`,
-  `coverage(pressed_targets_xy)`, `record() → InkRecord`. `InkChange.kinematics` asks for `mj_kinematics`;
+- `InkModel` (`ur3_draw/runtime/ink_model.py`): `reset() → InkChange`, `update(tip_world, tip_yaw) → InkChange`,
+  `count()`, `coverage(pressed_targets_xy)`, `record() → InkRecord`. `InkChange.kinematics` asks for `mj_kinematics`;
   `InkChange.texture_id` asks for `CameraRenderer.upload_texture`. `UR3DrawingEnv` and `EpisodeRunner` take an
   `InkModel`. `InkPool` (pen) implements it with its previous behaviour.
-- `BrushInk(model, texture_id, tuft_geom_id, canvas, frame, config)`, per `update` with the post-step tip:
+- `BrushInk(model, texture_id, tuft_geom_id, canvas, frame, config)`, per `update` with the post-step tip and its
+  yaw ψ (`UR3DrawingEnv.tool_yaw`, the tip site's yaw in (−π, π]; `PlanInkReplay`: pen_yaw + `BrushPlan.yaw`):
   1. 8 sub-steps from the previous step's tip (one for the first update after `reset`). The tip xy is interpolated.
      The depth is interpolated while pressed at both ends; otherwise the sub-steps before the last have depth 0 and
-     the last has the step's depth.
-  2. The footprint model's `advance` per sub-step (`build_footprint_model(config, INK_SUBSTEP_DT)`, section Footprint
-     model); each footprint is stamped into the `PaperRaster`.
+     the last has the step's depth. The yaw is interpolated over the change wrapped to [−π, π]:
+     ψ_prev + a · remainder(ψ − ψ_prev, 2π), a = k / 8.
+  2. Per sub-step the footprint model's `set_yaw` (the first call after `reset` sets the model's reference) and
+     `advance` (`build_footprint_model(config, INK_SUBSTEP_DT)`, section Footprint model); each footprint is stamped
+     into the `PaperRaster`.
   3. The texels over the stamped bounding box are written into `model.tex_data`; `texture_id` is returned.
   4. Tuft visual from the step's depth d (clipped to `max_depth`): the visible length is L − d and the radius grows by
      √(L / (L − d)) (constant ellipsoid volume). The centre moves d / 2 towards the ferrule, so the tuft ends at the
      paper top. The geom's `geom_size` and `geom_pos` change and `kinematics` is returned.
-  5. Recorded: press depth after the step (0 in the air), the last footprint's bristle direction ((0, 0) in the air)
-     and its belly radius (0 in the air).
+  5. Recorded: press depth after the step (0 in the air), the last footprint's bristle direction ((0, 0) in the air),
+     its belly radius (0 in the air) and ψ as given.
   `count()` counts the updates that stamped a footprint. `footprint()` is the footprint of the latest update's last
   sub-step (None after `reset` and in the air). `coverage` is the share of points on inked raster pixels.
 - `CameraRenderer` owns one explicit view per camera: GL context, `MjrContext` (font scale 150, offscreen),
@@ -370,6 +376,7 @@ Brush episodes carry the pen episode keys, without `arrays/ink_dots_xyz`, plus:
 | `arrays/bristle_dir` | (T, 2) float64 | world unit vector while pressed, (0, 0) in the air |
 | `arrays/footprint_radius` | (T,) float64 | m, belly radius, 0 in the air |
 | `arrays/paper_mask` | (1188, 840) uint8 | final raster, rows along world +x, uncompressed (1.0 MB) |
+| `arrays/yaw` | (T,) float64 | rad, the tool yaw after each step as given to the ink (`UR3DrawingEnv.tool_yaw`) |
 | `obs/ink_count` | (T,) int32 | inking updates before row t |
 
 The canonical file's robot is `ur3_ag105145_brush` and its `generation` attribute is
@@ -437,6 +444,7 @@ INK_SUBSTEP_DT: float  # 1 / (CONTROL_FREQ * INK_SUBSTEPS) s, the substep_dt of 
 class BrushInk:  # InkModel
     def __init__(self, model: mujoco.MjModel, texture_id: int, tuft_geom_id: int, canvas: CanvasConfig,
                  frame: PainterFrame, config: BrushConfig) -> None: ...  # build_footprint_model(config, INK_SUBSTEP_DT)
+    def update(self, tip_world: np.ndarray, tip_yaw: float) -> InkChange: ...  # tip (3,) m, yaw rad about world z
     def footprint(self) -> BrushFootprint | None: ...  # last sub-step's footprint of the latest update
 ```
 
@@ -447,7 +455,7 @@ State ownership: `BrushFootprintModel` owns the bristle direction and the last t
 the contact, the deflection, the press level, the last pressed handle xy and the handle yaw. `build_footprint_model`
 alone maps a `BrushConfig` to a model. `PaperRaster` owns the mask.
 `BrushInk` owns its footprint model, the paper texture's `model.tex_data`, the tuft's `geom_size` and `geom_pos`, and
-the step records.
+the step records (depth, bristle direction, belly radius, yaw).
 
 ## Measurements
 
@@ -773,13 +781,16 @@ entry, body and exit rows: the travel and approach go to above the first contact
 own medians.
 
 The rows are converted with `CanvasMap.to_burger`. `BrushPlan` holds `targets_burger` (T, 3), `depth` (T,) (planned
-press depth after each row, max(0, paper top − row z)), `stroke_index` (T,) (−1 in the air) and `strokes`
+press depth after each row, max(0, paper top − row z)), `stroke_index` (T,) (−1 in the air), `strokes`
 (`PlannedStroke`: glyph and stroke index, `StrokeSamples` written forward, their `PressProfile` with the planned
-depth of their rows, the row of each sample). With a technique the samples are the body samples over the extended
-median.
+depth of their rows, the row of each sample) and `yaw` (T,) (rad, the tool's turn about its own vertical axis from
+`CanvasConfig.pen_yaw` per row; 0 on every row of `build`). With a technique the samples are the body samples over
+the extended median.
 
 `PlanInkReplay(canvas, frame).replay(plan, ink)` feeds the planned tip path (row xy at the paper top minus the planned
-depth) to an ink model without the arm: the ink under ideal tracking.
+depth) and the planned yaw (`yaws(plan)` = pen_yaw + `plan.yaw`) to an ink model without the arm: the ink under ideal
+tracking. The episode runner turns the tool to the same yaw: its IK target of row t is
+`PenIK.pen_down_quat(pen_yaw + plan.yaw[t])`.
 
 ### Contact path
 
@@ -911,18 +922,19 @@ hooks and shoulders slightly more; 50° and above leave corners split into two t
   end points, source and box. It refuses a recorded `end_settings` other than the default, which `GlyphPlanner` uses.
   The groups do not separate brushes or planner modes, so runs of different models or planners are measured in
   separate invocations.
-- Contact (`report_planning.py contact`, same inputs as `ends`): the plans are rebuilt as in `ends`, their tips are fed
-  to `BrushInk` of the recorded brush (ideal tracking), and for canonical files the stored tips `obs/pen_tip_world`
-  (arm; row t from the observation of row t + 1, the last row not rebuilt; the rebuilt mask is compared with
-  `arrays/paper_mask`). On the row of each body sample the contact is `BrushInk.footprint().centre_xy` (the belly
-  centre; the handle axis for the kinematic model). Per sample: its distance to the stroke's planned sample polyline
-  (the median the handle follows without a contact path and the contact follows with one, extended for `ends`) and
-  to the sample itself; NaN (lifted) without a footprint
-  on the row. Corners: the turn at a sample is the angle between the chords over 4 mm of arc before and after it (none
-  within 4 mm of an end); a run of samples turning more than 45° holds one vertex (its largest turn); a corner
-  window holds the samples from a vertex to 10 mm of arc after it. Per (model, technique, ink, box, source) and the
-  four main sources pooled: samples and lifted samples, mean / p95 / max of the distance to the median over all
-  samples, at the vertices and in the windows, and of the distance to the own sample.
+- Contact (`report_planning.py contact`, same inputs as `ends`): the plans are rebuilt as in `ends`, their tips and
+  yaw are fed to `BrushInk` of the recorded brush (ideal tracking, `PlanInkReplay`), and for canonical files the stored
+  tips `obs/pen_tip_world` with the stored yaw `arrays/yaw` (arm; row t from the observation of row t + 1 and
+  `arrays/yaw[t]`, the last row not rebuilt; files written before the yaw was stored are rebuilt with the episode's
+  `pen_yaw` on every row; the rebuilt mask is compared with `arrays/paper_mask`). On the row of each body sample the
+  contact is `BrushInk.footprint().centre_xy` (the belly centre; the handle axis for the kinematic model). Per sample:
+  its distance to the stroke's planned sample polyline (the median the handle follows without a contact path and the
+  contact follows with one, extended for `ends`) and to the sample itself; NaN (lifted) without a footprint on the row.
+  Corners: the turn at a sample is the angle between the chords over 4 mm of arc before and after it (none within 4 mm
+  of an end); a run of samples turning more than 45° holds one vertex (its largest turn); a corner window holds the
+  samples from a vertex to 10 mm of arc after it. Per (model, technique, ink, box, source) and the four main sources
+  pooled: samples and lifted samples, mean / p95 / max of the distance to the median over all samples, at the vertices
+  and in the windows, and of the distance to the own sample.
 
 ### `scripts/write_glyphs.py`
 
@@ -935,7 +947,8 @@ technique options `--contact-depth`, `--press-step`, `--reverse-length`, `--head
 `--contact-path` (dragged brush) plans with the contact path, `--arc-threshold-deg` setting its threshold (default
 `ContactPathSettings.default()`).
 `--cache-dir` reads registered glyphs through the registration cache. Each episode carries the brush episode keys
-plus `arrays/press_depth_planned` (T,) and `arrays/stroke_index` (T,), and the attributes `char`, `font`,
+plus `arrays/press_depth_planned` (T,), `arrays/yaw_planned` (T,) (rad about world z, pen_yaw + `BrushPlan.yaw`)
+and `arrays/stroke_index` (T,), and the attributes `char`, `font`,
 `placement` (top-left painter xy, size), `planner`, `motion`, `glyph_overlap`, `replay_overlap`, `clipped_share` and
 `width_error`. `motion` (`GlyphPlanner.motion_record`, also in `summary.json`) holds the `MotionSettings` fields,
 `technique` ("none" or "ends"), and `technique_settings` and `end_settings` (`TechniqueSettings`,
@@ -943,7 +956,8 @@ plus `arrays/press_depth_planned` (T,) and `arrays/stroke_index` (T,), and the a
 without one. The file's language is "write the character with a brush"; the character is
 the attribute `char`. The episode source is `{"kind": "svg", "path": "glyph:<font>:<char>"}`. A failed registration
 skips the job (`failures.json`). `--replay-only` measures the replay ink without the arm and writes no canonical
-file. Per-episode measures: `episodes.jsonl`; per sample: `samples.npz`; per row: `rows.npz`; per glyph stroke
+file. Per-episode measures: `episodes.jsonl`; per sample: `samples.npz`; per row: `rows.npz` (planned and actual
+depth, stroke index, `yaw_planned` and `yaw`); per glyph stroke
 (`ends.npz`, either technique): the original and extended median end points (painter m), the extension statuses,
 the entry and exit kinds, the extensions and the head, body and tail half-widths (m).
 
@@ -951,18 +965,19 @@ the entry and exit kinds, the extensions and the head, body and tail half-widths
 
 `brush_episode_video.py <canonical.h5> <episode> <title> <out.mp4>` renders one stored brush episode (`<episode>` a
 group under `episodes`, e.g. `ep_0`) as 1520 × 450 frames: header "UR3 毛笔 <title> step i/N" with the recording rate,
-then `cam_high` (scaled 2×), the wrist camera (1.5×) and a 400 px top-down panel of the paper around the em box
-(1 cm margin). Frame t is observation row t, the state before step t. The top-down ink is the episode's own ink model:
-`BrushInk` of the brush scene with the file's generation brush, reset before row 0 and updated at row t ≥ 1 with
-`obs/pen_tip_world[t]`, the tip after step t − 1 (the footprint model of the recorded brush, section Footprint model
-→ Model selection). While the brush presses, the footprint of that update's last sub-step (`BrushInk.footprint()`) is
-drawn from the model's own outline `polygon_xy` in red, with the handle axis `handle_xy` as a blue dot: the dot is the
-belly centre for the kinematic model and leads the trailing footprint for the dragged model. The video
-runs at twice the control rate (40 fps), holds the last frame for 1 s and is encoded as H.264 yuv420p with
-`+faststart` (CRF 23) by the ffmpeg binary of `third_party/BURGER/.venv-lerobot-export` (imageio-ffmpeg). The tip
-after the last step is not stored, so the last update is not rebuilt; the script prints the stored press depth after
-the last step, the count of pixels where the rebuilt mask differs from `arrays/paper_mask`, both inked pixel counts and
-the largest difference between the rebuilt and stored press depth per step.
+then `cam_high` (scaled 2×), the wrist camera (1.5×) and a 400 px top-down panel of the paper around the em box (1 cm
+margin). Frame t is observation row t, the state before step t. The top-down ink is the episode's own ink model:
+`BrushInk` of the brush scene with the file's generation brush (the footprint model of the recorded brush, section
+Footprint model → Model selection), reset before row 0 and updated at row t ≥ 1 with `obs/pen_tip_world[t]`, the tip
+after step t − 1, and `arrays/yaw[t − 1]`, the tool yaw after step t − 1 (the episode's `pen_yaw` on every row in files
+written before the yaw was stored). While the brush presses, the footprint of that update's last sub-step
+(`BrushInk.footprint()`) is drawn from the model's own outline `polygon_xy` in red, with the handle axis `handle_xy` as
+a blue dot: the dot is the belly centre for the kinematic model and leads the trailing footprint for the dragged model.
+The video runs at twice the control rate (40 fps), holds the last frame for 1 s and is encoded as H.264 yuv420p with
+`+faststart` (CRF 23) by the ffmpeg binary of `third_party/BURGER/.venv-lerobot-export` (imageio-ffmpeg). The tip after
+the last step is not stored, so the last update is not rebuilt; the script prints the stored press depth after the last
+step, the count of pixels where the rebuilt mask differs from `arrays/paper_mask`, both inked pixel counts and the
+largest difference between the rebuilt and stored press depth per step.
 
 ### Interfaces
 
@@ -1027,7 +1042,7 @@ class ContactPathPlanner:
 MotionSettings(spacing, travel_step, lift_height, approach_height, approach_step, plunge_step, rise_step,
                dwell_steps, depth_lead_steps)
 PlannedStroke(glyph, stroke, samples, profile, rows)
-BrushPlan(targets_burger, depth, stroke_index, strokes)
+BrushPlan(targets_burger, depth, stroke_index, strokes, yaw)  # yaw (T,) rad offset from CanvasConfig.pen_yaw
 class BrushTargetBuilder:
     def __init__(self, profiler: StrokeProfiler, planner: PressPlanner, model: FootprintModel,
                  canvas: CanvasConfig, motion: MotionSettings, technique: StrokeTechniquePlanner | None = None,
@@ -1049,6 +1064,7 @@ class GlyphPlanner:
 class PlanInkReplay:
     def __init__(self, canvas: CanvasConfig, frame: PainterFrame) -> None: ...
     def tips_world(self, plan: BrushPlan) -> np.ndarray: ...  # (T, 3)
+    def yaws(self, plan: BrushPlan) -> np.ndarray: ...  # (T,) rad, pen_yaw + plan.yaw
     def replay(self, plan: BrushPlan, ink: InkModel) -> InkRecord: ...
 
 # draw_metrics/glyph_overlap.py
@@ -1066,7 +1082,8 @@ class StrokeWidthProbe:
     def runs(self, mask: np.ndarray, points_xy: np.ndarray, normals: np.ndarray) -> BandRuns: ...
 ```
 
-State ownership: `BrushPlan` owns the planned depth per row and is written only by `BrushTargetBuilder.build`.
+State ownership: `BrushPlan` owns the planned depth and yaw offset per row and is written only by
+`BrushTargetBuilder.build`.
 With the direction term, `PressPlanner` resets the footprint model it is given before and after the simulation.
 The planning footprint model is `GlyphPlanner`'s own instance (`build_footprint_model(cell.brush, INK_SUBSTEP_DT)`),
 separate from the one `BrushInk` stamps with.
@@ -2166,6 +2183,133 @@ Runtime and storage: replay processes of 50 characters took 10–36 s (30 or 12 
 memory each). The 8 arm files took 5.09 GB (122,452 rows, 41.6 KB per row) and were removed after measuring; their
 measures are in `arm_measures/` and `arm/`.
 
+#### Handle twist from the plan to the ink
+
+Measured on 2026-11-20 (`runs/brush_model_eval/phase6/`, scripts in its `scripts/`) with the twist wiring:
+`BrushPlan.yaw`, the per-row IK orientation `PenIK.pen_down_quat(pen_yaw + yaw)`, the tool's simulated yaw passed to
+`BrushInk` and `FootprintModel.set_yaw`, and the arrays `yaw_planned` and `yaw`. The baselines are the code of commit
+`081d39e`.
+
+Plans without twist (`bitwise/`): `plan_arrays.py compare` on 永你好世界 × 4 sources × 6 / 15 cm × naive / direction ×
+`none` / `ends` gives 10,728 of 10,728 arrays of 160 kinematic plans and 21,456 of 21,456 arrays of 320 dragged plans
+(with and without `--contact-path`) bitwise equal; every `BrushPlan.yaw` (480) is 0. Episodes (`small/`, 永你 ×
+`makemeahanzi`, LXGW WenKai × 7 cm, 081d39e against the wiring):
+
+| Configuration | Datasets equal | Datasets that differ |
+|---|---|---|
+| kinematic, naive, `ends` | all 18 of every episode and every attribute | none (new `arrays/yaw`, `arrays/yaw_planned`) |
+| dragged, naive, `none` + path / `ends` + path; direction, `ends` | joints, actions, tips, targets, `press_depth` | the ink: `paper_mask` 0–3 px per episode, `bristle_dir`, `footprint_radius`, camera images; `glyph_overlap` in 7 of 12 episodes |
+
+The ink rebuilt from the new episodes' stored tips with the yaw held at `pen_yaw` equals the 081d39e `paper_mask` in
+all 16 episodes (0 px). `scripts/generate_ur3.py svg --limit 3`: the pen episodes are equal in every dataset (the
+`source` attribute holds the checkout's SVG path), the kinematic brush episodes in every dataset plus `arrays/yaw`.
+`scripts/check_brush.py all`: footprint CSVs, `texture.json` and every frame equal; `episodes.json` differs in its 124
+timing fields only. Files written before the yaw was stored load and rebuild with the yaw at `pen_yaw`:
+`report_planning.py contact` on `brush_phase3/yw_dragged_ends_15` (dragged, Phase 3 parameters), the two
+`technique_phase5` video files (kinematic) and the 081d39e episodes rebuilds every arm mask with 0 differing px, and
+`brush_episode_video.py` on a 081d39e dragged episode reports 0 px.
+
+Zero twist on the arm (`zero/`): `chars20_arm.txt` × 4 sources (79 episodes per configuration, one registration
+failure per configuration), naive planner. Executed tool yaw minus `pen_yaw` per row (pressed rows: press depth > 0):
+
+| Configuration | Rows (pressed) | All rows: mean / mean \|·\| / p95 \|·\| / max \|·\| (°) | Pressed: mean \|·\| / p95 / max (°) |
+|---|---|---|---|
+| dragged `none` + path, 7 cm | 61,101 (21,154) | 0.0003 / 0.0026 / 0.0102 / 0.0225 | 0.0040 / 0.0103 / 0.0169 |
+| dragged `ends` + path, 7 cm | 61,351 (21,339) | 0.0003 / 0.0027 / 0.0105 / 0.0225 | 0.0044 / 0.0105 / 0.0165 |
+| dragged `ends` + path, 15 cm | 81,304 (36,415) | 0.0005 / 0.0042 / 0.0146 / 0.0251 | 0.0055 / 0.0117 / 0.0238 |
+| kinematic `ends`, 7 cm | 58,583 (19,385) | 0.0003 / 0.0027 / 0.0104 / 0.0226 | 0.0044 / 0.0103 / 0.0140 |
+
+The episode's ink (actual yaw) against the ink rebuilt from the same stored tips with the yaw held at `pen_yaw` (the
+ink before the wiring):
+
+| Configuration | Differing px per episode, mean / max | Share of the inked px | Mask IoU, min | Whole-glyph IoU, actual / constant yaw (max \|difference\|) | Rebuilt with the stored yaw: differing px |
+|---|---|---|---|---|---|
+| dragged `none` + path, 7 cm | 1.00 / 4 | 0.0068 % | 0.99971 | 0.76159 / 0.76158 (0.00018) | 0 |
+| dragged `ends` + path, 7 cm | 1.11 / 4 | 0.0074 % | 0.99969 | 0.79424 / 0.79424 (0.00015) | 0 |
+| dragged `ends` + path, 15 cm | 5.16 / 14 | 0.0071 % | 0.99983 | 0.86263 / 0.86262 (0.00009) | 0 |
+| kinematic `ends`, 7 cm | 0 / 0 | 0 | 1 | 0.75787 / 0.75787 (0) | 0 |
+
+The executed yaw stays within the IK's rotation tolerance (1e−3 rad = 0.057°); the dragged contact turns with it about
+the handle (twist_gain 1), which moves single boundary pixels. Tip error, IK and limits are those of the plans (tip
+error 2.85–3.20 / 5.55–5.76 / 6.09–7.25 mm mean / p95 / max, no IK failure, no limit count).
+
+Reachability of yaw offsets (`reach/`, `reach_yaw.py`): brush scene, grid every 5 mm over the 15 cm em box centred on
+the canvas centre (961 points; the 7 cm box: 225), IK from the seeds at the deepest press (paper top − 14 mm), then
+warm-started at the paper top and the lift height (45 mm), all on the elbow-up branch:
+
+| Box | Yaw offset from `pen_yaw` | IK on the branch at all three heights | Elbow margin, min / mean (°) | Wrist-axis margin, min / mean (mm) | Elbow or wrist-axis limit counts, contacts | wrist_3 range (°) |
+|---|---|---|---|---|---|---|
+| 7 cm | 0 | 225 / 225 | 66.9 / 75.5 | 116.7 / 149.4 | 0, 0 | −33.0 … −13.7 |
+| 7 cm | −90 / −60 / −30 / +30 / +60 / +90 | 225 / 225 each | 66.9 / 75.5 each | 116.7 / 149.4–149.5 | 0, 0 | 57.0 … 76.3 (−90) to −123.0 … −103.7 (+90) |
+| 15 cm | 0 | 961 / 961 | 53.3 / 74.0 | 83.0 / 152.6 | 0, 0 | −47.7 … −5.9 |
+| 15 cm | −90 / −60 / −30 / +30 / +60 / +90 | 961 / 961 each | 53.3 / 74.0 each | 82.9–83.0 / 152.6 | 0, 0 | 42.3 … 84.1 (−90) to −137.7 … −95.9 (+90) |
+
+A yaw offset turns wrist_3 by minus the offset (89.98–90.02° for ±90°) and leaves the other joints: the elbow and
+wrist-axis margins of every point change by at most 0.035° and 0.08 mm against the zero offset (the brush axis is the
+wrist_3 axis, `docs/ur3_kinematics.md`). The wrist camera turns with wrist_3.
+
+Synthetic twist plans (`twist/`, `twist_plans.py`): dragged brush, naive planner, contact path, technique `none`;
+永口心我 × `makemeahanzi`, LXGW WenKai at 7 and 15 cm; the plan's `yaw` set on the pressed rows of every stroke
+(sign + on even strokes, − on odd): `stepA` ±A on the middle third of the stroke's rows (one step up and one down,
+each within one row), `rampA` a triangle 0 → ±A → 0 over the stroke, `zero` none. Yaw error e = executed − planned
+over the twisted strokes' rows; the step response in rows after the planned step; the ramp lag is the shift L (0–10
+rows) that minimises mean |yaw_t − planned_(t−L)|:
+
+| Box | Schedule | Twisted rows | \|e\| mean / p95 (episode max) / max (°) | Step: error after the first row / step | Rows to 10 % of the step, median / max | Rows to 1°, median / max | Ramp: lag (median / max), \|e\| at lag 0 → at the lag (°) | Commanded joint-speed violations (max rad/s) |
+|---|---|---|---|---|---|---|---|---|
+| 7 cm | `step30` | 1,217 | 3.75 / 24.26 / 24.64 | 0.81 (76 steps) | 5 / 5 | 7 / 14 | — | 76 (10.64) |
+| 7 cm | `step90` | 1,217 | 16.54 / 83.28 / 84.64 | 0.93 | 6 / 12 | 10 / 20 | — | 76 (31.58) |
+| 7 cm | `ramp45` | 1,217 | 3.70 / 7.64 / 8.16 | — | — | — | 1 / 1, 4.10 → 1.47 (38 strokes, up to 5.3°/row) | 0 (2.00) |
+| 7 cm | `ramp90` | 1,217 | 7.59 / 15.86 / 16.96 | — | — | — | 1 / 2, 8.43 → 3.12 (up to 10.6°/row) | 342 (3.84) |
+| 15 cm | `step30` | 2,348 | 1.98 / 14.82 / 24.65 | 0.81 | 5 / 5 | 7 / 7 | — | 76 (10.68) |
+| 15 cm | `step90` | 2,348 | 8.70 / 69.55 / 84.65 | 0.94 | 6 / 6 | 10 / 10 | — | 76 (31.62) |
+| 15 cm | `ramp45` | 2,348 | 2.08 / 4.18 / 4.49 | — | — | — | 1 / 2, 2.33 → 0.82 (up to 2.9°/row) | 0 (1.21) |
+| 15 cm | `ramp90` | 2,348 | 4.18 / 8.51 / 9.16 | — | — | — | 1 / 2, 4.71 → 1.67 (up to 5.8°/row) | 0 (2.14) |
+
+- The wrist_3 servo follows a commanded step over 5–6 rows (0.25–0.3 s) to within 10 % of the step, with at most
+  0.02° of overshoot, and a ramp 1–2 rows behind (median 1). The joint-speed limit (2.5 rad/s) is exceeded by the
+  commanded joints of every one-row step and by the `ramp90` rows above 7.2°/row (short strokes at 7 cm).
+- The tip does not move with the twist: tip error 2.84 / 5.55 / 5.95 mm (7 cm) and 2.96 / 5.78 / 6.01 mm (15 cm)
+  mean / p95 / max in every schedule, as with `zero`; no IK failure, no elbow, wrist-axis or tip-speed count.
+- The ink rebuilt from the stored tips and `arrays/yaw` equals `arrays/paper_mask` in all 80 episodes (0 px), and in
+  `brush_episode_video.py` on a `step90` episode.
+
+Ink of the twisted plans (whole-glyph IoU; differing px and mask IoU against the `zero` schedule's ink of the same
+glyph, mean / min over the 8 episodes):
+
+| Box | Schedule | Glyph IoU, replay / arm | Replay vs `zero` replay: px / mask IoU | Arm vs `zero` arm: px / mask IoU | Arm vs replay mask IoU |
+|---|---|---|---|---|---|
+| 7 cm | `zero` | 0.906 / 0.802 | 0 / 1 | 0 / 1 | 0.831 |
+| 7 cm | `step30` | 0.777 / 0.737 | 2,336 / 0.769 | 1,887 / 0.796 | 0.794 |
+| 7 cm | `step90` | 0.547 / 0.554 | 7,024 / 0.499 | 5,552 / 0.521 | 0.665 |
+| 7 cm | `ramp45` | 0.804 / 0.738 | 2,183 / 0.792 | 1,840 / 0.789 | 0.822 |
+| 7 cm | `ramp90` | 0.697 / 0.663 | 3,967 / 0.667 | 3,404 / 0.668 | 0.807 |
+| 15 cm | `zero` | 0.901 / 0.872 | 0 / 1 | 0 / 1 | 0.923 |
+| 15 cm | `step30` | 0.810 / 0.808 | 7,871 / 0.832 | 6,707 / 0.848 | 0.884 |
+| 15 cm | `step90` | 0.625 / 0.641 | 24,452 / 0.600 | 21,069 / 0.614 | 0.812 |
+| 15 cm | `ramp45` | 0.842 / 0.823 | 6,924 / 0.860 | 6,232 / 0.862 | 0.919 |
+| 15 cm | `ramp90` | 0.765 / 0.760 | 12,980 / 0.758 | 11,627 / 0.760 | 0.913 |
+
+Images (`twist/images/<char>_<source>_<box>.png`: rows `step30`, `step90`, `ramp45`, `ramp90`, columns replay and arm;
+ink of both grey, the twisted plan only red, the `zero` plan only blue; `step90_frames_yong_lxgw_15.png`: wrist camera
+and `cam_high` before and 1, 3 and 8 rows after a 90° step):
+- Steps under ideal tracking swing the planted contact about the handle by the whole step within one row: a fan of ink
+  on the side the contact turns to, its edge serrated by the 8 sub-step footprints, then the pursuit pulls the contact
+  back to trailing. On the arm the servo spreads the step over 5–6 rows; the fans are smooth and smaller (fewer
+  differing px than under ideal tracking).
+- Ramps move the band sideways while the yaw changes: a fringe of new ink on one side of the stroke and missing ink on
+  the other.
+- The wrist camera image turns with the tool (the paper rotates in the view); `cam_high` shows the gripper turned.
+
+Runtime and storage: `plan_arrays.py` save 3.9 / 6.7 s and compare 4.0 / 6.9 s (kinematic / dragged); the 16 zero-twist
+arm processes of 20 characters ran at once in 100.6–125.5 s each (126 s wall, 432 MiB of GPU memory each);
+`yaw_effect.py` 12 s for 316 episodes with 16 workers; `reach_yaw.py` 1.8 s wall (7 processes, 961 points × 3
+heights each); the 10 twist processes 22.8 s wall; `report_planning.py contact` 11.6 s for the 316 zero-twist
+episodes with 16 workers. Canonical files: 11.0 GB for the 262,339 zero-twist rows (42.0 KB per row), 1.61 GB for the
+36,765 twist rows (43.8 KB per row), 0.62 GB for the 16 small-set episodes and 0.78 GB for the `generate_ur3.py`
+pen and brush files; all were removed after measuring, their measures are in `zero/`, `twist/`, `small/`, `regress/`
+and `bitwise/`.
+
 ## Reproduction
 
 From the repository root (worktree: add `PYTHONPATH=<worktree>`):
@@ -2384,3 +2528,31 @@ PYTHONPATH=$PWD .venv/bin/python $P/scripts/glyph_images.py arm 7 $P/images/arm_
 
 `run_arm.sh` writes `data/generated/ur3/brush_phase5/arm7_<name>_<technique>_<source>.canonical.h5`; those files were
 removed after measuring.
+
+Handle twist (`P=runs/brush_model_eval/phase6`). The plan baselines were written by `$P/scripts/plan_arrays.py save`
+with `CODE_ROOT` set to a copy of commit `081d39e` (`git archive 081d39e`, with `data` linked to the main checkout's),
+which also ran `bash $P/scripts/run_small.sh base <copy>`:
+
+```bash
+.venv/bin/python $P/scripts/plan_arrays.py compare $P/bitwise/baseline_kinematic_081d39e.npz
+.venv/bin/python $P/scripts/plan_arrays.py compare $P/bitwise/baseline_dragged_081d39e.npz \
+    --brush configs/brush_dragged.json --contact-path
+bash $P/scripts/run_small.sh new
+.venv/bin/python $P/scripts/compare_canonical.py data/generated/ur3/phase6_twist/small_{base,new}_kin_ends.canonical.h5
+bash $P/scripts/run_zero.sh
+OMP_NUM_THREADS=1 .venv/bin/python $P/scripts/yaw_effect.py --out $P/zero/yaw_effect.json --workers 16 \
+    data/generated/ur3/phase6_twist/zero_*.canonical.h5
+OMP_NUM_THREADS=1 .venv/bin/python scripts/report_planning.py contact --workers 8 \
+    --cache-dir data/generated/ur3/phase5_glyph_cache --out $P/old_files/contact_old.json --canonical-files \
+    data/generated/ur3/brush_phase3/yw_dragged_ends_15.canonical.h5 data/generated/ur3/technique_phase5/*.canonical.h5
+OMP_NUM_THREADS=1 .venv/bin/python $P/scripts/reach_yaw.py $P/reach
+bash $P/scripts/run_twist.sh
+OMP_NUM_THREADS=1 .venv/bin/python $P/scripts/yaw_effect.py --out $P/twist/yaw_effect.json --workers 10 \
+    data/generated/ur3/phase6_twist/twist_*.canonical.h5
+.venv/bin/python $P/scripts/twist_tables.py $P/twist > $P/twist/tables.md
+MUJOCO_GL=egl .venv/bin/python scripts/brush_episode_video.py data/generated/ur3/phase6_twist/twist_step90_15.canonical.h5 \
+    ep_4 "永 step90 twist" $P/video_check/step90_15_ep4.mp4
+```
+
+`run_small.sh`, `run_zero.sh` and `run_twist.sh` write `data/generated/ur3/phase6_twist/`; those files were removed
+after measuring.

@@ -1,8 +1,10 @@
 """Ink interface of the drawing scene: one implementation per tool, `InkPool` (pen) and `BrushInk` (brush).
 
 `UR3DrawingEnv` calls `reset` after it resets the `MjData` (an `mj_forward` follows) and `update` with the post-step
-tip-site position after each control step. The returned `InkChange` says what the caller does before the next
-rendering: `mj_kinematics` when the ink changed geom poses, `CameraRenderer.upload_texture` when it changed a texture.
+tip-site position and yaw after each control step. The tip yaw is the rotation of the tool about world z (rad): the
+angle of the tip site's y axis in world xy, the convention of `PenIK.pen_down_quat` and `CanvasConfig.pen_yaw`. The
+returned `InkChange` says what the caller does before the next rendering: `mj_kinematics` when the ink changed geom
+poses, `CameraRenderer.upload_texture` when it changed a texture.
 """
 
 from dataclasses import dataclass
@@ -26,12 +28,15 @@ class InkRecord:
     bristle_dir: np.ndarray | None  # (T, 2) brush, unit while pressed, (0, 0) in the air
     footprint_radius: np.ndarray | None  # (T,) m, brush belly radius; 0 in the air
     paper_mask: np.ndarray | None  # (H, W) uint8, brush, final paper raster (rows along world +x)
+    yaw: np.ndarray | None  # (T,) rad, brush, the tip yaw of each update
 
 
 class InkModel(Protocol):
     def reset(self) -> InkChange: ...
 
-    def update(self, tip_world: np.ndarray) -> InkChange: ...
+    def update(self, tip_world: np.ndarray, tip_yaw: float) -> InkChange:
+        """The tip site's world position (3,) m and its yaw about world z (rad) after a control step."""
+        ...
 
     def count(self) -> int:
         """Inking updates so far."""

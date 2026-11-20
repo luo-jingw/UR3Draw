@@ -8,6 +8,7 @@ exactly when it inks in BURGER. At most one dot is placed per call; a full pool 
 `InkPool` owns the ink count, the dot positions and the pool geoms' `model.geom_pos` and the alpha of their
 `model.geom_rgba`. A placed dot changes geom poses, so `update` then returns `InkChange.kinematics` true; the pen
 changes no texture. Coverage is BURGER's: the share of target points with a dot within 2 * 4 mm * s (`InkMetrics`).
+The pen's dots do not depend on the tip yaw, which `update` ignores.
 """
 
 import mujoco
@@ -43,8 +44,8 @@ class InkPool:
         self._count = 0
         return InkChange(kinematics=True, texture_id=None)
 
-    def update(self, tip_world: np.ndarray) -> InkChange:
-        """Places one dot under `tip_world` (3,) when it is below the ink threshold."""
+    def update(self, tip_world: np.ndarray, tip_yaw: float) -> InkChange:
+        """Places one dot under `tip_world` (3,) when it is below the ink threshold; `tip_yaw` is not used."""
         if tip_world[2] >= self._threshold_z:
             return InkChange(kinematics=False, texture_id=None)
         if self._count >= len(self._geom_ids):
@@ -66,4 +67,4 @@ class InkPool:
 
     def record(self) -> InkRecord:
         return InkRecord(dots_xyz=self._positions[:self._count].copy(), press_depth=None, bristle_dir=None,
-                         footprint_radius=None, paper_mask=None)
+                         footprint_radius=None, paper_mask=None, yaw=None)
