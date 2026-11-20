@@ -332,10 +332,12 @@ press depths, and `scripts/write_glyphs.py` runs them on the brush rig and write
 character each.
 
 Files: `ur3_draw/brush_planning/` (`glyph_placement.py`, `stroke_profile.py`, `press_planner.py`,
-`target_builder.py`, `plan_replay.py`, `glyph_planner.py`, `glyph_episode.py`), `draw_metrics/glyph_overlap.py`,
-`draw_metrics/stroke_width.py`, `draw_metrics/brush_episode_measures.py`, `ur3_draw/runtime/drawing_rig.py`
-(`Workcell`, `DrawingRig`, `docs/ur3_generator.md`), `scripts/write_glyphs.py`, `scripts/report_planning.py`. The
-episode of one glyph (`GlyphEpisodeFactory`) is shared with the batch generator (`docs/glyph_batch.md`).
+`stroke_ends.py`, `stroke_technique.py`, `target_builder.py`, `plan_replay.py`, `glyph_planner.py`,
+`glyph_episode.py`), `draw_metrics/glyph_overlap.py`, `draw_metrics/stroke_width.py`,
+`draw_metrics/stroke_end_overlap.py`, `draw_metrics/brush_episode_measures.py`, `ur3_draw/runtime/drawing_rig.py`
+(`Workcell`, `DrawingRig`, `docs/ur3_generator.md`), `scripts/write_glyphs.py`, `scripts/report_stroke_ends.py`,
+`scripts/report_planning.py`. The episode of one glyph (`GlyphEpisodeFactory`) is shared with the batch generator
+(`docs/glyph_batch.md`).
 
 ### Placement
 
@@ -369,6 +371,101 @@ The per-sample inversion follows the swing, because each sample uses its own sim
 measurement below). A swing guard was measured and not kept: it used the most sideways bristle direction within a
 window of arc length around each sample (commit `0f44374`).
 
+### Stroke ends
+
+`StrokeEndAnalyzer(StrokeEndSettings.default()).analyze(stroke)` → `StrokeEnds`, in the em box
+(`ur3_draw/brush_planning/stroke_ends.py`):
+
+- End tangent at each median end: the unit chord from the median point `tangent_arc` = 0.02 em of arc from the end
+  to the end point, pointing out of the stroke.
+- Extension (`ExtensionStatus`): an end within 1e-9 em of the outline is `ON_OUTLINE`; an end outside the outline
+  polygon (even-odd rule) is `OUTSIDE`; otherwise the ray along the end tangent leaves the outline at its first
+  crossing. The crossing is added to the median (`EXTENDED`) unless another median point is nearer to it than the
+  end point (`FOLDS_BACK`: the end curls back and the ray runs along the stroke). Only `EXTENDED` ends move.
+- Half-widths along the extended median (resampled every 0.002 em, distance to the stroke's own outline): body b =
+  median over 25–75 % of the arc length; head = largest within 3 b of the head end; tail = largest within 1.5 b of
+  the tail end.
+- Entry `HIDDEN` (藏锋, a pressed head) when head / b > 1.15, else `EXPOSED` (露锋). Exit `TAPERED` (出锋) when
+  tail / b < 0.70, else `RETURNING` (回锋).
+
+The thresholds come from the ratio densities over GB2312 level 1 (`scripts/report_stroke_ends.py`,
+`runs/technique_ends/report.txt`, bins of 0.025 with a 3-bin moving average):
+- tail / body: a valley at 0.59–0.74 per source (0.69 pooled) between a tapered mode at 0.41–0.51 and a blunt mode at
+  0.86–1.04;
+- head / body: Make Me a Hanzi and Noto Serif SC have a valley at 1.16 between a plain-head mode at 0.94–1.01 and a
+  pressed-head mode at 1.31–1.46; LXGW WenKai and Ma Shan Zheng have no second mode.
+
+Over GB2312 level 1 (36,397–36,670 strokes per source; registrations failed for 0 / 8 / 7 / 31 characters):
+
+| Source | Head extension p50 / p90 / p99 (mm at 15 cm) | Tail extension p50 / p90 / p99 (mm) | EXTENDED heads / tails | OUTSIDE heads / tails | FOLDS_BACK heads / tails |
+|---|---|---|---|---|---|
+| `makemeahanzi` | 1.60 / 2.16 / 2.80 | 1.51 / 2.41 / 3.22 | 99.88 % / 99.96 % | 0.11 % / 0.03 % | 0 % / 0.01 % |
+| `ma_shan_zheng` | 1.13 / 5.13 / 7.63 | 2.23 / 6.38 / 11.02 | 96.19 % / 97.12 % | 3.38 % / 2.48 % | 0.43 % / 0.40 % |
+| `lxgw_wenkai` | 3.33 / 5.21 / 10.55 | 3.66 / 7.50 / 14.73 | 98.25 % / 98.37 % | 1.54 % / 1.34 % | 0.21 % / 0.28 % |
+| `noto_serif_sc` | 2.72 / 6.50 / 16.58 | 3.19 / 8.11 / 25.62 | 95.38 % / 97.25 % | 4.38 % / 2.29 % | 0.24 % / 0.46 % |
+
+92–97 % of the registered fonts' `OUTSIDE` ends lie within 0.3 mm of the outline (at 15 cm). Class shares:
+
+| Source | HIDDEN | TAPERED | EXPOSED + RETURNING | EXPOSED + TAPERED | HIDDEN + RETURNING | HIDDEN + TAPERED |
+|---|---|---|---|---|---|---|
+| `makemeahanzi` | 0.443 | 0.353 | 0.444 | 0.113 | 0.203 | 0.240 |
+| `ma_shan_zheng` | 0.270 | 0.241 | 0.589 | 0.141 | 0.170 | 0.100 |
+| `lxgw_wenkai` | 0.235 | 0.267 | 0.633 | 0.132 | 0.100 | 0.135 |
+| `noto_serif_sc` | 0.245 | 0.321 | 0.588 | 0.167 | 0.091 | 0.154 |
+
+Exits follow the calligraphic convention for most stroke types (撇, 提 and hooks `TAPERED`; 横 and dots
+`RETURNING`); `HIDDEN` separates pressed heads mainly in Make Me a Hanzi and Noto Serif SC (ISSUE-027).
+
+### Stroke-end technique
+
+`StrokeTechniquePlanner(settings).plan(samples, ends, em, planner, model)` → `StrokeTechnique`
+(`ur3_draw/brush_planning/stroke_technique.py`). `samples` are the `StrokeProfiler` samples of the stroke over its
+extended median (N samples, s_k the arc length of sample k, L = s_(N−1)); `em` is the em box side, so the body
+half-width is b = `ends.body_half_width` · em.
+
+- Body: every sample 0 … N − 1 forward, one row each, from the head end to the tail end of the extended median. The
+  width inversion tapers the depth into ends that lie on the outline (half-width 0 there).
+- `EXPOSED` (露锋): the body's first row (sample 0) is the touch-down.
+- `HIDDEN` (藏锋, 逆锋起笔): touch-down at the sample nearest to s = `reverse_length` · b, then the reverse move back
+  along the samples to sample 1, before the body. Press sample p: nearest to s = head half-width (the centre of the
+  largest disc touching the head end). After the body row at p: the press from the body depth to d_h =
+  min(`head_factor` · d_p, `max_depth`) in rows of at most `press_step`, then `head_dwell_rows` rows at d_h.
+- `TAPERED` (出锋): `tail_hold_rows` rows at the last body row (the tail end), then the rise.
+- `RETURNING` (回锋): hold sample t nearest to s = L − tail half-width (the centre of the end cap); after the body row
+  at t, `tail_hold_rows` rows at its depth; after the body, the return move back along the samples to the sample
+  nearest to s = L − `return_length` · b, row j of n at D_k (1 − j / n), so the depth falls to 0.
+- Depths: D_k = max(d_k, `contact_depth`) for body sample k; the touch-down and the reverse move at
+  `contact_depth`.
+- End statuses: the rules use the end points of `ends.median` for every status. `EXTENDED` and `ON_OUTLINE` ends lie
+  on the outline; `OUTSIDE` ends are the original median end just outside the outline; `FOLDS_BACK` ends are the
+  original median end inside the stroke, and the stroke beyond them is not written.
+- Bristle direction through the entry: the press planner inverts the widths along the written path (the entry
+  samples, then the body samples; `PressPlanner.profile` of those samples), so its simulated bristle direction starts
+  at the touch-down and runs through the reverse move as `BrushInk` advances it. Held rows (press, dwell, hold) do not
+  move the tip and do not turn the bristles. Under ideal tracking the bristle direction `BrushInk` records at each body
+  row matches the planned one to 1.2e-6° (永我心中 × the four main sources, 15 cm, reverse 1 b, head factor 1.2,
+  return 1 b; 25 strokes with a reverse move; `runs/technique_eval/phase2/scripts/bristle_check.py`). In the
+  footprint model a reverse move leaves the bristles at the bisector of the stroke direction and the tip-set
+  direction (for a 横: view 75°, across the stroke), so the inversion presses shallower after a reverse move than
+  after a touch-down.
+
+`TechniqueSettings.default()`, chosen from the measurements below:
+
+| Field | Default | Reason |
+|---|---|---|
+| `contact_depth` | 1.0 mm | on the arm, 0.5 mm leaves `EXPOSED` heads under-inked (recall 0.508 against 0.655 for `none`); 1.0 mm gives the highest arm head- and tail-disc IoU of 0.5–1.0 mm; 1.5 mm lowers `TAPERED` tail precision to 0.624 |
+| `press_step` | 0.5 mm | the adopted plunge rate |
+| `reverse_length` | 0 b | a reverse move lowers `HIDDEN`-head recall under ideal tracking (0.925, 0.914, 0.900 at 0, 0.5, 1 b) |
+| `head_factor` | 1.0 | 0.8 is equivalent under ideal tracking; 1.2 lowers `HIDDEN`-head precision from 0.832 to 0.774 |
+| `head_dwell_rows` | 2 | no effect under ideal tracking; on the arm `HIDDEN`-head recall 0.762 with 2 rows, 0.569 without |
+| `return_length` | 0 b | no effect under ideal tracking; on the arm a 1 b return lowers tail-disc recall (0.797 → 0.772 at 1.0 mm) |
+| `tail_hold_rows` | 4 | no effect under ideal tracking; on the arm tail-disc recall 0.453 / 0.622 / 0.705 / 0.733 with 0 / 2 / 4 / 6 rows (0.5 mm contact) |
+
+Disc values in this table are for 0.04 em discs around the extended median ends, under ideal tracking at 15 cm and on
+the arm at 6 cm (Measurements → Stroke-end technique). With these defaults the `HIDDEN` entry is the dwell at the
+press sample and the `RETURNING` exit is the hold at the end cap; the reverse and return moves are available through
+the settings.
+
 ### Target rows
 
 `BrushTargetBuilder(profiler, planner, model, canvas, motion).build([(glyph, placement), ...])` → `BrushPlan`. Per
@@ -385,9 +482,18 @@ stroke, one row per control step in the UR3 painter frame (z = paper top − dep
 | rise to the approach height, then to the lift height | `rise_step`, `travel_step` | 0.5 mm/step, 4 mm/step |
 | z of row t commanded from planned row t + lead | `depth_lead_steps` | 0 |
 
+With a technique, `BrushTargetBuilder(profiler, planner, model, canvas, motion, technique, ends)` gets a
+`StrokeTechniquePlanner` and a `StrokeEndAnalyzer` (both or neither). Each stroke's contact rows are the technique's
+entry, body and exit rows: the travel and approach go to above the first contact row, the plunge goes to its depth at
+`plunge_step`, the further contact rows follow one per control step, and the rise starts from the last contact row.
+`dwell_steps` is not used. Without a technique (`None, None`) the rows are those of the table above, over the glyph's
+own medians.
+
 The rows are converted with `CanvasMap.to_burger`. `BrushPlan` holds `targets_burger` (T, 3), `depth` (T,) (planned
 press depth after each row, max(0, paper top − row z)), `stroke_index` (T,) (−1 in the air) and `strokes`
-(`PlannedStroke`: glyph and stroke index, `StrokeSamples`, `PressProfile`, the row of each sample).
+(`PlannedStroke`: glyph and stroke index, `StrokeSamples` written forward, their `PressProfile` with the planned
+depth of their rows, the row of each sample). With a technique the samples are the body samples over the extended
+median.
 
 `PlanInkReplay(canvas, frame).replay(plan, ink)` feeds the planned tip path (row xy at the paper top minus the planned
 depth) to an ink model without the arm: the ink under ideal tracking.
@@ -407,17 +513,29 @@ depth) to an ink model without the arm: the ink under ideal tracking.
   (view 150°). The per-stroke width error is the mean over a stroke's samples.
 - Depth error: |press depth after step t − planned depth of row t| over rows with planned depth > 0. The planned
   depth rate is |d_t − d_(t−1)| per row.
+- End discs (`draw_metrics/stroke_end_overlap.py`): `stroke_end_overlap(ink, glyph, end_points_px, radius_px)` gives
+  IoU, precision and recall of the ink against the whole-glyph raster within a disc around each given end point
+  (radius 0.04 em: 2.4 mm at 6 cm, 6.0 mm at 15 cm). End points are either the original median ends or the extended
+  median ends (`StrokeEnds.median`). The tail width error is the ink width minus the own-outline width across the
+  median at stations within 0.01 em of the tail end, with the share of inked stations.
 
 ### `scripts/write_glyphs.py`
 
 Characters × sources (`makemeahanzi` and the registered fonts of the font catalog) × em box sizes, one character
-per episode, with `--planner naive|direction` and `--brush <config>`. Each episode carries the brush episode keys
+per episode, with `--planner naive|direction`, `--technique none|ends` and `--brush <config>`. With `ends`, the
+technique options `--contact-depth`, `--press-step`, `--reverse-length`, `--head-factor`, `--head-dwell-rows`,
+`--return-length` and `--tail-hold-rows` set `TechniqueSettings` (defaults `TechniqueSettings.default()`).
+`--cache-dir` reads registered glyphs through the registration cache. Each episode carries the brush episode keys
 plus `arrays/press_depth_planned` (T,) and `arrays/stroke_index` (T,), and the attributes `char`, `font`,
 `placement` (top-left painter xy, size), `planner`, `motion`, `glyph_overlap`, `replay_overlap`, `clipped_share` and
-`width_error`. The file's language is "write the character with a brush"; the character is the attribute `char`.
-The episode source is `{"kind": "svg", "path": "glyph:<font>:<char>"}`. A failed registration skips the job
-(`failures.json`). `--replay-only` measures the replay ink without the arm and writes no canonical file. Per-episode
-measures: `episodes.jsonl`; per sample: `samples.npz`; per row: `rows.npz`.
+`width_error`. `motion` (`GlyphPlanner.motion_record`, also in `summary.json`) holds the `MotionSettings` fields,
+`technique` ("none" or "ends"), and `technique_settings` and `end_settings` (`TechniqueSettings`,
+`StrokeEndSettings`; null for "none"). The file's language is "write the character with a brush"; the character is
+the attribute `char`. The episode source is `{"kind": "svg", "path": "glyph:<font>:<char>"}`. A failed registration
+skips the job (`failures.json`). `--replay-only` measures the replay ink without the arm and writes no canonical
+file. Per-episode measures: `episodes.jsonl`; per sample: `samples.npz`; per row: `rows.npz`; per glyph stroke
+(`ends.npz`, either technique): the original and extended median end points (painter m), the extension statuses,
+the entry and exit kinds, the extensions and the head, body and tail half-widths (m).
 
 ### Interfaces
 
@@ -443,6 +561,31 @@ class PressPlanner:
     def depths(self, samples: StrokeSamples, model: BrushFootprintModel) -> np.ndarray: ...
     def profile(self, samples: StrokeSamples, model: BrushFootprintModel) -> PressProfile: ...
 
+# ur3_draw/brush_planning/stroke_ends.py
+StrokeEndSettings(tangent_arc, profile_spacing, body_span, head_reach, tail_reach, hidden_ratio, tapered_ratio)
+StrokeEnds(median, head_extension, tail_extension, head_status, tail_status, head_tangent, tail_tangent, entry, exit,
+           head_half_width, body_half_width, tail_half_width)  # em
+EntryKind: EXPOSED, HIDDEN; ExitKind: TAPERED, RETURNING; ExtensionStatus: EXTENDED, ON_OUTLINE, OUTSIDE, FOLDS_BACK
+class StrokeEndAnalyzer:
+    def __init__(self, settings: StrokeEndSettings) -> None: ...
+    def analyze(self, stroke: GlyphStroke) -> StrokeEnds: ...
+
+# ur3_draw/brush_planning/stroke_technique.py
+TechniqueSettings(contact_depth, press_step, reverse_length, head_factor, head_dwell_rows, return_length,
+                  tail_hold_rows)  # TechniqueSettings.default()
+TechniqueRows(xy: np.ndarray, depth: np.ndarray)  # (K, 2) painter m, (K,) m
+TechniquePath(entry_kind, exit_kind, entry, press, hold, returning)  # sample indices
+StrokeTechnique(path, samples, profile, entry, body, sample_rows, exit)
+class StrokeTechniquePlanner:
+    def __init__(self, settings: TechniqueSettings) -> None: ...
+    def plan(self, samples: StrokeSamples, ends: StrokeEnds, em: float, planner: PressPlanner,
+             model: BrushFootprintModel) -> StrokeTechnique: ...
+    def path(self, samples: StrokeSamples, ends: StrokeEnds, em: float) -> TechniquePath: ...
+    def entry_rows(self, samples: StrokeSamples, path: TechniquePath) -> TechniqueRows: ...
+    def body_rows(self, samples: StrokeSamples, path: TechniquePath, inverted: PressProfile, depth: np.ndarray,
+                  max_depth: float) -> tuple[TechniqueRows, np.ndarray]: ...
+    def exit_rows(self, samples: StrokeSamples, path: TechniquePath, depth: np.ndarray) -> TechniqueRows: ...
+
 # ur3_draw/brush_planning/target_builder.py
 MotionSettings(spacing, travel_step, lift_height, approach_height, approach_step, plunge_step, rise_step,
                dwell_steps, depth_lead_steps)
@@ -450,8 +593,18 @@ PlannedStroke(glyph, stroke, samples, profile, rows)
 BrushPlan(targets_burger, depth, stroke_index, strokes)
 class BrushTargetBuilder:
     def __init__(self, profiler: StrokeProfiler, planner: PressPlanner, model: BrushFootprintModel,
-                 canvas: CanvasConfig, motion: MotionSettings) -> None: ...
+                 canvas: CanvasConfig, motion: MotionSettings, technique: StrokeTechniquePlanner | None = None,
+                 ends: StrokeEndAnalyzer | None = None) -> None: ...
     def build(self, glyphs: list[tuple[Glyph, GlyphPlacement]]) -> BrushPlan: ...
+
+# ur3_draw/brush_planning/glyph_planner.py
+class GlyphPlanner:
+    def __init__(self, cell: Workcell, motion: MotionSettings, planner_mode: str,
+                 technique: TechniqueSettings | None = None) -> None: ...
+    planner_record: dict[str, str | int]  # the `planner` episode attribute
+    motion_record: dict[str, object]  # the `motion` episode attribute
+    def placement(self, size: float) -> GlyphPlacement: ...
+    def plan(self, glyph: Glyph, placement: GlyphPlacement) -> BrushPlan: ...
 
 # ur3_draw/brush_planning/plan_replay.py
 class PlanInkReplay:
@@ -476,6 +629,8 @@ class StrokeWidthProbe:
 
 State ownership: `BrushPlan` owns the planned depth per row and is written only by `BrushTargetBuilder.build`.
 With the direction term, `PressPlanner` resets the footprint model it is given before and after the simulation.
+`StrokeEnds` and `StrokeTechnique` are computed per stroke and not stored; the technique and its settings of an
+episode are its `motion` attribute.
 
 ### Measurements
 
@@ -651,6 +806,144 @@ the ink misses are tinted):
 - `direction_vs_naive_6cm/`, `direction_vs_naive_15cm/`: glyph, direction, naive;
 - `default_vs_fitted_6cm/`: glyph, default brush, fitted brush (direction).
 
+#### Stroke-end technique
+
+Measured on 2026-11-20, MuJoCo 3.17.0, EGL on the RTX 5090 (no other GPU jobs; up to 15 replay or 10 episode
+processes at once), default brush, direction planner. Raw output: `runs/technique_eval/phase2/` (`bitwise/`,
+`stroke_plots/`, `grid15/`, `arm6/`, `images_15cm/`); arm episodes of `none` and the default:
+`data/generated/ur3/technique_phase2/arm6_{none,h4_ret0_contact10}_<source>.canonical.h5`. `report_planning.py ends`
+rebuilds plans without a technique and reads `motion` as `MotionSettings` only, so the end discs here were computed
+with its `EndMeasurer.ink_ends` and `EndReport` on plans rebuilt with the recorded technique
+(`runs/technique_eval/phase2/scripts/end_eval.py`). The whole-glyph IoU of the rebuilt plans equals the stored
+`replay_overlap` and `glyph_overlap` in every episode.
+
+Bitwise check: `--technique none` against the planner of commit `1a87bc9` (before the technique), 永你好世界 × the
+four main sources × 6 and 15 cm × naive and direction planner: 80 plans, 45,927 rows; all 5,360 arrays
+(`targets_burger`, `depth`, `stroke_index`, and per stroke the samples, the six `PressProfile` fields and the sample
+rows) are bitwise equal (`bitwise/baseline_master_1a87bc9.npz`).
+
+Per-stroke rows (`stroke_plots/strokes_all.png`, Make Me a Hanzi, 15 cm; painter x, y and depth against row for
+`none`, the default, and reverse 1 b, head factor 1.2, return 1 b): 永 stroke 1 (`EXPOSED` / `TAPERED`), 永 stroke 0
+(`EXPOSED` / `RETURNING`), 永 stroke 3 (`HIDDEN` / `TAPERED`), 中 stroke 0 (`HIDDEN` / `RETURNING`). `none` plunges at
+the original median start, dwells and rises from the original median end. The technique touches down at the extended
+head at the contact depth and runs to the extended tail, where the depth falls to the contact depth; `HIDDEN` adds
+the dwell at the press sample, `RETURNING` the hold at the end cap, `TAPERED` the hold at the tip. The variant adds 2
+reverse rows from inside the stroke back to the head end, a 3–4-row press ramp to 1.2 d_p and 1–2 return rows.
+
+Ideal tracking (`grid15/`): 50 GB2312 level-1 characters (seed 0, `chars50_seed0.txt`) × the four main sources at
+15 cm, `--replay-only`, 198 episodes per setting (订 and 识 fail registration in Noto Serif SC). End discs of 0.04 em
+around the extended median ends; 1,897 heads (552 `HIDDEN`) and 1,897 tails (540 `TAPERED`) per setting. Settings
+are reverse (b) / head factor / head dwell rows / return (b), with contact 0.5 mm and 2 tail hold rows unless stated:
+
+| Setting | Whole glyph IoU / P / R | Head disc | Tail disc | `HIDDEN` heads P / R | `TAPERED` tails P / R | `RETURNING` tails P / R | Tail disc, original ends | Steps / char |
+|---|---|---|---|---|---|---|---|---|
+| `none` | 0.854 / 0.967 / 0.879 | 0.766 / 0.873 / 0.862 | 0.757 / 0.955 / 0.767 | 0.836 / 0.909 | 0.907 / 0.633 | 0.974 / 0.820 | 0.819 / 0.985 / 0.828 | 955 |
+| 0 / 0.8 / 2 / 1 | 0.862 / 0.967 / 0.889 | 0.792 / 0.878 / 0.895 | 0.816 / 0.977 / 0.831 | 0.832 / 0.924 | 0.956 / 0.755 | 0.986 / 0.861 | 0.849 / 0.981 / 0.862 | 885 |
+| 0 / 1.0 / 2 / 1 | 0.862 / 0.967 / 0.889 | 0.793 / 0.878 / 0.895 | 0.816 / 0.977 / 0.831 | 0.832 / 0.925 | 0.956 / 0.755 | 0.986 / 0.861 | 0.849 / 0.981 / 0.862 | 877 |
+| 0 / 1.2 / 2 / 1 | 0.861 / 0.964 / 0.890 | 0.781 / 0.860 / 0.904 | 0.816 / 0.977 / 0.831 | 0.774 / 0.953 | 0.956 / 0.755 | 0.985 / 0.862 | 0.849 / 0.981 / 0.862 | 885 |
+| 0.5 / 0.8 / 2 / 1 | 0.862 / 0.967 / 0.888 | 0.790 / 0.878 / 0.892 | 0.816 / 0.977 / 0.831 | 0.832 / 0.913 | 0.956 / 0.755 | 0.986 / 0.861 | 0.849 / 0.981 / 0.862 | 887 |
+| 0.5 / 1.0 / 2 / 1 | 0.862 / 0.967 / 0.888 | 0.790 / 0.878 / 0.892 | 0.816 / 0.977 / 0.831 | 0.832 / 0.914 | 0.956 / 0.755 | 0.986 / 0.861 | 0.849 / 0.981 / 0.862 | 879 |
+| 0.5 / 1.2 / 2 / 1 | 0.861 / 0.964 / 0.889 | 0.781 / 0.862 / 0.901 | 0.816 / 0.977 / 0.831 | 0.780 / 0.944 | 0.956 / 0.755 | 0.985 / 0.862 | 0.849 / 0.981 / 0.862 | 887 |
+| 1 / 0.8 / 2 / 1 | 0.861 / 0.967 / 0.887 | 0.788 / 0.878 / 0.888 | 0.816 / 0.977 / 0.831 | 0.833 / 0.900 | 0.956 / 0.755 | 0.986 / 0.861 | 0.849 / 0.981 / 0.862 | 889 |
+| 1 / 1.0 / 2 / 1 | 0.861 / 0.967 / 0.887 | 0.788 / 0.878 / 0.888 | 0.816 / 0.977 / 0.831 | 0.833 / 0.900 | 0.956 / 0.755 | 0.986 / 0.861 | 0.849 / 0.981 / 0.862 | 881 |
+| 1 / 1.2 / 2 / 1 | 0.860 / 0.964 / 0.889 | 0.781 / 0.865 / 0.897 | 0.816 / 0.977 / 0.831 | 0.788 / 0.932 | 0.956 / 0.755 | 0.985 / 0.862 | 0.849 / 0.981 / 0.862 | 889 |
+| 0 / 1.0 / 2 / 0 | 0.862 / 0.967 / 0.889 | 0.793 / 0.878 / 0.895 | 0.816 / 0.977 / 0.831 | 0.832 / 0.925 | 0.956 / 0.755 | 0.986 / 0.861 | 0.849 / 0.981 / 0.862 | 872 |
+| 0 / 1.0 / 2 / 2 | 0.862 / 0.967 / 0.889 | 0.793 / 0.878 / 0.895 | 0.817 / 0.977 / 0.831 | 0.832 / 0.925 | 0.956 / 0.755 | 0.986 / 0.862 | 0.849 / 0.981 / 0.862 | 888 |
+| 0 / 1.0 / 0 / 1 | 0.862 / 0.967 / 0.889 | 0.793 / 0.878 / 0.895 | 0.816 / 0.977 / 0.831 | 0.832 / 0.925 | 0.956 / 0.755 | 0.986 / 0.861 | 0.849 / 0.981 / 0.862 | 871 |
+| 0 / 1.0 / 2 / 1, hold 0 | 0.862 / 0.967 / 0.889 | 0.793 / 0.878 / 0.895 | 0.816 / 0.977 / 0.831 | 0.832 / 0.925 | 0.956 / 0.755 | 0.986 / 0.861 | 0.849 / 0.981 / 0.862 | 857 |
+| 0 / 1.0 / 2 / 1, contact 1.0 mm | 0.862 / 0.966 / 0.889 | 0.790 / 0.872 / 0.897 | 0.815 / 0.963 / 0.840 | 0.829 / 0.927 | 0.928 / 0.777 | 0.976 / 0.865 | 0.848 / 0.971 / 0.868 | 889 |
+| default | 0.862 / 0.966 / 0.889 | 0.790 / 0.872 / 0.897 | 0.815 / 0.963 / 0.840 | 0.829 / 0.927 | 0.928 / 0.777 | 0.976 / 0.865 | 0.848 / 0.971 / 0.868 | 910 |
+
+- Dwell, hold and return rows do not change the ideal-tracking ink (identical rows above apart from steps): held
+  rows stamp the footprint of their sample again, and the return stays inside the swept stroke.
+- A head factor below 1 changes `HIDDEN`-head recall by at most 0.001: the body row at p already stamps the footprint
+  at d_p, which contains the footprints of the shallower press rows.
+- Within 0.01 em of the extended tail the ink is 1.55 mm narrower than the outline with 55 % of the stations inked
+  (`none`), against 0.64 mm and 100 % (default). With the original end points: −0.98 mm, 99 % (`none`) and −0.84 mm,
+  100 % (default).
+- Per-sample width error (`report_planning.py table`, samples not at a crossing): `none` −0.41 / 0.79 / 2.35 mm
+  (mean / mean abs / p95 abs), default −0.36 / 0.83 / 2.55 mm.
+- Two other template forms were measured at contact 0.5 mm and not kept: a `HIDDEN` body that starts at the press
+  sample after a stationary press there, and a `RETURNING` body that ends at the hold sample. A stationary footprint
+  inverted for the width across the stroke has a disc of radius 0.5 d, which is smaller than the knob or the cap
+  whenever the bristle tip is not along the stroke, so it does not reach the end. IoU / P / R, original end points:
+
+| Ends | Form | `makemeahanzi` | `ma_shan_zheng` | `lxgw_wenkai` | `noto_serif_sc` |
+|---|---|---|---|---|---|
+| `HIDDEN` heads | `none` | 0.823 / 0.875 / 0.934 | 0.774 / 0.828 / 0.928 | 0.816 / 0.890 / 0.910 | 0.796 / 0.873 / 0.904 |
+| `HIDDEN` heads | body from the press sample | 0.793 / 0.878 / 0.892 | 0.727 / 0.865 / 0.821 | 0.784 / 0.894 / 0.862 | 0.767 / 0.887 / 0.847 |
+| `HIDDEN` heads | body from the extended head | 0.826 / 0.877 / 0.937 | 0.779 / 0.825 / 0.938 | 0.831 / 0.888 / 0.930 | 0.806 / 0.871 / 0.918 |
+| `RETURNING` tails | `none` | 0.898 / 0.995 / 0.902 | 0.889 / 0.993 / 0.895 | 0.873 / 0.995 / 0.877 | 0.802 / 0.993 / 0.808 |
+| `RETURNING` tails | body to the hold sample | 0.877 / 0.996 / 0.880 | 0.853 / 0.993 / 0.859 | 0.872 / 0.995 / 0.876 | 0.826 / 0.992 / 0.832 |
+| `RETURNING` tails | body to the extended tail | 0.902 / 0.992 / 0.908 | 0.896 / 0.990 / 0.903 | 0.895 / 0.993 / 0.901 | 0.841 / 0.990 / 0.849 |
+
+Per source, `none` against the default (extended end points):
+
+| Source | Run | 15 cm ideal: whole glyph | Head disc | Tail disc | 6 cm arm: whole glyph | Head disc | Tail disc |
+|---|---|---|---|---|---|---|---|
+| `makemeahanzi` | `none` | 0.874 / 0.969 / 0.899 | 0.821 / 0.902 / 0.904 | 0.849 / 0.984 / 0.859 | 0.661 / 0.923 / 0.699 | 0.649 / 0.922 / 0.698 | 0.389 / 0.969 / 0.397 |
+| `makemeahanzi` | default | 0.875 / 0.967 / 0.902 | 0.824 / 0.897 / 0.913 | 0.855 / 0.959 / 0.885 | 0.695 / 0.913 / 0.744 | 0.646 / 0.925 / 0.696 | 0.736 / 0.869 / 0.829 |
+| `ma_shan_zheng` | `none` | 0.848 / 0.959 / 0.880 | 0.749 / 0.824 / 0.898 | 0.793 / 0.965 / 0.804 | 0.709 / 0.942 / 0.741 | 0.650 / 0.896 / 0.709 | 0.428 / 0.938 / 0.435 |
+| `ma_shan_zheng` | default | 0.851 / 0.956 / 0.886 | 0.754 / 0.813 / 0.916 | 0.827 / 0.964 / 0.851 | 0.742 / 0.938 / 0.780 | 0.663 / 0.887 / 0.734 | 0.754 / 0.923 / 0.811 |
+| `lxgw_wenkai` | `none` | 0.873 / 0.974 / 0.894 | 0.802 / 0.902 / 0.874 | 0.738 / 0.951 / 0.745 | 0.734 / 0.948 / 0.764 | 0.690 / 0.922 / 0.728 | 0.369 / 0.895 / 0.373 |
+| `lxgw_wenkai` | default | 0.885 / 0.973 / 0.907 | 0.828 / 0.898 / 0.913 | 0.829 / 0.972 / 0.849 | 0.760 / 0.945 / 0.796 | 0.685 / 0.939 / 0.726 | 0.763 / 0.940 / 0.806 |
+| `noto_serif_sc` | `none` | 0.818 / 0.967 / 0.841 | 0.692 / 0.863 / 0.768 | 0.647 / 0.919 / 0.657 | 0.665 / 0.936 / 0.696 | 0.552 / 0.878 / 0.593 | 0.314 / 0.858 / 0.321 |
+| `noto_serif_sc` | default | 0.836 / 0.966 / 0.861 | 0.755 / 0.881 / 0.847 | 0.748 / 0.956 / 0.773 | 0.701 / 0.929 / 0.741 | 0.566 / 0.914 / 0.618 | 0.674 / 0.895 / 0.740 |
+
+On the arm (`arm6/`): 20 characters (the first 20 of `chars50_seed0.txt`) × the four main sources at 6 cm, 79
+episodes per setting (订 fails in Noto Serif SC), arm ink `arrays/paper_mask`, end discs of 0.04 em (2.4 mm) around
+the extended median ends; 836 heads (245 `HIDDEN`) and 836 tails (238 `TAPERED`). Reverse 0, head factor 1.0, head
+dwell 2 unless stated:
+
+| Contact (mm) | Tail hold rows | Return (b) | Other | Whole glyph IoU / P / R | Head disc | Tail disc | `EXPOSED` heads P / R | `HIDDEN` heads P / R | `TAPERED` tails P / R | `RETURNING` tails P / R | Tail disc, original ends | Tail width error 0–0.01 em (mm, inked share) | Steps / char |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| `none` | — | — | — | 0.692 / 0.937 / 0.725 | 0.636 / 0.905 / 0.682 | 0.375 / 0.915 / 0.382 | 0.918 / 0.655 | 0.873 / 0.749 | 0.813 / 0.277 | 0.956 / 0.424 | 0.450 / 0.976 / 0.456 | −1.15 (0.00) | 693 |
+| 0.5 | 0 | 0 |  | 0.683 / 0.938 / 0.715 | 0.539 / 0.935 / 0.574 | 0.444 / 0.969 / 0.453 | 0.963 / 0.496 | 0.867 / 0.761 | 0.947 / 0.435 | 0.978 / 0.460 | 0.503 / 0.968 / 0.514 | −1.15 (0.00) | 647 |
+| 0.5 | 0 | 1 |  | 0.676 / 0.937 / 0.708 | 0.536 / 0.933 / 0.571 | 0.356 / 0.968 / 0.364 | 0.961 / 0.493 | 0.867 / 0.760 | 0.946 / 0.434 | 0.977 / 0.337 | 0.437 / 0.968 / 0.447 | −1.15 (0.00) | 646 |
+| 0.5 | 2 | 0 |  | 0.703 / 0.938 / 0.736 | 0.545 / 0.934 / 0.580 | 0.605 / 0.961 / 0.622 | 0.962 / 0.505 | 0.867 / 0.763 | 0.913 / 0.620 | 0.980 / 0.622 | 0.651 / 0.961 / 0.669 | −1.07 (0.27) | 668 |
+| 0.5 | 2 | 1 |  | 0.700 / 0.938 / 0.734 | 0.544 / 0.934 / 0.579 | 0.575 / 0.961 / 0.591 | 0.962 / 0.504 | 0.867 / 0.762 | 0.913 / 0.619 | 0.980 / 0.580 | 0.628 / 0.961 / 0.646 | −1.11 (0.13) | 667 |
+| 0.5 | 2 | 2 |  | 0.700 / 0.938 / 0.734 | 0.544 / 0.934 / 0.579 | 0.573 / 0.961 / 0.589 | 0.962 / 0.504 | 0.867 / 0.762 | 0.913 / 0.619 | 0.980 / 0.577 | 0.627 / 0.961 / 0.644 | −1.12 (0.10) | 671 |
+| 0.5 | 4 | 0 |  | 0.710 / 0.938 / 0.744 | 0.547 / 0.934 / 0.583 | 0.683 / 0.957 / 0.705 | 0.962 / 0.508 | 0.867 / 0.764 | 0.900 / 0.684 | 0.980 / 0.713 | 0.714 / 0.958 / 0.736 | −0.72 (0.71) | 689 |
+| 0.5 | 4 | 1 |  | 0.709 / 0.938 / 0.743 | 0.546 / 0.934 / 0.582 | 0.670 / 0.957 / 0.690 | 0.962 / 0.507 | 0.867 / 0.764 | 0.900 / 0.684 | 0.980 / 0.693 | 0.704 / 0.958 / 0.725 | −0.84 (0.51) | 688 |
+| 0.5 | 6 | 0 |  | 0.712 / 0.938 / 0.747 | 0.548 / 0.934 / 0.584 | 0.707 / 0.948 / 0.733 | 0.961 / 0.509 | 0.867 / 0.765 | 0.875 / 0.695 | 0.977 / 0.748 | 0.732 / 0.952 / 0.757 | −0.57 (0.82) | 710 |
+| 0.5 | 2 | 1 | reverse 0.5 b | 0.700 / 0.938 / 0.734 | 0.543 / 0.935 / 0.578 | 0.575 / 0.961 / 0.591 | 0.962 / 0.504 | 0.870 / 0.758 | 0.913 / 0.619 | 0.980 / 0.580 | 0.628 / 0.961 / 0.646 | −1.11 (0.13) | 667 |
+| 0.5 | 2 | 1 | head dwell 0 | 0.689 / 0.941 / 0.720 | 0.497 / 0.953 / 0.515 | 0.572 / 0.961 / 0.588 | 0.963 / 0.492 | 0.930 / 0.569 | 0.913 / 0.615 | 0.981 / 0.577 | 0.626 / 0.961 / 0.643 | −1.11 (0.13) | 661 |
+| 0.75 | 4 | 0 |  | 0.722 / 0.935 / 0.760 | 0.627 / 0.921 / 0.677 | 0.717 / 0.934 / 0.756 | 0.950 / 0.623 | 0.851 / 0.809 | 0.835 / 0.768 | 0.974 / 0.751 | 0.740 / 0.940 / 0.775 | −0.46 (0.86) | 710 |
+| 1.0 | 2 | 0 |  | 0.721 / 0.933 / 0.759 | 0.639 / 0.917 / 0.692 | 0.692 / 0.933 / 0.735 | 0.945 / 0.641 | 0.849 / 0.815 | 0.829 / 0.797 | 0.974 / 0.710 | 0.717 / 0.935 / 0.757 | −0.60 (0.77) | 689 |
+| 1.0 | 4 | 1 |  | 0.723 / 0.931 / 0.764 | 0.639 / 0.916 / 0.693 | 0.710 / 0.909 / 0.772 | 0.944 / 0.642 | 0.849 / 0.815 | 0.761 / 0.833 | 0.968 / 0.748 | 0.735 / 0.918 / 0.790 | −0.50 (0.61) | 702 |
+| 1.0 | 4 | 0 | default | 0.725 / 0.931 / 0.765 | 0.640 / 0.916 / 0.694 | 0.732 / 0.907 / 0.797 | 0.944 / 0.643 | 0.849 / 0.816 | 0.762 / 0.834 | 0.964 / 0.782 | 0.751 / 0.916 / 0.808 | −0.20 (0.94) | 710 |
+| 1.5 | 4 | 0 |  | 0.733 / 0.916 / 0.785 | 0.707 / 0.877 / 0.794 | 0.726 / 0.837 / 0.861 | 0.899 / 0.763 | 0.824 / 0.870 | 0.624 / 0.916 | 0.922 / 0.838 | 0.749 / 0.859 / 0.863 | +0.31 (1.00) | 732 |
+
+- Tail hold rows raise tail-disc recall on the arm (0.453, 0.622, 0.705, 0.733 for 0, 2, 4, 6 rows at 0.5 mm); a
+  return move lowers it (by 0.015–0.089 at 0.5 mm, 0.025 at 1.0 mm).
+- At 0.5 mm contact, `EXPOSED` heads are under-inked on the arm (recall 0.49–0.51 against 0.655 for `none`); the
+  contact depth raises it to 0.62, 0.64, 0.76 at 0.75, 1.0, 1.5 mm, and lowers `TAPERED` tail precision to 0.835,
+  0.762, 0.624.
+- Without the `HIDDEN` dwell, `HIDDEN`-head recall on the arm is 0.569 against 0.762.
+- At 6 cm the median body half-width is 1.3–2.0 mm per source (3.2–5.0 mm at 15 cm, `runs/technique_ends/report.txt`),
+  so a 0.5 b reverse length (0.6–1.0 mm) rounds to the head sample (samples 2 mm apart) for most strokes.
+- The default against `none` on the arm (`report_planning.py table --ink ink`, pooled): per-sample width error −0.09 /
+  0.80 / 3.00 mm against −0.21 / 0.86 / 3.10 mm; depth error mean / p95 0.49 / 1.54 mm against 0.51 / 1.28 mm; tip
+  error 2.90 / 5.55 mm against 2.91 / 5.55 mm; IK non-converged and limit counts 0.
+- Ideal-tracking ink of the same 6 cm episodes (default against `none`, extended end points): whole glyph 0.833 /
+  0.946 / 0.875 against 0.828 / 0.959 / 0.858; head disc 0.743 / 0.811 / 0.902 against 0.736 / 0.866 / 0.833; tail
+  disc 0.767 / 0.865 / 0.873 against 0.716 / 0.954 / 0.725.
+
+Images (`images_15cm/`, ideal tracking at 15 cm, `none` left and default right; ink on the glyph black, glyph not
+inked pink, ink outside the glyph blue): `永_15cm.png`, `我_15cm.png`, `心_15cm.png` per source, and crops around
+single stroke ends in `zoom/` (the 竖钩 hook of 永, the 斜钩 hook of 我, the 卧钩 hook of 心, the `HIDDEN` 撇 head of
+永, the right end of 我's 横 and the head of 中's first 竖).
+- Tails and hooks: the default reaches the tail end of the outline, where `none` leaves the stretch beyond the
+  original median end un-inked except for the last footprint. The tail extensions of these strokes are 18.2 mm
+  (LXGW WenKai) and 19.3 mm (Noto Serif SC) for 我's 横, 9.2 mm for 心's 卧钩 in LXGW WenKai, 5.7 mm and 2.8 mm for
+  永's 竖钩 in LXGW WenKai and Noto Serif SC, and 0.5–1.7 mm in Make Me a Hanzi. A pink band along one side of each
+  hook and a blue band along the other remain in both: the ink is offset across the stroke.
+- Heads: the default starts at the head end of the outline (Noto Serif SC: the head of 永's 撇 and the left end of
+  its 横). The blue wedge at the upper left of heads, from the bristle tip at the tip-set direction at the
+  touch-down, remains and is larger at some Ma Shan Zheng heads (中's first stroke).
+- Song serifs that lie on one side of the stroke (the triangle at the right end of Noto Serif SC 横, the wedge to the
+  right of the head of 永's 撇) stay un-inked in both: the median does not pass through them.
+
 ## Reproduction
 
 From the repository root (worktree: add `PYTHONPATH=<worktree>`):
@@ -674,12 +967,12 @@ once in the measurements):
 ```bash
 .venv/bin/python scripts/write_glyphs.py --chars "$CH" \
     --fonts makemeahanzi,ma_shan_zheng,lxgw_wenkai,noto_serif_sc,zhi_mang_xing --sizes 0.06,0.07,0.08,0.15 \
-    --planner direction --replay-only --obs-dir runs/phase4_planning/replay/default_dir_w0
+    --planner direction --technique none --replay-only --obs-dir runs/phase4_planning/replay/default_dir_w0
 MUJOCO_GL=egl .venv/bin/python scripts/write_glyphs.py --chars "$CH" --fonts lxgw_wenkai --sizes 0.06 \
-    --planner direction --run phase4_planning --name grid_default_direction_6_lxgw_wenkai \
+    --planner direction --technique none --run phase4_planning --name grid_default_direction_6_lxgw_wenkai \
     --obs-dir runs/phase4_planning/robot/grid_default_direction_6_lxgw_wenkai
 MUJOCO_GL=egl .venv/bin/python scripts/write_glyphs.py --chars "$CH" --fonts makemeahanzi --sizes 0.07 \
-    --planner direction --plunge-step 0.002 --rise-step 0.002 --dwell-steps 0 --depth-lead 1 \
+    --planner direction --technique none --plunge-step 0.002 --rise-step 0.002 --dwell-steps 0 --depth-lead 1 \
     --run phase4_planning --name lag_p002_r002_d0_l1 --obs-dir runs/phase4_planning/robot/lag_p002_r002_d0_l1
 .venv/bin/python scripts/report_planning.py table --by size --ink ink --pool default_direction_6 \
     --dirs runs/phase4_planning/robot/grid_default_direction_6_{makemeahanzi,ma_shan_zheng,lxgw_wenkai,noto_serif_sc}
@@ -691,3 +984,28 @@ MUJOCO_GL=egl .venv/bin/python scripts/write_glyphs.py --chars "$CH" --fonts mak
 The fitted brush is `--brush runs/phase4_planning/brush_fitted.json`. The replay grid used the cells naive and
 direction for both brushes. The canonical files of the motion factorial (`lag_*`) were removed after measuring; their
 measures are in `runs/phase4_planning/robot/lag_*/`.
+
+Stroke-end technique (`P=runs/technique_eval/phase2`; `C50=$(cat $P/chars50_seed0.txt)`, `C20` its first 20
+characters; `F=makemeahanzi,ma_shan_zheng,lxgw_wenkai,noto_serif_sc`). The grid ran one process per setting, 15 at
+once (about 64 s); the arm check one process per setting and source, 10 at once (about 1 min per process):
+
+```bash
+.venv/bin/python $P/scripts/plan_arrays.py compare $P/bitwise/baseline_master_1a87bc9.npz
+.venv/bin/python $P/scripts/stroke_plots.py $P/stroke_plots
+OMP_NUM_THREADS=1 .venv/bin/python scripts/write_glyphs.py --chars "$C50" --fonts $F --sizes 0.15 \
+    --planner direction --technique ends --reverse-length 0.5 --head-factor 1.2 \
+    --cache-dir data/generated/ur3/phase5_glyph_cache --replay-only --obs-dir $P/grid15/r05_f12
+MUJOCO_GL=egl OMP_NUM_THREADS=1 .venv/bin/python scripts/write_glyphs.py --chars "$C20" --fonts lxgw_wenkai \
+    --sizes 0.06 --planner direction --technique ends --cache-dir data/generated/ur3/phase5_glyph_cache \
+    --run technique_phase2 --name arm6_h4_ret0_contact10_lxgw_wenkai --obs-dir $P/arm6/h4_ret0_contact10_lxgw_wenkai
+OMP_NUM_THREADS=1 .venv/bin/python $P/scripts/end_eval.py --workers 16 --out $P/grid15/end_metrics.json \
+    --runs none=$P/grid15/none default=$P/grid15/default
+.venv/bin/python $P/scripts/grid_table.py $P/grid15/end_metrics.json --settings $P/grid15/settings.txt
+.venv/bin/python $P/scripts/ink_images.py --chars 永我心 --size 0.15 --runs none=none ends=ends \
+    --out-dir $P/images_15cm
+```
+
+The settings of every grid and arm run are in `$P/grid15/settings.txt` and `$P/arm6/settings.txt` (name and
+`write_glyphs.py` options). The pre-change baseline was written by `plan_arrays.py save` at commit `1a87bc9`. The
+arm canonical files of settings other than `none` and the default were removed after measuring; their measures are
+in `$P/arm6/end_metrics.json` and `$P/arm6/<setting>_<source>/`.
