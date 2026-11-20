@@ -1053,7 +1053,7 @@ Canonical-motion probe of `configs/brush_dragged.json` (`scripts/probe_footprint
 
 ## Impact
 
-Held presses (顿) give round blobs instead of teardrops; the 藏锋 entry and hook back-moves of Phases 5 and 6 can
+Held presses (顿) give round blobs instead of teardrops; the 藏锋 entry and hook back-moves of Phases 6 and 7 can
 paint a sideways sliver when they pass beside the contact.
 
 ## Evidence
@@ -1160,7 +1160,7 @@ on average 10 mm after a corner; `ends` tail holds grow round blobs on TAPERED t
 
 ## Impact
 
-The dragged model is not usable with the handle-path planner; plan Phases 4 and 5 target these effects.
+The dragged model is not usable with the handle-path planner; plan Phases 4 to 6 target these effects.
 
 ## Evidence
 
@@ -1173,6 +1173,7 @@ grows while held.
 
 ## Next Experiment
 
-Contact-path handle rows (Phase 4) and entry and exit templates for the dragged model (Phase 5).
+Contact-path handle rows (Phase 4), the revised dragged model (Phase 5) and entry and exit templates for it
+(Phase 6).
 
 ## Resolution

@@ -36,6 +36,9 @@ Plan Status: approved
   compression, grows when pressed in place and keeps its deflection across lifts. It runs beside the current model,
   selected by the brush configuration. Under the canonical motions its behaviour agrees with each item of
   `docs/brush_reference_evidence.md` that it is designed for, with every number reported next to the evidence.
+- The dragged model revised and calibrated after the contact-path planner exists: pressed footprints stay teardrops,
+  compression shortens the tip, settling depends on depth, the trail direction follows the evidence on its deviation
+  from the motion direction, and the parameters are fitted to the stroke-shape statistics and the glyph targets.
 - A planner for that model that places the handle so that the contact follows the median, and applies entry, exit,
   corner (折 / 转) and hook technique per stroke type, with templates taken from the human-writing evidence.
 - A measured comparison of the current model and planner against the new model and planner: whole-glyph and
@@ -130,7 +133,8 @@ Constraints checked against this goal:
   5. footprint: belly disc of radius `k_width`·d·(1 + (`press_ratio` − 1)·p) centred on c, tip at c +
      `k_tip`·d·u, convex outline as in the kinematic model;
   6. lift (d ≤ 0): no footprint, contact cleared, p = 0, u kept; `reset()` sets u from `init_angle_deg`.
-  `swept_width` uses the dragged belly radius and the tip reach with the kinematic formula.
+  `swept_width` uses the dragged belly radius and the tip reach with the kinematic formula. Phase 5 adds the
+  parameters for the tip reach under press and compression, the depth-dependent release and the trail direction.
 - `build_footprint_model(config: BrushConfig, substep_dt: float) -> FootprintModel` (`footprint_factory.py`).
 - `BrushConfig.dragged: DraggedFootprintConfig | None = None`; `BrushConfig.load` accepts the optional `dragged`
   key; records without it load as before.
@@ -383,6 +387,52 @@ Round: 4
 
 ### Goal
 
+Revise and calibrate the dragged footprint model before technique is built on it: keep the pressed footprint a
+teardrop, shorten the tip under compression, make the release length depend on depth (ISSUE-033), set the trail
+direction from the evidence on how the bristle trail deviates from the motion direction, and calibrate the
+parameters against the stroke-shape statistics and the glyph targets with the contact-path planner.
+
+### Files
+
+- `ur3_draw/brush/dragged_footprint.py`, `ur3_draw/config/dragged_footprint_config.py`, `configs/brush_dragged.json`
+- `scripts/probe_footprint.py`
+- `docs/ur3_brush.md` (Footprint model), `docs/brush_reference_evidence.md` (trail direction evidence)
+
+### Structures
+
+New `DraggedFootprintConfig` parameters for the tip reach under press and compression, the depth-dependent release
+and the trail direction, each with its evidence.
+
+### Affected Modules
+
+Dragged footprint; brush configuration.
+
+### Dependencies
+
+Phase 4.
+
+### Observation
+
+- `scripts/probe_footprint.py` on the revised model: every row of the Phase 1 comparison table, with the pressed
+  length / width (CCD-BSM 1.56 [1.4, 1.7]), the side sliver beside a held contact, the settling length against depth
+  (LIN20 3 / 5 / 6 mm at z = 1 / 2 / 3 mm), and the trail angle against the motion direction next to the measured
+  deviations.
+- Trail direction: only mechanisms that work with the vertical handle are implemented; mechanisms that need a
+  tilted handle or handle rotation are recorded with their evidence for a scope decision.
+- Calibration: ideal tracking, 50 characters × 4 sources at 15 and 7 cm with the contact-path planner and plain
+  entries and exits; a grid over `press_ratio`, `press_time`, `lag_touch`, `k_lag`, `k_tip` and the new parameters:
+  whole-glyph overlap and the stroke-shape ratios against each stroke's target and the brush-written statistics;
+  the chosen values stated with the grid.
+- `configs/brush.json` plans bitwise unchanged.
+
+## Phase 6
+
+Phase Status: pending
+
+Round: 5
+
+### Goal
+
 Entry and exit templates for the dragged model from the human-writing evidence.
 
 ### Files
@@ -401,7 +451,7 @@ Stroke-end technique; target building; glyph planning.
 
 ### Dependencies
 
-Phase 4, Phase 2.
+Phase 5, Phase 2.
 
 ### Observation
 
@@ -411,11 +461,11 @@ Phase 4, Phase 2.
   glyph targets and the brush-written statistics; the chosen defaults stated with the grid.
 - On the arm, 20 characters × 4 sources at 7 cm for the chosen defaults and one neighbour per setting.
 
-## Phase 6
+## Phase 7
 
 Phase Status: pending
 
-Round: 5
+Round: 6
 
 ### Goal
 
@@ -437,7 +487,7 @@ Corner technique; target building; glyph planning.
 
 ### Dependencies
 
-Phase 5.
+Phase 6.
 
 ### Observation
 
@@ -448,11 +498,11 @@ Phase 5.
   against its own target, the hook direction measured on the ink, and the brush-written statistics; whole-glyph
   overlap; overlays inspected.
 
-## Phase 7
+## Phase 8
 
 Phase Status: pending
 
-Round: 6
+Round: 7
 
 ### Goal
 
@@ -473,7 +523,7 @@ Reports; documentation.
 
 ### Dependencies
 
-Phase 6.
+Phase 7.
 
 ### Observation
 
