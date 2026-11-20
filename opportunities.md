@@ -25,3 +25,85 @@ Wall time of a batch with and without the overlap, and the per-worker generation
 ## Promotion Condition
 
 A batch wall time dominated by the export.
+
+# OPT-002
+
+Status: proposed
+
+Area: UR3 generator inputs (Chinese characters, filled regions)
+
+## Observation
+
+Make Me a Hanzi `graphics.txt` gives 9,574 characters with strokes in PRC stroke order. Each stroke has an outline
+path and a median polyline in a 1024 box, with display y = 900 − y. The file is licensed under the Arphic Public
+License.
+
+Converting the medians, or 45° hatch lines inside the stroke outlines, to BURGER line-path SVGs and running them
+through `generate_ur3.py svg` needs no code change. The converter is `runs/demo_hanzi/make_hanzi_svgs.py`, and the
+episodes are in `data/generated/ur3/demo_hanzi/`:
+
+| Episode | Steps | Ink dots | Tip error p95 |
+|---|---|---|---|
+| 永, 15 cm box | 419 | 259 | 5.94 mm |
+| 你好世界, 7.5 cm boxes | 1,873 | 1,128 | 5.66 mm |
+| 永 hatch-filled | 1,035 | 392 | 5.77 mm |
+
+- All three episodes have 0 IK non-convergence and 0 limit violations.
+- BURGER's 1 cm connect threshold joins strokes 4 and 5 of 好 without a pen lift, so 27 strokes give 26 pen-down
+  runs.
+- The hatch-filled 永 uses a line spacing of 14 SVG px (3.1 mm on UR3), inset by the dot radius, with zigzag
+  chains. Its edges are granular because the ink model places one dot of 2 mm radius per step.
+
+## Opportunity
+
+A character and fill target source: glyph medians in stroke order for writing, and hatch or cross-hatch chains
+inside closed regions for colouring. It would feed the same SVG path into the UR3 generator.
+
+## Expected Mechanism
+
+Hypothesis: stroke-ordered glyph data gives writing demonstrations with a canonical stroke order per instruction.
+Hatch chains give colouring demonstrations whose coverage depends on line spacing relative to the dot radius.
+
+## Required Evidence
+
+Stroke-order agreement between the ink and the source per character. Fill coverage against the region area for
+several spacings. The share of strokes joined by the connect threshold across a character set.
+
+## Promotion Condition
+
+Chinese writing or region colouring becomes a project goal.
+
+# OPT-003
+
+Status: proposed
+
+Area: UR3 ink model (line width, pen pressure)
+
+## Observation
+
+Ink is a fixed-radius dot of 2 mm (BURGER's 4 mm × the canvas scale 0.5), placed once per step while the pen tip is
+below the paper top + 7.5 mm. The pen has no collision geometry and pen-down targets lie on the paper top, so there
+is no contact force. Line width cannot vary within an episode.
+
+## Opportunity
+
+A width model driven by pressure, as either:
+
+- a kinematic proxy: the commanded depth below the paper top maps to a dot radius set per dot through
+  `model.geom_size`;
+- a contact model: a compliant pen tip (a slide joint with a spring, and pen–paper collision) whose compression sets
+  the width and is recorded as a force observation.
+
+## Expected Mechanism
+
+Hypothesis: a per-step pressure target becomes a fourth target dimension, and the contact model turns it into a
+measured force that a policy can observe.
+
+## Required Evidence
+
+Width against commanded depth or measured force. Tracking error and limit counts with contact enabled. Contact
+stability at 20 Hz control with 30 substeps.
+
+## Promotion Condition
+
+A task needs line-width variation, such as calligraphy, or force data.
