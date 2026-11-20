@@ -17,10 +17,12 @@ dependencies = [
   "huggingface_hub",
   "mujoco==3.17.0",
   "burger",
+  "fonttools>=4.68.0",
+  "scikit-image>=0.26.0",
 ]
 
 [tool.setuptools.packages.find]
-include = ["burger_repro*", "ur3_draw*", "draw_metrics*"]
+include = ["burger_repro*", "ur3_draw*", "draw_metrics*", "glyph_sources*"]
 
 [tool.uv]
 # compat: the editable install puts the repository root on sys.path, so packages added after installation import
