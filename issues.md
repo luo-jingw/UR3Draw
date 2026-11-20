@@ -425,8 +425,8 @@ None of the physical tufts is a reliable reference for brush footprints.
   but it is not converged axially: 11 and 21 sections give lead −6.8 and +1.2 mm at d = 10 mm.
 - Touchdown penetration reaches 0.8–7.2 mm in MuJoCo, the same on CPU and Warp.
 - The same two behaviours appear in Isaac Sim 6.2 and Newton 1.8:
-  - Isaac PhysX chains and Newton Cosserat rods (`add_rod`, `SolverVBD`) match the MuJoCo dry chains within about
-    2 mm in width at d ≥ 6 mm and stay bistable: in Isaac the mode switches with heading at d = 2–6 mm and 64 solver
+  - Isaac PhysX chains and Newton Cosserat rods (`add_rod`, `SolverVBD`) splay like the MuJoCo dry chains (mean
+    width within 1.5 mm at d ≥ 10 mm for Isaac and within 0.6 mm at d ≥ 4 mm for Newton) and stay bistable: in Isaac the mode switches with heading at d = 2–6 mm and 64 solver
     iterations switch splay to fold-back; in Newton the state changes with the timestep (d = 10 mm width 30.4–39.7 mm
     over Δt 0.25–2 ms).
   - The tetrahedral tuft (the same `flex_mesh`) buckles sideways at the vertical press in Isaac FEM and in Newton
@@ -434,6 +434,10 @@ None of the physical tufts is a reliable reference for brush footprints.
     a 1–3 mm strip; when the drag heading points at the buckled tip it is pushed ahead (lead up to +17 mm). Newton
     VBD converges in timestep and iterations; neither engine converges per case along the bristle axis at
     d ≥ 6 mm, although Newton's means from 21 to 31 sections agree within 1.3 mm.
+  - At the end of the press, before the drag, the FEM contact centroid sits 7–13 mm off the axis at d = 10–14 mm, in
+    a direction that changes by at most 8° with the heading but changes with the mesh and the engine (Isaac 21
+    sections −134° to −135°, Isaac 31 sections at d = 14 mm +75° to +81°, Newton VBD −126° and −146°, Newton
+    XPBD 0° to 41°); the MuJoCo flex_qs centroid stays 0.4–2.0 mm off the axis.
 
 ## Impact
 
@@ -444,7 +448,8 @@ measured so far gives a physical reference for the kinematic footprint.
 
 `docs/engine_comparison.md`; `runs/phase3_engines/analysis/footprint_maps.png` and the sensitivity tables;
 `runs/phase3_engines/footprint_fit.json`; `runs/engine_isaac/analysis/`, `runs/engine_newton/analysis/` and
-`runs/engine_newton/grid_analysis/`.
+`runs/engine_newton/grid_analysis/`; `runs/engine_isaac_newton/analysis/` (combined tables,
+`press_direction.txt`, `resolution_diff.txt`).
 
 ## Hypotheses
 

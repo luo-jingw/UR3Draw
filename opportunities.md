@@ -195,7 +195,10 @@ MuJoCo Warp reproduces MuJoCo CPU on the bristle tuft to 7.4e-7 m with the Newto
 world-steps/s at 256 worlds in 1,034 MiB of GPU memory, against 1,284 steps/s for one CPU process.
 
 In the Phase 5 batch with 8 workers, physics (`mj_step`) is 8 % of a step and camera rendering 57–58 %. Warp
-worlds therefore pay only if rendering is batched too.
+worlds therefore pay only if rendering is batched too. The Newton environment holds MuJoCo Warp and a headless
+GPU ray-traced camera (`SensorCamera`, 2.1 ms per 640 × 480 frame) in one process; it loads the arm with its
+gripper only from the MuJoCo-written MJCF, imports no MJCF cameras and changes textures only through a private
+attribute (`docs/engine_comparison.md`).
 
 ## Opportunity
 
@@ -203,7 +206,7 @@ Run the UR3 robot scene in batches of MuJoCo Warp worlds.
 
 ## Expected Mechanism
 
-Hypothesis: the same MJCF in Warp batches gives an order of magnitude more episodes per hour within the GPU budget.
+Hypothesis: the same MJCF in Warp batches gives an order of magnitude more episodes per hour on one GPU.
 Camera rendering and texture updates stay on the CPU path, so they need their own measurement.
 
 ## Required Evidence

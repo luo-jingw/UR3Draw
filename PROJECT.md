@@ -51,11 +51,13 @@ layout matches the real rig. The literature context is the `vla-drawing-writing`
       unsupported), and mujoco 4.0.1 as Genesis's MJCF parser;
     - `pybullet`: Python 3.11, because PyPI has no cp312 wheel; pybullet 3.2.7;
     - `newton`: Python 3.12, newton[sim] 1.8.0, warp-lang 1.19.0, mujoco-warp 3.17.0, trimesh 5.2.1 (needed by
-      `add_mjcf` to load meshes) and pillow 13.0.0. Its Warp kernel cache is `third_party/engines/newton/warp_cache`.
+      `add_mjcf` to load meshes) and pillow 13.0.0; 0.74 GB. Its Warp kernel cache (60 MB) is
+      `third_party/engines/newton/warp_cache`.
     - `isaacsim`: Python 3.12, `isaacsim[all,extscache]` 6.2.0.0 (Kit 110.4.0, omni.physx 110.4.4, torch 2.11.0,
       mujoco 3.12.0, mujoco-usd-converter 0.6.1), 23.8 GB; uv needs `--index-strategy unsafe-best-match`. Every run
-      needs `OMNI_KIT_ACCEPT_EULA=YES` (NVIDIA Omniverse licence agreement, accepted for this project). Headless start
-      takes about 12 s; Kit holds 2.8 GB of GPU memory before physics is built and a bench process about 7.5 GB RSS.
+      needs `OMNI_KIT_ACCEPT_EULA=YES` (NVIDIA Omniverse licence agreement, accepted for this project). Kit reports
+      start-up complete after 3.4–4.1 s headless, and a whole throughput process takes 6.5–8.9 s on the GPU; Kit
+      holds 2,784 MiB of GPU memory before physics is built and a bench process about 7.5 GB RSS.
       Kit writes its cache and logs inside the venv (`isaacsim/kit/`).
   - Engine quirks met in `experiments/engine_compare/`:
     - Isaac Sim's MJCF converter resolves the meshes of `<attach>`ed models from the top-level file's directory, so the
@@ -71,7 +73,7 @@ layout matches the real rig. The literature context is the `vla-drawing-writing`
     - Genesis held 2,668 MiB for one environment even with `QD_DEVICE_MEMORY_GB=0.25`;
     - MuJoCo Warp used 682–1,034 MiB for 1–256 worlds of the bristle tuft;
     - Newton native tufts 600–640 MiB at 1 world and 864–962 MiB at 256 worlds;
-    - Isaac Sim 3.3–4.4 GB per tuft process;
+    - Isaac Sim 2,892–4,342 MiB per tuft process, of which Kit holds 2,784 MiB before physics;
     - Isaac Sim 6.x requires a GPU with at least 16 GB and 32 GB of RAM.
   - Linux user `<user>` runs GPU jobs of about 2.3–4.8 GB on this machine.
 
