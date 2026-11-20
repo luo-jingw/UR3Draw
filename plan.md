@@ -90,11 +90,16 @@ corner localisation exists that a later corner / hook technique could rely on.
   outward end directions, em), `entry: EntryKind` (`EXPOSED` 露锋, `HIDDEN` 藏锋), `exit: ExitKind` (`TAPERED` 出锋,
   `RETURNING` 回锋), and the outline-distance half-widths used by the rule (`head_half_width`, `body_half_width`,
   `tail_half_width`, em).
-- `StrokeTechniquePlanner(settings: TechniqueSettings)`: `entry_rows(samples: StrokeSamples, profile: PressProfile,
-  ends: StrokeEnds) -> TechniqueRows`, `exit_rows(...) -> TechniqueRows`; `TechniqueRows`: `xy` (K, 2) painter m,
-  `depth` (K,) m.
-- `BrushTargetBuilder(profiler, planner, model, canvas, motion, technique: StrokeTechniquePlanner | None,
-  ends: StrokeEndAnalyzer | None)`; `build` unchanged.
+- `StrokeTechniquePlanner(settings: TechniqueSettings).plan(samples: StrokeSamples, ends: StrokeEnds, em: float,
+  planner: PressPlanner, model: BrushFootprintModel) -> StrokeTechnique`, composed of `path(...) -> TechniquePath`
+  (entry, press, hold and return sample indices), `entry_rows`, `body_rows` and `exit_rows` (each `-> TechniqueRows`:
+  `xy` (K, 2) painter m, `depth` (K,) m). `TechniqueSettings`: `contact_depth`, `press_step`, `reverse_length`,
+  `head_factor`, `head_dwell_rows`, `return_length`, `tail_hold_rows`.
+- `BrushTargetBuilder(profiler, planner, model, canvas, motion, technique: StrokeTechniquePlanner | None = None,
+  ends: StrokeEndAnalyzer | None = None)` (both or neither); `build` unchanged.
+- `GlyphPlanner(cell, motion, planner_mode, technique: TechniqueSettings | None = None)`; `motion_record` is the
+  episode attribute `motion`: the `MotionSettings` fields, `technique` (`none` / `ends`), `technique_settings` and
+  `end_settings`.
 - `stroke_end_overlap(ink_mask, glyph_mask, end_points_px: np.ndarray, radius_px: float) -> EndOverlap`
   (iou, precision, recall and pixel counts per end; `EndOverlap.concatenate`); `own_stroke_ink(ink_mask,
   glyph_mask, stroke_mask)` for the own-stroke reference; `EndWidthProbe(probe, spacing, reach)` with
@@ -132,8 +137,8 @@ New data directory `data/glyph_sources/cnchar/`. No change to the brush footprin
 1. `write_glyphs.py --technique ends` builds `BrushTargetBuilder` with `StrokeEndAnalyzer` and
    `StrokeTechniquePlanner`.
 2. Per stroke: `StrokeEndAnalyzer.analyze` → extended median and end kinds → `StrokeProfiler.samples` on the
-   extended median → `PressPlanner.profile` → `StrokeTechniquePlanner.entry_rows` / `exit_rows` around the body
-   rows.
+   extended median → `StrokeTechniquePlanner.plan`: technique path, bristle direction simulated along the written
+   path, `PressPlanner` inversion of the body depths, entry / body / exit rows.
 3. Episode on the rig and ideal-tracking replay, as today.
 4. `report_planning.py` computes whole-glyph and stroke-end metrics from the observation files;
    `brush_episode_video.py` renders chosen episodes.
@@ -150,7 +155,8 @@ As listed under Structure → Modules.
 
 - `StrokeEndAnalyzer`, `StrokeEnds`, `StrokeEndSettings`, `EntryKind`, `ExitKind`, `ExtensionStatus` →
   `stroke_ends.py`.
-- `StrokeTechniquePlanner`, `TechniqueSettings`, `TechniqueRows` → `stroke_technique.py`.
+- `StrokeTechniquePlanner`, `TechniqueSettings`, `TechniqueRows`, `TechniquePath`, `StrokeTechnique` →
+  `stroke_technique.py`; technique wiring and the `motion` record → `glyph_planner.py`.
 - `EndOverlap`, `stroke_end_overlap`, `own_stroke_ink`, `EndWidthProbe`, `EndStations`, `EndWidthProfile`,
   `end_width_profile`, `start_end_similarity` → `draw_metrics/stroke_end_overlap.py`.
 - `StrokeTypeTable`, `StrokeType` → `glyph_sources/stroke_types.py`; `LimbSegmenter`, `LimbSegmentation` →
@@ -200,7 +206,7 @@ inspected. The classification thresholds are chosen from the measured distributi
 
 ## Phase 2
 
-Phase Status: active
+Phase Status: completed
 
 Round: 2
 
@@ -212,7 +218,8 @@ Stroke-end technique in the planner: motion over the extended median, 藏锋 ent
 ### Files
 
 - `ur3_draw/brush_planning/stroke_technique.py` (new), `ur3_draw/brush_planning/target_builder.py`,
-  `ur3_draw/brush_planning/glyph_episode.py`, `ur3_draw/brush_planning/__init__.py`
+  `ur3_draw/brush_planning/glyph_planner.py`, `ur3_draw/brush_planning/glyph_episode.py`,
+  `ur3_draw/brush_planning/__init__.py`
 - `scripts/write_glyphs.py`
 - `docs/ur3_brush.md` (brush planning section)
 
@@ -313,7 +320,7 @@ inspected, including the probe's failure cases (竖弯钩, 横折折折钩 / 横
 
 ## Phase 5
 
-Phase Status: pending
+Phase Status: active
 
 Round: 3
 
@@ -324,7 +331,9 @@ Measured comparison of `--technique none` and `--technique ends`, with videos.
 ### Files
 
 - `scripts/brush_episode_video.py` (new)
-- `scripts/report_planning.py` (only if the comparison needs a new table option)
+- `scripts/report_planning.py`: read the `motion` attribute written since Phase 2 (`technique`,
+  `technique_settings`, `end_settings`; the `ends` section raises `TypeError` on it today), rebuild plans with the
+  recorded technique, and measure at the extended end points as well as the original ones
 - `docs/ur3_brush.md` (brush planning section: technique results)
 
 ### Structures

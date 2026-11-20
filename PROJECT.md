@@ -161,6 +161,15 @@ What a new contributor must read or know before making the first change.
   `DrawingRig.build(cell, capacity, backend, tool)`.
 - Brush writing (`docs/ur3_brush.md` → Brush planning):
   - `scripts/write_glyphs.py` writes one character per episode to `data/generated/ur3/<run>/`.
+    - `--technique {none,ends}` is required; it takes `--cache-dir` and writes a per-stroke `ends.npz` beside the
+      observation files.
+    - 10 arm processes at once take about 1 min each for 20 characters at 6 cm. 15 replay-only processes of 198
+      episodes at 15 cm take about 64 s.
+    - The `motion` attribute also holds `technique`, `technique_settings` and `end_settings`.
+      `scripts/report_planning.py ends` fails with `TypeError` on files written with these fields until plan
+      Phase 5 updates it.
+    - Run `data/generated/ur3/technique_phase2/` is 4.3 GB (`none` and default `ends` arm files, 20 characters × 4
+      sources at 6 cm).
   - Every file has the language "write the character with a brush". The character and font are the `char` and
     `font` episode attributes.
   - Each row takes about 43 KB, so a character takes 17 MB at a 6 cm box and 27 MB at 15 cm, images included.

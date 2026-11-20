@@ -561,13 +561,19 @@ recall 0.78 at 6 cm and 0.82 at 15 cm; ink is 0.47 mm (6 cm) and 0.99 mm (15 cm)
 0.01 em of the tail end. Make Me a Hanzi medians stop 1.5 mm (p50) to 3.2 mm (p99) short of the outline at 15 cm;
 registered fonts' medians stop up to 55 mm short (ISSUE-028).
 
+With the medians extended to the outline (`--technique ends`, 50 characters × 4 sources, 15 cm, ideal tracking),
+whole-glyph recall rises from 0.879 to 0.889. The missed band on one side of hooks and the one-sided Song serifs
+(Noto 横 end triangles, the wedge at 永's 撇 head) stay un-inked under both techniques: the median does not pass
+through them.
+
 ## Impact
 
 Recall caps glyph overlap at about 0.85 even with perfect tracking.
 
 ## Evidence
 
-`runs/phase4_planning/replay/`; `runs/technique_metrics/`; `runs/technique_ends/`.
+`runs/phase4_planning/replay/`; `runs/technique_metrics/`; `runs/technique_ends/`;
+`runs/technique_eval/phase2/grid15/`, `images_15cm/`.
 
 ## Hypotheses
 
@@ -577,8 +583,7 @@ Recall caps glyph overlap at about 0.85 even with perfect tracking.
 
 ## Next Experiment
 
-Extend the medians to the outline ends, and use the full cross-section width with the sample re-centred. Then measure
-recall and the width error.
+Use the full cross-section width with the sample re-centred, then measure recall and the width error.
 
 ## Resolution
 
@@ -725,13 +730,20 @@ On the arm, the current planner under-inks stroke tails. With a disc of 0.04 em 
 at the tails under ideal tracking, and whole-glyph recall 0.77 / 0.83. Within 0.01 em of the tail end the ink is
 1.57 mm (6 cm, 35 % of stations inked) and 2.21 mm (15 cm, 82 % inked) narrower than the outline.
 
+Rows held at the tail before lifting recover most of it. With `--technique ends` at 6 cm (20 characters × 4
+sources, extended end points, 0.5 mm contact), arm tail-disc recall is 0.453 / 0.622 / 0.705 / 0.733 for
+0 / 2 / 4 / 6 held rows (0.382 for `none`), and a return move lowers it by 0.015–0.089. The default (4 rows, 1.0 mm
+contact) gives 0.797 at the extended and 0.808 at the original end points (`none` 0.382 / 0.456); ideal tracking
+at 15 cm gives 0.868 at the original end points.
+
 ## Impact
 
 The tips that 出锋 and 回锋 shape are the least faithful part of a brush stroke on the arm.
 
 ## Evidence
 
-`runs/technique_metrics/phase4_robot.log`, `phase5_batch.log`, `phase4_robot_r02.log`, `phase4_robot_r08.log`.
+`runs/technique_metrics/phase4_robot.log`, `phase5_batch.log`, `phase4_robot_r02.log`, `phase4_robot_r08.log`;
+`runs/technique_eval/phase2/arm6/arm_main_four.md`.
 
 ## Hypotheses
 
@@ -740,8 +752,8 @@ before the tip reaches the median end.
 
 ## Next Experiment
 
-Per stroke, the arm tip's distance to the last sample at the row where the press depth drops below 0.5 mm; rows
-held at the tail before lifting; `--technique ends` (plan Phases 2 and 5).
+Per stroke, the arm tip's distance to the last sample at the row where the press depth drops below 0.5 mm; the
+`none` / `ends` comparison at 6 and 15 cm on 60 characters (plan Phase 5).
 
 ## Resolution
 
@@ -757,13 +769,17 @@ Head ink spills beyond the outline. Under ideal tracking, head-disc precision is
 precision 0.964–0.970 (main four sources), and the ink is 0.09–0.34 mm wider than the outline within 0.01 em of the
 head. Ma Shan Zheng is worst: head precision 0.838–0.855, 0.80–1.16 mm wider.
 
+Starting at the extended head (`--technique ends`) leaves the up-left wedge unchanged: 15 cm head-disc precision
+0.872 against 0.873 for `none`; it is larger at some Ma Shan Zheng heads (中).
+
 ## Impact
 
 Stroke heads come out blotted, most in the broadest font.
 
 ## Evidence
 
-`runs/technique_metrics/phase4_replay_w0.log`, `phase5_batch.log`.
+`runs/technique_metrics/phase4_replay_w0.log`, `phase5_batch.log`;
+`runs/technique_eval/phase2/images_15cm/zoom/中_15cm_0_head_0.09.png`.
 
 ## Hypotheses
 
@@ -879,5 +895,72 @@ Make Me a Hanzi's skeleton cuts the 辶 zigzag; the reversed medians are data er
 
 Render 辶 outlines large and re-derive that median; scan all typed strokes for first limbs about 180° off; separate
 e by the second-limb length share and v by how far the turn spreads along the arc.
+
+## Resolution
+
+# ISSUE-030
+
+Status: open
+
+Area: brush writing on the arm (stroke-end technique contact depth)
+
+## Observation
+
+On the arm at 6 cm (20 characters × 4 sources, extended end points), the touch-down depth of `--technique ends`
+trades head ink against tapered tips. EXPOSED-head recall is 0.49–0.51 at a 0.5 mm contact depth against 0.655 for
+`none`; 1.0 mm brings it to 0.643. TAPERED-tail precision is 0.900 / 0.762 / 0.624 at 0.5 / 1.0 / 1.5 mm.
+
+## Impact
+
+No single contact depth gives both full heads and sharp 出锋 tips on the arm; the default of 1.0 mm blunts tapered
+tips.
+
+## Evidence
+
+`runs/technique_eval/phase2/arm6/arm_main_four.md`, `arm6/end_metrics.json`.
+
+## Hypotheses
+
+The arm's z lags and runs shallow (ISSUE-012), and at 6 cm the planned depth climbs 1.5–3 mm per row just after
+touch-down.
+
+## Next Experiment
+
+Rate-limit the depth ramp after touch-down, or give z a lead only at entries; measure EXPOSED-head and TAPERED-tail
+precision and recall on the arm.
+
+## Resolution
+
+# ISSUE-031
+
+Status: open
+
+Area: brush footprint model (藏锋 and 回锋 moves)
+
+## Observation
+
+In the kinematic footprint model the reverse and return moves of `--technique ends` do not add ink. Under ideal
+tracking at 15 cm (50 characters × 4 sources), HIDDEN-head recall is 0.925 / 0.914 / 0.900 for a reverse length of
+0 / 0.5 / 1 body half-widths; held and return rows leave ideal-tracking ink unchanged; on the arm a return move
+lowers tail-disc recall by 0.015–0.089. The defaults therefore reduce 藏锋 to a press with a 2-row dwell and 回锋 to
+a 4-row hold.
+
+## Impact
+
+The simulator cannot show what 逆锋起笔 and 回锋收笔 contribute to a stroke's shape; techniques that depend on how the
+bristles fold under reversal are out of reach of the current model.
+
+## Evidence
+
+`runs/technique_eval/phase2/grid15/grid_main_four.md`, `arm6/arm_main_four.md`.
+
+## Hypotheses
+
+`tip_set_bias` 0.5 puts the bristle equilibrium on the bisector of the trailing and tip-set directions, so a reverse
+move turns the bristles across the stroke and the press is inverted shallower.
+
+## Next Experiment
+
+Compare bristle direction under a reversal against the engine bristle-tuft runs (`experiments/engine_compare/`).
 
 ## Resolution
