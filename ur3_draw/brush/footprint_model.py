@@ -1,4 +1,5 @@
-"""Kinematic brush footprint: the ink-contact outline of the brush for each (tip xy, press depth) update.
+"""Kinematic brush footprint (`FootprintModel`): the ink-contact outline of the brush for each (tip xy, press depth)
+update. The belly is centred on the handle axis, so `BrushFootprint.handle_xy` equals `centre_xy`.
 
 All quantities are world xy in metres; the press depth d is the paper-top height minus the tip-site z.
 
@@ -23,10 +24,9 @@ extent along n = h rotated by +90 deg: `swept_width` = r + max(r, R * |u . n|) f
 arc of `advance` lies inside the continuous outline by at most r * (1 - cos(pi / ARC_VERTICES)).
 """
 
-from dataclasses import dataclass
-
 import numpy as np
 
+from ur3_draw.brush.footprint_protocol import BrushFootprint, FootprintModel
 from ur3_draw.config.brush_config import BrushConfig
 
 ARC_VERTICES: int = 32  # arc segments of the outline
@@ -34,16 +34,7 @@ MIN_MOVE: float = 1e-7  # m, tip travel below which the bristle direction is kep
 MIN_NORM: float = 1e-9  # norm below which a direction blend has no direction
 
 
-@dataclass(frozen=True)
-class BrushFootprint:
-    centre_xy: np.ndarray  # (2,) world m, handle axis
-    radius: float  # m, belly radius
-    tip_xy: np.ndarray  # (2,) world m, bristle tip
-    bristle_dir: np.ndarray  # (2,) unit, world
-    polygon_xy: np.ndarray  # (K, 2) convex outline, world m, counter-clockwise
-
-
-class BrushFootprintModel:
+class BrushFootprintModel(FootprintModel):
     def __init__(self, config: BrushConfig) -> None:
         self._config = config
         angle = np.radians(config.tip_set_angle_deg)
@@ -105,4 +96,4 @@ class BrushFootprintModel:
         angles = np.linspace(phi + half, phi + 2.0 * np.pi - half, ARC_VERTICES + 1)
         arc = xy + r * np.stack([np.cos(angles), np.sin(angles)], axis=1)
         return BrushFootprint(centre_xy=xy.copy(), radius=r, tip_xy=tip, bristle_dir=self._dir.copy(),
-                              polygon_xy=np.vstack([tip[None, :], arc]))
+                              polygon_xy=np.vstack([tip[None, :], arc]), handle_xy=xy.copy())

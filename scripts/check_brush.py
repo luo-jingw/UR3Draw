@@ -56,7 +56,8 @@ from PIL import Image, ImageDraw
 from scipy import ndimage
 
 from burger_repro.target_sequence import TargetSequence, TargetSource
-from ur3_draw.brush.footprint_model import BrushFootprint, BrushFootprintModel
+from ur3_draw.brush.footprint_model import BrushFootprintModel
+from ur3_draw.brush.footprint_protocol import BrushFootprint
 from ur3_draw.brush.paper_raster import INK, PaperRaster
 from ur3_draw.config.brush_config import BrushConfig
 from ur3_draw.config.canvas_config import BURGER_CANVAS_TOP_Z, CanvasConfig
