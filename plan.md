@@ -542,6 +542,9 @@ decides whether to adopt the footprint parameters fitted in Phase 3.
 - `ur3_draw/brush_planning/__init__.py`, `glyph_placement.py`, `stroke_profile.py`, `press_planner.py`,
   `target_builder.py`
 - `draw_metrics/glyph_overlap.py`, `draw_metrics/__init__.py`
+- `ur3_draw/runtime/drawing_rig.py`, `ur3_draw/runtime/__init__.py`: `Workcell` and `DrawingRig` moved out of
+  `scripts/generate_ur3.py`, so the brush scripts build the same rig; `scripts/generate_ur3.py`,
+  `scripts/check_brush.py` import them
 - `scripts/write_glyphs.py`
 - `configs/brush.json` (when the fitted values are adopted)
 - `docs/ur3_brush.md` (planning section)
@@ -569,6 +572,11 @@ planning without and with the direction term, and with the default and the fitte
 - limits.
 
 Images of the ink rendered by the simulation cameras, beside the font glyph.
+
+The planner's handling of ISSUE-009 (headings near the tip-set direction) and ISSUE-012 (depth lag at plunge and
+rise) is measured: depth error against the planned depth rate, width error near the tip-set heading.
+
+Pen-tool outputs stay bit-identical after the rig move: the three-SVG check of Phase 1 is rerun.
 
 ## Phase 5
 
