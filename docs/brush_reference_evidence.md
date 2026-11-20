@@ -23,6 +23,9 @@ Units: d is the press depth (mm), W the body width of the same stroke.
 | IJCAI18 videos | github.com/excitingx/Calligraphy-Evaluation: 4 public videos of human 颜体 writing (十, 不 at 50 fps; 上, 未 at 25 fps), fixed camera opposite the writer | human writing |
 | BCSS samples | github.com/Rvosuke/BCSS: 100 public 400 × 400 brush-written 楷书 images | human writing |
 | CCD-BSM samples | github.com/LeafThink/CCD-BSM: 10 photos of single robot-pressed footprints | 狼毫 |
+| CCD23 | Guo, Ye, Yan, "CCD-BSMG: Composite-Curve-Dilation-Based Brush Stroke Model Generator for Robotic Chinese Calligraphy", IEEE Access 11:129722, 2023, 10.1109/ACCESS.2023.3333558 | 狼毫, tilt 0 / 5 / 10° static presses |
+| GUL24 | J. M. Gülzow, "Robotic Painting with Region-Based Techniques", Dr.-Ing. dissertation, Univ. Konstanz, 2024, urn:nbn:de:bsz:352-2-jup3m4ov9y553 | painting brushes, tilted tool |
+| CS25 | Gong, Tao, Ma, "CalliSense: An Interactive Educational Tool for Process-based Learning in Chinese Calligraphy", CHI 2025, arXiv 2502.15883 | human writers, IMU on the handle |
 
 LIN20, ZIN23 and KAR24 use brush pens or painting brushes; their constants transfer to a Chinese brush only loosely.
 
@@ -87,6 +90,70 @@ Taper lengths here run from the end of the traced skeleton, which stops short of
 - CCD-BSM pressed footprints (10): teardrops 1.4–1.7 times as long as wide (median 1.56), widest at 0.69–0.79 of the
   length from the tip, tip half-angle 15–33°.
 
+## Trail direction
+
+The trail is the direction from the handle axis through the contact to the bristle tip, projected on the paper. Its
+deviation δ is the signed angle from the reversed motion direction −m to the tip direction, counter-clockwise positive
+in the writer's frame (x to the writer's right, y up the page): for a 横 (m ≈ +x) δ < 0 points the tip up the page,
+for a 竖 (m ≈ −y) δ > 0 points it to the writer's left. Tags: *measured* (a cited author's measurement), *measured
+here* (measured for this document on the IJCAI18 videos, the BCSS images or font outlines), *practice* (a description
+of calligraphic practice), *assumption* (a cited author's model assumption), *derived* (arithmetic or geometry from
+cited numbers). The font and BCSS end shapes use every sixth character of GB2312 level 1 per source (free ends only,
+626 characters; stroke types from cnchar) and the 100 BCSS images; angles are medians [interquartile range].
+
+| Phase or factor | Deviation of the trail from −m | Tag |
+|---|---|---|
+| Steady drag, vertical non-rotating handle | 0: the contact is towed on a tractrix and ends exactly trailing. KAR24 Theorem 1, tan(α / 2) = tan(α₀ / 2) exp(−∫ ds / r), validated on a 90° corner at z = 10 mm, r = 13 mm with at most 2 % y error. WANG20: moving the brush in one direction moves the tip gradually towards the opposite direction | measured (KAR24); measured, qualitative (WANG20) |
+| After a 折 without lift or twist | 90° → about 52° after 2 mm, 29° after 4 mm, 12° after 7 mm, 0 by 12 mm (LIN20 pen 1, z = 1 mm); 37° / 22° / 0 after 1 / 2 / 4 mm (pen 2) | measured (fig.) |
+| Curve of radius ρ, steady pursuit | inward by asin(r / ρ): for r = 3 / 6 / 10 / 13 mm, 9 / 18 / 30 / 41° on a 20 mm radius and 4 / 9 / 14 / 19° on a 40 mm radius | derived (tractrix) |
+| Press depth | the lag r(z) grows with depth (KAR24 about 3 → 13 mm over z 0–10 mm), so a fixed sideways offset of the contact gives a smaller angle at a larger depth | measured; consequence derived |
+| Speed | 7.5–19 mm/s "does not have much effect" on the footprint (LO06); no source relates speed to the tip direction | measured |
+| 横 entry (right-handed writers), pressed after touch-down, before travel | tip back and up the page, δ ≈ −13 to −31° in 4 strokes (bounds from the lying wedge's edges 0 to −59°) | measured here (IJCAI18 videos) |
+| 竖 entry | tip to the writer's left: +45 to +58° at touch-down and +6 to +24° once pressed (上); +130 to +153° where the brush reached the head moving up the page with the hair touching (十, 未), a toe that stays as a spur on the left of the head | measured here (IJCAI18 videos) |
+| 起笔 practice | after the entry press the tip points 左前; the writer turns the brush counter-clockwise so that it points 左 (调锋) | practice (WM21) |
+| Head end shapes | 横 heads: end face slanted with the outermost point at the upper edge, Make Me a Hanzi +47° [+43, +54], LXGW WenKai +32° [+29, +34], Noto Serif SC +14° [+10, +18]; Ma Shan Zheng −11° [−35, +11] and BCSS +5° [−32, +27] (bimodal) with the press bulging below the body (0.2 W, 0.41 W). 竖 heads: left side higher in every source, +6 to +25° (BCSS +18° [−3, +31], 73 % positive), overhanging to the left (Kai faces 0.3–0.4 W, BCSS 0.74 W). A teardrop whose tip reaches 0.94–1.31 W beyond the belly centre (CCD-BSM shapes) puts the outermost point there for a tip rotated about 18–32° up the page (横) and 9–32° to the writer's left (竖) | measured here (fonts, BCSS); rotation derived |
+| 横 tails | lower side further out in every source (−11 to −43°); BCSS overhangs 0.34 W above and 0.22 W below; a short change of motion direction at the tail rather than a trail bias | measured here |
+| Handle lean during writing | the handle top leans to the writer's lower right, sideways component at least 20–26° (十), 10–14° (未), 2–9° (不); in the 十 竖 the stroke centre line runs about 1 W to the writer's left of the ferrule. The lean towards the writer is not separable in these side views | measured here (IJCAI18 videos) |
+| Handle twist | rotating a running brush by 30° about its axis rotated the footprint by 30° with its shape kept (one trial) | measured (LO06) |
+| | the tip angle is set jointly by the handle's self-rotation and its motion; 转笔: self-rotation equal to the arc angle; 折笔: equal to the turn angle | assumption (GUO25 Eqs. 10, 13) |
+| | rotation keeps the tip on the stroke centre (中锋) and gathers a splayed tip; a teacher rotates clockwise while advancing (IMU, no angles printed) | practice (CS25, WM21) |
+| Shape memory | the deflection is preserved after a stroke, up to 5 mm across repeats, strongly dependent on wetness | measured (KAR24) |
+| | after a complicated stroke the tip is restored on an ink stone and then set along the first trajectory direction | procedure (WANG20) |
+| World-fixed bias (the kinematic model's tip set) | no source: with a vertical handle steady drag ends trailing; the kinematic model is up to 83° off trailing in steady drag, against about 20–30° relative to the ferrule observed in the 十 竖 with a lean of at least 20° | derived |
+
+With a vertical handle the measured trail behaviour (steady drag, re-alignment after a turn, curves) is pursuit
+alone. The human entry asymmetries (横 heads pointed up-left, the 竖 spur on the left) and a sustained 侧锋 at a fixed
+posture come with a leaning handle; with a vertical handle they have to come from the approach path (the direction of
+the touch-down and of a 逆锋 back-move), from a twist of the handle, or from the deflection kept from the previous
+stroke.
+
+### Trail mechanisms of the dragged-contact model
+
+| Mechanism | `DraggedFootprintModel` | Evidence |
+|---|---|---|
+| Pursuit of the contact at the lag r(d) | step 3 (tension); the steady trail on a handle circle is asin(r / ρ) (`docs/ur3_brush.md` → Canonical-motion probe) | KAR24, LIN20 |
+| Deflection kept across lifts | kept unchanged, without decay: the hysteresis persists across repeats and depends on wetness (KAR24, no rate); WANG20 resets the tip only by an ink-stone routine; no source measures a decay over air travel or time | KAR24, WANG20 |
+| Entry direction from the approach path | not a footprint-model mechanism: the contact lands along the kept deflection and then pursues the handle, so the planner sets the entry direction through the approach and back-moves | IJCAI18 videos (toes follow the approach); GUO25 逆锋入笔 |
+| Twist | `set_yaw`: a yaw change Δψ rotates a pressed contact about the handle axis by twist_gain · Δψ and the deflection kept in the air by Δψ; the pursuit then pulls a twisted contact back towards trailing over about one lag of travel. The runtime (`BrushInk`), the planner and the IK keep the yaw fixed (`CanvasConfig.pen_yaw`), so no episode uses it | LO06 (gain about 1); GUO25 (assumption); CS25, WM21 (practice) |
+
+### Mechanisms that need a tilted handle
+
+The scene holds the handle vertical along the gripper approach axis, and the dragged model has no handle tilt. The
+evidence for a lean, recorded for a scope decision:
+- the hair continues the handle axis, so leaning the top towards t̂ moves the contact and the tip towards −t̂: in the
+  十 竖 the contact lies about 1 W to the left of the ferrule at a sideways lean of at least 20–26°, and entry tips
+  point to −t̂ (measured here); static presses at tilts of 0–10° change the tip length as a function of the tilt
+  (WM21 Eq. 3: 10° as much as 2 mm of depth, measured); the footprint as an oblique section of a cone is asymmetric
+  along the tilt plane (CCD23, assumption); a sideways tilt of 15–45° places a painting-brush tip beside the tool path
+  (GUL24, assumption used on a robot); a teacher tilts the brush against the writing direction to strengthen lines
+  (CS25, practice);
+- a form for the footprint model: the contact pursues an anchor A = h + o with o = −t̂ k_o tan β (β the lean from
+  vertical, k_o about the ferrule height above the contact); the steady trail then deviates by atan2(o⊥, r + o∥), so a
+  fixed lean gives 横 and 竖 different 侧锋 and the deviation falls as r(d) grows with depth. The 十 竖 gives
+  k_o tan β ≈ 1 W (derived); k_o and the azimuth of the lean are not measured;
+- it needs either a tilted handle in the scene (tuft geometry and IK pose) or a virtual lean in the footprint model
+  without a counterpart in the scene.
+
 ## Model behaviour against the evidence
 
 The model was driven through canonical motions (0.25 mm per update, 20 px/mm raster) with `configs/brush.json`
@@ -113,3 +180,6 @@ the contact position, the depth dependence of re-alignment, reversal, pressing i
   set (depth and tilt to image) needs a signed agreement.
 - No measurement of a reversal footprint, of taper length against lift rate, or of 逆锋 / 回锋 / 钩 sizes in
   millimetres was found; the video ratios above are relative to W.
+- The tip direction during travel and at exits is hidden by the wet ink in side views. No measurement relates the lean
+  angle and azimuth to the steady trail, gives the gain and the decay of a twist during travel (beyond LO06's one
+  trial), the decay of a kept deflection, or the friction of hair along against across its length.

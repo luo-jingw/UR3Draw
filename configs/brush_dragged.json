@@ -19,10 +19,15 @@
     "k_width": 0.5,
     "lag_touch": 0.0015,
     "k_lag": 0.6,
-    "k_tip": 1.06,
+    "k_tip": 0.9,
     "press_ratio": 2.0,
-    "press_time": 0.6,
-    "release_length": 0.005,
-    "init_angle_deg": 150.0
+    "press_time": 0.9,
+    "release_length": 0.00175,
+    "init_angle_deg": 150.0,
+    "tip_growth": 1.0,
+    "tip_compression": 1.0,
+    "k_release": 1.58,
+    "swing_growth": 0.0,
+    "twist_gain": 1.0
   }
 }

@@ -59,7 +59,9 @@ right.
 ## Footprint model
 
 `FootprintModel` (`ur3_draw/brush/footprint_protocol.py`) is the interface of the footprint models: `reset()`,
-`advance(tip_xy, depth) → BrushFootprint | None` (None when d ≤ 0) and `swept_width(depth, heading, bristle_dir)`.
+`advance(tip_xy, depth) → BrushFootprint | None` (None when d ≤ 0), `swept_width(depth, heading, bristle_dir)` and
+`set_yaw(yaw)` (the handle's absolute yaw about world z, rad, before the next `advance`; the kinematic model ignores
+it).
 `BrushFootprint` holds `centre_xy` (belly centre), `radius` (belly radius), `tip_xy`, `bristle_dir` (unit, from the
 belly centre towards the bristle tip), `polygon_xy` (convex outline, counter-clockwise) and `handle_xy` (the handle
 axis). `build_footprint_model(config, substep_dt)` (`ur3_draw/brush/footprint_factory.py`) is the only place that
@@ -112,128 +114,208 @@ bristles then swing over about `turn_length` of travel (Measurements, circle).
 `DraggedFootprintModel(config, max_depth, substep_dt)` (`ur3_draw/brush/dragged_footprint.py`), parameters
 `DraggedFootprintConfig` (`ur3_draw/config/dragged_footprint_config.py`). The model owns the contact c (belly centre
 on the paper, cleared while lifted), the deflection u (unit, from the handle axis towards the contact and the tip,
-kept across lifts) and the press level p ∈ [0, 1]. Per update with handle xy h and depth d, lag
-r = lag_touch + k_lag · d:
+kept across lifts), the press level p ∈ [0, 1], the last pressed handle xy and the handle yaw. Per update with handle
+xy h and depth d, lag r = lag_touch + k_lag · d:
 
 1. lift (d ≤ 0): no footprint; c is cleared, p = 0, u is kept.
-2. touch-down (first d > 0 after a lift or `reset`): c = h + r · u. The touch-down update counts as loose (step 3).
+2. touch-down (first d > 0 after a lift or `reset`): c = h + r · u. The touch-down update grows p as a held handle
+   (step 3).
 3. tension (|h − c| > r + 1 nm): c ← h + r · (c − h) / |c − h|, a discrete pursuit whose limit for small steps is the
-   tractrix; p falls by the contact's travel / release_length, to at least 0. The update is defined for any handle
-   step, also one longer than the lag or one that crosses the contact. Loose (|h − c| ≤ r + 1 nm: the handle held,
-   moving into the bristles, or pressing deeper in place): c stays; p rises by substep_dt / press_time, to at most 1.
-   The 1 nm tolerance keeps a towed contact, which sits at the lag up to rounding, from reading as tension while the
-   handle is held.
+   tractrix; p falls by the contact's travel / L(d), to at least 0, with the release length
+   L(d) = release_length + k_release · d. The update is defined for any handle step, also one longer than the lag or
+   one that crosses the contact. Loose (|h − c| ≤ r + 1 nm: the handle held, moving into the bristles, swinging about
+   the contact at the lag, or pressing deeper in place): c stays; p rises by w · substep_dt / press_time, to at most
+   1, with the growth weight w = 1 for a held handle (handle step s of at most 1 nm) and
+   w = swing_growth + (1 − swing_growth) · |s · u| / |s| otherwise, u before the update: a step along the trail line
+   (into the bristles or away from them) grows p at the full rate, a step across it (a swing about the contact) at
+   swing_growth. The 1 nm tolerance keeps a towed contact, which sits at the lag up to rounding, from reading as
+   tension while the handle is held.
 4. u = (c − h) / |c − h|; u is kept when the handle is exactly over the contact.
-5. footprint: belly disc of radius ρ = k_width · d · (1 + (press_ratio − 1) · p) centred on c, bristle tip at
-   c + k_tip · d · u, outline the convex hull of disc and tip as in the kinematic model, or the disc alone (32
-   segments) when k_tip · d ≤ ρ.
-6. `reset()` lifts the brush and sets u to the view angle `init_angle_deg` (the convention of `tip_set_angle_deg`).
+5. footprint: belly disc of radius ρ = k_width · d · (1 + (press_ratio − 1) · p) centred on c; bristle tip at c + R · u
+   with the reach R = k_tip · d · (1 + tip_growth · (press_ratio − 1) · p) · (1 − tip_compression ·
+   (1 − min(1, q / r))), q = |c − h|: the tip grows with the press (tip_growth 1 keeps the pressed footprint's length / width at the
+   dragged teardrop's) and folds into the belly as the handle reaches the contact (tip_compression 1: R = 0 at q = 0).
+   The outline is the convex hull of disc and tip as in the kinematic model, or the disc alone (32 segments) when R ≤ ρ.
+6. `reset()` lifts the brush, sets u to the view angle `init_angle_deg` (the convention of `tip_set_angle_deg`) and
+   clears the yaw reference.
 
-`swept_width(d, h, u)` = ρ₀ + max(ρ₀, k_tip · d · |u · n|) with ρ₀ = k_width · d (p = 0). In `BrushInk` a touch-down
-or a lift happens at a row boundary (the sub-steps of a row that starts or ends lifted are lifted except the last), so
-a touch-down while moving is a touch-down at the row's end point followed by the pursuit. Press growth depends on
-time per update, so the model depends on `substep_dt`; the kinematic model does not.
+Twist (`set_yaw(ψ)`): the first call after `reset` sets the reference yaw; each later call with the change
+Δψ = ψ − previous ψ (wrapped to [−π, π]) rotates, while pressed, the contact about the last handle position and u with
+it by twist_gain · Δψ (p unchanged; the next update continues from the rotated contact, so the pursuit pulls a twisted
+contact back towards trailing over about one lag of travel), and, while lifted, the kept deflection u by Δψ: in the air
+the bunch hangs from the ferrule and turns with the handle, and twist_gain describes the planted contact turning
+against the paper's friction. `BrushInk`, the planners and the IK keep the yaw fixed (`CanvasConfig.pen_yaw`) and do
+not call `set_yaw`, so episodes do not use the twist.
+
+`swept_width(d, h, u)` = ρ₀ + max(ρ₀, k_tip · d · |u · n|) with ρ₀ = k_width · d (p = 0, no compression). In
+`BrushInk` a touch-down or a lift happens at a row boundary (the sub-steps of a row that starts or ends lifted are
+lifted except the last), so a touch-down while moving is a touch-down at the row's end point followed by the pursuit.
+Press growth depends on time per update, so the model depends on `substep_dt`; the kinematic model does not.
+
+The optional parameters (tip_growth, tip_compression, k_release, swing_growth, twist_gain) default to 0, 0, 0, 1 and
+1, the model before they existed: a brush record without them (episodes written up to commit `cbde9db`) loads and
+replays bit for bit as before (`runs/brush_model_eval/phase5/bitwise/`).
 
 ### Parameters of `configs/brush_dragged.json`
 
 `configs/brush_dragged.json` is `configs/brush.json` plus the `dragged` section. Evidence keys are those of
-`docs/brush_reference_evidence.md`; "fig." marks values read from a published figure, not from text or tables.
+`docs/brush_reference_evidence.md`; "fig." marks values read from a published figure, not from text or tables. The
+values were chosen with the canonical-motion probe and the calibration grid (Measurements → Revised and calibrated
+dragged model); "grid" cites its four sources pooled under ideal tracking with the contact path, around the
+configuration `rev` (the Phase 4 parameters plus the four new mechanisms at their evidence values).
 
 | Parameter | Value | Evidence | Choice |
 |---|---|---|---|
 | `k_width` | 0.5 | dragged width W / d: WANG20 about 1.17 (fig.); LIN20 0.8–1.1 just after pressing, 0.28–0.75 steady (brush pens); ZIN23 0.75–0.8 plus 2.7 mm at contact and ARTS18 0.75–0.8 (fig.), painting brushes; CALLI24 about 2 | W = d, the kinematic model's scale (k_radius 0.5), so `max_depth` 14 mm keeps the stroke widths the planner uses; inside the published range, in its upper middle |
-| `lag_touch`, `k_lag` | 1.5 mm, 0.6 | LIN20 steady front 1.2–2.2 mm behind the handle at z 1–3 mm; LIN20 Fig. 18 read as a tractrix: lag about 3 mm and 1–1.2 mm at z 1 mm (fig.); KAR24 handle to tip about 1 → 18 mm and handle to force centre about 3 → 13 mm over z 0–10 mm (fig.); ZIN23 handle to tip 7 + 1.2 p mm (painting brush, fig.) | front r − ρ = 1.5 + 0.1 d = 1.6–1.8 mm at d 1–3 mm (LIN20); handle to tip 1.5 + 1.66 d = 18.1 mm at 10 mm (KAR24); r(1 mm) = 2.1 mm inside LIN20's 1–3 mm; at 14 mm the handle-to-tip distance (24.7 mm) stays below 25.4 mm, the reach of a straight 30 mm tuft whose ferrule is 16 mm above the paper. The lag to the belly (7.5 mm at 10 mm) is below KAR24's lag to the force centre, which lies 0.52 z from the tip |
-| `k_tip` | 1.06 | CCD-BSM pressed footprints 1.4–1.7 times as long as wide (median 1.56), widest at 0.69–0.79 of the length from the tip; KAR24 tip to force centre 0.52 z (Eq. 26), tip to widest point 0.63–0.87 z for z 2–10 mm (Eq. 24) | (k_width + k_tip) / (2 k_width) = 1.56: the touch-down and dragged footprints have the CCD-BSM ratio, widest at 0.68 of the length from the tip. KAR24's 0.52 z is measured to the centre of forces, nearer the tip than the widest point; with the belly disc on the contact, k_tip 0.52 leaves the tip 0.02 d outside the disc, a round footprint (length / width 1.02) |
-| `press_ratio` | 2.0 | pressed or unsettled footprints 1.4–2.9 times the steady dragged width (LIN20, derived); a straight-down press leaves "a big blob" (ZIN23); 横 end blobs of 1.31, 1.39, 1.90, 1.95, 1.95 W after stops of 0.28, 0.32, 0.54, 0.55, 0.56 s before the lift, two of them with a back-move (IJCAI18 videos) | inside LIN20's range; with `press_time` 0.6 s the blob grows by 1.67 W per s, against 1.61 W per s fitted through the five video ends (blob − 1 = k t, least squares) |
-| `press_time` | 0.6 s | as `press_ratio` | with `press_ratio` 2, full growth (2 W) is reached just after the 0.54–0.56 s video ends (1.90–1.95 W) |
-| `release_length` | 5 mm | after a press the footprint stabilises after 3, 5 and 6 mm of travel at z 1, 2 and 3 mm (LIN20, checked) | LIN20's middle value; the parameter has one length for all depths |
+| `lag_touch`, `k_lag` | 1.5 mm, 0.6 | LIN20 steady front 1.2–2.2 mm behind the handle at z 1–3 mm; LIN20 Fig. 18 read as a tractrix: lag about 3 mm and 1–1.2 mm at z 1 mm (fig.); KAR24 handle to tip about 1 → 18 mm and handle to force centre about 3 → 13 mm over z 0–10 mm (fig.); ZIN23 handle to tip 7 + 1.2 p mm (painting brush, fig.) | front r − ρ = 1.5 + 0.1 d = 1.6–1.8 mm at d 1–3 mm (LIN20); r(1 mm) = 2.1 mm inside LIN20's 1–3 mm. Grid: lag_touch 1.0 / 2.0 mm and k_lag 0.3 / 0.9 change the whole-glyph IoU by at most 0.002 and the shape score by at most 0.004 at either box (the contact path cancels the lag under ideal tracking); kept at the evidence values |
+| `k_tip` | 0.9 | CCD-BSM pressed footprints 1.4–1.7 times as long as wide (median 1.56), widest at 0.69–0.79 of the length from the tip; KAR24 tip to force centre 0.52 z (Eq. 26), tip to widest point 0.63–0.87 z for z 2–10 mm (Eq. 24) | (k_width + k_tip) / (2 k_width) = 1.40, the lower end of CCD-BSM. Grid, k_tip 0.7 / 0.8 / 0.9 / 1.06 / 1.3: 15 cm IoU (`ends`) 0.906 / 0.902 / 0.894 / 0.877 / 0.841, shape score (`ends`) 0.058 / 0.058 / 0.061 / 0.082 / 0.110; the tip that sweeps round a planted contact during a corner arc sets most of the 折 shoulder and hook bend. 0.8 (length / width 1.30, outside CCD-BSM) gains 0.008 IoU. Handle to tip 1.5 + 1.5 d mm (16.5 mm at 10 mm against KAR24's 18 mm); at full press (tip_growth 1) the handle-to-tip distance 1.5 + 2.4 d mm reaches 25.4 mm, the reach of a straight 30 mm tuft whose ferrule is 16 mm above the paper, at d = 10 mm |
+| `press_ratio` | 2.0 | pressed or unsettled footprints 1.4–2.9 times the steady dragged width (LIN20, derived); a straight-down press leaves "a big blob" (ZIN23); 横 end blobs of 1.31, 1.39, 1.90, 1.95, 1.95 W after stops of 0.28, 0.32, 0.54, 0.55, 0.56 s before the lift, two of them with a back-move (IJCAI18 videos) | inside LIN20's range; 1.5 caps every blob at 1.5 W, below the three long-stop video blobs. Grid: 1.5 / 2 / 2.5 give 15 cm IoU 0.861 / 0.832 / 0.798 (`none`) and 0.883 / 0.877 / 0.867 (`ends`) |
+| `press_time` | 0.9 s | as `press_ratio` | the end blob grows by 1.11 W per s: 1.31 / 1.36 W after 0.28 / 0.32 s (video 1.31 / 1.39 W) and 1.60–1.62 W after 0.54–0.56 s (video 1.90–1.95 W; the videos do not measure the depth during the stop, and a deeper press widens the blob through k_width d). The least-squares rate through all five ends, 1.61 W per s, is press_time 0.6 s. Grid: 0.3 / 0.6 / 0.9 / 1.2 s give 15 cm IoU 0.811 / 0.832 / 0.846 / 0.857 (`none`) and 0.851 / 0.877 / 0.881 / 0.883 (`ends`), shape score 0.154 / 0.096 / 0.069 / 0.062 (`none`) |
+| `release_length`, `k_release` | 1.75 mm, 1.58 | after a press the footprint stabilises after 3, 5 and 6 mm of travel at z 1, 2 and 3 mm (LIN20, checked): 1.67 + 1.5 z mm (least squares) | the probe's width settles within 5 % after 0.95 L(d) of travel at press_ratio 2: 3.0 / 4.5 / 6.0 mm at d 1 / 2 / 3 mm. Grid: a fixed 5 mm (k_release 0) raises the 15 cm `none` IoU by 0.016 (the head blobs of the plain entry release sooner) and leaves `ends` unchanged; kept at LIN20 |
+| `tip_growth` | 1 | CCD-BSM pressed footprints are teardrops of 1.4–1.7 | the pressed footprint keeps the dragged teardrop's length / width (probe: 1.40 after holds of 0–0.6 s, against 1.54 → 1.03 without). Grid: alone it lowers the 15 cm IoU from 0.856 to 0.814 (`none`) and from 0.875 to 0.842 (`ends`): the plunge and dwell of a plain entry press a teardrop whose tip grows back along the stroke past the head. Around `rev`, tip_growth 0.5 gives 0.844 / 0.878 against 0.832 / 0.877 at 1 |
+| `tip_compression` | 1 | KAR24: when the motion turns by more than 90° the bunch "loses tension and bends due to compressive forces" while the tip still points away from the root; their model blends the footprint toward the pressed footprint | the tip folds into the belly as the handle reaches the contact: the one-sided ink of a back-move past the held contact returning 0.5 / 1 / 2 mm beside it falls from 2.35 / 3.35 / 5.25 to 0.95 / 1.90 / 3.75 mm at d 8 mm (probe); a remainder is the pursuit of a contact displaced sideways by the offset. No measurable effect on the grid (the contact path never moves the handle into the bristles) |
+| `swing_growth` | 0 | the press-growth evidence comes from holds with the handle standing (IJCAI18); brush-written hook bends do not swell (BCSS 1.13 [1.04, 1.20] W, below the 1.32 W of a constant-width bend) and 横折 outer corners carry almost no shoulder (BCSS 0.06 W) | a swing about the planted contact (the contact path's corner arcs) no longer grows the belly: largest belly during a probe arc 1.02–1.04 of steady against 1.33–1.75. Grid: alone it raises the 15 cm IoU from 0.856 to 0.861 (`none`) and 0.875 to 0.879 (`ends`) and moves the hook bend from +0.22 to +0.08 W against its target. Around `rev`, swing_growth 0.5 gives 0.813 / 0.859 against 0.832 / 0.877 at 0 |
+| `twist_gain` | 1 | rotating a running brush by 30° about its axis rotated the footprint by 30° (LO06, one trial); GUO25 sets the tip angle through the handle's self-rotation (assumption); CS25, WM21 (practice) | LO06's gain; probe: at rest the deflection turns by exactly the yaw step. No episode sets the yaw yet |
 | `init_angle_deg` | 150 | a vertical press leaves a teardrop pointing as the brush's state sets it (WM21 Fig. 2); the tip points left-front at 起笔 (WM21); deflection persists after a stroke (KAR24) | the kinematic tip-set direction: view left, 30° above horizontal |
 
 ### Canonical-motion probe
 
-`scripts/probe_footprint.py --brush configs/brush.json configs/brush_dragged.json --out
-runs/brush_model_eval/phase1/probe --sweep` (about 9 s for both models and 7 s for the sweep, CPU) drives each model
-through `FootprintModel` with 20 Hz rows expanded into 8 updates per row as `BrushInk` does: 2 mm per row (40 mm/s),
-in-place depth changes 0.5 mm per row (`ADOPTED_MOTION`), stamped at 20 px/mm. W is the steady body width of the same
-run, measured on the ink; headings are view angles (0 = view right). "Primed" runs first drag 40 mm along the stroke
-heading elsewhere, lift and travel through the air, so a model that keeps its deflection across lifts starts
-trailing the stroke. Raw output: `measurements.csv` (1,730 values), `summary.md`, `sweep.csv`, images
-`<family>_{brush,brush_dragged,compare}.png` (ink grey, contact path red, handle path blue).
+`scripts/probe_footprint.py --brush configs/brush.json runs/brush_model_eval/phase5/configs/{dragged_phase4,
+m_tip_growth,m_compression,m_release,m_swing,revised}.json configs/brush_dragged.json --out
+runs/brush_model_eval/phase5/probe --sweep` (about 8 s per configuration and 8 s per sweep, 105 s for the eight with
+their sweeps, CPU) drives each model through `FootprintModel` with 20 Hz rows expanded into 8 updates per row as
+`BrushInk` does: 2 mm per row (40 mm/s), in-place depth changes 0.5 mm per row (`ADOPTED_MOTION`), stamped at
+20 px/mm. W is the steady body width of the same run, measured on the ink; headings are view angles (0 = view right).
+"Primed" runs first drag 40 mm along the stroke heading elsewhere, lift and travel through the air, so a model that
+keeps its deflection across lifts starts trailing the stroke. Each row carries a handle yaw (0 except in the twist
+motions), passed to `set_yaw` before each update. Raw output: `measurements.csv`, `summary.md` (every row for every
+configuration), `sweep.csv`, images `<family>_{<config>,compare}.png` (ink grey, contact path red, handle path blue).
+Configurations: kinematic (`configs/brush.json`); "Phase 4" (`dragged_phase4.json`: the parameters up to commit
+`cbde9db`, `git show cbde9db:configs/brush_dragged.json`, the optional ones absent, i.e. at their defaults); the
+Phase 4 parameters plus one mechanism at its evidence value (`m_tip_growth`: tip_growth 1; `m_compression`:
+tip_compression 1; `m_release`: 1.75 mm + 1.58 d; `m_swing`: swing_growth 0); all four (`revised`); calibrated
+(`configs/brush_dragged.json`).
 
 Measured on 2026-11-20:
 
-| Behaviour | Evidence | Kinematic (`brush.json`) | Dragged (`brush_dragged.json`) |
-|---|---|---|---|
-| W / d at d 1, 2, 4, 8, 14 mm, heading 0 | slopes 0.28–2, mostly 0.75–1.17 | 1.00 at every depth | 1.00 at every depth |
-| W / d at d 1, 4, 14 mm, heading 270 | isotropic (vertical, non-rotating handle) | 1.05 | 1.00 |
-| Dragged footprint length / width, d 2 and 8 mm | LO06 steady ellipse 1.5–2.3 (derived) | 1.60 | 1.56 |
-| Static footprint length / width, d 8 mm: touch-down; held 0.15 / 0.3 / 0.6 s; plunge at 0.5 mm per row | CCD-BSM 1.56 [1.4, 1.7] | 1.59 in every case | 1.54; 1.34 / 1.20 / 1.03; 1.03 |
-| Static footprint width, d 8 mm: touch-down; held 0.3 / 0.6 s; plunge (mm) | pressed 1.4–2.9 × dragged (LIN20, derived) | 8.03 in every case | 8.12; 12.11 / 16.03; 16.03 |
-| Static footprint: ink past the handle axis away from the tip, touch-down / held 0.6 s (mm) | LIN20: front 0.3–2.0 mm ahead of the handle after pressing (z 1–3 mm) | 1.00 / 1.00 at d 2; 4.00 / 4.00 at d 8 | −1.70 / −0.70 at d 2; −2.27 / +1.69 at d 8 |
-| Contact lag \|contact − handle\| at d 1, 2, 4, 8, 14 mm (mm) | LIN20 tractrix ≈1–3 at z 1 (fig.); KAR24 force centre ≈3 → 13 over z 0–10 (fig.) | 0 | 2.10, 2.70, 3.90, 6.30, 9.90 |
-| Footprint front behind the handle at d 1, 2, 3 mm (mm) | LIN20 1.2–2.2 | −0.50, −1.00, −1.50 (ahead) | 1.60, 1.70, 1.80 |
-| Handle to bristle tip at d 2, 4, 10 mm (mm) | KAR24 ≈1 → 18 over z 0–10 (fig.) | 2.20, 4.40, 11.00 | 4.82, 8.14, 18.10 |
-| Width stabilises after a 1 s press, handle travel at d 1, 2, 3, 4, 8 mm (mm) | LIN20 3 / 5 / 6 at z 1 / 2 / 3 | 0 (width within 5 % at once) | 4.75 at every depth |
-| First / steady footprint width after the 1 s press | LIN20 1.4–2.9 (derived) | 1.03 | 1.95 |
-| 90° turn at d 1 mm: angle of the bristles from trailing after 1 / 2 / 4 / 7 / 12 mm (°) | LIN20 Fig. 18 (fig.): pen 1 ≈75 / 52 / 29 / 12 / 0, pen 2 37 / 22 / ≈0 | 65 / 58 / 47 / 38 / 32 | 64 / 43 / 18 / 4.7 / 0.5 |
-| 90° turn: travel until the bristles stay within 10° of their final direction at d 1, 2, 4, 8, 12 mm (mm) | grows with the lag (KAR24 tractrix: 10° after 2.43 r) | 5.75 at every depth | 5.25, 6.75, 9.50, 14.75, 18.50 |
-| Final bristle angle from trailing on leg 2, d 4 / 8 mm (°) | 0 (LIN20, KAR24) | 30.0 / 30.0 | 0.06 / 1.06 |
-| Same re-alignment at d 8 mm with 1 / 2 / 4 mm rows (mm) | — | 6.00 / 5.75 / 5.50 | 14.75 / 14.75 / 15.00 |
-| 90° corner, d 8 mm: outermost ink inside the outer mitre / W, plain / 0.3 s hold / 提-转-按 / 2 mm back-move | BCSS 横折 0.58 [0.36, 0.86] | 0.20 / 0.20 / 0.20 / 0.20 | 0.70 / 0.51 / −0.12 / 0.68 |
-| 90° corner, d 8 mm: shoulder above the 横 top edge / W, same order | BCSS 0.06 | 0.00 / 0.00 / 0.00 / 0.26 | 0.10 / 0.24 / 0.46 / 0.10 |
-| Corner ink outside the plain corner at 45 / 90 / 135°, d 8 mm: hold; 提-转-按; back-move (mm²) | kinematic: a subset of the plain turn except the back-move | 0 / 0 / 0; 0 / 0 / 0; 7.9 / 7.6 / 7.5 | 24.4 / 21.5 / 32.7; 86.6 / 108.4 / 122.8; 4.2 / 3.4 / 9.1 |
-| Reversal at d 8 mm (primed), e 1 / 2 / 4 mm: contact travel during the back-move (mm) | contact holds (KAR24) | 1.00 / 2.00 / 4.00 | 0 / 0 / 0 |
-| Same: largest head belly / steady belly | blends towards the pressed footprint (KAR24) | 1.00 | 1.14 / 1.18 / 1.34 |
-| Same, e 0 / 1 / 2 / 4 mm: ink beyond the band edge, larger side / one-sided part (mm) | no sideways knob (KAR24) | 0.40 / 0.40, 2.05 / 2.05, 3.30 / 3.30, 4.45 / 4.45 | 0.05 / 0, 0.55 / 0, 0.70 / 0, 1.35 / 0 |
-| Same from the reset deflection (150°), e 0 / 1 / 2 / 4 mm | evidence doc, kinematic: 2.1 / 3.3 / 4.4 at e 1 / 2 / 4 | as primed | 3.35 / 3.85, 4.00 / 4.55, 4.80 / 5.50, 6.70 / 7.65 |
-| Same (primed): head width / W, e 0 / 1 / 2 / 4 mm | BCSS 横 head 1.04 [0.92, 1.16] | 1.01 / 1.04 / 1.14 / 1.47 | 1.01 / 1.14 / 1.18 / 1.34 |
-| Back-move past the held contact (primed; d 8 mm e 8 mm, d 2 mm e 4 mm), returning to H / 0.5 mm beside H: one-sided part (mm) | no sideways knob | 4.80 / 4.45; 1.10 / 0.60 | 0 / 2.35; 0 / 1.70 |
-| Held press at a stroke end, d 8 mm: end blob / W after 0 / 0.1 / 0.2 / 0.3 / 0.45 / 0.6 s | IJCAI18 1.31–1.39 at 0.28–0.32 s, 1.90–1.95 at 0.54–0.56 s; BCSS 横 tail 1.27 [1.10, 1.46] | 1.00 for every hold | 1.00 / 1.16 / 1.34 / 1.50 / 1.75 / 2.00 (the same at d 4 mm) |
-| Deflection change across a lift: rise in place; 出锋 (°) | deflection persists (KAR24) | 14.9; 15.0 | 0; 0 |
-| 出锋 at d 8 mm, lift ramp 0 / 2 / 5 / 10 / 20 mm: ink end minus the handle's lift point (mm) | the tip trails: the ink ends behind the lifting handle | +4.00 / +4.00 / +1.32 / +0.80 / +0.40 | −1.55 / −2.30 / −1.78 / −1.65 / −1.60 |
-| Same: taper length / W | BCSS 撇 tail 1.89 [1.63, 2.27]; 悬针 1.5–2 (IJCAI18) | 0.32 / 0.32 / 0.40 / 0.92 / 2.09 | 0.42 / 0.32 / 0.80 / 1.40 / 2.60 |
-| 回锋 at d 8 mm, back 2 / 4 / 8 / 16 mm while rising; 0.3 s hold then back 8 mm: ink outside the plain rise (mm²) | back-moves of 0.15–2 W at 横 ends with the hair on the paper (IJCAI18) | 0 / 0 / 0.80 / 4.83; 0.80 | 0 / 0 / 0.82 / 1.14; 42.4 |
-| Same: end blob / W (plain rise first) | BCSS 横 tail 1.27 [1.10, 1.46] | 1.00; 1.00 / 1.00 / 1.07 / 1.25; 1.07 | 1.00; 1.00 / 1.00 / 1.03 / 1.03; 1.50 |
-| Dwell of 0.3 s mid-stroke at d 8 mm: widest chord / W; ink added (mm²) | pressed footprints are wider (ZIN23, LIN20) | 1.00; 0 | 1.50; 24.6 |
+| Behaviour | Evidence | Kinematic (`brush.json`) | Dragged, Phase 4 parameters | Dragged, calibrated |
+|---|---|---|---|---|
+| W / d at d 1, 2, 4, 8, 14 mm, heading 0 | slopes 0.28–2, mostly 0.75–1.17 | 1.00 at every depth | 1.00 at every depth | 1.00 at every depth |
+| W / d at d 1, 4, 14 mm, heading 270 | isotropic (vertical, non-rotating handle) | 1.05 | 1.00 | 1.00 |
+| Dragged footprint length / width, d 2 and 8 mm | LO06 steady ellipse 1.5–2.3 (derived) | 1.60 | 1.56 | 1.40 |
+| Static footprint length / width, d 8 mm: touch-down; held 0.15 / 0.3 / 0.6 s; plunge at 0.5 mm per row | CCD-BSM 1.56 [1.4, 1.7] | 1.59 in every case | 1.54; 1.34 / 1.20 / 1.03; 1.03 | 1.40; 1.40 / 1.40 / 1.40; 1.00 |
+| Static footprint width, d 8 mm: touch-down; held 0.3 / 0.6 s; plunge (mm) | pressed 1.4–2.9 × dragged (LIN20, derived) | 8.03 in every case | 8.12; 12.11 / 16.03; 16.03 | 8.09; 10.75 / 13.41; 15.64 |
+| Static footprint: ink past the handle axis away from the tip, touch-down / held 0.6 s (mm) | LIN20: front 0.3–2.0 mm ahead of the handle after pressing (z 1–3 mm) | 1.00 / 1.00 at d 2; 4.00 / 4.00 at d 8 | −1.70 / −0.70 at d 2; −2.27 / +1.69 at d 8 | −1.71 / −1.04 at d 2; −2.28 / +0.39 at d 8 |
+| Contact lag \|contact − handle\| at d 1, 2, 4, 8, 14 mm (mm) | LIN20 tractrix ≈1–3 at z 1 (fig.); KAR24 force centre ≈3 → 13 over z 0–10 (fig.) | 0 | 2.10, 2.70, 3.90, 6.30, 9.90 | as Phase 4 |
+| Footprint front behind the handle at d 1, 2, 3 mm (mm) | LIN20 1.2–2.2 | −0.50, −1.00, −1.50 (ahead) | 1.60, 1.70, 1.80 | as Phase 4 |
+| Handle to bristle tip at d 2, 4, 10 mm (mm) | KAR24 ≈1 → 18 over z 0–10 (fig.) | 2.20, 4.40, 11.00 | 4.82, 8.14, 18.10 | 4.50, 7.50, 16.50 |
+| Width stabilises after a 1 s press, handle travel at d 1, 2, 3, 4, 8 mm (mm) | LIN20 3 / 5 / 6 at z 1 / 2 / 3 | 0 (width within 5 % at once) | 4.75 at every depth | 3.00, 4.50, 6.00, 7.50, 13.50 |
+| First / steady footprint width after the 1 s press | LIN20 1.4–2.9 (derived) | 1.03 | 1.95 | 1.92–1.98 |
+| 90° turn at d 1 mm: angle of the bristles from trailing after 1 / 2 / 4 / 7 / 12 mm (°) | LIN20 Fig. 18 (fig.): pen 1 ≈75 / 52 / 29 / 12 / 0, pen 2 37 / 22 / ≈0 | 65 / 58 / 47 / 38 / 32 | 64 / 43 / 18 / 4.7 / 0.5 | as Phase 4 |
+| 90° turn: travel until the bristles stay within 10° of their final direction at d 1, 2, 4, 8, 12 mm (mm) | grows with the lag (KAR24 tractrix: 10° after 2.43 r) | 5.75 at every depth | 5.25, 6.75, 9.50, 14.75, 18.50 | as Phase 4 |
+| Final bristle angle from trailing on leg 2, d 4 / 8 mm (°) | 0 (LIN20, KAR24) | 30.0 / 30.0 | 0.06 / 1.06 | as Phase 4 |
+| 90° corner, d 8 mm: outermost ink inside the outer mitre / W, plain / 0.3 s hold / 提-转-按 / 2 mm back-move | BCSS 横折 0.58 [0.36, 0.86] | 0.20 / 0.20 / 0.20 / 0.20 | 0.70 / 0.51 / −0.12 / 0.68 | 0.70 / 0.58 / −0.07 / 0.69 |
+| 90° corner, d 8 mm: shoulder above the 横 top edge / W, same order | BCSS 0.06 | 0.00 / 0.00 / 0.00 / 0.26 | 0.10 / 0.24 / 0.46 / 0.10 | 0.01 / 0.16 / 1.06 / 0.04 |
+| Contact-path corner (35° arcs), 90° at d 4 / 8 mm and 150° at d 4 / 8 mm: shoulder before the corner / W | BCSS 横折 0.06; glyph targets 0.08 | 0.00 / 0.00 / 0.00 / 0.10 | 0.55 / 0.56 / 0.55 / 0.28 | 0.41 / 0.41 / 0.39 / 0.21 |
+| Same: outer cut / W | BCSS 横折 0.58 | 0.20 / 0.20 / 1.41 / 0.71 | −0.04 / −0.04 / 0.89 / 0.45 | 0.05 / 0.06 / 1.02 / 0.51 |
+| Same: largest inscribed disc within W of the bend / W | BCSS hooks 1.13 [1.04, 1.20]; constant width 1.17 (90°), 1.59 (150°) | 1.33 / 1.23 / 1.51 / 0.98 | 1.47 / 1.49 / 1.75 / 0.93 | 1.29 / 1.30 / 1.51 / 0.79 |
+| Same: largest belly during the arc / steady belly | hook bends do not swell (BCSS) | 1 | 1.33 / 1.42 / 1.50 / 1.75 | 1.02 / 1.02 / 1.04 / 1.04 |
+| Same: ink outside the round constant-width corner on the outer side (mm²) | — | 0 | 9.0 / 40.5 / 14.0 / 3.8 | 3.9 / 16.5 / 6.8 / 0 |
+| Reversal at d 8 mm (primed), e 1 / 2 / 4 mm: contact travel during the back-move (mm) | contact holds (KAR24) | 1.00 / 2.00 / 4.00 | 0 / 0 / 0 | 0 / 0 / 0 |
+| Same: largest head belly / steady belly | blends towards the pressed footprint (KAR24) | 1.00 | 1.14 / 1.18 / 1.34 | 1.09 / 1.12 / 1.23 |
+| Same, e 0 / 1 / 2 / 4 mm: ink beyond the band edge, larger side / one-sided part (mm) | no sideways knob (KAR24) | 0.40 / 0.40, 2.05 / 2.05, 3.30 / 3.30, 4.45 / 4.45 | 0.05 / 0, 0.55 / 0, 0.70 / 0, 1.35 / 0 | 0 / 0, 0.35 / 0, 0.45 / 0, 0.90 / 0 |
+| Same from the reset deflection (150°), e 0 / 1 / 2 / 4 mm | evidence doc, kinematic: 2.1 / 3.3 / 4.4 at e 1 / 2 / 4 | as primed | 3.35 / 3.85, 4.00 / 4.55, 4.80 / 5.50, 6.70 / 7.65 | 3.10 / 3.60, 3.40 / 3.95, 3.50 / 4.20, 3.70 / 4.65 |
+| Same (primed): head width / W, e 0 / 1 / 2 / 4 mm | BCSS 横 head 1.04 [0.92, 1.16] | 1.01 / 1.04 / 1.14 / 1.47 | 1.01 / 1.14 / 1.18 / 1.34 | 1.00 / 1.09 / 1.11 / 1.23 |
+| Back-move past the held contact (primed), returning to H / 0.5 / 1 / 2 mm beside H: one-sided part at d 8 mm (e 8 mm); at d 2 mm (e 4 mm) (mm) | no sideways knob | 4.80 / 4.45 / 4.15 / 3.40; 1.10 / 0.60 / 0.15 / 0.85 | 0 / 2.35 / 3.35 / 5.25; 0 / 1.70 / 2.35 / 3.55 | 0 / 0.95 / 1.90 / 3.75; 0 / 0.90 / 1.45 / 2.95 |
+| Held press at a stroke end, d 8 mm: end blob / W after 0 / 0.1 / 0.2 / 0.3 / 0.45 / 0.6 s | IJCAI18 1.31–1.39 at 0.28–0.32 s, 1.90–1.95 at 0.54–0.56 s; BCSS 横 tail 1.27 [1.10, 1.46] | 1.00 for every hold | 1.00 / 1.16 / 1.34 / 1.50 / 1.75 / 2.00 | 1.00 / 1.11 / 1.23 / 1.34 / 1.50 / 1.66 (the same at d 4 mm) |
+| Deflection change across a lift: rise in place; 出锋 (°) | deflection persists (KAR24) | 14.9; 15.0 | 0; 0 | 0; 0 |
+| 出锋 at d 8 mm, lift ramp 0 / 2 / 5 / 10 / 20 mm: ink end minus the handle's lift point (mm) | the tip trails: the ink ends behind the lifting handle | +4.00 / +4.00 / +1.32 / +0.80 / +0.40 | −1.55 / −2.30 / −1.78 / −1.65 / −1.60 | as Phase 4 |
+| Same: taper length / W | BCSS 撇 tail 1.89 [1.63, 2.27]; 悬针 1.5–2 (IJCAI18) | 0.32 / 0.32 / 0.40 / 0.92 / 2.09 | 0.42 / 0.32 / 0.80 / 1.40 / 2.60 | as Phase 4 |
+| 回锋 at d 8 mm, back 2 / 4 / 8 / 16 mm while rising; 0.3 s hold then back 8 mm: ink outside the plain rise (mm²) | back-moves of 0.15–2 W at 横 ends with the hair on the paper (IJCAI18) | 0 / 0 / 0.80 / 4.83; 0.80 | 0 / 0 / 0.82 / 1.14; 42.4 | 0 / 0 / 0 / 0; 24.7 |
+| Same: end blob / W (plain rise first) | BCSS 横 tail 1.27 [1.10, 1.46] | 1.00; 1.00 / 1.00 / 1.07 / 1.25; 1.07 | 1.00; 1.00 / 1.00 / 1.03 / 1.03; 1.50 | 1.00; 1.00 / 1.00 / 1.00 / 1.00; 1.34 |
+| Dwell of 0.3 s mid-stroke at d 8 mm: widest chord / W; ink added (mm²) | pressed footprints are wider (ZIN23, LIN20) | 1.00; 0 | 1.50; 24.6 | 1.34; 14.4 |
 
-- The 90° turn of the dragged model at d 1 mm follows the tractrix of lag r(1 mm) = 2.1 mm within 1.2°
-  (tan(α / 2) = exp(−s / r): 63.7 / 42.2 / 16.9 / 4.1 / 0.4°), and its re-alignment length is 2.1–2.5 r at every
-  depth. The row spacing (1–4 mm) changes it by at most 0.25 mm.
-- The dragged contact cuts the corner on the inside, so the outer corner of the ink is rounded: 0.70 W inside the
-  mitre, against 0.20 W for the kinematic model. A hold at the corner presses a disc on leg 1, 6.3 mm (the lag)
-  before the corner, because the contact trails the handle there. 提-转-按 pulls the contact to within 2.1 mm of the
-  handle at 1 mm depth and presses a disc of 2 W at the corner.
-- A back-move shorter than the lag leaves the contact in place and widens the head symmetrically. A back-move past
-  the held contact flips the deflection by 180°: along the stroke it leaves no sideways ink, but returning 0.5 mm
-  beside the contact swings the tip round it, 2.35 mm sideways at d 8 mm and 1.70 mm at d 2 mm.
-- From the reset deflection (150°, 30° off trailing a 横) the touch-down contact lands 3.15 mm beside the stroke
-  axis at d 8 mm (r sin 30°) and the head is offset towards it.
-- A press grows the belly about the contact while the tip stays at k_tip · d: the pressed footprint becomes round
-  (length / width 1.03 after 0.6 s) and the static ink lies behind the handle axis at shallow depth (−0.70 mm at
-  d 2 mm after 0.6 s).
-- The press growth widens stroke ends and dwells in proportion to the hold time. The 回锋 back-moves while rising at
-  0.5 mm per row add at most 1.1 mm² unless a hold precedes them: back-moves of 2 and 4 mm (0.125 and 0.25 mm per
-  row) stay under tension because the lag shrinks by 0.3 mm per row; in the 16 mm back-move the contact is held for
-  0.48 s, but the belly shrinks with the depth about as fast as it grows (largest 4.08 mm against 4.00 mm at the
-  stop) before the handle passes the contact and drags it backwards.
-- The width stabilises after the same handle travel at every depth, because `release_length` is one length.
+Each mechanism alone, added to the Phase 4 parameters (the calibrated column also has k_tip 0.9 and press_time 0.9 s):
 
-Sensitivity (`sweep.csv`, 27 variants; one parameter changed, the others as configured):
+| Probe value | Phase 4 | + tip_growth 1 | + tip_compression 1 | + release 1.75 mm + 1.58 d | + swing_growth 0 | all four | calibrated |
+|---|---|---|---|---|---|---|---|
+| Static length / width, d 8 mm, held 0.6 s; plunge | 1.03; 1.03 | 1.56; 1.56 | 1.03; 1.00 | 1.03; 1.03 | 1.03; 1.03 | 1.56; 1.00 | 1.40; 1.00 |
+| Back-move past the held contact, 0.5 / 1 / 2 mm beside, d 8 mm: one-sided part (mm) | 2.35 / 3.35 / 5.25 | 6.60 / 7.60 / 9.50 | 0.95 / 1.90 / 3.75 | 2.35 / 3.35 / 5.25 | 2.65 / 3.90 / 6.20 | 0.95 / 1.90 / 3.70 | 0.95 / 1.90 / 3.75 |
+| Reversal from the reset deflection, e 2 / 4 mm, d 8 mm: one-sided part (mm) | 5.50 / 7.65 | 6.05 / 9.05 | 4.50 / 5.35 | 5.50 / 7.65 | 5.50 / 7.65 | 4.65 / 5.30 | 4.20 / 4.65 |
+| Width settles after a 1 s press, d 1 / 2 / 3 / 8 mm (mm) | 4.75 at every depth | 4.75 | 4.75 | 3.00 / 4.50 / 6.00 / 13.50 | 4.75 | 3.00 / 4.50 / 6.00 / 13.50 | 3.00 / 4.50 / 6.00 / 13.50 |
+| Contact-path arc, 90° d 8 / 150° d 4: belly during the arc / steady | 1.42 / 1.50 | 1.42 / 1.50 | 1.42 / 1.50 | 1.42 / 1.50 | 1.03 / 1.05 | 1.03 / 1.05 | 1.02 / 1.04 |
+| Same: shoulder / W | 0.56 / 0.55 | 0.99 / 0.86 | 0.56 / 0.54 | 0.56 / 0.55 | 0.56 / 0.55 | 0.59 / 0.56 | 0.41 / 0.39 |
+| Same: bend inscribed disc / W | 1.49 / 1.75 | 1.62 / 1.89 | 1.48 / 1.73 | 1.53 / 1.75 | 1.39 / 1.52 | 1.39 / 1.53 | 1.30 / 1.51 |
+| Same, 90° d 8: outer-side ink outside the round corner (mm²) | 40.5 | 68.3 | 40.0 | 41.2 | 25.9 | 27.3 | 16.5 |
+| 90° corner, d 8 mm, 提-转-按: shoulder / W | 0.46 | 1.49 | 0.44 | 0.46 | 0.46 | 1.46 | 1.06 |
+| 回锋, back 16 mm while rising: ink outside the plain rise (px, 400 px = 1 mm²) | 456 | 3,290 | 348 | 456 | 456 | 786 | 0 |
+
+- The pressed footprint stays a teardrop: with tip_growth 1 the tip grows with the belly and the static length /
+  width stays at the dragged value (1.40 calibrated; 1.03 after 0.6 s without). A plunge from 0.5 mm stays round
+  (1.00): the contact touched down at the lag of 0.5 mm, the lag grows with the depth while the handle stands, and
+  q / r falls to 0.29 at 8 mm, so compression folds the tip ("a big blob" for a straight-down press, ZIN23).
+- Compression removes the swing of the tip round a contact the handle passes over or beside: the one-sided ink of a
+  back-move returning 0.5 mm beside the held contact falls from 2.35 to 0.95 mm at d 8 mm and from 1.70 to 0.90 mm
+  at d 2 mm. The remainder grows with the offset: a contact displaced sideways by the offset is pursued back towards
+  the handle's line, and the tip follows the pursuit.
+- The contact-path corner arcs hold the handle at the lag (the arc rows on the circle of radius r, their sub-steps on
+  chords, at q / r ≥ 0.976 in these cases), so compression does not act there (shoulder 0.56 → 0.56 W). swing_growth 0
+  removes the press growth of the arc rows (belly 1.42 → 1.03 at 90°, d 8 mm) and lowers the bend disc (1.49 → 1.39).
+  The remaining shoulder and outer-side ink come from the bristle tip, which turns with the handle and sweeps the sector
+  of radius R about the planted contact; it scales with k_tip (0.56–0.59 W at 1.06, 0.41 W at 0.9) and grows with
+  tip_growth wherever the press level is above 0 during the sweep (提-转-按: 0.46 → 1.06–1.49 W).
+- The settling travel grows with depth as LIN20's: 3.0 / 4.5 / 6.0 mm at d 1 / 2 / 3 mm against 3 / 5 / 6 mm, and
+  13.5 mm at d 8 mm (extrapolated: LIN20 measured z 1–3 mm on brush pens).
+- The calibrated press growth (1.11 W per s) puts the end blob at 1.34 W after 0.3 s (video 1.31–1.39 W after
+  0.28–0.32 s) and 1.66 W after 0.6 s (video 1.90–1.95 W after 0.54–0.56 s). The 回锋 back-moves while rising no
+  longer add ink: compression folds the tip as the handle moves back over the contact.
+- The static ink lies further behind the handle axis at shallow depth than before (−1.04 mm at d 2 mm after 0.6 s,
+  LIN20 0.3–2.0 mm ahead): the slower growth leaves the belly smaller round the contact placed at the full lag.
+
+Trail direction and twist (calibrated model; the Phase 4 parameters give the same values, the lag being unchanged;
+the kinematic model's values are in `summary.md`):
+
+| Behaviour | Evidence | Measured |
+|---|---|---|
+| Steady trail inward of −motion on a handle circle of radius 10 / 20 / 40 mm, d 2 mm (°) | pursuit: asin(r / ρ) = 15.7 / 7.8 / 3.9 (r 2.7 mm) | 16.4 / 8.1 / 4.1 |
+| Same, d 8 mm | asin(r / ρ) = 39.1 / 18.4 / 9.1 (r 6.3 mm) | 39.9 / 18.7 / 9.2 |
+| After a lift, second stroke at 90° to the first: angle from trailing after 0 / 2 / 4 / 7 / 12 mm, d 2 mm; d 8 mm (°) | deflection persists (KAR24), then the pursuit | 90 / 51 / 27 / 9.3 / 1.6; 90 / 72 / 56 / 37 / 17 (tractrix after 4 mm: 25.6; 56.1) |
+| After a lift, second stroke reversed (180°) | — | the handle runs into the bristles, passes the held contact and flips the trail once it has travelled the lag: 0° after 4 mm at d 2 mm, still 179° at d 8 mm |
+| Twist at rest, yaw step 15 / 45 / 90° at d 2 and 8 mm: turn of the deflection and of the contact about the handle (°) | LO06: footprint turned with a 30° twist | 15 / 45 / 90 |
+| Twist during travel, yaw step 45° over one 2 mm row: angle from trailing after 0 / 2 / 4 / 7 / 12 mm, d 2 mm; d 8 mm (°) | twist decay not measured | 31 / 16 / 7.7 / 2.7 / 0.5; 38 / 28 / 21 / 13 / 6.1 (tractrix after 4 mm from the first value: 7.3; 20.8) |
+| Same, yaw steps 15 / 45 / 90°: travel until within 10° of trailing, d 2 mm; d 8 mm (mm) | — | 0 / 3.25 / 5.50; 1.50 / 8.75 / 14.00 |
+| Same: ink beyond the steady band, d 2 mm; d 8 mm (mm) | — | 0.50 / 1.40 / 3.05; 1.40 / 4.05 / 9.15 |
+| 90° corner (handle path), d 8 mm: plain / 0.2 s hold / handle twisted by the turn (−90°) over 4 rows standing at the corner / over the first 4 rows of leg 2: outer cut / W; shoulder / W | GUO25 折笔: self-rotation equal to the turn (assumption); BCSS 0.58; 0.06 | 0.69 / 0.63 / −0.63 / −0.15; 0.00 / 0.11 / 1.38 / 0.59 |
+| Contact-path 90° arc, d 8 mm, with the yaw turned by −90° over the arc rows (orbit plus self-rotation): shoulder / W, outer cut / W, contact off the path (mm), without / with the twist | GUO25: the tip stays planted | 0.41 / 0.59, 0.06 / −0.63, 0 / 5.99 |
+| Yaw of 90° in the air before a touch-down: deflection turn (°) | the bunch turns with the handle | 90 |
+
+- The steady trail on a circle lies 0.2–0.9° above asin(r / ρ).
+- The deflection is kept across a lift without decay, and the second stroke re-aligns on the tractrix of its lag.
+- A twist turns the planted contact and the trail with it; the pursuit then relaxes the trail towards trailing as a
+  tractrix of the lag (2.5–14 mm to within 10° for 15–90° steps). The twisted contact moves sideways by up to
+  r sin(twist), painting ink up to 9 mm beyond the band at d 8 mm for 90°.
+- Twisting by the turn angle at a corner does not plant the tip in this model: the twist rotates the contact about
+  the handle axis, so at a standing corner it swings the contact across the outer corner (shoulder 1.38 W), and with
+  the contact path's orbit (which already keeps the contact planted) it moves the contact off the path by about the
+  lag (5.99 mm at d 8 mm).
+
+Sensitivity of the calibrated configuration (`sweep.csv`, 36 variants; one parameter changed, the others as
+configured):
 
 | Varied | Reversal e 2 / 4 mm: head belly / steady | Reversal: contact travel; one-sided part (mm) | End blob / W after 0.3 / 0.6 s | 90° corner: outer cut / W; re-alignment (mm); angle after 4 mm (°) |
 |---|---|---|---|---|
-| `k_lag` 0.3 | 1.18 / 1.34 | 0; 0 | 1.50 / 2.00 | 0.51; 9.50; 40.0 |
-| `k_lag` 0.6 (configured) | 1.18 / 1.34 | 0; 0 | 1.50 / 2.00 | 0.70; 14.75; 56.0 |
-| `k_lag` 0.9 | 1.18 / 1.34 | 0; 0 | 1.50 / 2.00 | 0.88; 18.50; 64.3 |
-| `press_ratio` 1.5 | 1.09 / 1.17 | 0; 0 | 1.25 / 1.50 | 0.70; 14.75; 56.0 |
-| `press_ratio` 3.0 | 1.35 / 1.69 | 0; 0 | 2.00 / 2.84 | 0.70; 14.75; 56.0 |
-| `press_time` 0.3 s | 1.35 / 1.69 | 0; 0 | 2.00 / 2.00 | 0.70; 14.75; 56.0 |
+| `k_lag` 0.3 | 1.12 / 1.23 | 0; 0 | 1.34 / 1.66 | 0.51; 9.50; 40.0 |
+| `k_lag` 0.6 (configured) | 1.12 / 1.23 | 0; 0 | 1.34 / 1.66 | 0.70; 14.75; 56.0 |
+| `k_lag` 0.9 | 1.12 / 1.23 | 0; 0 | 1.34 / 1.66 | 0.88; 18.50; 64.3 |
+| `press_ratio` 1.5 | 1.06 / 1.11 | 0; 0 | 1.16 / 1.34 | 0.70; 14.75; 56.0 |
+| `press_ratio` 3.0 | 1.24 / 1.46 | 0; 0 | 1.66 / 2.33 | 0.70; 14.75; 56.0 |
+| `press_time` 0.6 s | 1.18 / 1.34 | 0; 0 | 1.50 / 2.00 | 0.70; 14.75; 56.0 |
 | `press_time` 1.2 s | 1.09 / 1.17 | 0; 0 | 1.25 / 1.50 | 0.70; 14.75; 56.0 |
 
 `k_lag` sets the corner and re-alignment and nothing in the reversal or the end hold, since the back-moves stay
 within the lag and the press grows with time, not with travel; `press_ratio` and `press_time` set the reversal head
 and the end blob and nothing at the plain corner. The end-blob reading is the widest chord within 1.5 W of the ink
-end, so a blob of radius 1.5 W (press_ratio 3 at full growth) reads 2.84.
+end, so a blob of radius 1.5 W reads below 3.
 
 ## Paper raster and texture
 
@@ -306,9 +388,11 @@ BrushConfig(tip_offset, handle_diameter, tuft_length, tuft_diameter, k_radius, k
     def save(self, path: Path) -> None: ...
 
 # ur3_draw/config/dragged_footprint_config.py
-DraggedFootprintConfig(k_width, lag_touch, k_lag, k_tip, press_ratio, press_time, release_length, init_angle_deg)
+DraggedFootprintConfig(k_width, lag_touch, k_lag, k_tip, press_ratio, press_time, release_length, init_angle_deg,
+                       tip_growth=0.0, tip_compression=0.0, k_release=0.0, swing_growth=1.0, twist_gain=1.0)
+    def release_at(self, depth: float) -> float: ...  # release_length + k_release * depth
     @staticmethod
-    def from_record(record: dict[str, float]) -> "DraggedFootprintConfig": ...  # exactly the eight keys
+    def from_record(record: dict[str, float]) -> "DraggedFootprintConfig": ...  # the 8 REQUIRED_KEYS, any OPTIONAL_KEYS
 
 # ur3_draw/brush/footprint_protocol.py
 BrushFootprint(centre_xy, radius, tip_xy, bristle_dir, polygon_xy, handle_xy)
@@ -316,6 +400,7 @@ class FootprintModel(Protocol):
     def reset(self) -> None: ...
     def advance(self, tip_xy: np.ndarray, depth: float) -> BrushFootprint | None: ...  # None when depth <= 0
     def swept_width(self, depth: float, heading: np.ndarray, bristle_dir: np.ndarray) -> float: ...
+    def set_yaw(self, yaw: float) -> None: ...  # absolute handle yaw about world z (rad); kinematic model: no-op
 
 # ur3_draw/brush/footprint_model.py
 class BrushFootprintModel(FootprintModel):
@@ -359,8 +444,8 @@ class BrushInk:  # InkModel
 `UR3CanonicalOutput` are listed in `docs/ur3_generator.md`.
 
 State ownership: `BrushFootprintModel` owns the bristle direction and the last tip xy. `DraggedFootprintModel` owns
-the contact, the deflection and the press level. `build_footprint_model` alone maps a `BrushConfig` to a model.
-`PaperRaster` owns the mask.
+the contact, the deflection, the press level, the last pressed handle xy and the handle yaw. `build_footprint_model`
+alone maps a `BrushConfig` to a model. `PaperRaster` owns the mask.
 `BrushInk` owns its footprint model, the paper texture's `model.tex_data`, the tuft's `geom_size` and `geom_pos`, and
 the step records.
 
@@ -743,10 +828,14 @@ Limits of the construction:
 - An arc keeps the contact planted only while each arc row stays within the lag of the actual contact: it swings
   about the planned c_k, so a contact displaced from c_k by e (tracking error, an earlier deviation) is towed by up
   to e.
-- The arc rows are loose: the press level grows by 0.083 per row (8 sub-steps × 1/160 s / 0.6 s), so a corner of
-  turn θ at depth d grows the belly by up to 0.083 ⌈r(d) θ / spacing⌉ (a 90° corner at d = 5 mm: 4 rows, +0.33; a
-  150° hook at d = 7 mm: 7 rows, +0.58). The bristle tip turns with the handle and sweeps the sector of radius
-  k_tip d about c_k from −e_k to −e_(k+1), on the outer side behind the corner.
+- The arc rows are loose, and the press level grows on them at the model's swing rate (Footprint model, step 3):
+  per row by 8 sub-steps × 1/160 s / press_time times the growth weight of the arc's handle steps, swing_growth plus
+  (1 − swing_growth) times their radial share. With swing_growth 1 and press_time 0.6 s (the parameters up to commit
+  `cbde9db`) that is 0.083 per row, so a corner of turn θ at depth d grew the belly by up to 0.083 ⌈r(d) θ /
+  spacing⌉ (a 90° corner at d = 5 mm: 4 rows, +0.33; a 150° hook at d = 7 mm: 7 rows, +0.58); with
+  `configs/brush_dragged.json` (swing_growth 0) the belly grows by 2–4 % over an arc (probe). The bristle tip turns
+  with the handle and sweeps the sector of radius R (the tip reach) about c_k from −e_k to −e_(k+1), on the outer
+  side behind the corner.
 - Turns at or below the threshold are taken without an arc and pull the contact off the path by an amount that grows
   with the turn. A polyline vertex of the median usually falls between two samples, so a sharp corner can be split
   into two turns of about half its angle (a 90° corner into two of about 45°).
@@ -1541,7 +1630,9 @@ Images and videos (glyph-overlap colours: ink on the glyph black, glyph not inke
 
 Measured on 2026-11-20, MuJoCo 3.17.0, EGL on the RTX 5090 (no other GPU jobs; another user's short CPU jobs; 24 arm
 and 8 replay processes started at once). The existing planner and techniques run with `configs/brush.json`
-(kinematic) and `configs/brush_dragged.json` (dragged), `--technique none` and `ends` (`TechniqueSettings.default()`).
+(kinematic) and `configs/brush_dragged.json` (dragged; the parameters up to commit `cbde9db`,
+`git show cbde9db:configs/brush_dragged.json`), `--technique none` and `ends`
+(`TechniqueSettings.default()`).
 Raw output: `runs/brush_model_eval/phase3/` (`bitwise/`, `check/`, `ideal/`, `arm/`, `yw/` obs dirs, `ends/`,
 `contact/`, `table/` JSON, `tables.md` with every source and both planners, `bristle_check.txt`, `images/`, `videos/`,
 `scripts/`).
@@ -1703,7 +1794,8 @@ Images and video (glyph-overlap colours as above; handle path green, contact pat
 
 Measured on 2026-11-20, MuJoCo 3.17.0; ideal tracking on the CPU (30 replay processes at once, load average up to
 43 on 32 threads), the arm with EGL on the RTX 5090 (24 processes; no other GPU job ran during them). Configurations:
-`configs/brush.json` (kinematic), `configs/brush_dragged.json` without the contact path (the existing planner,
+`configs/brush.json` (kinematic), `configs/brush_dragged.json` with the parameters up to commit `cbde9db`
+(`git show cbde9db:configs/brush_dragged.json`) without the contact path (the existing planner,
 "no path") and with it ("path", `ContactPathSettings.default()` unless a threshold is given), `--technique none` and
 `ends` (`TechniqueSettings.default()`), naive planner unless stated. Characters: the 50 of
 `runs/technique_eval/phase2/chars50_seed0.txt` × the four main sources (198 episodes per cell; 订 and 识 fail
@@ -1904,6 +1996,176 @@ episode (8–12 workers), 0.7–1.1 s per ideal episode with 5 workers per invoc
 The 24 arm files took 14.83 GB (41.6 KB per row) and were removed after measuring; their measures are in `ends/arm_*`,
 `contact/arm.json`, `table/arm_*` and `arm/`.
 
+#### Revised and calibrated dragged model
+
+Measured on 2026-11-20, MuJoCo 3.17.0; ideal tracking on the CPU (30 replay processes at once, then 14–16 measure
+processes), the arm with EGL on the RTX 5090 (8 processes; no other GPU job ran). Every dragged configuration runs with
+the contact path (`ContactPathSettings.default()`), the naive planner and `--technique none` and `ends`
+(`TechniqueSettings.default()`); the kinematic reference runs without the contact path. Characters: the 50 of
+`runs/technique_eval/phase2/chars50_seed0.txt` × the four main sources (198 episodes per cell) at 15 and 7 cm under
+ideal tracking; its first 20 (`chars20_arm.txt`, 79 episodes per cell) on the arm at 7 cm. Shapes are per stroke, the
+ink minus the stroke's own target (`report_stroke_shapes.py glyphs`, the segmentation of each typed stroke); the shape
+score is the mean over ten items (widest near the end for 横 / 竖 heads and tails, 撇 tails and 点 tails; the 撇 tail
+taper; the 横折 shoulder before the corner and mitre inset; the hook bend ratio) of |median(ink − target)| in W. Raw
+output: `runs/brush_model_eval/phase5/` (`configs/` with `grid/<name>.json`, `bitwise/`, `probe/`, `ideal/`,
+`grid/{ends,contact,shapes}/`, `grid/tables_all.md` with every configuration, box and technique, each shape item and
+the raw medians against BCSS, `grid/summary.md`, `tables_compare_{15,7}.md` per source, `arm/`, `arm_measures/`,
+`tables_arm.md`, `images/`, `scripts/`).
+
+Unchanged by the revision:
+- `configs/brush.json`: all 10,728 arrays of the 160 plans of 永你好世界 × the four sources × 6 and 15 cm × naive and
+  direction × `none` and `ends` are bitwise equal to commit `cbde9db` (`bitwise/compare_kinematic.txt`).
+- The Phase 4 parameters (`runs/brush_model_eval/phase5/configs/dragged_phase4.json`, the optional parameters
+  absent): all 21,456 arrays of the 320 dragged plans with and without the contact path are bitwise equal to
+  `cbde9db`; their replays of the 50 characters × 4 sources × 2 boxes × 2 techniques with the contact path equal the
+  Phase 4 episodes in every record field (792 episodes, `bitwise/p4_vs_phase4_episodes.txt`).
+- `configs/brush_dragged.json`: the naive plans with and without the contact path are bitwise equal to those of the
+  Phase 4 parameters (the naive inversion uses k_width, the contact path the lag, neither changed); the 2,382 arrays
+  that differ all belong to direction-planner plans, whose simulated swept width uses k_tip.
+- The arm ink rebuilt from the stored tips with the recorded brush (all thirteen `dragged` keys) equals
+  `arrays/paper_mask` in every arm episode.
+
+Grid (`runs/brush_model_eval/phase5/scripts/grid.py`): `p4` (the Phase 4 parameters); each new mechanism alone on
+`p4` (`tg` tip_growth 1, `tc` tip_compression 1, `rl` release 1.75 mm + 1.58 d, `sg` swing_growth 0); `rev`, all four;
+one parameter at a time around `rev` (`pr` press_ratio 1.5 / 2.5, `pt` press_time 0.3 / 0.9 / 1.2 s, `lt` lag_touch
+1.0 / 2.0 mm, `kl` k_lag 0.3 / 0.9, `kt` k_tip 0.7 / 0.8 / 0.9 / 1.3, `tg05` tip_growth 0.5, `tc05` tip_compression 0.5,
+`kr0` a fixed 5 mm release, `sg05` swing_growth 0.5); combinations of k_tip 0.8 / 0.9 with press_time 0.9 / 1.2 s or
+press_ratio 1.5; `cal`, the chosen values (`configs/brush_dragged.json`). Four sources pooled, ideal tracking; head
+and tail discs at the ORIGINAL end points:
+
+| Config | 15 cm IoU `none` / `ends` | head / tail disc IoU (`ends`) | shape score `none` / `ends` | 7 cm IoU `none` / `ends` | head / tail disc IoU (`ends`) | shape score `none` / `ends` |
+|---|---|---|---|---|---|---|
+| `kin` | 0.863 / 0.870 | 0.830 / 0.872 | 0.092 / 0.079 | 0.847 / 0.851 | 0.790 / 0.832 | 0.091 / 0.074 |
+| `p4` | 0.856 / 0.875 | 0.814 / 0.863 | 0.091 / 0.094 | 0.858 / 0.871 | 0.798 / 0.830 | 0.085 / 0.110 |
+| `tg` | 0.814 / 0.842 | 0.805 / 0.858 | 0.104 / 0.104 | 0.830 / 0.851 | 0.786 / 0.828 | 0.108 / 0.130 |
+| `tc` | 0.856 / 0.875 | 0.814 / 0.863 | 0.092 / 0.094 | 0.859 / 0.872 | 0.799 / 0.831 | 0.084 / 0.110 |
+| `rl` | 0.841 / 0.872 | 0.813 / 0.862 | 0.130 / 0.095 | 0.853 / 0.871 | 0.798 / 0.831 | 0.088 / 0.110 |
+| `sg` | 0.861 / 0.879 | 0.817 / 0.864 | 0.069 / 0.082 | 0.862 / 0.872 | 0.802 / 0.831 | 0.074 / 0.107 |
+| `rev` | 0.832 / 0.877 | 0.810 / 0.863 | 0.096 / 0.082 | 0.849 / 0.870 | 0.795 / 0.831 | 0.074 / 0.108 |
+| `rev_pr15` | 0.861 / 0.883 | 0.817 / 0.891 | 0.069 / 0.076 | 0.865 / 0.875 | 0.802 / 0.856 | 0.070 / 0.101 |
+| `rev_pr25` | 0.798 / 0.867 | 0.802 / 0.826 | 0.119 / 0.096 | 0.829 / 0.860 | 0.786 / 0.790 | 0.080 / 0.130 |
+| `rev_pt03` | 0.811 / 0.851 | 0.789 / 0.790 | 0.154 / 0.127 | 0.820 / 0.845 | 0.772 / 0.747 | 0.127 / 0.168 |
+| `rev_pt09` | 0.846 / 0.881 | 0.816 / 0.884 | 0.069 / 0.075 | 0.862 / 0.874 | 0.800 / 0.851 | 0.069 / 0.103 |
+| `rev_pt12` | 0.857 / 0.883 | 0.818 / 0.891 | 0.062 / 0.076 | 0.866 / 0.876 | 0.802 / 0.856 | 0.071 / 0.101 |
+| `rev_lt10` | 0.832 / 0.877 | 0.811 / 0.863 | 0.094 / 0.081 | 0.849 / 0.871 | 0.796 / 0.832 | 0.074 / 0.109 |
+| `rev_lt20` | 0.832 / 0.877 | 0.810 / 0.863 | 0.096 / 0.081 | 0.848 / 0.869 | 0.794 / 0.831 | 0.074 / 0.107 |
+| `rev_kl03` | 0.834 / 0.878 | 0.811 / 0.864 | 0.093 / 0.081 | 0.851 / 0.872 | 0.798 / 0.832 | 0.075 / 0.104 |
+| `rev_kl09` | 0.831 / 0.876 | 0.810 / 0.863 | 0.097 / 0.081 | 0.848 / 0.869 | 0.793 / 0.831 | 0.072 / 0.108 |
+| `rev_kt07` | 0.870 / 0.906 | 0.883 / 0.868 | 0.070 / 0.058 | 0.877 / 0.894 | 0.846 / 0.834 | 0.046 / 0.074 |
+| `rev_kt08` | 0.863 / 0.902 | 0.870 / 0.867 | 0.067 / 0.058 | 0.873 / 0.891 | 0.837 / 0.833 | 0.045 / 0.074 |
+| `rev_kt09` | 0.853 / 0.894 | 0.851 / 0.865 | 0.073 / 0.061 | 0.865 / 0.885 | 0.823 / 0.833 | 0.056 / 0.087 |
+| `rev_kt13` | 0.793 / 0.841 | 0.758 / 0.859 | 0.126 / 0.110 | 0.817 / 0.840 | 0.751 / 0.828 | 0.104 / 0.139 |
+| `rev_tg05` | 0.844 / 0.878 | 0.814 / 0.864 | 0.096 / 0.081 | 0.855 / 0.872 | 0.799 / 0.831 | 0.072 / 0.105 |
+| `rev_tc05` | 0.832 / 0.876 | 0.810 / 0.863 | 0.096 / 0.082 | 0.848 / 0.870 | 0.795 / 0.831 | 0.075 / 0.108 |
+| `rev_kr0` | 0.848 / 0.877 | 0.812 / 0.863 | 0.071 / 0.083 | 0.852 / 0.870 | 0.795 / 0.831 | 0.075 / 0.108 |
+| `rev_sg05` | 0.813 / 0.859 | 0.807 / 0.861 | 0.113 / 0.090 | 0.839 / 0.863 | 0.791 / 0.830 | 0.088 / 0.115 |
+| `rev_kt08_pt09` | 0.874 / 0.906 | 0.876 / 0.888 | 0.041 / 0.051 | 0.883 / 0.894 | 0.841 / 0.853 | 0.039 / 0.069 |
+| `rev_kt08_pt12` | 0.883 / 0.907 | 0.878 / 0.895 | 0.038 / 0.050 | 0.887 / 0.895 | 0.842 / 0.858 | 0.039 / 0.070 |
+| `rev_kt09_pt12` | 0.875 / 0.900 | 0.859 / 0.893 | 0.039 / 0.053 | 0.881 / 0.890 | 0.830 / 0.858 | 0.050 / 0.080 |
+| `rev_kt08_pr15` | 0.889 / 0.907 | 0.877 / 0.895 | 0.043 / 0.050 | 0.886 / 0.895 | 0.842 / 0.858 | 0.040 / 0.070 |
+| `rev_kt09_pr15` | 0.880 / 0.900 | 0.858 / 0.893 | 0.046 / 0.053 | 0.880 / 0.889 | 0.830 / 0.857 | 0.050 / 0.080 |
+| `cal` | 0.865 / 0.899 | 0.857 / 0.886 | 0.046 / 0.055 | 0.877 / 0.889 | 0.828 / 0.852 | 0.050 / 0.079 |
+
+Chosen (`configs/brush_dragged.json`; parameters with their evidence in Footprint model → Parameters): tip_growth 1,
+tip_compression 1, release 1.75 mm + 1.58 d and swing_growth 0 at their evidence values; k_tip 0.9, the lower end
+of the CCD-BSM length / width range (the grid prefers 0.7–0.8, outside it); press_time 0.9 s, which reproduces the
+short-hold video blobs (0.9 and 1.2 s differ by at most 0.011 IoU and 0.007 in shape score); lag_touch, k_lag,
+press_ratio, k_width, init_angle_deg and twist_gain unchanged (the lag does not separate configurations under ideal
+tracking; press_ratio 1.5 would cap blobs below the long-stop video blobs).
+
+Comparison with the Phase 4 rows, ideal tracking (whole glyph IoU / precision / recall; `tables_compare_{15,7}.md`
+per source):
+
+| Box | Technique | Kinematic | Dragged + path, Phase 4 parameters | Dragged + path, calibrated | Steps / char |
+|---|---|---|---|---|---|
+| 15 cm | `none` | 0.863 / 0.934 / 0.919 | 0.856 / 0.915 / 0.930 | 0.865 / 0.935 / 0.921 | 969 / 1008 / 1008 |
+| 15 cm | `ends` | 0.870 / 0.933 / 0.928 | 0.875 / 0.929 / 0.938 | 0.899 / 0.968 / 0.926 | 910 / 949 / 949 |
+| 7 cm | `none` | 0.847 / 0.920 / 0.914 | 0.858 / 0.925 / 0.923 | 0.877 / 0.960 / 0.911 | 678 / 709 / 709 |
+| 7 cm | `ends` | 0.851 / 0.913 / 0.926 | 0.871 / 0.930 / 0.933 | 0.889 / 0.961 / 0.922 | 679 / 711 / 711 |
+
+Per source at 15 cm (IoU, kinematic / Phase 4 / calibrated): `none` Make Me a Hanzi 0.887 / 0.874 / 0.905, Ma Shan
+Zheng 0.858 / 0.837 / 0.844, LXGW WenKai 0.878 / 0.870 / 0.863, Noto Serif SC 0.828 / 0.841 / 0.849; `ends` 0.886 /
+0.875 / 0.910, 0.860 / 0.855 / 0.888, 0.888 / 0.906 / 0.920, 0.845 / 0.863 / 0.877.
+
+End discs, ideal tracking, ORIGINAL end points, four sources pooled (IoU / precision / recall):
+
+| Box | Configuration | Technique | Head disc | Tail disc | EXPOSED heads | HIDDEN heads | TAPERED tails | RETURNING tails |
+|---|---|---|---|---|---|---|---|---|
+| 15 cm | kinematic | `none` | 0.821 / 0.891 / 0.916 | 0.851 / 0.959 / 0.882 | 0.827 / 0.910 / 0.903 | 0.807 / 0.845 / 0.947 | 0.757 / 0.888 / 0.838 | 0.889 / 0.988 / 0.899 |
+| 15 cm | kinematic | `ends` | 0.830 / 0.887 / 0.928 | 0.872 / 0.947 / 0.917 | 0.838 / 0.906 / 0.919 | 0.808 / 0.842 / 0.952 | 0.797 / 0.866 / 0.909 | 0.901 / 0.979 / 0.920 |
+| 15 cm | Phase 4 | `none` | 0.763 / 0.791 / 0.963 | 0.861 / 0.978 / 0.880 | 0.778 / 0.813 / 0.953 | 0.727 / 0.735 / 0.987 | 0.806 / 0.980 / 0.821 | 0.883 / 0.977 / 0.904 |
+| 15 cm | Phase 4 | `ends` | 0.814 / 0.867 / 0.939 | 0.863 / 0.915 / 0.941 | 0.834 / 0.903 / 0.922 | 0.766 / 0.781 / 0.981 | 0.851 / 0.951 / 0.890 | 0.867 / 0.901 / 0.962 |
+| 15 cm | calibrated | `none` | 0.809 / 0.849 / 0.952 | 0.861 / 0.982 / 0.876 | 0.817 / 0.867 / 0.941 | 0.791 / 0.806 / 0.980 | 0.809 / 0.987 / 0.819 | 0.881 / 0.980 / 0.899 |
+| 15 cm | calibrated | `ends` | 0.857 / 0.921 / 0.929 | 0.886 / 0.949 / 0.932 | 0.864 / 0.946 / 0.912 | 0.837 / 0.861 / 0.972 | 0.858 / 0.962 / 0.887 | 0.898 / 0.943 / 0.950 |
+| 7 cm | kinematic | `ends` | 0.790 / 0.844 / 0.926 | 0.832 / 0.901 / 0.918 | 0.802 / 0.863 / 0.919 | 0.761 / 0.797 / 0.944 | 0.746 / 0.792 / 0.929 | 0.866 / 0.944 / 0.913 |
+| 7 cm | Phase 4 | `none` | 0.785 / 0.827 / 0.947 | 0.838 / 0.979 / 0.856 | 0.794 / 0.847 / 0.934 | 0.761 / 0.776 / 0.978 | 0.782 / 0.982 / 0.795 | 0.861 / 0.978 / 0.880 |
+| 7 cm | Phase 4 | `ends` | 0.798 / 0.854 / 0.930 | 0.830 / 0.871 / 0.949 | 0.810 / 0.881 / 0.913 | 0.768 / 0.789 / 0.972 | 0.788 / 0.855 / 0.910 | 0.848 / 0.877 / 0.964 |
+| 7 cm | calibrated | `none` | 0.825 / 0.896 / 0.920 | 0.841 / 0.986 / 0.853 | 0.825 / 0.911 / 0.905 | 0.825 / 0.860 / 0.957 | 0.785 / 0.988 / 0.793 | 0.864 / 0.986 / 0.876 |
+| 7 cm | calibrated | `ends` | 0.828 / 0.896 / 0.919 | 0.852 / 0.905 / 0.936 | 0.832 / 0.914 / 0.902 | 0.819 / 0.851 / 0.960 | 0.801 / 0.873 / 0.907 | 0.873 / 0.918 / 0.948 |
+
+The contact's distance to the median is the same for both dragged parameter sets (0.03 / 0.14–0.15 mm mean / p95 at
+15 cm, 0.03–0.04 / 0.16–0.17 mm at 7 cm): the contact path depends on the lag only.
+
+折 corners and hooks per stroke, ink − own target, median [IQR] (mean |difference|); raw medians target / ink:
+
+| Box | Configuration | Technique | Shoulder before | Mitre inset | 横折 mitre inset (181) | Hook bend ratio (137) | Raw 横折 shoulder, hook bend |
+|---|---|---|---|---|---|---|---|
+| 15 cm | kinematic | `ends` | −0.03 [−0.40, +0.00] (0.28) | +0.28 [+0.11, +0.62] (0.55) | +0.23 [+0.11, +0.48] (0.32) | +0.12 [−0.02, +0.29] (0.22) | 0.08 / 0.08, 1.33 / 1.46 |
+| 15 cm | Phase 4 | `ends` | +0.12 [−0.09, +0.24] (0.29) | +0.30 [+0.05, +0.92] (0.95) | +0.27 [+0.02, +0.62] (0.70) | +0.22 [+0.02, +0.45] (0.36) | 0.08 / 0.32, 1.33 / 1.51 |
+| 15 cm | calibrated | `none` | +0.05 [−0.12, +0.20] (0.26) | +0.20 [−0.03, +0.48] (0.55) | +0.17 [−0.04, +0.39] (0.37) | −0.01 [−0.08, +0.08] (0.13) | 0.08 / 0.25, 1.33 / 1.32 |
+| 15 cm | calibrated | `ends` | +0.04 [−0.14, +0.17] (0.24) | +0.26 [+0.06, +0.50] (0.44) | +0.24 [+0.06, +0.38] (0.37) | −0.00 [−0.08, +0.10] (0.13) | 0.08 / 0.23, 1.33 / 1.32 |
+| 7 cm | Phase 4 | `ends` | +0.16 [−0.05, +0.30] (0.30) | +0.30 [+0.03, +0.82] (2.02) | +0.23 [+0.02, +0.59] (0.55) | +0.21 [+0.07, +0.33] (0.27) | 0.09 / 0.38, 1.33 / 1.52 |
+| 7 cm | calibrated | `ends` | +0.10 [−0.06, +0.22] (0.25) | +0.27 [+0.06, +0.54] (0.61) | +0.24 [+0.05, +0.49] (0.38) | +0.03 [−0.04, +0.11] (0.12) | 0.09 / 0.29, 1.33 / 1.37 |
+
+BCSS: 横折 shoulder 0.08, mitre inset 0.58, hook bend 1.13 (`report_stroke_shapes.py` on the BCSS images). The
+calibrated `none` mitre inset at 7 cm has a mean |difference| of 5.89 W from corners whose outer edges are nearly
+parallel (ISSUE-034); its median is +0.24.
+
+Arm, 20 characters × 4 sources, 7 cm, naive planner (`tables_arm.md`; the kinematic and Phase 4 rows are the
+Phase 4 measurements of the same plans: the calibrated model plans the same rows, so the arm ran the same
+trajectories, with the same steps, tip errors and contact positions):
+
+| Configuration | Technique | Whole glyph (arm) | Ideal tracking IoU | Head disc | Tail disc | Width error mean / mean abs / p95 abs (mm) | Lateral offset (mm) | Depth error mean / p95 (mm) | Tip error mean / p95 (mm) | IK, limits | Steps / char |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| kinematic | `none` | 0.735 / 0.902 / 0.799 | 0.841 | 0.707 / 0.891 / 0.779 | 0.544 / 0.962 / 0.560 | +0.39 / 1.08 / 4.00 | 1.07 | 0.56 / 1.45 | 2.91 / 5.55 | 0, 0 | 739 |
+| kinematic | `ends` | 0.758 / 0.900 / 0.827 | 0.846 | 0.689 / 0.896 / 0.760 | 0.780 / 0.920 / 0.841 | +0.40 / 0.99 / 3.40 | 0.88 | 0.56 / 1.73 | 2.95 / 5.55 | 0, 0 | 742 |
+| Phase 4 + path | `none` | 0.758 / 0.922 / 0.810 | 0.857 | 0.633 / 0.807 / 0.734 | 0.567 / 0.980 / 0.577 | +0.18 / 1.00 / 3.70 | 0.87 | 0.50 / 1.33 | 2.85 / 5.55 | 0, 0 | 773 |
+| Phase 4 + path | `ends` | 0.790 / 0.937 / 0.834 | 0.870 | 0.635 / 0.836 / 0.724 | 0.792 / 0.949 / 0.828 | +0.02 / 0.77 / 2.75 | 0.61 | 0.50 / 1.50 | 2.89 / 5.55 | 0, 0 | 777 |
+| calibrated + path | `none` | 0.762 / 0.945 / 0.796 | 0.875 | 0.618 / 0.841 / 0.686 | 0.565 / 0.984 / 0.573 | −0.04 / 0.86 / 2.91 | 0.87 | 0.50 / 1.33 | 2.85 / 5.55 | 0, 0 | 773 |
+| calibrated + path | `ends` | 0.794 / 0.954 / 0.826 | 0.886 | 0.640 / 0.868 / 0.703 | 0.792 / 0.951 / 0.826 | −0.07 / 0.71 / 2.30 | 0.67 | 0.50 / 1.50 | 2.89 / 5.55 | 0, 0 | 777 |
+
+- Whole glyph: the calibrated model raises the dragged IoU under ideal tracking by 0.009 / 0.024 (`none` / `ends`) at
+  15 cm and 0.019 / 0.018 at 7 cm, mostly through precision (0.915 → 0.935 and 0.929 → 0.968 at 15 cm), and by
+  0.004 on the arm. It is above the kinematic model in every pooled cell, by 0.002 (`none`, 15 cm) to 0.038
+  (`ends`, 7 cm).
+- Heads: the head-disc IoU rises from 0.763 / 0.814 to 0.809 / 0.857 at 15 cm (HIDDEN heads 0.727 / 0.766 → 0.791 /
+  0.837), still below the kinematic 0.821 / 0.830 with `none`. The plain entry plunges and dwells at the head end; the
+  pressed teardrop's tip grows back past the head (pointed spurs behind 口's heads in LXGW WenKai, `none`). On the arm
+  the calibrated `none` heads lose recall (0.734 → 0.686) for precision (0.807 → 0.841).
+- Tails: RETURNING tails rise from 0.867 to 0.898 IoU with `ends` at 15 cm (the 4 tail-hold rows, 0.2 s, grow the
+  end blob to 1.23 W instead of 1.34 W in the probe); TAPERED tails are unchanged.
+- Corners and hooks: the hook bend matches its target (−0.00 against +0.22 W; raw 1.32 against 1.33, BCSS 1.13); the
+  横折 shoulder falls from 0.32 to 0.23 W raw (target and BCSS 0.08), and the mitre inset's mean |difference| from
+  0.95 to 0.44 W at 15 cm.
+
+Images (glyph-overlap colours: ink on the glyph black, glyph not inked pink, ink outside the glyph blue; handle path
+green, contact path red):
+- `images/ideal_15cm/<source>.png`, 口永我司九, kinematic | Phase 4 | calibrated for `none` and `ends`: the round
+  blobs of the Phase 4 model at hook bends (永, 我 竖钩 and 斜钩, 司 横折钩) and at the 司 corner are gone or reduced to
+  small bumps; a smaller pointed bump remains above the 横 before 横折 corners; with `none` the heads of the first
+  strokes carry pointed teardrops pointing back along the stroke (口 in LXGW WenKai: 0.897 against 0.923).
+- `images/arm_7cm/<source>.png`, the arm at 7 cm, 九喘咳降窖, calibrated `none` and `ends`: the ink follows the glyph;
+  blue spills remain on the outer side of 横折 corners (the 口 of 喘 and 咳) and at the 九 hook bend, pink edges along
+  strokes the arm narrows.
+
+Runtime and storage: replay processes of 50 characters took 10–36 s (30 or 12 at once); the 336 replays of round 1 took
+238 s wall and the 128 of round 2 259 s. The measures of round 1 (21 configurations × 2 boxes: `ends` with 2 workers,
+`contact` with 1, `report_stroke_shapes.py glyphs` with 2) took 1,289 s wall with 16 processes at once, those of round 2
+(8 configurations) 530 s with 14; per configuration and box `glyphs` took 85–308 s, `ends` 59–253 s and `contact`
+60–301 s. The replay outputs take 307 MB. An arm process of 20 characters at 7 cm took 66 s with 8 at once (432 MiB of GPU
+memory each). The 8 arm files took 5.09 GB (122,452 rows, 41.6 KB per row) and were removed after measuring; their
+measures are in `arm_measures/` and `arm/`.
+
 ## Reproduction
 
 From the repository root (worktree: add `PYTHONPATH=<worktree>`):
@@ -2022,6 +2284,10 @@ The 16 arm canonical files (33.3 GB, 41.7–43.1 KB per row) were removed after 
 `$P/arm_ends.json`, `$P/arm_table_{none,ends}.json` and `$P/arm/`. The video files
 `data/generated/ur3/technique_phase5/video_{none,ends}_15_lxgw_wenkai.canonical.h5` (158 MB) are kept.
 
+The Phase 3 and Phase 4 commands below ran with `configs/brush_dragged.json` as of commit `cbde9db`; its parameters
+are `git show cbde9db:configs/brush_dragged.json` (copied to
+`runs/brush_model_eval/phase5/configs/dragged_phase4.json`).
+
 Existing planner with the dragged-contact model (`P=runs/brush_model_eval/phase3`,
 `C=data/generated/ur3/phase5_glyph_cache`). The pre-change baselines were written at commit `b967e85` by
 `$P/scripts/plan_arrays.py save` and the two `base_*` arm runs below. `bash $P/scripts/run_all.sh` starts every
@@ -2080,3 +2346,41 @@ OMP_NUM_THREADS=1 PYTHONPATH=. .venv/bin/python scripts/report_stroke_shapes.py 
     --fonts lxgw_wenkai --size 0.15 --dirs $P/ideal/{kin,drag,path20,path35,path70}_ends_naive_15_lxgw_wenkai \
     --cache-dir $C --out-dir $P/overlays/ends_15
 ```
+
+Revised and calibrated dragged model (`P=runs/brush_model_eval/phase5`). The pre-change baselines were written by
+`$P/scripts/plan_arrays.py save` with `CODE_ROOT` set to a worktree of commit `cbde9db` (the code is imported from
+`CODE_ROOT`, data from the main checkout). `grid.py` holds the configurations (`VARIANTS`, written to
+`$P/configs/grid/` by `configs`), runs one replay process per configuration, technique, box and source, and one
+`ends`, `contact` and `report_stroke_shapes.py glyphs` process per configuration and box:
+
+```bash
+CODE_ROOT=<worktree of cbde9db> .venv/bin/python $P/scripts/plan_arrays.py save \
+    $P/bitwise/baseline_dragged_cbde9db.npz --brush $P/configs/dragged_phase4.json --contact-path
+.venv/bin/python $P/scripts/plan_arrays.py compare $P/bitwise/baseline_kinematic_cbde9db.npz
+.venv/bin/python $P/scripts/plan_arrays.py compare $P/bitwise/baseline_dragged_cbde9db.npz \
+    --brush $P/configs/dragged_phase4.json --contact-path
+OMP_NUM_THREADS=1 .venv/bin/python scripts/probe_footprint.py --brush configs/brush.json \
+    $P/configs/{dragged_phase4,m_tip_growth,m_compression,m_release,m_swing,revised}.json configs/brush_dragged.json \
+    --out $P/probe --sweep
+N="kin p4 tg tc rl sg rev rev_pr15 rev_pr25 rev_pt03 rev_pt09 rev_pt12 rev_lt10 rev_lt20 rev_kl03 rev_kl09 rev_kt07 \
+rev_kt08 rev_kt09 rev_kt13 rev_tg05 rev_tc05 rev_kr0 rev_sg05 rev_kt08_pt09 rev_kt08_pt12 rev_kt09_pt12 rev_kt08_pr15 \
+rev_kt09_pr15 cal"
+.venv/bin/python $P/scripts/grid.py configs
+.venv/bin/python $P/scripts/grid.py run $N --jobs 30
+.venv/bin/python $P/scripts/grid.py measure $N --jobs 16
+.venv/bin/python $P/scripts/compare_episodes.py $P/ideal/p4_ends_15_lxgw_wenkai \
+    runs/brush_model_eval/phase4/ideal/path35_ends_naive_15_lxgw_wenkai
+.venv/bin/python $P/scripts/grid_table.py $P/grid/table_all.json $N > $P/grid/tables_all.md
+.venv/bin/python $P/scripts/grid_summary.py $P/grid/table_all.json > $P/grid/summary.md
+.venv/bin/python $P/scripts/compare_tables.py 15 kin p4 cal > $P/tables_compare_15.md
+bash $P/scripts/run_arm.sh cal && bash $P/scripts/measure_arm.sh cal
+.venv/bin/python $P/scripts/arm_tables.py > $P/tables_arm.md
+PYTHONPATH=$PWD .venv/bin/python $P/scripts/glyph_images.py ideal 15 $P/images/ideal_15cm \
+    --configs kin=configs/brush.json p4=$P/configs/dragged_phase4.json cal=configs/brush_dragged.json
+PYTHONPATH=$PWD .venv/bin/python $P/scripts/glyph_images.py arm 7 $P/images/arm_7cm --chars 九喘咳降窖 \
+    --files "cal none=data/generated/ur3/brush_phase5/arm7_cal_none_lxgw_wenkai.canonical.h5" \
+    "cal ends=data/generated/ur3/brush_phase5/arm7_cal_ends_lxgw_wenkai.canonical.h5"
+```
+
+`run_arm.sh` writes `data/generated/ur3/brush_phase5/arm7_<name>_<technique>_<source>.canonical.h5`; those files were
+removed after measuring.
