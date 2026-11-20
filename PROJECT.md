@@ -35,11 +35,10 @@ layout matches the real rig. The literature context is the `vla-drawing-writing`
 - Shared with (other users or projects on the same account or machine): Linux users `<user>`, `<user>`, `<user>`, `<user>`,
   `<user>`; the same account also runs `~/workspace/ur3_cloth_sim`.
 - Constraints imposed by the environment:
-  - GPU budget: at least 12 GB of the RTX 5090 stay free for another user at all times. This project's GPU jobs
-    together stay at or below 4 GB and may run while `ur3_cloth_sim` training of this account (openpi,
-    `scripts/train_drift_net.py`, about 15 GB at 94–97 % GPU load) runs. `nvidia-smi` is checked before a GPU job
-    starts, and processes are attributed with `ps -o user= -p <pid>`. Sharing the GPU with that training slows
-    ManiSkill generation by more than 10×.
+  - GPU budget: this project's GPU jobs have no fixed memory cap (from 2026-11-20). `nvidia-smi` is checked before a
+    GPU job starts, processes are attributed with `ps -o user= -p <pid>`, and processes of other users are never
+    stopped. `ur3_cloth_sim` training of this account (openpi, `scripts/train_drift_net.py`, about 15 GB at 94–97 %
+    GPU load) may share the GPU; sharing the GPU with that training slows ManiSkill generation by more than 10×.
   - BURGER runs in its own virtualenvs (`third_party/BURGER/.venv-cpu`, `.venv-maniskill`, `.venv-libero`,
     `.venv-lerobot-export`, Python 3.10, created by BURGER's setup scripts through `scripts/setup_burger.sh`). The
     project's own code runs in `.venv` (Python 3.12, MuJoCo 3.17.0, the MuJoCo version of `ur3_cloth_sim`'s `.venv`).
@@ -56,7 +55,7 @@ layout matches the real rig. The literature context is the `vla-drawing-writing`
   - GPU memory of the alternatives:
     - Genesis held 2,668 MiB for one environment even with `QD_DEVICE_MEMORY_GB=0.25`;
     - MuJoCo Warp used 682–1,034 MiB for 1–256 worlds of the bristle tuft;
-    - Isaac Sim 6.0 requires a GPU with at least 16 GB, so it does not fit this project's budget.
+    - Isaac Sim 6.x requires a GPU with at least 16 GB and 32 GB of RAM.
   - Linux user `<user>` runs GPU jobs of about 2.3–4.8 GB on this machine.
 
 ## Credentials
