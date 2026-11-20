@@ -139,7 +139,16 @@ What a new contributor must read or know before making the first change.
     keeps its context private. `mjr_uploadTexture` needs that context to be current.
   - Run-time textures use power-of-two sides: a 1188 × 840 texture shifted the minified `cam_high` image by about
     0.5–0.7 px.
-- `Workcell` and `DrawingRig` are defined in `scripts/generate_ur3.py`.
+- `Workcell(root, brush)` and `DrawingRig` are in `ur3_draw/runtime/drawing_rig.py`. A rig is built with
+  `DrawingRig.build(cell, capacity, backend, tool)`.
+- Brush writing (`docs/ur3_brush.md` → Brush planning):
+  - `scripts/write_glyphs.py` writes one character per episode to `data/generated/ur3/<run>/`.
+  - Every file has the language "write the character with a brush". The character and font are the `char` and
+    `font` episode attributes.
+  - Each row takes about 43 KB, so a character takes 17 MB at a 6 cm box and 27 MB at 15 cm, images included.
+  - Each process holds 432 MiB of GPU memory.
+- The episode `source` attribute holds an absolute SVG path. Canonical files from different checkouts therefore
+  differ in it, and pen-regression baselines are generated in the same checkout path.
 - Glyph data (`docs/glyph_sources.md`):
   - `data/glyph_sources/` (88 MB, gitignored) is filled by `bash scripts/fetch_glyph_data.sh`. Pins:
     - Make Me a Hanzi at `bddc96d41bef78427ed0e034e9f7e31d71fd1b92`;

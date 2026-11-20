@@ -283,3 +283,32 @@ Camera rendering and texture updates stay on the CPU path, so they need their ow
 
 Batch generation throughput becomes the limit.
 
+# OPT-010
+
+Status: proposed
+
+Area: brush episode metadata
+
+## Observation
+
+Glyph episodes use `TargetSource(kind="svg", path="glyph:<font>:<char>")`, because `TargetSource.kind` allows only
+"svg" or "published". Each canonical file holds one language, so the per-character instruction exists only as the
+`char` attribute.
+
+## Opportunity
+
+- Add a glyph kind to `TargetSource`.
+- Build a per-episode instruction at export.
+
+## Expected Mechanism
+
+Hypothesis: an explicit glyph kind and per-episode instructions make the brush files self-describing.
+
+## Required Evidence
+
+Exported files that carry the instruction per episode, and readers of the canonical files that accept the new kind.
+
+## Promotion Condition
+
+Brush data is exported or shared.
+

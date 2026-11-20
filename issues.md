@@ -391,7 +391,7 @@ UR3-specific export.
 
 # ISSUE-009
 
-Status: open
+Status: resolved
 
 Area: brush footprint model (plan Phase 1)
 
@@ -422,6 +422,20 @@ Compare the measured width near 150° with a model that limits the bristle turn 
 around the tip-set direction as transitions. Compare with the physical bristle benchmark of plan Phase 3.
 
 ## Resolution
+
+The direction planner of plan Phase 4 (`ur3_draw/brush_planning/press_planner.py`) simulates the bristle swing with 8
+sub-steps per sample and inverts `swept_width` per sample.
+
+On a synthetic arc that crosses the tip-set direction, at a constant target width of 6 mm and with ideal tracking:
+
+| Planner | Mean absolute width error | Within ±30° of the tip set | Maximum width |
+|---|---|---|---|
+| naive | 1.93 mm | — | 9.7 mm |
+| direction | 0.20 mm | 0.19 mm | 6.4 mm |
+
+The model's local-direction prediction error remains, and planning compensates for it. On real glyphs, the residual
+width error inside a band of ±20° around the tip-set direction is tracked in ISSUE-021.
+
 
 # ISSUE-010
 
@@ -508,8 +522,21 @@ The position servo lags depth changes of 2 mm per 20 Hz step.
 
 ## Next Experiment
 
-Plan Phase 4: measure the depth error against the planned depth rate, and compare slower depth changes or a lag-aware
-target shift.
+Plan Phase 4 measured the depth error against the planned depth rate:
+
+| Planned depth rate (mm/step) | Depth error mean | Depth error p95 |
+|---|---|---|
+| below 0.1 | 0.14 mm | 0.54 mm |
+| 0.1–0.5 | 0.52 mm | — |
+| 0.5–1.0 | 0.82 mm | — |
+| 1.0–1.5 | 1.15 mm | — |
+| 1.5–2.5 | 1.35 mm | 2.16 mm |
+
+Plunge and rise at 0.5 mm per step with a dwell of 2 rows are adopted: IoU 0.741 against 0.706 for a fast plunge
+without dwell. A z lead of one row halves the depth error but lowers IoU by 0.005–0.031.
+
+Depth changes inside a stroke of 1 mm per step or more still have a mean error of 0.9–1.3 mm. Next: limit the planned
+depth rate, or smooth the width profile at stroke ends, and measure IoU and width error.
 
 ## Resolution
 
@@ -727,3 +754,108 @@ Neither engine can replace MuJoCo for the brush scene in its current form.
 - PyBullet memory against the number of texture reloads.
 
 ## Resolution
+
+# ISSUE-019
+
+Status: open
+
+Area: brush writing on the arm (plan Phase 4)
+
+## Observation
+
+Glyph overlap (IoU) on the arm is lower than under ideal tracking of the same plans (default brush, direction
+planner):
+
+| Box | Ideal tracking | On the arm |
+|---|---|---|
+| 6 cm | 0.850 | 0.736 |
+| 15 cm | 0.861 | 0.827 |
+
+The tip error is 2.9 mm mean, and ink centres lie 0.74–1.02 mm from the planned samples.
+
+## Impact
+
+Small characters lose the most fidelity to tracking.
+
+## Evidence
+
+`runs/phase4_planning/robot/`, `docs/ur3_brush.md` → Brush planning.
+
+## Hypotheses
+
+The position servo lags and cuts corners at 4 cm/s.
+
+## Next Experiment
+
+At small boxes, compare 1 mm and 2 mm sample spacing and lower drawing speeds, and measure the corner cutting.
+
+## Resolution
+
+# ISSUE-020
+
+Status: open
+
+Area: brush planning (plan Phase 4)
+
+## Observation
+
+Under ideal tracking about 11 % of the glyph stays un-inked (recall 0.87 at 7 cm, default brush, direction planner).
+
+| Box | Missed pixels within 8 mm of a median end | Missed pixels mid-stroke |
+|---|---|---|
+| 7 cm | 60–67 % | — |
+| 15 cm | — | 64–74 % |
+
+## Impact
+
+Recall caps glyph overlap at about 0.85 even with perfect tracking.
+
+## Evidence
+
+`runs/phase4_planning/replay/`.
+
+## Hypotheses
+
+- The medians stop short of the outline ends.
+- The half-width is the distance to the nearer outline edge, so it undercounts the width where the median is
+  off-centre.
+
+## Next Experiment
+
+Extend the medians to the outline ends, and use the full cross-section width with the sample re-centred. Then measure
+recall and the width error.
+
+## Resolution
+
+# ISSUE-021
+
+Status: open
+
+Area: brush planning (plan Phase 4)
+
+## Observation
+
+On real glyphs, the width error at samples whose heading is within 20° of the tip-set direction is:
+- +0.24 to +0.66 mm under ideal tracking;
+- +2.5 mm on the arm at 6 cm.
+
+Elsewhere it is about −0.1 mm. A swing guard did not change it.
+
+## Impact
+
+Strokes that run along the tip-set direction come out too wide.
+
+## Evidence
+
+`runs/phase4_planning/robot/`, band rows in `docs/ur3_brush.md`.
+
+## Hypotheses
+
+Hooks, which are short, sharply curved flicks with fast width changes, dominate the band.
+
+## Next Experiment
+
+Break the band error down by stroke type.
+
+## Resolution
+
