@@ -19,6 +19,8 @@ Bristle direction u (unit), owned by `BrushFootprintModel`:
   direction (norm below `MIN_NORM`), u is kept;
 - an update with d <= 0 lifts the brush: u returns to u_set and the next pressed update is a touch-down.
 
+The handle yaw (`set_yaw`) is ignored: the footprints depend only on the (tip xy, depth) updates.
+
 Swept width: a footprint of constant shape moved along the unit heading h covers a band whose width is the outline's
 extent along n = h rotated by +90 deg: `swept_width` = r + max(r, R * |u . n|) for the continuous outline. The sampled
 arc of `advance` lies inside the continuous outline by at most r * (1 - cos(pi / ARC_VERTICES)).
@@ -71,6 +73,10 @@ class BrushFootprintModel(FootprintModel):
         h = h / np.linalg.norm(h)
         normal = np.array([-h[1], h[0]])
         return float(r + max(r, reach * abs(float(np.dot(bristle_dir, normal)))))
+
+    def set_yaw(self, yaw: float) -> None:
+        """Ignored (module docstring): the kinematic footprint does not depend on the handle yaw."""
+        return None
 
     def _turn(self, delta: np.ndarray) -> None:
         dist = float(np.linalg.norm(delta))

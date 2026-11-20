@@ -3,7 +3,8 @@ protocol.
 
 A footprint model turns a sequence of (handle xy, press depth) updates into ink-contact outlines. World xy in metres;
 the press depth d is the paper-top height minus the tip-site z, and the brush is pressed when d > 0. The handle xy is
-the tip site's xy, i.e. the brush axis where it meets the paper plane (the handle is held vertical).
+the tip site's xy, i.e. the brush axis where it meets the paper plane (the handle is held vertical). `set_yaw` gives
+the handle's rotation about its own (vertical) axis, the world-z yaw in radians; a model may ignore it.
 
 Implementations: `BrushFootprintModel` (`footprint_model.py`, kinematic) and `DraggedFootprintModel`
 (`dragged_footprint.py`). `build_footprint_model` (`footprint_factory.py`) selects one from a `BrushConfig`.
@@ -38,4 +39,10 @@ class FootprintModel(Protocol):
     def swept_width(self, depth: float, heading: np.ndarray, bristle_dir: np.ndarray) -> float:
         """Width (m) of the band covered by a footprint of constant shape at `depth` with unit `bristle_dir` (2,)
         moving along `heading` (2,); 0 when depth <= 0."""
+        ...
+
+    def set_yaw(self, yaw: float) -> None:
+        """Sets the handle yaw about world z (rad, absolute) before the next `advance`; the first call after `reset`
+        sets the reference yaw, later calls rotate the bristle state by the change (models that ignore the yaw: a
+        no-op)."""
         ...

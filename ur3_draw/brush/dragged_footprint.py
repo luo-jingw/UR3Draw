@@ -1,39 +1,61 @@
 """Dragged-contact brush footprint (`FootprintModel`): the bristles' contact patch is towed behind the handle at a
-depth-dependent lag, holds where it is when the handle moves into the bristles or stays still, grows while it is not
-under tension, and keeps its deflection across lifts.
+depth-dependent lag, holds where it is when the handle moves into the bristles or stays still, grows while the handle
+stands on a loose contact, keeps its deflection across lifts and turns with the handle's twist.
 
 World xy in metres; press depth d = paper top - tip-site z, clipped to `max_depth`; the handle xy h is the tip site's
 xy (the brush axis at the paper plane). Parameters: `DraggedFootprintConfig` (k_width, lag_touch, k_lag, k_tip,
-press_ratio, press_time, release_length, init_angle_deg); `substep_dt` is the time of one `advance` call (one ink
-sub-step: 1 / (20 Hz x 8) s in `BrushInk`).
+press_ratio, press_time, release_length, init_angle_deg; tip_growth, tip_compression, k_release, swing_growth,
+twist_gain); `substep_dt` is the time of one `advance` call (one ink sub-step: 1 / (20 Hz x 8) s in `BrushInk`).
 
 State owned by `DraggedFootprintModel`:
 - contact c (world xy): the belly centre on the paper, None while lifted;
 - deflection u (world unit vector): from the handle axis towards the contact and the bristle tip; kept across lifts;
-- press level p in [0, 1]: growth of the belly while the contact is not under tension; 0 while lifted.
+- press level p in [0, 1]: growth of the belly while the handle stands on a loose contact; 0 while lifted;
+- the last pressed handle xy (None while lifted) and the handle yaw (None until the first `set_yaw` after `reset`).
 
 Per `advance(h, depth)`, with lag r = lag_touch + k_lag * d:
 1. lift (d <= 0): no footprint; c is cleared and p = 0; u is kept.
-2. touch-down (the first update with d > 0 after a lift or `reset`): c = h + r * u.
+2. touch-down (the first update with d > 0 after a lift or `reset`): c = h + r * u; p rises by
+   substep_dt / press_time (a loose update of a standing handle).
 3. tension (|h - c| > r + `TENSION_TOL`): the contact is towed along the line to the handle until it is at the lag,
    c <- h + r * (c - h) / |c - h|, a discrete pursuit whose limit for small steps is the tractrix; p falls by the
-   contact's travel |delta c| / release_length, to at least 0. The update is defined for any handle step, also one
-   longer than the lag or one that crosses the contact: c ends on the segment from the new handle position to the
-   old contact.
-   loose (|h - c| <= r + `TENSION_TOL`: the handle held, moved into the bristles, or pressed deeper in place; also
-   the touch-down update): c stays; p rises by substep_dt / press_time, to at most 1. `TENSION_TOL` keeps a towed
-   contact, which sits at the lag up to rounding, from reading as tension while the handle is held.
+   contact's travel |delta c| / L(d), to at least 0, with the release length L(d) = release_length + k_release * d.
+   The update is defined for any handle step, also one longer than the lag or one that crosses the contact: c ends on
+   the segment from the new handle position to the old contact.
+   loose (|h - c| <= r + `TENSION_TOL`: the handle held, moved into the bristles, swinging about the contact at the
+   lag, or pressed deeper in place): c stays; p rises by w * substep_dt / press_time, to at most 1, with the growth
+   weight w = 1 for a held handle (step s = h - previous h no longer than `HELD_STEP`) and
+   w = swing_growth + (1 - swing_growth) |s . u| / |s| otherwise (u before the update: a step along the trail line
+   grows at the full rate, a step across it, a swing about the contact, at swing_growth). `TENSION_TOL` keeps a
+   towed contact, which sits at the lag up to rounding, from reading as tension while the handle is held.
 4. u = (c - h) / |c - h| when |c - h| > `MIN_NORM`, otherwise u is kept (the handle exactly over the contact).
 5. footprint: belly disc of radius rho = k_width * d * (1 + (press_ratio - 1) * p) centred on c; bristle tip at
-   c + k_tip * d * u; outline the convex hull of the disc and the tip as in the kinematic model (the tip, the two
-   tangent points at +-acos(rho / R) from u, R = k_tip * d, and the far arc in `ARC_VERTICES` segments,
-   counter-clockwise), or the disc alone in `ARC_VERTICES` segments when R <= rho.
+   c + R * u with the reach R = k_tip * d * (1 + tip_growth * (press_ratio - 1) * p) * (1 - tip_compression *
+   (1 - min(1, q / r))), q = |c - h| (the tip grows with the press and folds as the handle reaches the contact);
+   outline the convex hull of the disc and the tip as in the kinematic model (the tip, the two tangent points at
+   +-acos(rho / R) from u, and the far arc in `ARC_VERTICES` segments, counter-clockwise), or the disc alone in
+   `ARC_VERTICES` segments when R <= rho.
 
-`reset()` lifts the brush and sets u to the view angle `init_angle_deg` (view right = world +y, view up = world -x).
+Twist (`set_yaw(yaw)`, the handle's absolute yaw about world z, rad): the first call after `reset` sets the
+reference; each later call with a change delta = yaw - previous yaw (wrapped to [-pi, pi]) rotates
+- while pressed: the contact about the last handle position, and u with it, by twist_gain * delta. The press level is
+  unchanged; the next `advance` continues from the rotated contact (a twisted contact off the trailing line is pulled
+  back towards trailing by the pursuit over about one lag of travel);
+- while lifted: the kept deflection u by delta. In the air the bunch hangs from the ferrule and turns with the handle;
+  twist_gain describes the planted contact turning against the paper's friction and applies on the paper only.
 
-Swept width: `swept_width` = rho0 + max(rho0, R * |u . n|), rho0 = k_width * d (dragged, p = 0), n the unit normal
-of the heading: the kinematic formula with the dragged belly radius and the tip reach.
+`reset()` lifts the brush, sets u to the view angle `init_angle_deg` (view right = world +y, view up = world -x) and
+clears the yaw reference.
+
+Swept width: `swept_width` = rho0 + max(rho0, R0 * |u . n|), rho0 = k_width * d and R0 = k_tip * d (dragged, p = 0,
+no compression), n the unit normal of the heading: the kinematic formula with the dragged belly radius and the tip
+reach.
+
+With the optional parameters at their defaults (tip_growth 0, tip_compression 0, k_release 0, swing_growth 1) the
+footprints are those of the model before these parameters existed, bit for bit.
 """
+
+import math
 
 import numpy as np
 
@@ -43,6 +65,7 @@ from ur3_draw.config.dragged_footprint_config import DraggedFootprintConfig
 
 MIN_NORM: float = 1e-12  # m, handle-to-contact distance below which the deflection is kept
 TENSION_TOL: float = 1e-9  # m, stretch beyond the lag below which the contact counts as loose
+HELD_STEP: float = 1e-9  # m, handle step per update up to which the handle counts as held
 
 
 class DraggedFootprintModel(FootprintModel):
@@ -57,18 +80,42 @@ class DraggedFootprintModel(FootprintModel):
         self._dir = self._init_dir.copy()
         self._contact: np.ndarray | None = None
         self._press = 0.0
+        self._handle: np.ndarray | None = None
+        self._yaw: float | None = None
 
     def reset(self) -> None:
-        """Lifted brush, deflection at `init_angle_deg`, press level 0."""
+        """Lifted brush, deflection at `init_angle_deg`, press level 0, no yaw reference."""
         self._dir = self._init_dir.copy()
         self._contact = None
         self._press = 0.0
+        self._handle = None
+        self._yaw = None
+
+    def set_yaw(self, yaw: float) -> None:
+        """Handle yaw about world z (rad, absolute); the change since the previous call twists the bristle state
+        (module docstring). The first call after `reset` only sets the reference."""
+        if not math.isfinite(yaw):
+            raise ValueError(f"yaw {yaw}, expected a finite angle")
+        previous = self._yaw
+        self._yaw = float(yaw)
+        if previous is None:
+            return
+        delta = math.remainder(self._yaw - previous, 2.0 * math.pi)
+        if delta == 0.0:
+            return
+        if self._contact is None or self._handle is None:
+            self._dir = self._rotate(self._dir, delta)
+            return
+        angle = self._config.twist_gain * delta
+        self._contact = self._handle + self._rotate(self._contact - self._handle, angle)
+        self._dir = self._rotate(self._dir, angle)
 
     def advance(self, tip_xy: np.ndarray, depth: float) -> BrushFootprint | None:
         """Moves the handle to `tip_xy` (2,) at press depth `depth` (m); the footprint there, None when depth <= 0."""
         if depth <= 0.0:
             self._contact = None
             self._press = 0.0
+            self._handle = None
             return None
         c = self._config
         h = np.array(tip_xy, dtype=float).reshape(2)
@@ -77,20 +124,22 @@ class DraggedFootprintModel(FootprintModel):
         if self._contact is None:  # touch-down: at the lag along the kept deflection, a loose update
             self._contact = h + lag * self._dir
             self._press = min(1.0, self._press + self._press_step)
-            return self._footprint(h, d)
+            self._handle = h
+            return self._footprint(h, d, lag)
         offset = self._contact - h
         dist = float(np.linalg.norm(offset))
         if dist > lag + TENSION_TOL:
             towed = h + (lag / dist) * offset
-            self._press = max(0.0, self._press - float(np.linalg.norm(towed - self._contact)) / c.release_length)
+            self._press = max(0.0, self._press - float(np.linalg.norm(towed - self._contact)) / c.release_at(d))
             self._contact = towed
             offset = towed - h
             dist = lag
         else:
-            self._press = min(1.0, self._press + self._press_step)
+            self._press = min(1.0, self._press + self._press_step * self._growth_weight(h))
         if dist > MIN_NORM:
             self._dir = offset / dist
-        return self._footprint(h, d)
+        self._handle = h
+        return self._footprint(h, d, lag)
 
     def swept_width(self, depth: float, heading: np.ndarray, bristle_dir: np.ndarray) -> float:
         """Width (m) of the band covered by the dragged footprint (press level 0) at `depth` with unit `bristle_dir`
@@ -106,11 +155,24 @@ class DraggedFootprintModel(FootprintModel):
         normal = np.array([-h[1], h[0]])
         return float(rho + max(rho, reach * abs(float(np.dot(bristle_dir, normal)))))
 
-    def _footprint(self, handle: np.ndarray, d: float) -> BrushFootprint:
+    def _growth_weight(self, handle: np.ndarray) -> float:
+        """Press growth weight of a loose update moving the handle to `handle` (module docstring, step 3)."""
+        if self._config.swing_growth == 1.0 or self._handle is None:
+            return 1.0
+        step = handle - self._handle
+        length = float(np.linalg.norm(step))
+        if length <= HELD_STEP:
+            return 1.0
+        along = abs(float(np.dot(step, self._dir))) / length
+        return self._config.swing_growth + (1.0 - self._config.swing_growth) * along
+
+    def _footprint(self, handle: np.ndarray, d: float, lag: float) -> BrushFootprint:
         c = self._config
         centre = self._contact.copy()
-        rho = c.k_width * d * (1.0 + (c.press_ratio - 1.0) * self._press)
-        reach = c.k_tip * d
+        grown = (c.press_ratio - 1.0) * self._press
+        rho = c.k_width * d * (1.0 + grown)
+        folded = 1.0 - min(1.0, float(np.linalg.norm(centre - handle)) / lag)
+        reach = c.k_tip * d * (1.0 + c.tip_growth * grown) * (1.0 - c.tip_compression * folded)
         tip = centre + reach * self._dir
         phi = float(np.arctan2(self._dir[1], self._dir[0]))
         if reach > rho:
@@ -123,3 +185,8 @@ class DraggedFootprintModel(FootprintModel):
             polygon = centre + rho * np.stack([np.cos(angles), np.sin(angles)], axis=1)
         return BrushFootprint(centre_xy=centre, radius=rho, tip_xy=tip, bristle_dir=self._dir.copy(),
                               polygon_xy=polygon, handle_xy=handle)
+
+    @staticmethod
+    def _rotate(v: np.ndarray, angle: float) -> np.ndarray:
+        cos, sin = math.cos(angle), math.sin(angle)
+        return np.array([cos * v[0] - sin * v[1], sin * v[0] + cos * v[1]])

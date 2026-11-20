@@ -40,9 +40,12 @@ Limits:
 - During an arc the contact holds only while every arc row stays within the lag of the actual contact. A contact
   displaced from c_k (tracking error, an earlier deviation) by e is towed by up to e while the handle swings; the
   arc is about the planned c_k, not the actual contact.
-- The loose rows of an arc grow the belly: the press level rises by (sub-steps per row) x substep_dt / press_time per
-  row (0.083 with `configs/brush_dragged.json`), and the bristle tip sweeps the sector of radius k_tip d about c_k
-  from -e_k to -e_(k+1), behind the contact on the outer side of the corner.
+- The rows of an arc are loose, and the press level grows on them at the dragged model's swing rate: per row by
+  (sub-steps per row) x substep_dt / press_time times the growth weight of the arc's handle steps, swing_growth plus
+  (1 - swing_growth) times their radial share (`DraggedFootprintModel`, step 3): 0.083 per row with swing_growth 1
+  and press_time 0.6 s, below 0.01 per row with swing_growth 0. The bristle tip turns with the handle and sweeps the
+  sector of radius R (the tip reach) about c_k from -e_k to -e_(k+1), behind the contact on the outer side of the
+  corner.
 - Turns at or below `arc_threshold_deg` are taken without an arc: the handle rotates its lead within one row and the
   contact is pulled off the path by an amount growing with the turn (a polyline vertex of the median usually falls
   between two samples, so a sharp corner can be split into two turns of about half its angle).
