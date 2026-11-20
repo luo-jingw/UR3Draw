@@ -846,7 +846,8 @@ Area: glyph stroke registration (median ends)
 
 Registered medians end badly in three ways: they stop far short of thin Song ends (extension p99 16.6–25.6 mm,
 maximum 55 mm, at 15 cm for Noto Serif SC; Noto 二's first 横 median spans x 0.43–0.83 em of a 0.15–0.85 em
-stroke), they curl back at the end (0.2–0.46 % of ends), and they end just outside the outline (1.3–4.4 % of ends,
+stroke), they curl back at the end (0.2–0.46 % of ends; at 15 cm over 300 characters the stroke-shape metric trims a folded
+end in 79 Ma Shan Zheng, 45 LXGW WenKai, 75 Noto Serif SC and 5 Make Me a Hanzi ends of about 5,000 each), and they end just outside the outline (1.3–4.4 % of ends,
 92–97 % of them within 0.3 mm).
 
 ## Impact
@@ -1029,5 +1030,83 @@ place, and keeps its deflection across lifts, reproduces the entry, corner and e
 
 Implement such a footprint beside the current one and drive both through the canonical motions; compare against
 the literature behaviours and the stroke-shape statistics.
+
+## Resolution
+
+# ISSUE-033
+
+Status: open
+
+Area: dragged footprint model (`ur3_draw/brush/dragged_footprint.py`)
+
+## Observation
+
+Canonical-motion probe of `configs/brush_dragged.json` (`scripts/probe_footprint.py`):
+- A pressed footprint rounds into a disc: static length / width at d = 8 mm is 1.54 at touch-down, 1.34 / 1.20 / 1.03
+  after 0.15 / 0.3 / 0.6 s held, and 1.03 for a plunge, against 1.56 [1.4, 1.7] for real pressed footprints
+  (CCD-BSM samples).
+- At d = 2 mm the static ink stays 0.70 mm behind the handle axis after 0.6 s, where LIN20 shows the front 0.3–2.0 mm
+  ahead.
+- After a back-move longer than the lag, returning 0.5 mm beside the held contact paints one-sided ink (2.35 mm at
+  d = 8 mm, 1.70 mm at d = 2 mm); a collinear return paints none.
+- The width settles after 4.75 mm of travel at every depth, against 3 / 5 / 6 mm at z = 1 / 2 / 3 mm (LIN20).
+
+## Impact
+
+Held presses (顿) give round blobs instead of teardrops; the 藏锋 entry and hook back-moves of Phases 5 and 6 can
+paint a sideways sliver when they pass beside the contact.
+
+## Evidence
+
+`runs/brush_model_eval/phase1/probe/` (`measurements.csv`, `summary.md`, `press_compare.png`,
+`reversal_compare.png`); `docs/ur3_brush.md` → Footprint model.
+
+## Hypotheses
+
+- The belly grows with the press level while the tip reach stays `k_tip`·d, and touch-down places the contact at the
+  full lag.
+- Real bristles compress as the handle stands over the contact (KAR24 blends toward the pressed footprint), so the tip
+  reach should shrink with |c − h| / r.
+- `release_length` should scale with depth.
+
+## Next Experiment
+
+Scale the tip reach with the press level and with |c − h| / r, and `release_length` with depth; measure the pressed
+length / width, the front position and the side sliver.
+
+## Resolution
+
+# ISSUE-034
+
+Status: open
+
+Area: stroke-shape metrics (`draw_metrics/stroke_shape.py`)
+
+## Observation
+
+- Ma Shan Zheng strokes are short relative to their width: 317 ends (244 of them 点) and 71 corners of 300 characters
+  at 15 cm are skipped, against at most 11 ends and 5 corners in the other sources.
+- The 折 mitre inset mixes the slant of the limb edges with corner rounding: Make Me a Hanzi's inward-leaning 竖(折)
+  reads 0.8–1.7 W at rounded corners.
+- The hook angle comes from the median only, so it is the same for a target and its ink.
+- 18 BCSS 横折 corners are measured against 25 in the reference statistics (small counters are skipped).
+
+## Impact
+
+Raw corner and hook values do not compare across sources or with the brush-written statistics directly; Ma Shan Zheng
+dots are not represented.
+
+## Evidence
+
+`runs/brush_model_eval/phase2/` (`records.csv.gz`, `glyphs.json`, `overlays/`); `docs/stroke_shapes.md`.
+
+## Hypotheses
+
+Search windows fixed in body widths do not fit short strokes; the inset needs the limb edge directions of the target.
+
+## Next Experiment
+
+Windows scaled to the limb length; compare each stroke's ink with its own target (difference per stroke) rather than
+raw values; measure the hook direction on the ink.
 
 ## Resolution

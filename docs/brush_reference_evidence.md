@@ -76,10 +76,14 @@ writers; brush size unknown). Median [interquartile range], in W:
 | 撇 tail | 50 | 0.70 [0.62, 0.76] | 1.89 [1.63, 2.27] | — |
 | down-right ends (mostly 点) | 53 | 1.50 [1.18, 1.87] | 0.50 [0.38, 0.64] | below 1.37 |
 
+Taper lengths here run from the end of the traced skeleton, which stops short of a blunt tip. Measured from the tip
+(`docs/stroke_shapes.md`), the blunt ends taper over 0.24 (横 tail), 0.29 (竖 tail) and 0.26 W (down-right).
+
 - 横折 outer corners (n = 25): almost no shoulder (0.06 W above the 横, 0.03 W beyond the 竖); the outermost ink sits
   0.58 [0.36, 0.86] W inside the mitre point.
-- Hooks (n = 15): the hook leaves at 66° [60°, 76°] from the limb; the bend before it swells to 2.09 W, against about
-  1.2 W for a constant-width bend; the hook tip tapers over 0.89 W.
+- Hooks (n = 15): the hook leaves at 66° [60°, 76°] from the limb; the hook tip tapers over 0.89 W. The bend's largest
+  inscribed disc is 1.13 [1.04, 1.20] W (`docs/stroke_shapes.md`), below the 2 / (1 + sin(angle / 2)) = 1.32 W of a
+  constant-width bend at 62°: the bend does not swell.
 - CCD-BSM pressed footprints (10): teardrops 1.4–1.7 times as long as wide (median 1.56), widest at 0.69–0.79 of the
   length from the tip, tip half-angle 15–33°.
 

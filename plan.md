@@ -220,7 +220,7 @@ As listed under Structure → Modules.
 
 ## Phase 1
 
-Phase Status: active
+Phase Status: completed
 
 Round: 1
 
@@ -263,7 +263,7 @@ None.
 
 ## Phase 2
 
-Phase Status: active
+Phase Status: completed
 
 Round: 1
 
@@ -301,7 +301,7 @@ None.
 
 ## Phase 3
 
-Phase Status: pending
+Phase Status: active
 
 Round: 2
 
@@ -443,8 +443,9 @@ Phase 5.
 - The share of strokes that get a corner or hook template per source, and the strokes left out (untyped
   characters, segmentations out of range, ISSUE-029 cases).
 - Ideal tracking, 50 characters rich in 折 and 钩 × 4 sources at 15 cm, with and without corner technique, a small
-  grid over `fold_press_s`, `hook_press_s` and `hook_back`: 折 outer-corner and hook-bend ratios against the glyph
-  targets and the brush-written statistics; whole-glyph overlap; overlays inspected.
+  grid over `fold_press_s`, `hook_press_s` and `hook_back`: 折 outer-corner and hook-bend ratios of each stroke's ink
+  against its own target, the hook direction measured on the ink, and the brush-written statistics; whole-glyph
+  overlap; overlays inspected.
 
 ## Phase 7
 

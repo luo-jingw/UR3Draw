@@ -183,6 +183,16 @@ What a new contributor must read or know before making the first change.
     `font` episode attributes.
   - Each row takes about 43 KB, so a character takes 17 MB at a 6 cm box and 27 MB at 15 cm, images included.
   - Each process holds 432 MiB of GPU memory.
+- Footprint models (`docs/ur3_brush.md` → Footprint model):
+  - The brush JSON takes an optional `dragged` object; `ur3_draw/brush/footprint_factory.py`
+    (`build_footprint_model`) is the only selector. `configs/brush.json` is kinematic, `configs/brush_dragged.json`
+    the dragged-contact model. The dragged model depends on `substep_dt`, 1/160 s in `BrushInk` (20 Hz, 8 sub-steps).
+  - `scripts/probe_footprint.py` runs the canonical motions on the CPU: about 9 s for two configurations, 7 s more
+    for `--sweep`.
+- Stroke-shape metrics (`docs/stroke_shapes.md`): `scripts/report_stroke_shapes.py glyphs` takes 136–138 s with 16
+  processes (`OMP_NUM_THREADS=1`) for 300 characters × 4 sources × 2 boxes plus 16 replay dirs; `bcss` 11.6 s for 100
+  images. The BCSS sample images have no redistribution licence: they are passed by path from outside the repository
+  and are never copied into it or into `runs/`; only measured numbers and file names are recorded.
 - Glyph batches (`docs/glyph_batch.md`):
   - `scripts/generate_glyph_batch.py run` writes `data/generated/ur3/<run>/<font>/chunk_<k>.canonical.h5` from
     spawned workers.
