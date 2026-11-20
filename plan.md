@@ -49,7 +49,8 @@ Plan Status: approved
 Scope boundaries:
 - Parameters of the new model come from literature ranges and the shape statistics, not from paired real data
   (none is available); their sensitivity is measured.
-- The handle stays vertical (no tilt or roll). Ink load, dry-brush texture and bristle splitting are not modelled.
+- The handle stays vertical (no tilt); it may turn about its own axis (twist by the forearm / wrist, Phase 6). Ink
+  load, dry-brush texture and bristle splitting are not modelled.
 - The tuft's visual geometry in the scene is unchanged.
 - The batch generator (`scripts/generate_glyph_batch.py`) and its defaults are unchanged; adopting the new model is
   decided after the comparison.
@@ -118,6 +119,8 @@ Constraints checked against this goal:
     model).
   - `FootprintModel(Protocol)`: `reset() -> None`; `advance(tip_xy: np.ndarray, depth: float) -> BrushFootprint |
     None`; `swept_width(depth: float, heading: np.ndarray, bristle_dir: np.ndarray) -> float`.
+    Phase 5 adds `set_yaw(yaw: float) -> None`, the absolute handle yaw about world z: the dragged model turns its
+    deflection by `twist_gain` times a yaw change; the kinematic model ignores it.
 - `DraggedFootprintConfig` (frozen dataclass): `k_width` (dragged belly radius per depth), `lag_touch` (m, contact
   lag as the depth goes to 0), `k_lag` (lag per depth), `k_tip` (tip beyond the contact per depth), `press_ratio`
   (pressed / dragged belly radius), `press_time` (s to full press growth), `release_length` (m of dragging under
@@ -136,6 +139,8 @@ Constraints checked against this goal:
   `swept_width` uses the dragged belly radius and the tip reach with the kinematic formula. Phase 5 adds the
   parameters for the tip reach under press and compression, the depth-dependent release and the trail direction.
 - `build_footprint_model(config: BrushConfig, substep_dt: float) -> FootprintModel` (`footprint_factory.py`).
+- `BrushPlan.yaw` (Phase 6): (T,) rad yaw offset from `CanvasConfig.pen_yaw` per row; the episode runner's IK target
+  per step is `PenIK.pen_down_quat(pen_yaw + yaw)`, and `BrushInk` passes the pen-tip site's yaw to `set_yaw`.
 - `BrushConfig.dragged: DraggedFootprintConfig | None = None`; `BrushConfig.load` accepts the optional `dragged`
   key; records without it load as before.
 - `ContactPathPlanner(spacing: float, arc_threshold_deg: float).handle_rows(contact_xy: np.ndarray, depth:
@@ -389,12 +394,15 @@ Round: 4
 
 Revise and calibrate the dragged footprint model before technique is built on it: keep the pressed footprint a
 teardrop, shorten the tip under compression, make the release length depend on depth (ISSUE-033), set the trail
-direction from the evidence on how the bristle trail deviates from the motion direction, and calibrate the
-parameters against the stroke-shape statistics and the glyph targets with the contact-path planner.
+direction from the evidence on how the bristle trail deviates from the motion direction, add the response to a
+handle twist (`FootprintModel.set_yaw`, `twist_gain`), and calibrate the parameters against the stroke-shape
+statistics and the glyph targets with the contact-path planner.
 
 ### Files
 
 - `ur3_draw/brush/dragged_footprint.py`, `ur3_draw/config/dragged_footprint_config.py`, `configs/brush_dragged.json`
+- `ur3_draw/brush/footprint_protocol.py`, `ur3_draw/brush/footprint_model.py` (`set_yaw`; a no-op for the kinematic
+  model)
 - `scripts/probe_footprint.py`
 - `docs/ur3_brush.md` (Footprint model), `docs/brush_reference_evidence.md` (trail direction evidence)
 
@@ -417,8 +425,9 @@ Phase 4.
   length / width (CCD-BSM 1.56 [1.4, 1.7]), the side sliver beside a held contact, the settling length against depth
   (LIN20 3 / 5 / 6 mm at z = 1 / 2 / 3 mm), and the trail angle against the motion direction next to the measured
   deviations.
-- Trail direction: only mechanisms that work with the vertical handle are implemented; mechanisms that need a
-  tilted handle or handle rotation are recorded with their evidence for a scope decision.
+- Trail direction: mechanisms that work with the vertical handle are implemented, including the response to a
+  handle twist (yaw steps of 15 / 45 / 90° at rest and during travel; a 90° corner with and without a twist by the
+  turn angle); handle tilt is recorded with its evidence as an option outside this plan.
 - Calibration: ideal tracking, 50 characters × 4 sources at 15 and 7 cm with the contact-path planner and plain
   entries and exits; a grid over `press_ratio`, `press_time`, `lag_touch`, `k_lag`, `k_tip` and the new parameters:
   whole-glyph overlap and the stroke-shape ratios against each stroke's target and the brush-written statistics;
@@ -433,7 +442,50 @@ Round: 5
 
 ### Goal
 
-Entry and exit templates for the dragged model from the human-writing evidence.
+Handle twist from the plan to the ink: plan rows carry a yaw offset about the brush axis, the arm turns the brush
+with it (forearm / wrist), and the ink model receives the brush's actual yaw.
+
+### Files
+
+- `ur3_draw/brush_planning/target_builder.py` (`BrushPlan.yaw`), `ur3_draw/brush_planning/glyph_episode.py`,
+  `ur3_draw/brush_planning/plan_replay.py`
+- `ur3_draw/runtime/episode_runner.py` (IK target `PenIK.pen_down_quat(pen_yaw + offset)` per step),
+  `ur3_draw/runtime/brush_ink.py` (the tool's yaw to `FootprintModel.set_yaw`), `ur3_draw/runtime/canonical_output.py`
+  (the planned and executed yaw arrays)
+- `scripts/report_planning.py` (rebuild and replay with yaw), `scripts/write_glyphs.py`
+- `docs/ur3_brush.md`
+
+### Structures
+
+`BrushPlan.yaw` (T,) rad offset from `pen_yaw`; arrays `yaw_planned` and `yaw` in the episode.
+
+### Affected Modules
+
+Target building; episode runner; runtime ink; reports.
+
+### Dependencies
+
+Phase 5.
+
+### Observation
+
+- Plans without twist (every existing configuration) bitwise unchanged, kinematic and dragged.
+- Reachability: IK success, elbow and wrist margins and joint limits over the canvas for yaw offsets of ±30 / ±60 /
+  ±90°, against `pen_yaw` alone.
+- A synthetic twist plan (yaw steps and ramps during strokes, 7 and 15 cm): planned vs executed yaw (error mean / p95,
+  lag in rows), tip error, IK and limit counts on the arm; the ink of the dragged model under ideal tracking and on the
+  arm, with the replayed ink equal to the stored mask.
+
+## Phase 7
+
+Phase Status: pending
+
+Round: 6
+
+### Goal
+
+Entry and exit templates for the dragged model from the human-writing evidence, with a twist where the evidence
+uses one (调锋 after the entry press).
 
 ### Files
 
@@ -451,7 +503,7 @@ Stroke-end technique; target building; glyph planning.
 
 ### Dependencies
 
-Phase 5, Phase 2.
+Phase 6, Phase 2.
 
 ### Observation
 
@@ -461,15 +513,16 @@ Phase 5, Phase 2.
   glyph targets and the brush-written statistics; the chosen defaults stated with the grid.
 - On the arm, 20 characters × 4 sources at 7 cm for the chosen defaults and one neighbour per setting.
 
-## Phase 7
+## Phase 8
 
 Phase Status: pending
 
-Round: 6
+Round: 7
 
 ### Goal
 
-折, 转 and hook technique at the limb boundaries of typed strokes.
+折, 转 and hook technique at the limb boundaries of typed strokes, with the handle twisted by the turn at 折 and
+along 转 where it keeps the tip in the stroke.
 
 ### Files
 
@@ -487,7 +540,7 @@ Corner technique; target building; glyph planning.
 
 ### Dependencies
 
-Phase 6.
+Phase 7.
 
 ### Observation
 
@@ -498,11 +551,11 @@ Phase 6.
   against its own target, the hook direction measured on the ink, and the brush-written statistics; whole-glyph
   overlap; overlays inspected.
 
-## Phase 8
+## Phase 9
 
 Phase Status: pending
 
-Round: 7
+Round: 8
 
 ### Goal
 
@@ -523,7 +576,7 @@ Reports; documentation.
 
 ### Dependencies
 
-Phase 7.
+Phase 8.
 
 ### Observation
 

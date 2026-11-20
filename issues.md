@@ -1053,7 +1053,7 @@ Canonical-motion probe of `configs/brush_dragged.json` (`scripts/probe_footprint
 
 ## Impact
 
-Held presses (顿) give round blobs instead of teardrops; the 藏锋 entry and hook back-moves of Phases 6 and 7 can
+Held presses (顿) give round blobs instead of teardrops; the 藏锋 entry and hook back-moves of Phases 7 and 8 can
 paint a sideways sliver when they pass beside the contact.
 
 ## Evidence
@@ -1163,7 +1163,7 @@ on average 10 mm after a corner; `ends` tail holds grow round blobs on TAPERED t
 
 ## Impact
 
-The dragged model is not usable with the handle-path planner; plan Phases 4 to 6 target these effects. With the
+The dragged model is not usable with the handle-path planner; plan Phases 4, 5 and 7 target these effects. With the
 contact path (35° arcs, naive inversion) the low IoU, short tails and cut corners are resolved: 15 cm ideal IoU 0.856
 (`none`) and 0.875 (`ends`) against 0.863 / 0.870 kinematic, 7 cm arm 0.758 / 0.790 against 0.735 / 0.758; the contact
 stays 0.03 mm from the median on average. Head blobs remain (head-disc precision 0.791 / 0.867 against 0.891 / 0.887
@@ -1182,7 +1182,7 @@ grows while held.
 ## Next Experiment
 
 Contact-path handle rows (Phase 4), the revised dragged model (Phase 5) and entry and exit templates for it
-(Phase 6).
+(Phase 7).
 
 ## Resolution
 
@@ -1219,6 +1219,6 @@ rows; the tangent follows median noise.
 
 ## Next Experiment
 
-Tip reach under compression (plan Phase 5); hook and corner templates (Phase 7); a smoothed tangent for the handle.
+Tip reach under compression (plan Phase 5); hook and corner templates (Phase 8); a smoothed tangent for the handle.
 
 ## Resolution
