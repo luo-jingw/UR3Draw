@@ -970,11 +970,64 @@ bristles fold under reversal are out of reach of the current model.
 
 ## Hypotheses
 
-`tip_set_bias` 0.5 puts the bristle equilibrium on the bisector of the trailing and tip-set directions, so a reverse
-move turns the bristles across the stroke and the press is inverted shallower.
+The result is a property of the footprint model, not of the techniques (ISSUE-032). Under a reversal the model
+keeps the bristle reach and swings the tip across the stroke round the handle (after a 1 / 2 / 4 mm reverse at
+d = 8 mm the bristles point 136 / 124 / 105°), so the press is inverted shallower and the head gains a sideways
+knob; a back-move while lifting leaves the tail unchanged. Real bristles compress under a reversal and the contact
+holds (KAR24), and human writers press in place at entries and move back at 横 ends
+(`docs/brush_reference_evidence.md`).
 
 ## Next Experiment
 
-Compare bristle direction under a reversal against the engine bristle-tuft runs (`experiments/engine_compare/`).
+Repeat the reverse, dwell and return grid with a footprint model that holds the contact under compression
+(ISSUE-032).
+
+## Resolution
+
+# ISSUE-032
+
+Status: open
+
+Area: brush footprint model (`ur3_draw/brush/footprint_model.py`)
+
+## Observation
+
+Set against published real-brush measurements, human writing videos and brush-written stroke shapes
+(`docs/brush_reference_evidence.md`), the kinematic footprint matches the scale of the stroke width and the static
+teardrop (length / width 1.6 against 1.56 for real pressed footprints) but departs from the evidence in five ways:
+- the belly is centred on the handle axis with the ink front 0.5 d ahead, while real contact trails the handle by
+  an amount growing with depth (tip to force centre 0.52 z, KAR24);
+- bristle re-alignment takes a fixed 4 mm at every depth and is pulled toward a fixed world tip-set direction
+  (up to 83° off trailing in steady drag), while real re-alignment grows with depth and ends trailing;
+- under a reversal the tip keeps its reach and swings across the stroke, while real bristles compress and the
+  contact holds;
+- a press held in place leaves exactly the moving footprint, while real pressed footprints are wider and a held
+  press grows the end blob to 1.3–1.95 W;
+- the bristle direction resets to the tip-set direction on any lift and is fully kept at any depth above 0, while
+  real deflection persists after lifting.
+
+The parameters (`k_radius` 0.5, `k_tail` 0.6, `turn_length` 4 mm, `tip_set_bias` 0.5, `tip_set_angle_deg` 150°) were
+set by hand; earlier validation compared the implementation with its own analytic swept width only.
+
+## Impact
+
+Techniques that rely on pressing in place, reversing or the trailing contact (逆锋, 藏锋, 顿, 回锋, 折, 钩 蓄势) cannot
+show their effect in simulation, and planning tuned on this model (ISSUE-030, ISSUE-031) inherits its errors.
+
+## Evidence
+
+`docs/brush_reference_evidence.md` (sources, real-brush measurements, human-writing observations, stroke-shape
+statistics and the model's behaviour under the same motions).
+
+## Hypotheses
+
+A footprint whose contact is dragged behind the handle with a depth-dependent lag (a pursuit curve), that holds the
+contact and widens toward the pressed footprint when the handle moves into the bristles, grows while pressed in
+place, and keeps its deflection across lifts, reproduces the entry, corner and exit behaviour.
+
+## Next Experiment
+
+Implement such a footprint beside the current one and drive both through the canonical motions; compare against
+the literature behaviours and the stroke-shape statistics.
 
 ## Resolution

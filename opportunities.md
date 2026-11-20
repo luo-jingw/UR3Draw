@@ -164,7 +164,8 @@ Area: brush footprint model
 
 The kinematic footprint centres the belly on the handle axis. The MuJoCo flex tuft's footprint lies 2.5–8.2 mm
 behind the axis, and its tail grows less than linearly with depth. Fitted to flex_qs, the lead residual stays at
-7.6 mm RMS while the width residual drops to 0.47 mm.
+7.6 mm RMS while the width residual drops to 0.47 mm. Real-brush measurements also put the contact behind the
+handle with a lag growing with depth (`docs/brush_reference_evidence.md`, ISSUE-032).
 
 ## Opportunity
 
@@ -371,7 +372,10 @@ No public dataset records brush pressure, tilt or rotation and speed of real bru
 (`docs/brush_technique_sources.md`). The nearest sources are request-only: CCD-BSM robot-written strokes (signed
 agreement), BCSS brush stroke masks (100 public images, full set by email), and the IJCAI-18 brush videos (4 of 1,540
 public). Published rigs measure brush dynamics with an IMU on the brush head and a force sensor (CalliSense), or film
-the brush–paper contact from below a glass plate (Behavioral Sciences 2025; a robot platform at IROS 2006).
+the brush–paper contact from below a glass plate (Behavioral Sciences 2025; a robot platform at IROS 2006). The
+public samples hold no commanded trajectory paired with its ink: CCD-BSM shows 10 single pressed footprints without
+depth, BCSS 100 finished characters, the IJCAI-18 videos 4 human-written characters without 折 or 钩 strokes
+(`docs/brush_reference_evidence.md`).
 
 ## Opportunity
 
