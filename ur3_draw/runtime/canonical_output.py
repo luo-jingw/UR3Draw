@@ -1,9 +1,12 @@
 """Canonical HDF5 output of the UR3 drawing generator, written through BURGER's `CanonicalWriter`.
 
-One file holds one language. Dataset attributes (`DatasetInfo`): backend `ur3_mujoco`, robot `ur3_ag105145_pen`,
-control frequency `CONTROL_FREQ`, cameras `agentview_rgb` (`cam_high`) and `eye_in_hand_rgb` (`right/wrist_cam`),
-action space `ur3_bimanual_joint_position` of dimension 14, and `UR3BackendConfig` as `backend_config`. Episodes are
-stored as `ep_<svg_index>`. `close` completes the file and returns the result of
+One file holds one language and one tool. Dataset attributes (`DatasetInfo`): backend `ur3_mujoco`, control
+frequency `CONTROL_FREQ`, cameras `agentview_rgb` (`cam_high`) and `eye_in_hand_rgb` (`right/wrist_cam`), action
+space `ur3_bimanual_joint_position` of dimension 14, and `UR3BackendConfig` as `backend_config`. The tool sets the
+robot and the generation record:
+- pen: robot `ur3_ag105145_pen`, generation `{}` (the pen is `backend_config.pen`);
+- brush: robot `ur3_ag105145_brush`, generation `{"tool": "brush", "brush": BrushConfig}`.
+Episodes are stored as `ep_<svg_index>`. `close` completes the file and returns the result of
 `validate_file(require_painter=True)`.
 
 The UR3 joints are stored under `obs/ur3_joint_state`, because the canonical contract requires `obs/joint_pos` to be
@@ -15,12 +18,15 @@ from pathlib import Path
 
 from burger.data.canonical import CanonicalWriter, DatasetInfo, Episode, validate_file
 
+from ur3_draw.config.brush_config import BrushConfig
 from ur3_draw.config.canvas_config import CanvasConfig
 from ur3_draw.config.pen_config import PenConfig
 from ur3_draw.runtime.episode_runner import CONTROL_FREQ
 
 BACKEND: str = "ur3_mujoco"
 ROBOT: str = "ur3_ag105145_pen"
+BRUSH_ROBOT: str = "ur3_ag105145_brush"
+BRUSH_TOOL: str = "brush"
 CAMERAS: tuple[str, str] = ("agentview_rgb", "eye_in_hand_rgb")
 ACTION_TYPE: str = "ur3_bimanual_joint_position"
 ACTION_DIM: int = 14
@@ -48,11 +54,13 @@ class UR3BackendConfig:
 
 
 class UR3CanonicalOutput:
-    def __init__(self, path: Path, language: str, backend_config: UR3BackendConfig) -> None:
-        info = DatasetInfo(backend=BACKEND, language=language, control_freq=CONTROL_FREQ, robot=ROBOT,
-                           cameras=list(CAMERAS),
+    def __init__(self, path: Path, language: str, backend_config: UR3BackendConfig, brush: BrushConfig | None) -> None:
+        """`brush`: the brush of a brush-tool file, None for the pen tool."""
+        info = DatasetInfo(backend=BACKEND, language=language, control_freq=CONTROL_FREQ,
+                           robot=ROBOT if brush is None else BRUSH_ROBOT, cameras=list(CAMERAS),
                            action_space=dict(type=ACTION_TYPE, dim=ACTION_DIM, description=ACTION_DESCRIPTION),
-                           backend_config=asdict(backend_config))
+                           backend_config=asdict(backend_config),
+                           generation={} if brush is None else dict(tool=BRUSH_TOOL, brush=asdict(brush)))
         self._path = path
         self._writer = CanonicalWriter(path, info)
 

@@ -1,0 +1,185 @@
+"""Brush ink of the drawing scene (`InkModel`): kinematic footprints stamped into the paper texture.
+
+Press depth d = paper-top height - tip-site z (world m); the brush is pressed when d > 0. Each `update` with the
+post-step tip:
+1. Sub-steps from the previous step's tip to this one (`INK_SUBSTEPS`, the first update after `reset` has one):
+   the tip xy is interpolated linearly; the depth is interpolated while the brush is pressed at both ends, otherwise
+   the sub-steps before the last have depth 0 and the last has this step's depth (touch-down and lift happen at a
+   step boundary).
+2. Each sub-step advances `BrushFootprintModel`; each footprint is stamped into `PaperRaster`.
+3. The texels over the stamped footprints' bounding box are written into the paper texture, `model.tex_data` of
+   `texture_id`: each texel shows the raster pixel under its centre (texel columns along world +x, rows along world
+   -y, `SheetSpecBuilder.add_textured_paper`), in `BrushConfig.ink_rgb` where that pixel is inked and in the paper
+   colour, the texture as compiled, where it is clear. `InkChange.texture_id` is set when a footprint was stamped.
+4. The tuft geom is set from the step's depth, clipped to [0, `max_depth`]: rest length L shortens to L - d, its
+   radius grows by sqrt(L / (L - d)) (constant ellipsoid volume), and its centre moves d / 2 back along the brush
+   axis, so the visible tuft ends at the paper top while its ferrule end stays fixed. `InkChange.kinematics` is set
+   when the tuft changed.
+5. Recorded: d after the step (0 in the air), the bristle direction of the step's last footprint ((0, 0) in the air)
+   and its belly radius (0 in the air).
+
+`BrushInk` owns the paper texture pixels, the tuft's `model.geom_size` and `model.geom_pos`, the step records and the
+inking count (updates that stamped at least one footprint). Coverage is the share of target points on inked raster
+pixels; points off the paper are not covered.
+"""
+
+import mujoco
+import numpy as np
+
+from ur3_draw.brush.footprint_model import BrushFootprintModel
+from ur3_draw.brush.paper_raster import INK, PaperRaster
+from ur3_draw.config.brush_config import BrushConfig
+from ur3_draw.config.canvas_config import CanvasConfig
+from ur3_draw.kinematics.painter_frame import PainterFrame
+from ur3_draw.runtime.ink_model import InkChange, InkRecord
+
+INK_SUBSTEPS: int = 8  # footprint updates per control step
+RGB_CHANNELS: int = 3
+
+
+class BrushInk:
+    def __init__(self, model: mujoco.MjModel, texture_id: int, tuft_geom_id: int, canvas: CanvasConfig,
+                 frame: PainterFrame, config: BrushConfig) -> None:
+        self._model = model
+        self._config = config
+        self._texture_id = texture_id
+        self._tuft = tuft_geom_id
+        origin = np.asarray(frame.origin_world, dtype=float)
+        self._paper_top = float(origin[2]) + canvas.canvas_map.paper_top_z
+        self._raster = PaperRaster(origin[:2] + np.asarray(canvas.paper.centre_xy), np.asarray(canvas.paper.size_xy),
+                                   config.paper_px_per_m)
+        self._footprints = BrushFootprintModel(config)
+        rows, cols = self._raster.mask().shape
+        height, width = int(model.tex_height[texture_id]), int(model.tex_width[texture_id])
+        if int(model.tex_nchannel[texture_id]) != RGB_CHANNELS:
+            raise ValueError(f"texture {texture_id} has {model.tex_nchannel[texture_id]} channels, expected "
+                             f"{RGB_CHANNELS}")
+        # raster row (along +x) under each texel column's centre, raster column (along +y) under each texel row's
+        self._px_of_texel_col = np.floor((np.arange(width) + 0.5) * rows / width).astype(np.int64)
+        self._px_of_texel_row = np.floor((1.0 - (np.arange(height) + 0.5) / height) * cols).astype(np.int64)
+        start = int(model.tex_adr[texture_id])
+        self._texels = model.tex_data[start:start + height * width * RGB_CHANNELS].reshape(height, width, RGB_CHANNELS)
+        self._paper_texels = self._texels.copy()
+        self._ink_rgb = np.round(255.0 * np.asarray(config.ink_rgb)).astype(np.uint8)
+        self._tuft_size = model.geom_size[tuft_geom_id].copy()
+        self._tuft_pos = model.geom_pos[tuft_geom_id].copy()
+        rotation = np.zeros(9)
+        mujoco.mju_quat2Mat(rotation, model.geom_quat[tuft_geom_id])
+        self._tuft_axis = rotation.reshape(3, 3)[:, 2]  # body frame, from the ferrule towards the tip
+        self._tuft_depth = 0.0
+        self._last_xy: np.ndarray | None = None
+        self._last_depth = 0.0
+        self._count = 0
+        self._depth: list[float] = []
+        self._dir: list[np.ndarray] = []
+        self._radius: list[float] = []
+
+    def reset(self) -> InkChange:
+        self._raster.reset()
+        self._texels[:] = self._paper_texels
+        self._footprints.reset()
+        self._set_tuft(0.0)
+        self._last_xy = None
+        self._last_depth = 0.0
+        self._count = 0
+        self._depth.clear()
+        self._dir.clear()
+        self._radius.clear()
+        return InkChange(kinematics=True, texture_id=self._texture_id)
+
+    def update(self, tip_world: np.ndarray) -> InkChange:
+        xy = np.array(tip_world[:2], dtype=float)
+        depth = self._paper_top - float(tip_world[2])
+        box_lo = np.array([np.inf, np.inf])
+        box_hi = np.array([-np.inf, -np.inf])
+        last = None
+        for sub_xy, sub_depth in self._substeps(xy, depth):
+            footprint = self._footprints.advance(sub_xy, sub_depth)
+            last = footprint
+            if footprint is None:
+                continue
+            self._raster.stamp(footprint.polygon_xy)
+            px = self._raster.world_to_px(footprint.polygon_xy)
+            box_lo = np.minimum(box_lo, px.min(axis=0))
+            box_hi = np.maximum(box_hi, px.max(axis=0))
+        self._last_xy = xy
+        self._last_depth = depth
+        stamped = bool(np.all(np.isfinite(box_lo)))
+        if stamped:
+            self._count += 1
+            self._write_texels(box_lo, box_hi)
+        self._depth.append(max(0.0, depth))
+        self._dir.append(last.bristle_dir if last is not None else np.zeros(2))
+        self._radius.append(last.radius if last is not None else 0.0)
+        tuft_changed = self._set_tuft(min(max(depth, 0.0), self._config.max_depth))
+        return InkChange(kinematics=tuft_changed, texture_id=self._texture_id if stamped else None)
+
+    def count(self) -> int:
+        """Updates that stamped at least one footprint."""
+        return self._count
+
+    def coverage(self, pressed_targets_xy: np.ndarray) -> float:
+        targets = np.asarray(pressed_targets_xy, dtype=float).reshape(-1, 2)
+        if len(targets) == 0:
+            return 0.0
+        mask = self._raster.mask()
+        px = np.floor(self._raster.world_to_px(targets)).astype(np.int64)
+        on_paper = (px[:, 0] >= 0) & (px[:, 0] < mask.shape[0]) & (px[:, 1] >= 0) & (px[:, 1] < mask.shape[1])
+        inked = np.zeros(len(targets), dtype=bool)
+        inked[on_paper] = mask[px[on_paper, 0], px[on_paper, 1]] == INK
+        return float(inked.mean())
+
+    def record(self) -> InkRecord:
+        return InkRecord(dots_xyz=None, press_depth=np.array(self._depth, dtype=float),
+                         bristle_dir=np.array(self._dir, dtype=float).reshape(-1, 2),
+                         footprint_radius=np.array(self._radius, dtype=float),
+                         paper_mask=self._raster.mask().copy())
+
+    def _substeps(self, xy: np.ndarray, depth: float) -> list[tuple[np.ndarray, float]]:
+        if self._last_xy is None:
+            return [(xy, depth)]
+        pressed = self._last_depth > 0.0 and depth > 0.0
+        steps = []
+        for k in range(1, INK_SUBSTEPS + 1):
+            a = k / INK_SUBSTEPS
+            sub_xy = (1.0 - a) * self._last_xy + a * xy
+            if pressed:
+                sub_depth = (1.0 - a) * self._last_depth + a * depth
+            else:
+                sub_depth = depth if k == INK_SUBSTEPS else 0.0
+            steps.append((sub_xy, sub_depth))
+        return steps
+
+    def _write_texels(self, box_lo: np.ndarray, box_hi: np.ndarray) -> None:
+        """Texels over raster rows i0..i1 and columns j0..j1 (continuous bounds `box_lo`, `box_hi`)."""
+        mask = self._raster.mask()
+        rows, cols = mask.shape
+        i0, j0 = np.maximum(np.floor(box_lo).astype(np.int64), 0)
+        i1, j1 = np.minimum(np.ceil(box_hi).astype(np.int64), [rows - 1, cols - 1])
+        if i1 < i0 or j1 < j0:
+            return
+        c0 = int(np.searchsorted(self._px_of_texel_col, i0, side="left"))
+        c1 = int(np.searchsorted(self._px_of_texel_col, i1, side="right"))
+        increasing = self._px_of_texel_row[::-1]
+        height = len(increasing)
+        r0 = height - int(np.searchsorted(increasing, j1, side="right"))
+        r1 = height - int(np.searchsorted(increasing, j0, side="left"))
+        if c1 <= c0 or r1 <= r0:
+            return
+        # [texel row, texel column] -> mask[raster row under the column, raster column under the row]
+        inked = mask[self._px_of_texel_col[None, c0:c1], self._px_of_texel_row[r0:r1, None]] == INK
+        self._texels[r0:r1, c0:c1] = np.where(inked[:, :, None], self._ink_rgb, self._paper_texels[r0:r1, c0:c1])
+
+    def _set_tuft(self, depth: float) -> bool:
+        """Tuft visual at press depth `depth` in [0, max_depth]; True when it changed."""
+        if depth == self._tuft_depth:
+            return False
+        half_length = self._tuft_size[2]
+        shortened = half_length - depth / 2.0
+        size = self._tuft_size.copy()
+        size[:2] *= np.sqrt(half_length / shortened)
+        size[2] = shortened
+        self._model.geom_size[self._tuft] = size
+        self._model.geom_pos[self._tuft] = self._tuft_pos - (depth / 2.0) * self._tuft_axis
+        self._tuft_depth = depth
+        return True

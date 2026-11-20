@@ -27,21 +27,29 @@ The arm and gripper ids (`ArmIndex`) and `gripper_pen_ctrl` are those of the arm
 
 ### Components
 
-- `CameraRenderer(model, sizes)`: one `mujoco.Renderer` per camera, `sizes` maps a camera name to (height, width).
-  `render(data, camera)` returns (H, W, 3) uint8 with row 0 at the top of the image. `close()` releases the OpenGL
-  contexts.
+- `CameraRenderer(model, sizes)`: one `CameraView` per camera (OpenGL context, `MjrContext`, `MjvScene`, default
+  `MjvOption`, fixed `MjvCamera`), rendered with the steps of `mujoco.Renderer`; `sizes` maps a camera name to (height,
+  width). `render(data, camera)` returns (H, W, 3) uint8 with row 0 at the top of the image.
+  `upload_texture(texture_id)` copies one texture of `model.tex_data` to every camera's context. `close()` releases
+  the OpenGL contexts.
+- `InkModel` (`ink_model.py`): the ink interface, `reset()` and `update(tip_world)` return an `InkChange`
+  (`kinematics`: geom poses changed; `texture_id`: a texture changed), `count()`, `coverage(pressed_targets_xy)`,
+  `record()` → `InkRecord`. Implementations: `InkPool` (pen) and `BrushInk` (brush, `docs/ur3_brush.md`).
 - `InkPool(model, geom_ids, canvas, frame)`: owns the ink count, the dot positions and the pool geoms' `geom_pos` and
   alpha. `update(tip_world)` places one dot when the tip lies below paper top + s × 15 mm (world z 0.758 m; BURGER: dot
   thickness 3 mm + touch tolerance 12 mm above the canvas top): geom `ink_<count>` moves to (tip x, tip y, paper top +
-  s × 1.5 mm) with alpha 1. It places at most one dot per call and raises when the pool is full. `reset()` parks all
-  dots.
+  s × 1.5 mm) with alpha 1, and the change has `kinematics` set. It places at most one dot per call and raises when
+  the pool is full. `reset()` parks all dots. `coverage` is BURGER's (below); `record().dots_xyz` holds the dot
+  centres.
 - `UR3DrawingEnv(scene, renderer, ink, substeps, left_home)`: owns the `MjData`.
   - `reset(q_right)`: right arm at `q_right`, left arm at `left_home`, zero velocities; both grippers' finger joints at
     the pen closure (`left_main_joint` = `gripper_pen_ctrl` = 0.861731, the coupled finger joints from the model's
-    joint equalities); servo controls equal to these joints; `InkPool.reset`; `mj_forward`.
+    joint equalities); servo controls equal to these joints; `InkModel.reset`; `mj_forward`; `upload_texture` when the
+    reset changed a texture.
   - `step(q_target_right)`: the right arm's six servo controls, `substeps` × `mj_step`, `mj_forward` (sites, cameras
-    and contacts of the post-step state), `InkPool.update` with the post-step pen tip, then `mj_kinematics` when a dot
-    was placed, so the next observation shows it.
+    and contacts of the post-step state), `InkModel.update` with the post-step tool tip, then `mj_kinematics` when the
+    change has `kinematics` set and `CameraRenderer.upload_texture` when it has a `texture_id`, so the next
+    observation shows the ink.
   - `observe()` → `StepObservation`: `cam_high` and `right/wrist_cam` images, the right pinch site position and
     quaternion (wxyz), the pen-tip site position, the 14-D joint state and the ink count.
   - `command(q_target_right)` → (14,): the joint targets and gripper commands `step` applies.
@@ -49,9 +57,10 @@ The arm and gripper ids (`ArmIndex`) and `gripper_pen_ctrl` are those of the arm
     geoms in the post-step state.
 - `EpisodeRunner(env, ik, monitor, canvas, frame, ink)`: `run(sequence, index)` → (`canonical.Episode`,
   `EpisodeMetrics`). It owns the IK warm start.
-- `UR3CanonicalOutput(path, language, backend_config)`: wraps BURGER's `CanonicalWriter`; `add(episode)` stores the
-  episode as `ep_<svg_index>`; `close()` completes the file and returns `num_episodes` and `total_steps` of
-  `validate_file(require_painter=True)`.
+- `UR3CanonicalOutput(path, language, backend_config, brush)`: wraps BURGER's `CanonicalWriter`; `add(episode)` stores
+  the episode as `ep_<svg_index>`; `close()` completes the file and returns `num_episodes` and `total_steps` of
+  `validate_file(require_painter=True)`. `brush` is None for the pen tool; for the brush tool the file's robot is
+  `ur3_ag105145_brush` and its generation record `{"tool": "brush", "brush": BrushConfig}`.
 
 14-D layout (real dataset): left arm joints shoulder_pan … wrist_3 (6), left gripper closure, right arm joints (6),
 right gripper closure. A closure is a finger-lookup command c (0 = open, 1 = closed), the `fingers_actuator` control
@@ -74,9 +83,10 @@ divided by its upper control limit 0.931244. The lookup's `left_main_joint` colu
    observation that is not recorded.
 4. `LimitMonitor.measure(q_cmd, targets_world, dt = 0.05 s)` on the commanded joints: the command the real rig would
    receive.
-5. Coverage: `InkMetrics.coverage` of the pen-down targets (BURGER z < 0.035 m) against the dots in world xy, radius
-   2 × 4 mm × s = 4 mm. The pen-down mean tracking error uses the same targets; both are 0 without pen-down targets,
-   as in BURGER.
+5. Coverage: `InkModel.coverage` of the pen-down targets (BURGER z < 0.035 m) in world xy; for the pen
+   `InkMetrics.coverage` against the dots, radius 2 × 4 mm × s = 4 mm. The pen-down mean tracking error uses the same
+   targets; both are 0 without pen-down targets, as in BURGER. The non-None fields of `InkModel.record()` become the
+   arrays `ink_dots_xyz` (pen), `press_depth`, `bristle_dir`, `footprint_radius` and `paper_mask` (brush).
 
 Control runs at 20 Hz (`CONTROL_FREQ`): 30 substeps of 1/600 s per step; `scripts/generate_ur3.py` checks the
 product.
@@ -126,33 +136,46 @@ The 14-D joint stream is not exported.
 
 ```python
 # ur3_draw/scene/sheet_spec.py
+def paper_texture_size(raster_shape: tuple[int, int]) -> tuple[int, int]: ...  # brush paper texture (width, height)
 class SheetSpecBuilder:
-    def __init__(self, canvas: CanvasConfig, base_world: np.ndarray, capacity: int) -> None: ...
-    def apply(self, spec: mujoco.MjSpec) -> None: ...
+    def __init__(self, canvas: CanvasConfig, base_world: np.ndarray) -> None: ...
+    def add_paper(self, spec: mujoco.MjSpec) -> None: ...  # pen: white paper
+    def add_textured_paper(self, spec: mujoco.MjSpec, texture_size: tuple[int, int]) -> None: ...  # brush
+    def add_ink_pool(self, spec: mujoco.MjSpec, capacity: int) -> None: ...  # pen
 
 # ur3_draw/scene/scene_factory.py
-DrawingScene(arm_scene: ArmScene, ink_geom_ids: np.ndarray, canvas: CanvasConfig)
+DrawingScene(arm_scene: ArmScene, ink_geom_ids: np.ndarray, canvas: CanvasConfig, paper_texture_id: int,
+             tuft_geom_id: int)  # ids -1 in the pen scene; ink_geom_ids empty in the brush scene
 class SceneFactory:
-    def drawing_scene(self, canvas: CanvasConfig, ink_capacity: int) -> DrawingScene: ...
+    def drawing_scene(self, canvas: CanvasConfig, ink_capacity: int) -> DrawingScene: ...  # pen
+    def brush_scene(self, canvas: CanvasConfig, brush: BrushConfig) -> DrawingScene: ...
 
 # ur3_draw/runtime/camera_renderer.py
+CameraView(gl, context, scene, option, camera, rect, height, width)
 class CameraRenderer:
     def __init__(self, model: mujoco.MjModel, sizes: dict[str, tuple[int, int]]) -> None: ...  # (height, width)
     def render(self, data: mujoco.MjData, camera: str) -> np.ndarray: ...
+    def upload_texture(self, texture_id: int) -> None: ...
     def close(self) -> None: ...
 
-# ur3_draw/runtime/ink_pool.py
-class InkPool:
-    def __init__(self, model: mujoco.MjModel, geom_ids: np.ndarray, canvas: CanvasConfig, frame: PainterFrame) -> None: ...
-    def reset(self) -> None: ...
-    def update(self, tip_world: np.ndarray) -> bool: ...
+# ur3_draw/runtime/ink_model.py
+InkChange(kinematics: bool, texture_id: int | None)
+InkRecord(dots_xyz, press_depth, bristle_dir, footprint_radius, paper_mask)  # None where the tool has no such data
+class InkModel(Protocol):
+    def reset(self) -> InkChange: ...
+    def update(self, tip_world: np.ndarray) -> InkChange: ...
     def count(self) -> int: ...
-    def positions_world(self) -> np.ndarray: ...
+    def coverage(self, pressed_targets_xy: np.ndarray) -> float: ...
+    def record(self) -> InkRecord: ...
+
+# ur3_draw/runtime/ink_pool.py
+class InkPool:  # InkModel
+    def __init__(self, model: mujoco.MjModel, geom_ids: np.ndarray, canvas: CanvasConfig, frame: PainterFrame) -> None: ...
 
 # ur3_draw/runtime/drawing_env.py
 StepObservation(cam_high, wrist, eef_pos, eef_quat_wxyz, pen_tip_world, joint_state, ink_count)
 class UR3DrawingEnv:
-    def __init__(self, scene: DrawingScene, renderer: CameraRenderer, ink: InkPool, substeps: int,
+    def __init__(self, scene: DrawingScene, renderer: CameraRenderer, ink: InkModel, substeps: int,
                  left_home: np.ndarray) -> None: ...
     def reset(self, q_right: np.ndarray) -> None: ...
     def step(self, q_target_right: np.ndarray) -> None: ...
@@ -166,14 +189,14 @@ EpisodeMetrics(tip_error_mean, tip_error_p95, tip_error_max, tip_error_pen_down_
                contact_steps, limits: LimitReport, ink_count, ink_coverage)
 class EpisodeRunner:
     def __init__(self, env: UR3DrawingEnv, ik: PenIK, monitor: LimitMonitor, canvas: CanvasConfig,
-                 frame: PainterFrame, ink: InkPool) -> None: ...
+                 frame: PainterFrame, ink: InkModel) -> None: ...
     def run(self, sequence: TargetSequence, index: int) -> tuple[canonical.Episode, EpisodeMetrics]: ...
 
 # ur3_draw/runtime/canonical_output.py
 UR3BackendConfig(layout_path, layout_sha256, pen, canvas, mujoco_version, substeps, cam_high_size, wrist_size,
                  ik_iterations, ik_tol_pos, ik_tol_rot, ik_damping, ik_max_step)
 class UR3CanonicalOutput:
-    def __init__(self, path: Path, language: str, backend_config: UR3BackendConfig) -> None: ...
+    def __init__(self, path: Path, language: str, backend_config: UR3BackendConfig, brush: BrushConfig | None) -> None: ...
     def add(self, episode: canonical.Episode) -> None: ...
     def close(self) -> dict[str, int]: ...
 
@@ -185,9 +208,9 @@ class InkMetrics:
     def chamfer(a_xy: np.ndarray, b_xy: np.ndarray) -> float: ...  # (mean a->b + mean b->a) / 2
 ```
 
-State ownership: `UR3DrawingEnv` writes the `MjData`; `InkPool` writes the pool geoms' `geom_pos` and alpha and is
-read by `UR3DrawingEnv.observe` (count) and `EpisodeRunner` (count, positions); `EpisodeRunner` owns the IK warm
-start.
+State ownership: `UR3DrawingEnv` writes the `MjData`; the `InkModel` writes its geoms and textures in the model
+(`InkPool`: the pool geoms' `geom_pos` and alpha) and is read by `UR3DrawingEnv.observe` (count) and `EpisodeRunner`
+(count, coverage, record); `EpisodeRunner` owns the IK warm start.
 
 ## Scripts
 
@@ -201,6 +224,9 @@ Sources, one language per canonical file:
 - `published`: the first `--episodes` episode indices of one `painter-libero-single-v6/<category>` directory, read
   whole (`PublishedActionLayout.PAINTER_TARGET_8D`); the episode index is the `svg_index` attribute and the episode
   task is the language.
+
+Tool, one per canonical file (`--tool`): `pen` (default; `drawing_scene`, `InkPool`) or `brush` (`brush_scene`,
+`BrushInk`, `configs/brush.json`; `docs/ur3_brush.md`).
 
 Steps: ink capacity = the longest sequence of the run; optional hold check (`--hold-check`); `--workers` spawned
 processes take sequence positions from one queue, longest first, and write disjoint part files; `nvidia-smi` sampled
