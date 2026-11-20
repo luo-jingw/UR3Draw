@@ -128,6 +128,22 @@ What a new contributor must read or know before making the first change.
   - Run-time textures use power-of-two sides: a 1188 × 840 texture shifted the minified `cam_high` image by about
     0.5–0.7 px.
 - `Workcell` and `DrawingRig` are defined in `scripts/generate_ur3.py`.
+- Glyph data (`docs/glyph_sources.md`):
+  - `data/glyph_sources/` (88 MB, gitignored) is filled by `bash scripts/fetch_glyph_data.sh`. Pins:
+    - Make Me a Hanzi at `bddc96d41bef78427ed0e034e9f7e31d71fd1b92`;
+    - google/fonts at `cc5661d43cd4f9aad5567033a8e15ca28dc35c86`, for Ma Shan Zheng, Zhi Mang Xing and Noto Serif
+      SC;
+    - LXGW WenKai v1.530.
+
+    The script checks every file's SHA-256.
+  - Licences: Make Me a Hanzi `graphics.txt` is Arphic Public License; the four fonts are SIL OFL 1.1. LXGW WenKai
+    reserves the names 霞鹜, 霞鶩, 落霞孤鹜, 落霞孤鶩 and LXGW.
+  - Noto Serif SC is the variable font from google/fonts (weight 200–900), read at weight 400. The system Noto CJK
+    `.ttc` files are not used.
+  - Stroke order and count of every registered font are Make Me a Hanzi's (PRC).
+  - Pool runs of `scripts/profile_glyph_sources.py` use `OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1`.
+- `python -I` ignores `PYTHONPATH`, so in a worktree it imports the main checkout's packages. Scripts run from a
+  worktree without `-I`.
 - In `nvidia-smi`, EGL rendering processes appear with type "G".
 - The workcell frame is the `ur3_cloth_sim` sim world: x across the table away from the robot bases, y towards the
   left arm, z up, table top at z = 0.75 m (`assets/workcell/real_20261103.json`).

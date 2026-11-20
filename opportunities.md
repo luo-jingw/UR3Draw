@@ -188,3 +188,39 @@ Frames of both cameras with and without bending.
 
 Camera realism of the brush becomes a goal.
 
+# OPT-007
+
+Status: proposed
+
+Area: glyph sources
+
+## Observation
+
+- Registering one glyph takes about 0.34 s in one process. One font's 3,755 GB2312 level-1 characters take
+  192–211 s with 7 processes.
+- AnimCJK at `c63765b1`, under the Arphic licence, has stroke data in the same Kai style for:
+  - traditional Chinese (1,839 characters);
+  - Japanese (7,343);
+  - Korean.
+- KanjiVG (CC BY-SA 3.0) has stroke centrelines with stroke types for Japanese.
+- Two Google Fonts brush fonts, Long Cang and Liu Jian Mao Cao, were not tested.
+
+## Opportunity
+
+- Cache registered glyphs on disk per font and pin version.
+- Add the AnimCJK and KanjiVG sources for other stroke-order standards.
+
+## Expected Mechanism
+
+Hypothesis: cached glyphs remove registration from each batch run, and the extra sources add stroke orders that the
+PRC template does not cover.
+
+## Required Evidence
+
+- Batch wall time with and without the cache.
+- Coverage and licence of each added source.
+
+## Promotion Condition
+
+Repeated batch runs over the same fonts, or a need for non-PRC stroke orders.
+

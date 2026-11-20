@@ -512,3 +512,143 @@ Plan Phase 4: measure the depth error against the planned depth rate, and compar
 target shift.
 
 ## Resolution
+
+# ISSUE-013
+
+Status: open
+
+Area: glyph stroke registration (plan Phase 2)
+
+## Observation
+
+Registration fails on GB2312 level 1 (3,755 characters) for:
+
+| Font | Failed characters | Share |
+|---|---|---|
+| Ma Shan Zheng | 8 | 0.2 % |
+| LXGW WenKai | 7 | 0.2 % |
+| Noto Serif SC | 31 | 0.8 % |
+| Zhi Mang Xing | 100 | 2.7 % |
+
+Of Noto's 31 failures, 14 have a dotted left component (讠, 礻, 衤) and 5 contain 心.
+
+## Impact
+
+Failed characters have no glyph in that font, and batch generation (plan Phase 5) skips them.
+
+## Evidence
+
+`runs/phase2_glyphs/gb2312_level1/flags_<font>.txt`, `reports_<font>.jsonl`, `overlays/<font>_flagged.png`.
+
+## Hypotheses
+
+A smooth whole-glyph deformation plus a per-stroke shift cannot move a whole component that sits differently in the
+font.
+
+## Next Experiment
+
+Register components separately, with an affine fit per component from Make Me a Hanzi's decomposition data, and
+compare the failure counts.
+
+## Resolution
+
+# ISSUE-014
+
+Status: open
+
+Area: glyph stroke registration (plan Phase 2)
+
+## Observation
+
+On the three non-cursive fonts:
+- a template stroke can land between two font strokes and leave a real stroke unassigned. For Noto Serif SC 但 and
+  担, the share of ink assigned is 0.882 and 0.894;
+- 147–691 glyphs per font have a stroke whose share of ink, relative to its share in the template, lies outside
+  [0.5, 2];
+- for Noto Serif SC, the share of strokes with every median sample inside their own outline is 0.887. It is
+  0.932–0.969 for the two Kai fonts.
+
+## Impact
+
+Wrong stroke widths or medians in the brush targets for those glyphs.
+
+## Evidence
+
+`runs/phase2_glyphs/gb2312_level1/summary.json` and the reports per font.
+
+## Hypotheses
+
+- The per-stroke snap minimises the distance from the median to ink only, so two template strokes can claim the same
+  font stroke.
+- On Noto's thin horizontals (2–4 px at 256 px/em), outline simplification and median trimming push median samples
+  out of the outline.
+
+## Next Experiment
+
+- Make the snap cost reward ink not yet claimed by another stroke.
+- Measure the medians-inside share against the partition resolution (256 and 512 px/em).
+
+## Resolution
+
+# ISSUE-015
+
+Status: open
+
+Area: glyph stroke registration (plan Phase 2)
+
+## Observation
+
+Zhi Mang Xing, a running-cursive font, is the least reliable of the four:
+- 100 of 3,755 characters fail, and the deformation folds in 100 glyphs;
+- only 0.827 of strokes have a share ratio within [0.5, 2];
+- the overlap (IoU) between the mapped template and the font ink is 0.54, against 0.65–0.73 for the other fonts.
+
+## Impact
+
+Glyphs registered from cursive fonts do not reliably separate the font's joined strokes into the template's strokes.
+
+## Evidence
+
+`runs/phase2_glyphs/gb2312_level1/summary.json`, `overlays/zhi_mang_xing_*.png`.
+
+## Hypotheses
+
+Joined strokes in cursive writing have no stroke-level counterpart in the regular-script template.
+
+## Next Experiment
+
+Find a stroke-segmented cursive source, or limit registration to regular-script fonts.
+
+## Resolution
+
+# ISSUE-016
+
+Status: open
+
+Area: glyph data licences (plan Phase 2)
+
+## Observation
+
+It is not established whether stroke outlines registered from OFL fonts, or derived from Make Me a Hanzi's
+APL-licensed data, count as modified versions of those works when generated datasets are distributed. LXGW
+WenKai's OFL reserves font names.
+
+The CASIA-OLHWDB download page did not respond from this host, so its access terms are unverified.
+
+## Impact
+
+Redistributing generated brush datasets may carry licence obligations.
+
+## Evidence
+
+`docs/glyph_sources.md` licence table, `data/glyph_sources/*/OFL.txt`, Make Me a Hanzi `COPYING`.
+
+## Hypotheses
+
+None recorded.
+
+## Next Experiment
+
+Check the OFL FAQ and the Arphic Public License text on derived data before any dataset is distributed.
+
+## Resolution
