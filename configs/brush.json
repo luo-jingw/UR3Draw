@@ -1,0 +1,18 @@
+{
+  "tip_offset": 0.05,
+  "handle_diameter": 0.012,
+  "tuft_length": 0.03,
+  "tuft_diameter": 0.01,
+  "k_radius": 0.5,
+  "k_tail": 0.6,
+  "turn_length": 0.004,
+  "tip_set_bias": 0.5,
+  "tip_set_angle_deg": 150.0,
+  "max_depth": 0.014,
+  "ink_rgb": [
+    0.09411764705882353,
+    0.08627450980392157,
+    0.0784313725490196
+  ],
+  "paper_px_per_m": 4000.0
+}

@@ -1,15 +1,18 @@
 """Physics stepping and observation of the UR3 drawing scene.
 
-`UR3DrawingEnv` owns the `MjData` of the drawing scene. The right arm draws; the left arm holds `left_home` (the
-teleoperation home); both grippers hold the pen closure (`ArmScene.gripper_pen_ctrl`).
+`UR3DrawingEnv` owns the `MjData` of the drawing scene. The right arm draws with the scene's tool (pen or brush); the
+left arm holds `left_home` (the teleoperation home); both grippers hold the tool closure (`ArmScene.gripper_pen_ctrl`).
 
 - `reset(q_right)`: right-arm joints at `q_right`, left arm at `left_home`, zero velocities; both grippers' finger
   joints at the pen closure (`left_main_joint` at `gripper_pen_ctrl`, the other finger joints from the model's joint
-  equalities on it); the servo controls equal these joints; ink cleared (`InkPool.reset`); `mj_forward`.
+  equalities on it); the servo controls equal these joints; ink cleared (`InkModel.reset`); `mj_forward`; the ink's
+  texture uploaded when the reset returns one.
 - `step(q_target_right)`: the right arm's six servo controls, `substeps` physics steps, `mj_forward` so that sites,
-  cameras and contacts belong to the post-step state, `InkPool.update` with the post-step pen tip, and
-  `mj_kinematics` when a dot was placed, so the next observation shows it.
-- `observe()`: both camera images and the drawing arm's pinch site, pen tip and the 14-D joint state.
+  cameras and contacts belong to the post-step state, `InkModel.update` with the post-step tool tip, then
+  `mj_kinematics` when the ink changed geom poses and `CameraRenderer.upload_texture` when it changed a texture, so
+  the next observation shows the ink.
+- `observe()`: both camera images and the drawing arm's pinch site, tool tip (site `<arm>/pen_tip`) and the 14-D joint
+  state.
 - `command(q_target_right)`: the 14-D command `step` applies.
 - `arm_contacts()`: contacts of the right arm's collision geoms with the table top or the left arm's collision geoms in
   the post-step state.
@@ -26,7 +29,7 @@ import mujoco
 import numpy as np
 
 from ur3_draw.runtime.camera_renderer import CameraRenderer
-from ur3_draw.runtime.ink_pool import InkPool
+from ur3_draw.runtime.ink_model import InkModel
 from ur3_draw.scene.arm_index import ArmIndex
 from ur3_draw.scene.scene_factory import DrawingScene
 
@@ -48,7 +51,7 @@ class StepObservation:
 
 
 class UR3DrawingEnv:
-    def __init__(self, scene: DrawingScene, renderer: CameraRenderer, ink: InkPool, substeps: int,
+    def __init__(self, scene: DrawingScene, renderer: CameraRenderer, ink: InkModel, substeps: int,
                  left_home: np.ndarray) -> None:
         arm_scene = scene.arm_scene
         self._model = arm_scene.model
@@ -77,16 +80,21 @@ class UR3DrawingEnv:
         for arm in (self._left, self._right):
             self._close_gripper(arm)
             d.ctrl[arm.gripper_actuator_id] = self._gripper_ctrl
-        self._ink.reset()
+        change = self._ink.reset()
         mujoco.mj_forward(m, d)
+        if change.texture_id is not None:
+            self._renderer.upload_texture(change.texture_id)
 
     def step(self, q_target_right: np.ndarray) -> None:
         m, d = self._model, self._data
         d.ctrl[self._right.actuator_ids] = q_target_right
         mujoco.mj_step(m, d, nstep=self._substeps)
         mujoco.mj_forward(m, d)
-        if self._ink.update(d.site_xpos[self._right.pen_tip_site_id]):
+        change = self._ink.update(d.site_xpos[self._right.pen_tip_site_id])
+        if change.kinematics:
             mujoco.mj_kinematics(m, d)
+        if change.texture_id is not None:
+            self._renderer.upload_texture(change.texture_id)
 
     def command(self, q_target_right: np.ndarray) -> np.ndarray:
         """(14,) the joint targets and gripper commands `step(q_target_right)` applies, real dataset layout."""

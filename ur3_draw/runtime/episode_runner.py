@@ -11,8 +11,10 @@ Flow of `EpisodeRunner.run(sequence, index)` for T targets:
    the last step gives the error of step T-1 and is not recorded.
 4. `LimitMonitor.measure` on the commanded joints (the IK solutions sent to the arm) with the targets as tip positions
    and dt = 1 / `CONTROL_FREQ`: the command the real rig would receive.
-5. Ink coverage (`InkMetrics.coverage`, BURGER's definition): pen-down targets, BURGER z < `TOUCH_Z_THRESHOLD`
-   (0.035 m), against the ink dots, both in world xy, radius 2 * `BRUSH_RADIUS` * s (8 mm in BURGER).
+5. Ink: `InkModel.coverage` of the pen-down targets, BURGER z < `TOUCH_Z_THRESHOLD` (0.035 m), in world xy (pen:
+   BURGER's definition, a dot within 2 * `BRUSH_RADIUS` * s, 8 mm in BURGER; brush: on an inked paper-raster pixel),
+   and `InkModel.record`, whose non-None fields become the episode arrays `ink_dots_xyz`, `press_depth`,
+   `bristle_dir`, `footprint_radius` and `paper_mask`.
 
 Tracking errors are Euclidean pen-tip distances in metres; the pen-down mean is over the pen-down targets (0 when there
 are none, as in BURGER). `ik_nonconverged` counts warm-started solves that do not converge.
@@ -22,16 +24,15 @@ from dataclasses import asdict, dataclass
 
 import numpy as np
 from burger.data.canonical import Episode
-from burger.pipeline.svg_trajectory import BRUSH_RADIUS, TOUCH_Z_THRESHOLD
+from burger.pipeline.svg_trajectory import TOUCH_Z_THRESHOLD
 
 from burger_repro.target_sequence import TargetSequence
-from draw_metrics.ink_metrics import InkMetrics
 from ur3_draw.config.canvas_config import CanvasConfig
 from ur3_draw.kinematics.painter_frame import PainterFrame
 from ur3_draw.kinematics.pen_ik import PenIK
 from ur3_draw.kinematics.rig_limits import LimitMonitor, LimitReport
 from ur3_draw.runtime.drawing_env import JOINT_STATE_DIM, StepObservation, UR3DrawingEnv
-from ur3_draw.runtime.ink_pool import InkPool
+from ur3_draw.runtime.ink_model import InkModel, InkRecord
 
 CONTROL_FREQ: int = 20  # Hz, BURGER's control frequency
 
@@ -45,13 +46,13 @@ class EpisodeMetrics:
     ik_nonconverged: int  # warm-started IK solves not converged
     contact_steps: int  # steps whose post-step state has right-arm contacts with the table or the left arm
     limits: LimitReport  # commanded joints, targets as tip positions
-    ink_count: int
-    ink_coverage: float  # BURGER definition, radius 8 mm * s
+    ink_count: int  # InkModel.count: pen dots, brush steps that stamped a footprint
+    ink_coverage: float  # InkModel.coverage of the pen-down targets
 
 
 class EpisodeRunner:
     def __init__(self, env: UR3DrawingEnv, ik: PenIK, monitor: LimitMonitor, canvas: CanvasConfig,
-                 frame: PainterFrame, ink: InkPool) -> None:
+                 frame: PainterFrame, ink: InkModel) -> None:
         self._env = env
         self._ik = ik
         self._monitor = monitor
@@ -89,7 +90,6 @@ class EpisodeRunner:
         tip_after[steps - 1] = env.observe().pen_tip_world
         error = np.linalg.norm(tip_after - world, axis=1)
         pen_down = sequence.targets[:, 2] < TOUCH_Z_THRESHOLD
-        ink_world = self._ink.positions_world()
         metrics = EpisodeMetrics(
             tip_error_mean=float(error.mean()),
             tip_error_p95=float(np.percentile(error, 95)),
@@ -99,15 +99,22 @@ class EpisodeRunner:
             contact_steps=contact_steps,
             limits=self._monitor.measure(q_cmd, world, 1.0 / CONTROL_FREQ),
             ink_count=self._ink.count(),
-            ink_coverage=InkMetrics.coverage(world[pen_down, :2], ink_world[:, :2],
-                                             2 * BRUSH_RADIUS * self._canvas.canvas_map.scale),
+            ink_coverage=self._ink.coverage(world[pen_down, :2]),
         )
         meta = dict(source=asdict(sequence.source), svg_index=int(index), canvas_map=asdict(self._canvas.canvas_map),
                     pen_yaw=float(self._canvas.pen_yaw), **asdict(metrics))
         obs = record.obs(self._frame)
         arrays = dict(targets_world=world, waypoints_painter=painter,
-                      burger_targets_painter=np.asarray(sequence.targets, dtype=float), ink_dots_xyz=ink_world)
+                      burger_targets_painter=np.asarray(sequence.targets, dtype=float),
+                      **EpisodeRunner._ink_arrays(self._ink.record()))
         return Episode(obs=obs, actions=actions, meta=meta, arrays=arrays), metrics
+
+    @staticmethod
+    def _ink_arrays(ink: InkRecord) -> dict[str, np.ndarray]:
+        """The non-None ink record fields under their episode array names."""
+        named = (("ink_dots_xyz", ink.dots_xyz), ("press_depth", ink.press_depth), ("bristle_dir", ink.bristle_dir),
+                 ("footprint_radius", ink.footprint_radius), ("paper_mask", ink.paper_mask))
+        return {name: value for name, value in named if value is not None}
 
 
 class EpisodeRecord:

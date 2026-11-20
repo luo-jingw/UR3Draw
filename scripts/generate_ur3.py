@@ -8,13 +8,16 @@ Sources (one canonical file holds one language):
   (`PublishedActionLayout.PAINTER_TARGET_8D`); the episode index is the `svg_index` attribute (the merge order key)
   and the episode task is the language.
 
+Tools (`--tool`, one per canonical file): `pen` (default; `SceneFactory.drawing_scene` with `InkPool`) or `brush`
+(`SceneFactory.brush_scene` with `BrushInk` and `configs/brush.json`; press depth = paper top - tip-site z).
+
 Run:
-1. Ink capacity: the longest sequence of the run (at most one dot per control step).
-2. `--hold-check`: the drawing scene holds the teleoperation home of both arms for `HOLD_SECONDS`; joint errors and
-   the right pinch-site and pen-tip displacement (`hold.json`).
+1. Ink capacity of the pen: the longest sequence of the run (at most one dot per control step).
+2. `--hold-check`: the drawing scene of the tool holds the teleoperation home of both arms for `HOLD_SECONDS`; joint
+   errors and the right pinch-site and tip displacement (`hold.json`).
 3. `--workers` processes (spawn) take sequences from a shared queue, longest first, so each sequence is drawn by
-   exactly one worker. Each worker builds `SceneFactory.drawing_scene`, `CameraRenderer`, `InkPool`, `UR3DrawingEnv`,
-   `PenIK`, `LimitMonitor`, `EpisodeRunner` and writes its part through `UR3CanonicalOutput`
+   exactly one worker. Each worker builds the tool's drawing scene, `CameraRenderer`, the tool's `InkModel`,
+   `UR3DrawingEnv`, `PenIK`, `LimitMonitor`, `EpisodeRunner` and writes its part through `UR3CanonicalOutput`
    (`parts/part_<rank>.canonical.h5`). Per episode it logs the step count, the run and write times and the
    `EpisodeMetrics` (`worker_<rank>.jsonl`); at the end its peak RSS (`worker_<rank>.json`).
 4. While the workers run, `nvidia-smi` is sampled every second (`gpu_samples.csv`): device memory and the memory of
@@ -67,15 +70,18 @@ from burger_repro.target_sequence import (
     TargetSequence,
     TargetSequenceFactory,
 )
+from ur3_draw.config.brush_config import BrushConfig
 from ur3_draw.config.canvas_config import CanvasConfig
 from ur3_draw.config.pen_config import PenConfig
 from ur3_draw.kinematics.painter_frame import PainterFrame
 from ur3_draw.kinematics.pen_ik import PenIK
 from ur3_draw.kinematics.rig_limits import LimitMonitor, LimitReport, RigLimits
+from ur3_draw.runtime.brush_ink import BrushInk
 from ur3_draw.runtime.camera_renderer import CameraRenderer
 from ur3_draw.runtime.canonical_output import UR3BackendConfig, UR3CanonicalOutput
 from ur3_draw.runtime.drawing_env import CAM_HIGH, WRIST_CAMERA, UR3DrawingEnv
 from ur3_draw.runtime.episode_runner import CONTROL_FREQ, EpisodeMetrics, EpisodeRunner
+from ur3_draw.runtime.ink_model import InkModel
 from ur3_draw.runtime.ink_pool import InkPool
 from ur3_draw.scene.scene_factory import DrawingScene, SceneFactory
 from ur3_draw.scene.workcell_layout import WorkcellLayout
@@ -83,6 +89,8 @@ from ur3_draw.scene.workcell_layout import WorkcellLayout
 REPOSITORY_ROOT: Path = Path(__file__).resolve().parents[1]
 LAYOUT: str = "assets/workcell/real_20261103.json"  # relative to the repository root
 PEN: Path = REPOSITORY_ROOT / "configs/pen.json"
+BRUSH: Path = REPOSITORY_ROOT / "configs/brush.json"
+TOOLS: tuple[str, str] = ("pen", "brush")
 CANVAS: Path = REPOSITORY_ROOT / "configs/canvas.json"
 BASE_SCENE: Path = REPOSITORY_ROOT / "scenes/drawing_base.xml"
 OUTPUT_ROOT: Path = REPOSITORY_ROOT / "data/generated/ur3"
@@ -125,6 +133,7 @@ class WorkerConfig:
     summary: str
     backend: UR3BackendConfig
     language: str
+    tool: str  # "pen" | "brush"
 
 
 @dataclass(frozen=True)
@@ -168,6 +177,7 @@ class Workcell:
     def __init__(self) -> None:
         self.layout = WorkcellLayout.load(REPOSITORY_ROOT / LAYOUT)
         self.pen = PenConfig.load(PEN)
+        self.brush = BrushConfig.load(BRUSH)
         self.canvas = CanvasConfig.load(CANVAS)
         self.frame = PainterFrame(origin_world=np.asarray(self.layout.right.pos, dtype=float))
         self.factory = SceneFactory(self.layout, self.pen, BASE_SCENE)
@@ -181,15 +191,25 @@ class Workcell:
 
 
 class DrawingRig:
-    """Drawing scene with its renderer, ink pool, environment, IK, monitor and episode runner."""
+    """Drawing scene of one tool with its renderer, ink model, environment, IK, monitor and episode runner.
+    `capacity`: the pen's ink pool (unused by the brush)."""
 
-    def __init__(self, cell: Workcell, capacity: int, backend: UR3BackendConfig) -> None:
-        self.scene: DrawingScene = cell.factory.drawing_scene(cell.canvas, capacity)
+    def __init__(self, cell: Workcell, capacity: int, backend: UR3BackendConfig, tool: str) -> None:
+        if tool not in TOOLS:
+            raise ValueError(f"tool {tool!r}, expected one of {TOOLS}")
+        if tool == "pen":
+            self.scene: DrawingScene = cell.factory.drawing_scene(cell.canvas, capacity)
+        else:
+            self.scene = cell.factory.brush_scene(cell.canvas, cell.brush)
         model = self.scene.arm_scene.model
         if abs(SUBSTEPS * model.opt.timestep - 1.0 / CONTROL_FREQ) > 1e-12:
             raise ValueError(f"{SUBSTEPS} substeps of {model.opt.timestep} s do not make 1 / {CONTROL_FREQ} s")
         self.renderer = CameraRenderer(model, {CAM_HIGH: backend.cam_high_size, WRIST_CAMERA: backend.wrist_size})
-        self.ink = InkPool(model, self.scene.ink_geom_ids, cell.canvas, cell.frame)
+        if tool == "pen":
+            self.ink: InkModel = InkPool(model, self.scene.ink_geom_ids, cell.canvas, cell.frame)
+        else:
+            self.ink = BrushInk(model, self.scene.paper_texture_id, self.scene.tuft_geom_id, cell.canvas, cell.frame,
+                                cell.brush)
         self.env = UR3DrawingEnv(self.scene, self.renderer, self.ink, SUBSTEPS, cell.layout.home_left)
         self.ik = PenIK(self.scene.arm_scene, IK_ITERATIONS, IK_TOL_POS, IK_TOL_ROT, IK_DAMPING, IK_MAX_STEP)
         self.monitor = LimitMonitor(self.scene.arm_scene, RigLimits())
@@ -237,8 +257,10 @@ class Worker:
     def run(config: WorkerConfig, jobs: list[SequenceJob], todo: "multiprocessing.Queue[int]") -> None:
         """Draws the jobs at the positions taken from `todo` until it yields -1."""
         t_start = time.perf_counter()
-        rig = DrawingRig(Workcell(), config.capacity, config.backend)
-        output = UR3CanonicalOutput(Path(config.part), config.language, config.backend)
+        cell = Workcell()
+        rig = DrawingRig(cell, config.capacity, config.backend, config.tool)
+        output = UR3CanonicalOutput(Path(config.part), config.language, config.backend,
+                                    cell.brush if config.tool == "brush" else None)
         setup_s = time.perf_counter() - t_start
         episodes = steps = 0
         run_s = write_s = 0.0
@@ -344,8 +366,8 @@ class HoldCheck:
     starting at rest at home."""
 
     @staticmethod
-    def run(cell: Workcell, backend: UR3BackendConfig) -> HoldResult:
-        rig = DrawingRig(cell, 1, backend)
+    def run(cell: Workcell, backend: UR3BackendConfig, tool: str) -> HoldResult:
+        rig = DrawingRig(cell, 1, backend, tool)
         home = np.concatenate([cell.layout.home_left, [0.0], cell.layout.home_right, [0.0]])
         arm_joints = np.r_[0:6, 7:13]
         rig.env.reset(cell.layout.home_right)
@@ -482,6 +504,7 @@ def main() -> None:
     parser.add_argument("--run", required=True)
     parser.add_argument("--name", required=True)
     parser.add_argument("--workers", type=int, default=1)
+    parser.add_argument("--tool", choices=TOOLS, default="pen")
     parser.add_argument("--obs-dir", type=Path, required=True)
     parser.add_argument("--cam-high-size", type=int, nargs=2, default=CAM_HIGH_SIZE, metavar=("H", "W"))
     parser.add_argument("--wrist-size", type=int, nargs=2, default=WRIST_SIZE, metavar=("H", "W"))
@@ -519,7 +542,7 @@ def main() -> None:
                                   (args.wrist_size[0], args.wrist_size[1]))
     catalog_s = time.perf_counter() - t_start
 
-    hold = HoldCheck.run(cell, backend) if args.hold_check else None
+    hold = HoldCheck.run(cell, backend, args.tool) if args.hold_check else None
     if hold is not None:
         (obs_dir / "hold.json").write_text(json.dumps(asdict(hold), indent=2) + "\n")
 
@@ -532,7 +555,7 @@ def main() -> None:
         todo.put(-1)
     configs = [WorkerConfig(rank=r, capacity=capacity, part=str(parts_dir / f"part_{r}.canonical.h5"),
                             log=str(obs_dir / f"worker_{r}.jsonl"), summary=str(obs_dir / f"worker_{r}.json"),
-                            backend=backend, language=languages[0]) for r in range(workers)]
+                            backend=backend, language=languages[0], tool=args.tool) for r in range(workers)]
     processes = [ctx.Process(target=Worker.run, args=(c, jobs, todo)) for c in configs]
     sampler = GpuSampler(obs_dir / "gpu_samples.csv")
     t_gen = time.perf_counter()
@@ -572,7 +595,8 @@ def main() -> None:
     run_s = np.array([e["run_s"] for e in logs])
     steps = np.array([e["steps"] for e in logs])
     summary = dict(
-        source=args.source, canonical=str(canonical), language=languages[0], sequences=len(jobs), workers=workers,
+        source=args.source, tool=args.tool, canonical=str(canonical), language=languages[0], sequences=len(jobs),
+        workers=workers,
         ink_capacity=capacity, validate_file=dict(num_episodes=int(validation["num_episodes"]),
                                                   total_steps=total_steps, cameras=validation["cameras"]),
         wall_s=dict(catalog=catalog_s, generate=generate_s, merge_and_validate=merge_s,
