@@ -104,7 +104,7 @@ As listed under Interface, one file each.
 
 ## Phase 1
 
-Phase Status: active
+Phase Status: completed
 
 Round: 1
 
@@ -137,7 +137,7 @@ Install log (time, size); `pipeline.json` and rendered images (arm visible, text
 
 ## Phase 2
 
-Phase Status: active
+Phase Status: completed
 
 Round: 1
 
@@ -169,7 +169,7 @@ None.
 
 ## Phase 3
 
-Phase Status: pending
+Phase Status: active
 
 Round: 2
 

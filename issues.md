@@ -424,27 +424,41 @@ None of the physical tufts is a reliable reference for brush footprints.
 - The MuJoCo flex tuft (flex_qs) gives continuous strokes whose width grows with depth (1.4–5.8 mm for d = 2–14 mm),
   but it is not converged axially: 11 and 21 sections give lead −6.8 and +1.2 mm at d = 10 mm.
 - Touchdown penetration reaches 0.8–7.2 mm in MuJoCo, the same on CPU and Warp.
+- The same two behaviours appear in Isaac Sim 6.2 and Newton 1.8:
+  - Isaac PhysX chains and Newton Cosserat rods (`add_rod`, `SolverVBD`) match the MuJoCo dry chains within about
+    2 mm in width at d ≥ 6 mm and stay bistable: in Isaac the mode switches with heading at d = 2–6 mm and 64 solver
+    iterations switch splay to fold-back; in Newton the state changes with the timestep (d = 10 mm width 30.4–39.7 mm
+    over Δt 0.25–2 ms).
+  - The tetrahedral tuft (the same `flex_mesh`) buckles sideways at the vertical press in Isaac FEM and in Newton
+    VBD, towards a direction fixed by the mesh (Isaac: −103° to −134° depending on the section count), then trails as
+    a 1–3 mm strip; when the drag heading points at the buckled tip it is pushed ahead (lead up to +17 mm). Newton
+    VBD converges in timestep and iterations; neither engine converges per case along the bristle axis at
+    d ≥ 6 mm, although Newton's means from 21 to 31 sections agree within 1.3 mm.
 
 ## Impact
 
-The footprint parameters fitted to flex_qs are an alternative to compare against, not a calibration.
+The footprint parameters fitted to flex_qs are an alternative to compare against, not a calibration. No engine
+measured so far gives a physical reference for the kinematic footprint.
 
 ## Evidence
 
 `docs/engine_comparison.md`; `runs/phase3_engines/analysis/footprint_maps.png` and the sensitivity tables;
-`runs/phase3_engines/footprint_fit.json`.
+`runs/phase3_engines/footprint_fit.json`; `runs/engine_isaac/analysis/`, `runs/engine_newton/analysis/` and
+`runs/engine_newton/grid_analysis/`.
 
 ## Hypotheses
 
 - Converging bristles without bristle–bristle contact buckle in an arbitrary direction at the vertical press.
 - MuJoCo's contact stiffness scales with mass, while the bristles act as rigid struts along their length.
+- The FEM buckling direction comes from the asymmetric section triangulation and tetrahedron split of `flex_mesh`.
 
 ## Next Experiment
 
-- Parallel, non-overlapping bristles with self-collision, or a press that starts while already moving.
-- A flex tuft with 31 sections and a convergence check at every depth.
-- A rod model with bend and twist stiffness: Newton's `add_rod` with `SolverVBD`, which is installed but was not
-  run.
+- A press that starts while already moving.
+- Parallel, non-overlapping bristles with bristle–bristle contact: Newton supports rod–rod contact, but the
+  converging tuft's tips overlap at rest and the contact pushes them apart before touchdown.
+- A mirror-symmetric section mesh, and the mesh rotated with the heading, to test the buckling hypothesis.
+- Newton VBD at 41 sections; rods at Δt ≤ 0.125 ms.
 
 ## Resolution
 
@@ -652,3 +666,38 @@ Plot IoU against each character's share of short strokes, and compare per-stroke
 
 ## Resolution
 
+
+# ISSUE-024
+
+Status: open
+
+Area: GPU FEM bristle tufts (engine comparison)
+
+## Observation
+
+- Isaac Sim PhysX FEM: two runs of the same case first differ by about 1e-9 m at 50 ms, before any contact, and end
+  0.5–14 mm apart in the maximum node difference (7 repeated pairs of turn d = 10 mm); 0 of 16 repeated cases are
+  bitwise equal. PhysX enhanced determinism changes nothing. Footprint metrics of repeats differ by a median below
+  0.06 mm and at most 2.6 mm.
+- Newton VBD FEM: a one-world replay is bitwise equal, but identical worlds in one batch end 1.18 mm (64 worlds) and
+  1.27 mm (256 worlds) apart. Newton rods and Isaac chains stay bitwise equal.
+
+## Impact
+
+FEM traces from these engines cannot be replayed exactly, so a batch of FEM brush episodes would not be reproducible.
+
+## Evidence
+
+`runs/engine_isaac/traces/`, `runs/engine_newton/batch/batch_vbd_fem.json`.
+
+## Hypotheses
+
+The GPU solvers accumulate per-vertex contributions in a non-deterministic order, and the buckling at the press
+amplifies the round-off.
+
+## Next Experiment
+
+Newton batches with `SolverVBD(deterministic=...)` and the deterministic collision pipeline; Isaac FEM on the CPU
+device, if PhysX supports deformables there.
+
+## Resolution

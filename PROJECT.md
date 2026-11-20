@@ -46,15 +46,32 @@ layout matches the real rig. The literature context is the `vla-drawing-writing`
     later); `.venv-maniskill` uses torch 2.7.0+cu128 instead of BURGER's 2.6.0+cu124 (`docs/burger_reproduction.md`).
   - SAPIEN stores its PhysX GPU library in `~/.sapien/physx/`, shared by every SAPIEN environment of this account.
   - Engine environments for the comparison in `docs/engine_comparison.md` are created by
-    `scripts/setup_engine_envs.sh` under `third_party/engines/` (9.5 GB in total):
+    `scripts/setup_engine_envs.sh` under `third_party/engines/` (33 GB in total, of which `isaacsim` 24 GB):
     - `genesis`: Python 3.12, genesis-world 1.4.7, torch 2.9.1+cu128 (Genesis warns that torch below 2.8 is
       unsupported), and mujoco 4.0.1 as Genesis's MJCF parser;
     - `pybullet`: Python 3.11, because PyPI has no cp312 wheel; pybullet 3.2.7;
-    - `newton`: Python 3.12, newton[sim] 1.8.0, warp-lang 1.19.0, mujoco-warp 3.17.0. Its Warp kernel cache is
-      `third_party/engines/newton/warp_cache`.
+    - `newton`: Python 3.12, newton[sim] 1.8.0, warp-lang 1.19.0, mujoco-warp 3.17.0, trimesh 5.2.1 (needed by
+      `add_mjcf` to load meshes) and pillow 13.0.0. Its Warp kernel cache is `third_party/engines/newton/warp_cache`.
+    - `isaacsim`: Python 3.12, `isaacsim[all,extscache]` 6.2.0.0 (Kit 110.4.0, omni.physx 110.4.4, torch 2.11.0,
+      mujoco 3.12.0, mujoco-usd-converter 0.6.1), 23.8 GB; uv needs `--index-strategy unsafe-best-match`. Every run
+      needs `OMNI_KIT_ACCEPT_EULA=YES` (NVIDIA Omniverse licence agreement, accepted for this project). Headless start
+      takes about 12 s; Kit holds 2.8 GB of GPU memory before physics is built and a bench process about 7.5 GB RSS.
+      Kit writes its cache and logs inside the venv (`isaacsim/kit/`).
+  - Engine quirks met in `experiments/engine_compare/`:
+    - Isaac Sim's MJCF converter resolves the meshes of `<attach>`ed models from the top-level file's directory, so the
+      UR3 + AG-105 MJCF is first rewritten by MuJoCo with absolute mesh paths; the converted USD needs its "Physics"
+      variant set to "physx". PhysX FEM needs the stage in millimetres (it skips tetrahedra with 6·volume ≤ 1e-9
+      stage units³). On the GPU pipeline, kinematic targets of rigid-body views and vertex attachments to kinematic
+      bodies do not follow the body; nodal kinematic targets do. PhysX articulations allow at most 64 links.
+    - Newton's `add_mjcf` silently drops `<attach>`ed models and imports no MJCF cameras; the MuJoCo-flattened MJCF
+      plus a mesh resolver loads the full arm and gripper. `SensorCamera` renders headless; `Model.shape_color` changes
+      are visible at run time, textures change only through a private path. `SolverVBD` has no joint armature;
+      `SolverXPBD` rejects rod joints and applies particle–particle contact whenever `particle_max_radius > 0`.
   - GPU memory of the alternatives:
     - Genesis held 2,668 MiB for one environment even with `QD_DEVICE_MEMORY_GB=0.25`;
     - MuJoCo Warp used 682–1,034 MiB for 1–256 worlds of the bristle tuft;
+    - Newton native tufts 600–640 MiB at 1 world and 864–962 MiB at 256 worlds;
+    - Isaac Sim 3.3–4.4 GB per tuft process;
     - Isaac Sim 6.x requires a GPU with at least 16 GB and 32 GB of RAM.
   - Linux user `<user>` runs GPU jobs of about 2.3–4.8 GB on this machine.
 

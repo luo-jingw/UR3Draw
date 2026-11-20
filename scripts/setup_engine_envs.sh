@@ -35,7 +35,8 @@ install_pybullet() {
 install_newton() {
   local venv="$1"
   uv venv -q --python 3.12 "$venv"
-  UV_NO_CONFIG=1 uv pip install -q --python "$venv/bin/python" "newton[sim]==$NEWTON_VERSION"
+  # trimesh: add_mjcf loads meshes with it; pillow: PNG output of the pipeline check
+  UV_NO_CONFIG=1 uv pip install -q --python "$venv/bin/python" "newton[sim]==$NEWTON_VERSION" "trimesh==5.2.1" "pillow==13.0.0"
 }
 
 install_isaacsim() {
