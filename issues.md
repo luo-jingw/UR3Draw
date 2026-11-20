@@ -1,235 +1,3 @@
-# ISSUE-001
-
-Status: resolved
-
-Area: published data (`burger_repro`, Phase 2)
-
-## Observation
-
-`maniskill/single` actions are 7-D `[x, y, z, π, 0, 0, end]` with targets in the robot-base frame, not the 8-D
-painter-absolute-target-v1 layout. The six terminal rows of each inspected episode are not drawing targets:
-
-| Row | Action xyz | end |
-|---|---|---|
-| T−7 | lift target, z = 0.11 | 0 |
-| T−6 | equal to `state[:3]`, the world-frame TCP position (x about 0.615 m below the drawing range) | 0 |
-| T−5 … T−1 | (0, 0, 0.35) | 1 |
-
-## Impact
-
-Phase 2 as approved required A == 8 in `TargetSequenceFactory.from_published` and built
-`configs/burger_region.json` and the Phase 7 source from `maniskill/single`. Neither works on this data. Phase 2 is
-blocked until the revised plan is approved.
-
-## Evidence
-
-- `maniskill/single/manifest.json` at revision `98ca7f88225faa7048769664db160c7d8af672e6`: state 8 / action 7 for all
-  132 categories, no wrist camera. The dataset card: the LIBERO collection has 8-D actions, the other five
-  collections have 7-D actions.
-- `maniskill/single/guitar` episodes 0 and 1, read by HTTP range from the shard; every member's SHA-256 matches the
-  shard's `_archive_manifest.json`:
-
-  | Episode | T | Hold row | Hold row xyz | End rows |
-  |---|---|---|---|---|
-  | 0 | 657 | 651 | (0.016, 0.036, 0.038) | 652–656 |
-  | 1 | 865 | 859 | (−0.232, 0.097, 0.043) | 860–864 |
-
-  On drawing rows, the median distance between `action[:3] − (0.615, 0, 0)` and the next state is 3.20 mm and
-  1.64 mm.
-- The 10 selected shards have the same LFS SHA-256 as at revision `29bca61e`, which BURGER
-  `docs/PUBLISHED_DATASET_REVIEW.md` audited ("Confirmed historical ManiSkill hold-frame defect": one episode from
-  every `single`, `in_out` and `left_right` task, 344 ManiSkill episodes with the defect).
-- `painter-libero-single-v6/guitar` episode 0 (T = 1179): dims 3–6 constant at (π, 0, 0, 1), end on exactly the last
-  5 rows.
-- Raw evidence: `runs/phase2/blocker_evidence/` (selection with sizes and LFS SHA-256, action dumps, the scripts that
-  produced them).
-
-## Hypotheses
-
-Every `maniskill/single` episode ends with the same six rows. The upstream audit covered one episode per task.
-
-## Next Experiment
-
-Over all episodes of the 10 downloaded shards: count episodes with the six-row pattern (row T−6 equal to
-`state[:3]`, rows T−5 … T−1 equal to (0, 0, 0.35) with end = 1), count episodes without it, and record the hold
-row's z.
-
-## Resolution
-
-The plan was revised (Phase 2 → `PublishedActionLayout`): `maniskill/single` episodes are read with the six
-terminal rows removed after an exact pattern check, and the drawing region and the UR3 retargeting source come from
-`painter-libero-single-v6`.
-
-Measured over all 1,086 episodes of the 10 downloaded shards (`runs/phase2/maniskill_terminal.csv`):
-- all 1,086 end with five rows (0, 0, 0.35, π, 0, 0, 1), the end flag on exactly those rows;
-- in 933 episodes row T−6 equals `state[:3]` exactly; in the other 153 it differs by 0.83–1.19 µm (maximum over
-  axes) and is otherwise the same world-frame hold row. The exact check rejects those 153 (butterfly 34, police_car
-  24, horse 20, guitar 18, bicycle 16, elephant 13, alarm_clock 12, backpack 7, birthday_cake 6, train 3);
-- hold-row z: accepted episodes 0.0295–0.0643 m (p50 0.0401, 16 below 0.035), rejected episodes 0.0195–0.6377 m
-  (p50 0.2269, 3 below 0.035).
-
-Published `maniskill/single` profiles therefore cover 933 episodes, 78–107 per category. The collection is used only
-for the Phase 3 comparison.
-
-
-# ISSUE-002
-
-Status: resolved
-
-Area: UR3 scene (`ur3_draw/scene`, Phases 4 and 6)
-
-## Observation
-
-The arm scene sags when the servos hold teleoperation home: after 1 s the maximum joint error is 3.92 mrad, the
-pinch site moves 3.6 mm and the pen tip 4.1 mm.
-
-## Impact
-
-A pose-dependent static offset of a few millimetres in the pen-tip tracking, compared with an ink threshold of
-15 mm × s and a dot radius of 4 mm × s.
-
-## Evidence
-
-- `runs/phase4/check_scene.json` → `hold`; `docs/ur3_scene.md`.
-- The arm bodies have `gravcomp` 1 with actuator gravity compensation; the AG-105 bodies (about 1.3 kg) have none.
-  This matches `ur3_cloth_sim`'s `ur3_cloth/workcell_spec.py`.
-- `ur3_cloth_sim`'s `pick_place_sim/sim_scene.py` sets `gravcomp` 1 on every `left/` and `right/` body and notes
-  that the joints sit about 4 mrad below their targets without it.
-
-## Hypotheses
-
-Gravity on the uncompensated gripper bodies causes the offset; with `gravcomp` 1 on them the hold error drops to the
-servo's dynamic error.
-
-## Next Experiment
-
-Phase 6: hold at teleoperation home in the drawing scene (`gravcomp` 1 on every arm and gripper body) and measure the
-joint error and pen-tip displacement after 1 s.
-
-## Resolution
-
-Gravity on the uncompensated gripper bodies caused the sag. The drawing scene (`SceneFactory.drawing_scene`) sets
-`gravcomp` 1 on every `left/` and `right/` body, grippers included. Holding teleoperation home for 1 s through
-`UR3DrawingEnv` (20 control steps with the home targets):
-
-| Scene | Maximum joint error, left / right | Pen-tip displacement |
-|---|---|---|
-| Drawing scene | 7.7e−14 / 6.3e−14 rad | 2.6e−14 m |
-| Arm scene (workcell values) | 3.916e−3 / 3.919e−3 rad | 4.058e−3 m |
-
-While the 132 SVG samples are drawn, the left arm stays within 4.1e−13 rad of home. Evidence: `runs/phase6/hold.json`,
-`docs/ur3_generator.md`.
-
-# ISSUE-003
-
-Status: resolved
-
-Area: UR3 kinematics (`ur3_draw/kinematics/canvas_fit.py`, Phase 5)
-
-## Observation
-
-The reachability scan does not determine the pen yaw ψ. 17 of 24 yaws have identical ok sets; the other 7
-(165°–225°) lose 1–14 cells to gripper contacts at painter x 0.03–0.08 m, y 0.45–0.47 m, far from the canvas.
-Inside the fitted canvas box, margins differ across yaws only at IK-tolerance level (0.003°, 0.09 mm). The fit chose
-ψ = 0 through a tie rule (tolerance 0.05 band units, then the smallest yaw index).
-
-## Impact
-
-ψ sets wrist_3 and therefore the orientation of the wrist camera and the gripper in every image, and how much of the
-pen `cam_high` sees. A tie rule based on the yaw index makes that choice arbitrary.
-
-## Evidence
-
-- `runs/phase5/scan_reachability.json`, `docs/ur3_kinematics.md`.
-- The pen axis is the wrist_3 axis: the pen tip is 3.0 µm from it, at 2.1e-6°.
-- Visible pen area in `cam_high` at the canvas centre: 108–417 px over yaw, with a period of 180° and maxima at 120°
-  and 300°; 111 px at ψ = 0.
-- Before the tie rule existed, numerical noise selected 330°.
-
-## Hypotheses
-
-The yaw needs a criterion outside reachability. Candidates: the right hand's yaw at teleoperation home (90°), the
-pen's visibility in `cam_high`, or the wrist-camera view.
-
-## Next Experiment
-
-`runs/phase5/exp/`: compare ψ = 0°, 90° and 120° at the fitted canvas. Measure margins, the wrist_3 range over the
-1,242 sequences, the visible pen area, and the wrist-camera view.
-
-## Resolution
-
-ψ = 90°, the right hand's yaw at teleoperation home (pinch y along world +y), recorded in plan.md → Constraints.
-The three-height scan (Phase 8) gives every yaw the same 2,182 ok points and a fit at s = 0.5, centre (0.295, 0.0) m,
-with scores 3.3972–3.3994 band units (best 3.39937 at 30°); all 24 yaws are tied within 0.05, and ψ = 90° scores
-3.39919. `CanvasFit.fit` takes the pen yaw and raises unless it is tied with the best fit.
-
-| ψ | wrist_3 at the canvas centre | wrist_3 over the 1,242 sequences | Pen pixels in `cam_high` |
-|---|---|---|---|
-| 0° | 1.180 rad | 0.689 … 1.524 rad | 106 |
-| 90° | −0.391 rad | −0.881 … −0.047 rad | 303 |
-| 120° | −0.914 rad | −1.405 … −0.571 rad | 390 |
-
-The wrist camera keeps the pen tip at (160.0, 128.3) px at every yaw. Evidence: `runs/phase5/exp/e2/`,
-`runs/phase8/scan_reachability.json`, `docs/ur3_kinematics.md`.
-
-# ISSUE-004
-
-Status: resolved
-
-Area: UR3 kinematics (`ur3_draw/kinematics/reachability.py`, Phases 5 and 7)
-
-## Observation
-
-The scan checks two heights, the paper top and paper top + 0.045 m (BURGER's lift height at s = 0.5). The end
-ramp of `painter-libero-single-v6` episodes rises to BURGER z = 0.25 m, which maps to 0.115 m above the paper.
-Near the far canvas edge the ramp leaves the rig boundary:
-- 14 steps below the 15° elbow minimum (lowest 3.83°) in 10 episodes;
-- 20 steps in the elbow band;
-- 2 joint-speed violations (2.93 rad/s).
-
-19 episodes are affected, 2 in `alarm_clock` and 17 in `train`. All of them end 0.424–0.433 m from the base axis.
-
-## Impact
-
-Phase 7 retargets `painter-libero-single-v6`. Episodes that end near the far edge would contain rig-boundary
-violations. IK still converges on all 22,199 ramp steps.
-
-## Evidence
-
-`runs/phase5/trajectories.csv` and `docs/ur3_kinematics.md`: warm-started IK and `LimitMonitor` over the 1,242
-sequences of `configs/burger_region.json`. The SVG sequences, which end at 0.045 m above the paper, violate no
-limit (minimum elbow 52.3°, maximum joint speed 0.57 rad/s).
-
-## Hypotheses
-
-Requiring the ramp-top height in the scan's ok criterion moves or shrinks the fitted canvas, so that the ramp stays
-within the boundary.
-
-## Next Experiment
-
-`runs/phase5/exp/`: scan with a third height of paper top + 0.115 m, refit, and repeat the IK and limit check over
-the 1,242 sequences.
-
-## Resolution
-
-The scan's ok criterion includes the end-ramp top, paper top + 0.115 m = 0.23 s_max (Phase 8). The ok set shrinks
-from 2,791 to 2,182 points per yaw. The canvas centre moves from (0.335, 0.0) to (0.295, 0.0) m in the painter frame;
-s stays 0.5 and the paper stays A4.
-
-Over the 1,242 sequences at ψ = 90°, no warm-started step fails, no target lies outside ok cells, and no step leaves
-the rig boundary or the speed limits:
-
-| Measure | Two-height fit | Three-height fit |
-|---|---|---|
-| Minimum elbow bend on the LIBERO end ramps | 3.83° | 41.2° |
-| Steps in the elbow band | 20 | 0 |
-| Maximum joint speed | 2.93 rad/s | 0.625 rad/s |
-| Minimum wrist-axis distance | — | 0.130 m |
-
-The minimum box margins drop to 17.6° (elbow) and 0.068 m (wrist axis), a score of 3.40 band units against 4.97. The
-paper's near edge is 0.0315 m from the right mounting plate. Evidence: `runs/phase5/exp/e1/`, `runs/phase8/`,
-`docs/ur3_kinematics.md`.
-
 # ISSUE-005
 
 Status: open
@@ -389,54 +157,6 @@ UR3-specific export.
 
 ## Resolution
 
-# ISSUE-009
-
-Status: resolved
-
-Area: brush footprint model (plan Phase 1)
-
-## Observation
-
-On a constant-depth circle with the tip-set brush, the measured stroke width at heading 135° is 11.40 mm. The
-prediction of `swept_width` with the local bristle direction is 8.00 mm. At every other heading the error is −0.25 to
-+0.05 mm.
-
-## Impact
-
-Depth planning that inverts `swept_width` (plan Phase 4) mispredicts width where the stroke heading is close to the
-tip-set direction.
-
-## Evidence
-
-`runs/phase1_brush/` footprint tables (`scripts/check_brush.py footprint`), `docs/ur3_brush.md`.
-
-## Hypotheses
-
-The equilibrium bristle direction is normalize(0.5 · (−heading) + 0.5 · tip set). It is undefined when the heading
-equals the tip-set direction (150°), so the bristles swing by about 170° over about 16 mm of arc. The swept width
-then is not a function of the local direction.
-
-## Next Experiment
-
-Compare the measured width near 150° with a model that limits the bristle turn rate, or plan headings within a band
-around the tip-set direction as transitions. Compare with the physical bristle benchmark of plan Phase 3.
-
-## Resolution
-
-The direction planner of plan Phase 4 (`ur3_draw/brush_planning/press_planner.py`) simulates the bristle swing with 8
-sub-steps per sample and inverts `swept_width` per sample.
-
-On a synthetic arc that crosses the tip-set direction, at a constant target width of 6 mm and with ideal tracking:
-
-| Planner | Mean absolute width error | Within ±30° of the tip set | Maximum width |
-|---|---|---|---|
-| naive | 1.93 mm | — | 9.7 mm |
-| direction | 0.20 mm | 0.19 mm | 6.4 mm |
-
-The model's local-direction prediction error remains, and planning compensates for it. On real glyphs, the residual
-width error inside a band of ±20° around the tip-set direction is tracked in ISSUE-021.
-
-
 # ISSUE-010
 
 Status: open
@@ -477,6 +197,13 @@ Area: brush runtime performance (plan Phase 1)
 Brush render time per step ranged from 0.47 to 4.3 ms between runs. Pen render time was 0.71–1.31 ms. Brush
 episodes ran at 175–481 steps/s against 491–712 for the pen.
 
+Phase 5 adds evidence that our own processes contend on the GPU, with no other user on it. On an otherwise idle
+GPU:
+- camera rendering takes 0.48 ms per step with 1 process and 2.62 ms with 8, while `mj_step` rises only from 0.37 to
+  0.40 ms;
+- per-worker throughput falls from 398 steps/s with 2 workers to 302 with 4 and 197 with 8;
+- with 8 workers, rendering is 57–58 % of a step.
+
 ## Impact
 
 Batch throughput estimates for brush episodes (plan Phase 5) are uncertain by a factor of about 3.
@@ -493,7 +220,8 @@ users' jobs up to 100 %.
 
 ## Next Experiment
 
-On an idle GPU, time steps with and without an upload, with the upload synchronised (`glFinish`) before the render.
+Time rendering alone at 1, 2, 4 and 8 processes. Compare asynchronous (PBO) pixel readback, and one rendering
+process that serves several physics workers.
 
 ## Resolution
 
@@ -806,6 +534,9 @@ Under ideal tracking about 11 % of the glyph stays un-inked (recall 0.87 at 7 cm
 | 7 cm | 60–67 % | — |
 | 15 cm | — | 64–74 % |
 
+In the Phase 5 batch (15 cm), recall is 0.803–0.857 per source. Noto Serif SC has the lowest: recall 0.803 and
+IoU 0.782.
+
 ## Impact
 
 Recall caps glyph overlap at about 0.85 even with perfect tracking.
@@ -856,6 +587,68 @@ Hooks, which are short, sharply curved flicks with fast width changes, dominate 
 ## Next Experiment
 
 Break the band error down by stroke type.
+
+## Resolution
+
+# ISSUE-022
+
+Status: open
+
+Area: brush planning per glyph source (plan Phase 5)
+
+## Observation
+
+At a 15 cm box, 96.7 % of Ma Shan Zheng characters have clipped press depths:
+- a mean of 7.5 % of samples are clipped per character, p95 21 %;
+- its width error is 1.56 mm mean absolute, against 0.84–0.94 mm for the other main sources;
+- Zhi Mang Xing clips in 81.6 % of characters.
+
+## Impact
+
+Clipped strokes come out narrower than the font.
+
+## Evidence
+
+`docs/glyph_batch.md` quality table; `runs/phase5_batch/` job logs.
+
+## Hypotheses
+
+Ma Shan Zheng's strokes are wider than the swept width the brush reaches at `max_depth` (14 mm).
+
+## Next Experiment
+
+Measure IoU and clipping with a box size per source (for example 12 cm for Ma Shan Zheng) or a larger `max_depth`.
+
+## Resolution
+
+# ISSUE-023
+
+Status: open
+
+Area: brush writing quality per character (plan Phase 5)
+
+## Observation
+
+Some characters have low IoU in every source:
+- 慈 is among the three lowest in all four main sources;
+- 窃, 纺, 谤 and 咳 recur among the lowest;
+- IoU falls with stroke count (Spearman −0.16 to −0.34 per source).
+
+## Impact
+
+The quality floor is set by characters with many short strokes.
+
+## Evidence
+
+`runs/phase5_batch/contact_sheet.png`, `contact_sheet.json`, `docs/glyph_batch.md`.
+
+## Hypotheses
+
+In short dot strokes, the plunge and dwell rows dominate, together with the depth lag of ISSUE-012.
+
+## Next Experiment
+
+Plot IoU against each character's share of short strokes, and compare per-stroke motion settings for dots.
 
 ## Resolution
 

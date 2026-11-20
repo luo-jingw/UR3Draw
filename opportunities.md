@@ -26,88 +26,6 @@ Wall time of a batch with and without the overlap, and the per-worker generation
 
 A batch wall time dominated by the export.
 
-# OPT-002
-
-Status: promoted
-
-Area: UR3 generator inputs (Chinese characters, filled regions)
-
-## Observation
-
-Make Me a Hanzi `graphics.txt` gives 9,574 characters with strokes in PRC stroke order. Each stroke has an outline
-path and a median polyline in a 1024 box, with display y = 900 − y. The file is licensed under the Arphic Public
-License.
-
-Converting the medians, or 45° hatch lines inside the stroke outlines, to BURGER line-path SVGs and running them
-through `generate_ur3.py svg` needs no code change. The converter is `runs/demo_hanzi/make_hanzi_svgs.py`, and the
-episodes are in `data/generated/ur3/demo_hanzi/`:
-
-| Episode | Steps | Ink dots | Tip error p95 |
-|---|---|---|---|
-| 永, 15 cm box | 419 | 259 | 5.94 mm |
-| 你好世界, 7.5 cm boxes | 1,873 | 1,128 | 5.66 mm |
-| 永 hatch-filled | 1,035 | 392 | 5.77 mm |
-
-- All three episodes have 0 IK non-convergence and 0 limit violations.
-- BURGER's 1 cm connect threshold joins strokes 4 and 5 of 好 without a pen lift, so 27 strokes give 26 pen-down
-  runs.
-- The hatch-filled 永 uses a line spacing of 14 SVG px (3.1 mm on UR3), inset by the dot radius, with zigzag
-  chains. Its edges are granular because the ink model places one dot of 2 mm radius per step.
-
-## Opportunity
-
-A character and fill target source: glyph medians in stroke order for writing, and hatch or cross-hatch chains
-inside closed regions for colouring. It would feed the same SVG path into the UR3 generator.
-
-## Expected Mechanism
-
-Hypothesis: stroke-ordered glyph data gives writing demonstrations with a canonical stroke order per instruction.
-Hatch chains give colouring demonstrations whose coverage depends on line spacing relative to the dot radius.
-
-## Required Evidence
-
-Stroke-order agreement between the ink and the source per character. Fill coverage against the region area for
-several spacings. The share of strokes joined by the connect threshold across a character set.
-
-## Promotion Condition
-
-Chinese writing or region colouring becomes a project goal.
-
-# OPT-003
-
-Status: promoted
-
-Area: UR3 ink model (line width, pen pressure)
-
-## Observation
-
-Ink is a fixed-radius dot of 2 mm (BURGER's 4 mm × the canvas scale 0.5), placed once per step while the pen tip is
-below the paper top + 7.5 mm. The pen has no collision geometry and pen-down targets lie on the paper top, so there
-is no contact force. Line width cannot vary within an episode.
-
-## Opportunity
-
-A width model driven by pressure, as either:
-
-- a kinematic proxy: the commanded depth below the paper top maps to a dot radius set per dot through
-  `model.geom_size`;
-- a contact model: a compliant pen tip (a slide joint with a spring, and pen–paper collision) whose compression sets
-  the width and is recorded as a force observation.
-
-## Expected Mechanism
-
-Hypothesis: a per-step pressure target becomes a fourth target dimension, and the contact model turns it into a
-measured force that a policy can observe.
-
-## Required Evidence
-
-Width against commanded depth or measured force. Tracking error and limit counts with contact enabled. Contact
-stability at 20 Hz control with 30 substeps.
-
-## Promotion Condition
-
-A task needs line-width variation, such as calligraphy, or force data.
-
 # OPT-004
 
 Status: proposed
@@ -118,6 +36,18 @@ Area: brush canonical output
 
 `arrays/paper_mask` is stored uncompressed by BURGER's canonical writer: 1.0 MB per episode, for a 1188 × 840 uint8
 mask.
+
+In the Phase 5 batch, images excluded, the mask is 69 % of an episode's bytes. Encodings measured on the stored masks:
+
+| Encoding | Bytes per mask |
+|---|---|
+| raw | 997,920 |
+| bit-packed | 124,740 |
+| lzf | 22,658 |
+| gzip | 8,003 |
+| bit-packed + gzip | 3,758 |
+
+The write-time cost is not measured.
 
 ## Opportunity
 
@@ -196,33 +126,33 @@ Area: glyph sources
 
 ## Observation
 
-- Registering one glyph takes about 0.34 s in one process. One font's 3,755 GB2312 level-1 characters take
-  192–211 s with 7 processes.
 - AnimCJK at `c63765b1`, under the Arphic licence, has stroke data in the same Kai style for:
   - traditional Chinese (1,839 characters);
   - Japanese (7,343);
   - Korean.
 - KanjiVG (CC BY-SA 3.0) has stroke centrelines with stroke types for Japanese.
 - Two Google Fonts brush fonts, Long Cang and Liu Jian Mao Cao, were not tested.
+- The registration cache of plan Phase 5 saves 0.35–0.37 s per character, about 7 % of GPU-worker time when the
+  cache is cold.
 
 ## Opportunity
 
-- Cache registered glyphs on disk per font and pin version.
-- Add the AnimCJK and KanjiVG sources for other stroke-order standards.
+- Add the AnimCJK and KanjiVG sources and more brush fonts.
+- Fill the registration cache on the CPU before a GPU batch starts.
 
 ## Expected Mechanism
 
-Hypothesis: cached glyphs remove registration from each batch run, and the extra sources add stroke orders that the
-PRC template does not cover.
+Hypothesis: the extra sources add stroke orders that the PRC template does not cover, and a pre-filled cache removes
+registration from GPU-worker time.
 
 ## Required Evidence
 
-- Batch wall time with and without the cache.
-- Coverage and licence of each added source.
+- Coverage, licence and registration quality of each added source.
+- Batch wall time with a pre-filled cache.
 
 ## Promotion Condition
 
-Repeated batch runs over the same fonts, or a need for non-PRC stroke orders.
+A need for non-PRC stroke orders, more styles, or repeated large batches.
 
 # OPT-008
 
@@ -263,6 +193,9 @@ Area: simulation throughput
 
 MuJoCo Warp reproduces MuJoCo CPU on the bristle tuft to 7.4e-7 m with the Newton solver. It runs 30,239
 world-steps/s at 256 worlds in 1,034 MiB of GPU memory, against 1,284 steps/s for one CPU process.
+
+In the Phase 5 batch with 8 workers, physics (`mj_step`) is 8 % of a step and camera rendering 57–58 %. Warp
+worlds therefore pay only if rendering is batched too.
 
 ## Opportunity
 
@@ -311,4 +244,64 @@ Exported files that carry the instruction per episode, and readers of the canoni
 ## Promotion Condition
 
 Brush data is exported or shared.
+
+# OPT-011
+
+Status: proposed
+
+Area: glyph batch storage
+
+## Observation
+
+At a 15 cm box, images are 96 % of an episode (40.4 MB per character).
+
+| Set | With images | Without images | Without images, packed mask |
+|---|---|---|---|
+| Four sources over GB2312 level 1 | 622 GB | 21.8 GB | 7.0 GB |
+
+## Opportunity
+
+Store states and the ink mask, and render the camera images on demand.
+
+## Expected Mechanism
+
+Hypothesis: the episodes are deterministic, so images rendered again from the stored joint states and ink match the
+stored images.
+
+## Required Evidence
+
+- Pixel comparison of re-rendered images against stored images.
+- Render time per character.
+
+## Promotion Condition
+
+Batches beyond a few thousand characters with images.
+
+# OPT-012
+
+Status: proposed
+
+Area: brush motion
+
+## Observation
+
+At the adopted rise speed (0.5 mm per step), rising from the paper top to the approach height takes 16 rows per
+stroke: about 156 of the 895 rows of a GB2312 character, or 17 %.
+
+## Opportunity
+
+Rise at the slow rate only while the brush touches the paper, then faster above it.
+
+## Expected Mechanism
+
+Hypothesis: the ink depends only on rows where the brush touches the paper, so a faster rise above it saves rows
+without changing IoU.
+
+## Required Evidence
+
+Rows per character and IoU with the split rise.
+
+## Promotion Condition
+
+Batch time becomes the limit.
 

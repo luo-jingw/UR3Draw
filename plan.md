@@ -1,6 +1,6 @@
 # Plan
 
-Plan Status: approved
+Plan Status: completed
 
 # Problem
 
@@ -580,7 +580,7 @@ Pen-tool outputs stay bit-identical after the rig move: the three-SVG check of P
 
 ## Phase 5
 
-Phase Status: active
+Phase Status: completed
 
 Round: 3
 

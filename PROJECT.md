@@ -147,6 +147,19 @@ What a new contributor must read or know before making the first change.
     `font` episode attributes.
   - Each row takes about 43 KB, so a character takes 17 MB at a 6 cm box and 27 MB at 15 cm, images included.
   - Each process holds 432 MiB of GPU memory.
+- Glyph batches (`docs/glyph_batch.md`):
+  - `scripts/generate_glyph_batch.py run` writes `data/generated/ur3/<run>/<font>/chunk_<k>.canonical.h5` from
+    spawned workers.
+    - Its GPU limits default to `--gpu-max-mib 3584` and `--min-free-mib 12288`.
+    - 8 workers hold 3,456 MiB of GPU memory and peak at 1.5–2.1 GB RSS each.
+    - Throughput is about 5,900 characters per hour (about 1,550 steps/s).
+  - At a 15 cm box a GB2312 character takes about 945 rows and 40.4 MB, of which images are 96 %.
+  - Run `phase5_batch` is 51.8 GB: 300 GB2312 characters (seed 0) × 4 sources, plus 100 characters in Zhi Mang Xing.
+  - The registration cache `data/generated/ur3/phase5_glyph_cache/` holds 41 KB per (font, character). Its key
+    includes the registration config and the SHA-256 of the template and font files.
+  - `GpuSampler` is in `ur3_draw/runtime/gpu_sampler.py`.
+  - `glyph_episode`, `glyph_planner` and `brush_episode_measures` are not exported from their packages'
+    `__init__`: exporting them creates the import cycle runtime → `draw_metrics` → `brush_planning` → runtime.
 - The episode `source` attribute holds an absolute SVG path. Canonical files from different checkouts therefore
   differ in it, and pen-regression baselines are generated in the same checkout path.
 - Glyph data (`docs/glyph_sources.md`):
