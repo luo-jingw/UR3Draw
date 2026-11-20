@@ -174,7 +174,13 @@ What a new contributor must read or know before making the first change.
   - At a 15 cm box a GB2312 character takes about 945 rows and 40.4 MB, of which images are 96 %.
   - Run `phase5_batch` is 51.8 GB: 300 GB2312 characters (seed 0) × 4 sources, plus 100 characters in Zhi Mang Xing.
   - The registration cache `data/generated/ur3/phase5_glyph_cache/` holds 41 KB per (font, character). Its key
-    includes the registration config and the SHA-256 of the template and font files.
+    includes the registration config and the SHA-256 of the template and font files. It holds all GB2312 level-1
+    characters of `ma_shan_zheng`, `lxgw_wenkai` and `noto_serif_sc` and 100 of `zhi_mang_xing` (11,365 entries,
+    478 MB); filling it took 283 s for 10,278 registrations with 14 processes. Scripts that read registered glyphs
+    take `--cache-dir data/generated/ur3/phase5_glyph_cache`; without it they register anew.
+  - `scripts/report_stroke_ends.py` (GB2312 level 1 × 4 sources, about 98 s with 14 processes),
+    `scripts/report_planning.py ends` (0.33–0.51 s per episode with 8 workers) and `scripts/report_stroke_types.py`
+    (about 22 s, one process) run on the CPU with `OMP_NUM_THREADS=1`.
   - `GpuSampler` is in `ur3_draw/runtime/gpu_sampler.py`.
   - `glyph_episode`, `glyph_planner` and `brush_episode_measures` are not exported from their packages'
     `__init__`: exporting them creates the import cycle runtime → `draw_metrics` → `brush_planning` → runtime.
@@ -185,7 +191,9 @@ What a new contributor must read or know before making the first change.
     - Make Me a Hanzi at `bddc96d41bef78427ed0e034e9f7e31d71fd1b92`;
     - google/fonts at `cc5661d43cd4f9aad5567033a8e15ca28dc35c86`, for Ma Shan Zheng, Zhi Mang Xing and Noto Serif
       SC;
-    - LXGW WenKai v1.530.
+    - LXGW WenKai v1.530;
+    - cnchar at `b8397db3e08e88ebbf8acf92b5cbab1a7e4c1550` (2026-08-02), `cnchar/stroke-order-jian.json`,
+      `stroke-table.json` and `LICENSE` (MIT).
 
     The script checks every file's SHA-256.
   - Licences: Make Me a Hanzi `graphics.txt` is Arphic Public License; the four fonts are SIL OFL 1.1. LXGW WenKai
@@ -193,6 +201,9 @@ What a new contributor must read or know before making the first change.
   - Noto Serif SC is the variable font from google/fonts (weight 200–900), read at weight 400. The system Noto CJK
     `.ttc` files are not used.
   - Stroke order and count of every registered font are Make Me a Hanzi's (PRC).
+  - cnchar stroke types are attached only where cnchar's stroke count equals Make Me a Hanzi's: 6,807 of 9,574
+    characters, all of GB2312 level 1. 47 typed characters have a stroke order different from Make Me a Hanzi's
+    (`scripts/report_stroke_types.py` flags them).
   - Pool runs of `scripts/profile_glyph_sources.py` use `OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1`.
 - `python -I` ignores `PYTHONPATH`, so in a worktree it imports the main checkout's packages. Scripts run from a
   worktree without `-I`.

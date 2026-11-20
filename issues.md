@@ -556,13 +556,18 @@ Under ideal tracking about 11 % of the glyph stays un-inked (recall 0.87 at 7 cm
 In the Phase 5 batch (15 cm), recall is 0.803–0.857 per source. Noto Serif SC has the lowest: recall 0.803 and
 IoU 0.782.
 
+Stroke-end metrics (disc of 0.04 em around the unextended median ends, main four sources, ideal tracking): tail-disc
+recall 0.78 at 6 cm and 0.82 at 15 cm; ink is 0.47 mm (6 cm) and 0.99 mm (15 cm) narrower than the outline within
+0.01 em of the tail end. Make Me a Hanzi medians stop 1.5 mm (p50) to 3.2 mm (p99) short of the outline at 15 cm;
+registered fonts' medians stop up to 55 mm short (ISSUE-028).
+
 ## Impact
 
 Recall caps glyph overlap at about 0.85 even with perfect tracking.
 
 ## Evidence
 
-`runs/phase4_planning/replay/`.
+`runs/phase4_planning/replay/`; `runs/technique_metrics/`; `runs/technique_ends/`.
 
 ## Hypotheses
 
@@ -704,5 +709,175 @@ amplifies the round-off.
 
 Newton batches with `SolverVBD(deterministic=...)` and the deterministic collision pipeline; Isaac FEM on the CPU
 device, if PhysX supports deformables there.
+
+## Resolution
+
+# ISSUE-025
+
+Status: open
+
+Area: brush writing on the arm (stroke ends)
+
+## Observation
+
+On the arm, the current planner under-inks stroke tails. With a disc of 0.04 em around the unextended median ends
+(main four sources): tail-disc recall 0.45 at 6 cm and 0.69 at 15 cm, against 0.71 / 0.83 at the heads, 0.78 / 0.82
+at the tails under ideal tracking, and whole-glyph recall 0.77 / 0.83. Within 0.01 em of the tail end the ink is
+1.57 mm (6 cm, 35 % of stations inked) and 2.21 mm (15 cm, 82 % inked) narrower than the outline.
+
+## Impact
+
+The tips that 出锋 and 回锋 shape are the least faithful part of a brush stroke on the arm.
+
+## Evidence
+
+`runs/technique_metrics/phase4_robot.log`, `phase5_batch.log`, `phase4_robot_r02.log`, `phase4_robot_r08.log`.
+
+## Hypotheses
+
+The arm's xy lag (tip error 2.8–3.0 mm mean, ISSUE-012, ISSUE-019) lets the vertical rise at the last sample start
+before the tip reaches the median end.
+
+## Next Experiment
+
+Per stroke, the arm tip's distance to the last sample at the row where the press depth drops below 0.5 mm; rows
+held at the tail before lifting; `--technique ends` (plan Phases 2 and 5).
+
+## Resolution
+
+# ISSUE-026
+
+Status: open
+
+Area: brush planning (stroke heads)
+
+## Observation
+
+Head ink spills beyond the outline. Under ideal tracking, head-disc precision is 0.888–0.909 against whole-glyph
+precision 0.964–0.970 (main four sources), and the ink is 0.09–0.34 mm wider than the outline within 0.01 em of the
+head. Ma Shan Zheng is worst: head precision 0.838–0.855, 0.80–1.16 mm wider.
+
+## Impact
+
+Stroke heads come out blotted, most in the broadest font.
+
+## Evidence
+
+`runs/technique_metrics/phase4_replay_w0.log`, `phase5_batch.log`.
+
+## Hypotheses
+
+The plunge stamps the full footprint with the bristles at the tip-set direction at the first median sample, which
+in wide or rounded heads reaches past the outline.
+
+## Next Experiment
+
+Overlays of head discs; the 藏锋 entry and the motion over the extended median (plan Phase 5).
+
+## Resolution
+
+# ISSUE-027
+
+Status: open
+
+Area: stroke-end classification (`ur3_draw/brush_planning/stroke_ends.py`)
+
+## Observation
+
+- The head rule uses the centred outline distance, so one-sided pressed heads (Song 竖 serifs, Kai slanted 横 cuts)
+  are not seen: 竖 heads are HIDDEN in 0.91 of Make Me a Hanzi strokes but 0.05–0.27 in the fonts. Only Make Me a
+  Hanzi and Noto Serif SC show a second (pressed) mode in the head-width ratio.
+- Multi-limb strokes (横折 types) get a body width dominated by the thicker limb, so their heads look narrow.
+- Exit kinds follow the font's geometry: 捺 is TAPERED in 1.00 / 0.28 / 0.00 / 0.66 of strokes (Make Me a Hanzi /
+  Ma Shan Zheng / LXGW WenKai / Noto Serif SC); gradual 悬针 tapers sit near the 0.70 threshold (平 in Make Me a
+  Hanzi is RETURNING); Song 横 end triangles can be TAPERED; a median ending outside the outline is measured from
+  outside (Noto 患).
+
+## Impact
+
+Entry techniques chosen from geometry are reliable only for Make Me a Hanzi and Noto Serif SC; some exits differ
+from the calligraphic convention for the stroke type.
+
+## Evidence
+
+`runs/technique_ends/report.txt`, `overlays/`; the scratch per-type check with cnchar.
+
+## Hypotheses
+
+The nearer-edge distance cannot see asymmetric heads; the body width is not local to the end.
+
+## Next Experiment
+
+The re-centred full cross-section width for the head measure and a local body width near each end; compare the
+geometric kinds with cnchar stroke types per source.
+
+## Resolution
+
+# ISSUE-028
+
+Status: open
+
+Area: glyph stroke registration (median ends)
+
+## Observation
+
+Registered medians end badly in three ways: they stop far short of thin Song ends (extension p99 16.6–25.6 mm,
+maximum 55 mm, at 15 cm for Noto Serif SC; Noto 二's first 横 median spans x 0.43–0.83 em of a 0.15–0.85 em
+stroke), they curl back at the end (0.2–0.46 % of ends), and they end just outside the outline (1.3–4.4 % of ends,
+92–97 % of them within 0.3 mm).
+
+## Impact
+
+Extension to the outline repairs the first case; curled and outside ends stay unextended.
+
+## Evidence
+
+`runs/technique_ends/overlays/<font>_{longest,folds_back,outside}.png`, `report.txt`.
+
+## Hypotheses
+
+The template median is shorter than Song strokes; median refinement or simplification curls the ends.
+
+## Next Experiment
+
+Median length against outline length per source; trim retracing end samples in registration.
+
+## Resolution
+
+# ISSUE-029
+
+Status: open
+
+Area: stroke types and limb segmentation (`glyph_sources/stroke_types.py`, `limb_segmentation.py`)
+
+## Observation
+
+- 辶 (横折折撇, 137 strokes): no stroke has its third limb in range; the Make Me a Hanzi median runs 横 then down
+  without the zigzag.
+- Make Me a Hanzi medians that run backwards: a 横 right to left in 邶, 雌, 鲺, 麒, 麟.
+- 47 typed characters order strokes differently from cnchar: 24 adjacent swaps, 7 reversed medians, 16 longer
+  reorderings.
+- Merged cnchar codes not separable by direction: v chose 横折折 for 20 / 20 known 横折弯 strokes; e chose 横撇 for
+  4 / 17 known 横钩 strokes (the second-limb length share separates them: 17–25 % against 53–81 %).
+- 点2 has two direction modes (宀/冖 left dot about 100°, 火's first dot 30–70°).
+- Corners are median points; where the median cuts a corner diagonally, the corner sits mid-diagonal.
+
+## Impact
+
+Corner and hook techniques built on the segmentation would misplace 辶, write five 横 backwards and mis-type
+flagged characters.
+
+## Evidence
+
+`runs/stroke_types/tables.txt`, `order_flags.txt`, `overlays/`; `docs/glyph_sources.md`.
+
+## Hypotheses
+
+Make Me a Hanzi's skeleton cuts the 辶 zigzag; the reversed medians are data errors.
+
+## Next Experiment
+
+Render 辶 outlines large and re-derive that median; scan all typed strokes for first limbs about 180° off; separate
+e by the second-limb length share and v by how far the turn spreads along the arc.
 
 ## Resolution

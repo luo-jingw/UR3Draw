@@ -85,17 +85,22 @@ corner localisation exists that a later corner / hook technique could rely on.
 ## Interfaces
 
 - `StrokeEndAnalyzer(settings: StrokeEndSettings).analyze(stroke: GlyphStroke) -> StrokeEnds`;
-  `StrokeEnds`: `median` (extended, em), `head_extension`, `tail_extension` (em), `entry: EntryKind`
-  (`EXPOSED` 露锋, `HIDDEN` 藏锋), `exit: ExitKind` (`TAPERED` 出锋, `RETURNING` 回锋), and the measured widths
-  used by the rule (`head_width`, `body_width`, `tail_width`, em).
+  `StrokeEnds`: `median` (extended, em), `head_extension`, `tail_extension` (em), `head_status`, `tail_status`
+  (`ExtensionStatus`: `EXTENDED`, `ON_OUTLINE`, `OUTSIDE`, `FOLDS_BACK`), `head_tangent`, `tail_tangent` (unit
+  outward end directions, em), `entry: EntryKind` (`EXPOSED` 露锋, `HIDDEN` 藏锋), `exit: ExitKind` (`TAPERED` 出锋,
+  `RETURNING` 回锋), and the outline-distance half-widths used by the rule (`head_half_width`, `body_half_width`,
+  `tail_half_width`, em).
 - `StrokeTechniquePlanner(settings: TechniqueSettings)`: `entry_rows(samples: StrokeSamples, profile: PressProfile,
   ends: StrokeEnds) -> TechniqueRows`, `exit_rows(...) -> TechniqueRows`; `TechniqueRows`: `xy` (K, 2) painter m,
   `depth` (K,) m.
 - `BrushTargetBuilder(profiler, planner, model, canvas, motion, technique: StrokeTechniquePlanner | None,
   ends: StrokeEndAnalyzer | None)`; `build` unchanged.
 - `stroke_end_overlap(ink_mask, glyph_mask, end_points_px: np.ndarray, radius_px: float) -> EndOverlap`
-  (iou, precision, recall per end); `end_width_profile(...)`; `start_end_similarity(ink_mask, glyph_mask,
-  end_point_px, radius_px, sectors: int) -> float`.
+  (iou, precision, recall and pixel counts per end; `EndOverlap.concatenate`); `own_stroke_ink(ink_mask,
+  glyph_mask, stroke_mask)` for the own-stroke reference; `EndWidthProbe(probe, spacing, reach)` with
+  `stations(median_xy, from_tail) -> EndStations` and `widths(mask, stations)`; `end_width_profile(ink_width,
+  glyph_width, union_width, distance, bin_edges, crossing_margin) -> EndWidthProfile`;
+  `start_end_similarity(ink_mask, glyph_mask, end_point_px, radius_px, sectors: int) -> float`.
 - `StrokeTypeTable(order_path: Path, table_path: Path).types(char: str, stroke_count: int) -> tuple[StrokeType, ...]
   | None` (None when missing or when the count differs); `StrokeType`: `code`, `names` (one or two), `fold_count`.
 - `LimbSegmenter().segment(median: np.ndarray, stroke_type: StrokeType) -> LimbSegmentation` (limb boundaries,
@@ -143,9 +148,11 @@ As listed under Structure → Modules.
 
 ## Interfaces
 
-- `StrokeEndAnalyzer`, `StrokeEnds`, `StrokeEndSettings`, `EntryKind`, `ExitKind` → `stroke_ends.py`.
+- `StrokeEndAnalyzer`, `StrokeEnds`, `StrokeEndSettings`, `EntryKind`, `ExitKind`, `ExtensionStatus` →
+  `stroke_ends.py`.
 - `StrokeTechniquePlanner`, `TechniqueSettings`, `TechniqueRows` → `stroke_technique.py`.
-- `EndOverlap`, `stroke_end_overlap`, `end_width_profile`, `start_end_similarity` → `draw_metrics/stroke_end_overlap.py`.
+- `EndOverlap`, `stroke_end_overlap`, `own_stroke_ink`, `EndWidthProbe`, `EndStations`, `EndWidthProfile`,
+  `end_width_profile`, `start_end_similarity` → `draw_metrics/stroke_end_overlap.py`.
 - `StrokeTypeTable`, `StrokeType` → `glyph_sources/stroke_types.py`; `LimbSegmenter`, `LimbSegmentation` →
   `glyph_sources/limb_segmentation.py`.
 - Episode video → `scripts/brush_episode_video.py`.
@@ -159,7 +166,7 @@ As listed under Structure → Modules.
 
 ## Phase 1
 
-Phase Status: active
+Phase Status: completed
 
 Round: 1
 
@@ -193,7 +200,7 @@ inspected. The classification thresholds are chosen from the measured distributi
 
 ## Phase 2
 
-Phase Status: pending
+Phase Status: active
 
 Round: 2
 
@@ -229,10 +236,14 @@ Phase 1.
   length, head depth factor and dwell, return length): whole-glyph IoU / precision / recall per setting; the chosen
   defaults are stated with the grid.
 - Top-down ink of 永 and two hooked characters per source, `none` and `ends` side by side, inspected.
+- On the arm, 20 characters × 4 sources at 6 cm for the exit settings (rows held at the tail before lifting, return
+  length): tail-disc recall and precision per setting. On the arm the current planner's tail-disc recall is 0.45
+  at 6 cm and 0.69 at 15 cm against 0.78 / 0.82 under ideal tracking, so the exit settings cannot be chosen from
+  ideal tracking alone.
 
 ## Phase 3
 
-Phase Status: active
+Phase Status: completed
 
 Round: 1
 
@@ -266,7 +277,7 @@ source and box, with the radius stated.
 
 ## Phase 4
 
-Phase Status: active
+Phase Status: completed
 
 Round: 1
 
