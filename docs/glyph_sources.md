@@ -23,6 +23,8 @@ with the pinned hash is not downloaded again; a mismatch fails the run.
 All four fonts have 1000 units per em and OS/2 typographic ascender / descender 880 / −120, the ideographic em box
 that `FontOutlineReader` requires.
 
+The same script fetches the cnchar stroke-type data into `data/glyph_sources/cnchar/` (Stroke types → Data).
+
 ## Coverage
 
 Measured by `scripts/profile_glyph_sources.py` (`runs/phase2_glyphs/coverage.json`). GB2312 level 1 is the 3,755
@@ -66,6 +68,8 @@ level 1 completely.
 | `registration_flags.py` | `GlyphFlags`: the quality flags of a `RegistrationReport` and their thresholds (Measurements) |
 | `registration_cache.py`, `cached_font.py` | `RegistrationCache`: one file per (font, character) under a key of the registration configuration and the pinned files; `CachedFontSource`: a registered font read from and written to the cache (`docs/glyph_batch.md`) |
 | `source_set.py` | `GlyphSourceSet`, `GlyphLookup`: the template and the registered fonts of one process by source id, with or without the cache |
+| `stroke_types.py` | `LimbKind`, `StrokeType`, `StrokeNameParser`, `StrokeTypeTable`: cnchar stroke types of a character and the limb sequence of each stroke-type name (Stroke types) |
+| `limb_segmentation.py` | `LimbTemplate`, `LIMB_TEMPLATES`, `LimbSegmentation`, `LimbSegmenter`: type-constrained split of a median into limbs and corners (Stroke types) |
 
 ```python
 class FontOutlineReader:
@@ -235,6 +239,242 @@ From the flagged overlays of the 300-character sample:
   component, stays unassigned (ink assigned 0.882 and 0.894).
 - Joined strokes of the running-cursive Zhi Mang Xing: several template strokes share one continuous target stroke;
   share ratios spread (p5 0.49, p95 2.39) and 6 of 300 deformations fold.
+
+## Stroke types
+
+Make Me a Hanzi has no stroke types. `StrokeTypeTable` attaches cnchar's stroke types to its strokes when both
+sources have the same stroke count, and `LimbSegmenter` splits each typed median into the limbs its type names, which
+locates the corners (折, 钩). Neither feeds the brush planner.
+
+### Data
+
+cnchar (github.com/theajack/cnchar), order plugin, pinned at commit `b8397db3` (2026-08-02, the latest commit of the
+default branch on 2026-11-20); the data files were last changed in `7413db9b` (2023-03-19, stroke orders) and
+`7ed2b519` (2021-07-29, stroke table). Fetched by `scripts/fetch_glyph_data.sh` into `data/glyph_sources/cnchar/`:
+
+| File | Upstream path | Size | SHA-256 | Content |
+|---|---|---|---|---|
+| `stroke-order-jian.json` | `src/cnchar/plugin/order/dict/stroke-order-jian.json` | 157,396 B | `412e3beb…` | 6,939 simplified characters, each a string of stroke codes in writing order (永 = `kresl`) |
+| `stroke-table.json` | `src/cnchar/plugin/order/dict/stroke-table.json` | 2,415 B | `3d8faaf8…` | 26 codes, each with name, shape, plain / folded type and fold count |
+| `LICENSE` | `LICENSE` | 1,125 B | `d1bd3660…` | MIT, copyright 2017 – present theajack |
+
+Both JSON files are untrusted input: `StrokeTypeTable` reads them with `json.load` only and checks their structure
+(one-letter codes, string names, numeric fold counts, single-character keys, code strings over the 26 codes).
+
+### Coverage
+
+`scripts/report_stroke_types.py` (`runs/stroke_types/`), over the 9,574 Make Me a Hanzi characters:
+
+| Characters | Count |
+|---|---|
+| in cnchar | 6,811 |
+| typed: equal stroke count | 6,807 (72,547 strokes) |
+| stroke count differs (Make Me a Hanzi / cnchar) | 4: 棻 12 / 11, 濛 17 / 16, 皙 13 / 12, 脩 11 / 10 |
+| not in cnchar | 2,763 |
+| GB2312 level 1 typed | 3,755 of 3,755 |
+| flagged by the order check | 47 (Order check) |
+
+### Interface
+
+```python
+class StrokeTypeTable:
+    def __init__(self, order_path: Path, table_path: Path) -> None: ...
+    def chars(self) -> list[str]: ...                          # characters with a stroke order, file order
+    def stroke_count(self, char: str) -> int | None: ...       # None when cnchar has no order for char
+    def stroke_types(self) -> tuple[StrokeType, ...]: ...      # the 26 codes, table order
+    def types(self, char: str, stroke_count: int) -> tuple[StrokeType, ...] | None: ...
+        # None when char is missing or cnchar's stroke count differs from stroke_count
+
+@dataclass(frozen=True)
+class StrokeType:
+    code: str                                     # one letter
+    names: tuple[str, ...]                        # one name; two for the merged codes x, w, y, v, e
+    fold_count: int                               # cnchar foldCount
+    limbs: tuple[tuple[LimbKind, ...], ...]       # limb sequence of each name
+
+class LimbSegmenter:
+    def segment(self, median: np.ndarray, stroke_type: StrokeType) -> LimbSegmentation: ...
+
+@dataclass(frozen=True)
+class LimbSegmentation:
+    name: str                       # chosen name (best fit for merged codes)
+    limbs: tuple[LimbKind, ...]     # K limbs of that name
+    points: np.ndarray              # (N + 1, 2) resampled median, em
+    boundaries: tuple[int, ...]     # K + 1 indices into points: 0, the K - 1 corners, N
+    corners: np.ndarray             # (K - 1, 2) corner positions on the median, em
+    lengths: tuple[float, ...]      # arc length per limb, em
+    directions_deg: tuple[float, ...]   # measured chord direction per limb
+    deviations_deg: tuple[float, ...]   # measured minus expected direction, wrapped to [-180, 180)
+    in_range: tuple[bool, ...]      # measured direction within the limb kind's range
+    turns_deg: tuple[float, ...]    # signed direction change between consecutive limbs
+    fit_score: float                # mean segment agreement, [-1, 1]
+    name_scores: tuple[float, ...]  # fit score of every name
+```
+
+### Names and limbs
+
+Each stroke-type name is read as a sequence of limbs, one per morpheme; 横, 竖, 撇, 捺, 点, 点2 (cnchar's name of code
+d), 提, 斜 and 卧 are limbs of their own kind, and 折, 弯 and 钩 take their kind from the limb before them:
+
+| Morpheme | Previous limb | Limb kind |
+|---|---|---|
+| 折 | 横, 横(折) | 竖(折) |
+| 折 | 竖, 竖(折) | 横(折) |
+| 折 | 撇 | 提(折) |
+| 弯 | none | 弯(下) |
+| 弯 | 竖, 竖(折) | 弯(右) |
+| 弯 | 撇 | 弯(耳) |
+| 钩 | 横 | 钩(左下) |
+| 钩 | 竖, 竖(折), 弯(下), 弯(耳) | 钩(左上) |
+| 钩 | 弯(右), 斜, 卧 | 钩(上) |
+
+Examples: 横折钩 = 横, 竖(折), 钩(左上); 横折折撇 = 横, 竖(折), 横(折), 撇; 竖弯钩 = 竖, 弯(右), 钩(上); 横撇弯钩 = 横, 撇,
+弯(耳), 钩(左上). Every name of the 26 codes parses; the number of limbs is cnchar's fold count + 1 for every name
+except 横撇弯钩 (4 limbs; code w has fold count 4, which 横折折折钩 matches). Five codes carry two names: x = 竖折撇 /
+竖折折, w = 横折折折钩 / 横撇弯钩, y = 斜钩 / 卧钩, v = 横折折 / 横折弯, e = 横撇 / 横钩. Code o is named 横斜钩 only and
+also covers 乙 and 横折弯钩 (九, 几); its limbs are 横, 斜, 钩(上).
+
+### Segmentation method
+
+Directions are screen angles in the em box: 0° right, 90° down, −90° up, ±180° left.
+
+1. The median is resampled to N equal arc-length segments, N = max(⌈L / 0.005 em⌉, 3 · most limbs of any name).
+2. For each name of the type, the segments are split in order into its K limbs by an exact dynamic programme that
+   maximises Σ cos(θ_i − c_k(i)) over the segments, θ_i the segment direction and c_k the centre of its limb kind.
+   Each limb takes at least 3 segments (0.015 em at the nominal spacing); a hook takes at most 40 % of the segments.
+3. Fit score = that maximum / N. For a merged code the name with the higher fit score is chosen.
+4. Each limb's measured direction is its chord direction (the length-weighted mean of its segment directions); it lies
+   within range when it falls in the kind's [low, high]. Corners are the median points at the limb boundaries.
+
+The limb kinds (`LIMB_TEMPLATES`): each centre is the median measured direction of the kind over the 72,547 typed
+strokes, rounded (the measured medians below are within 2° of the centres); the ranges are fixed sectors around them.
+The 40 % hook bound lies above the hooks of the single-name types: the p99 of their hook's share of the stroke is at
+most 0.34 (竖钩).
+
+| Limb kind | Centre (°) | Range (°) | Max share | Limbs | Measured p1 / p50 / p99 (°) | In range |
+|---|---|---|---|---|---|---|
+| 横 | −7 | [−30, 15] | 1.0 | 29,179 | −17 / −6 / 3 | 0.997 |
+| 竖 | 86 | [60, 115] | 1.0 | 16,061 | 65 / 86 / 99 | 0.997 |
+| 撇 | 118 | [90, 175] | 1.0 | 14,348 | 95 / 119 / 164 | 0.996 |
+| 捺 | 30 | [0, 60] | 1.0 | 2,157 | 5 / 30 / 47 | 0.998 |
+| 点 | 42 | [10, 80] | 1.0 | 9,212 | 24 / 42 / 64 | 0.999 |
+| 点2 | 101 | [35, 130] | 1.0 | 1,031 | 42 / 101 / 117 | 0.996 |
+| 提 | −29 | [−80, −5] | 1.0 | 2,720 | −74 / −29 / −10 | 0.995 |
+| 斜 | 64 | [35, 95] | 1.0 | 358 | 45 / 65 / 78 | 1.000 |
+| 卧 | 24 | [−20, 60] | 1.0 | 145 | 18 / 25 / 42 | 1.000 |
+| 竖(折) | 102 | [60, 140] | 1.0 | 7,049 | 87 / 103 / 124 | 0.999 |
+| 横(折) | 0 | [−35, 20] | 1.0 | 530 | −8 / 2 / 76 | 0.723 |
+| 提(折) | −7 | [−70, 15] | 1.0 | 924 | −18 / −7 / 5 | 0.999 |
+| 弯(下) | 79 | [40, 140] | 1.0 | 145 | 71 / 79 / 83 | 1.000 |
+| 弯(右) | −2 | [−30, 40] | 1.0 | 1,257 | −21 / −2 / 7 | 1.000 |
+| 弯(耳) | 71 | [20, 130] | 1.0 | 159 | 66 / 70 / 78 | 0.994 |
+| 钩(左下) | 129 | [90, 175] | 0.4 | 702 | 124 / 129 / 139 | 1.000 |
+| 钩(左上) | −156 | [−185, −90] | 0.4 | 3,362 | −170 / −156 / −143 | 0.998 |
+| 钩(上) | −86 | [−150, −40] | 0.4 | 1,214 | −117 / −86 / −59 | 0.999 |
+
+Segmentation takes 0.06–0.09 ms per stroke in one process; the whole report runs in about 22 s.
+
+### Measured agreement
+
+Over the 72,547 typed strokes, 99.46 % have every limb within range; over the 6,807 typed characters, 95.75 % have
+every stroke within range (96.42 % of the 6,760 characters the order check does not flag). Counting corners as
+turning-angle peaks of the median instead (fixed thresholds, top-k peaks with end windows excluded, chord splitting)
+agreed with cnchar's fold count for at most 50.2 % of characters (93.9 % of strokes).
+
+Per stroke type and chosen name (fit score: mean segment agreement; corner |turn|: direction change between adjacent
+limbs at each corner, in order):
+
+| Code | Name | Limbs | Strokes | Fit p5 / p50 | All limbs in range | Corner \|turn\| p50 (°) |
+|---|---|---|---|---|---|---|
+| a | 横折折撇 | 横 竖(折) 横(折) 撇 | 170 | 0.898 / 0.909 | 0.141 | 96 / 24 / 39 |
+| b | 竖弯 | 竖 弯(右) | 543 | 0.932 / 0.961 | 0.996 | 91 |
+| c | 横折 | 横 竖(折) | 4,688 | 0.900 / 0.935 | 0.998 | 110 |
+| d | 点2 | 点2 | 1,031 | 0.645 / 0.964 | 0.996 | — |
+| o | 横斜钩 | 横 斜 钩(上) | 174 | 0.697 / 0.850 | 1.000 | 78 / 139 |
+| j | 横 | 横 | 20,188 | 0.941 / 0.987 | 0.998 | — |
+| l | 捺 | 捺 | 2,157 | 0.888 / 0.951 | 0.998 | — |
+| r | 横折钩 | 横 竖(折) 钩(左上) | 1,644 | 0.944 / 0.963 | 0.976 | 98 / 107 |
+| f | 竖 | 竖 | 12,758 | 0.888 / 0.949 | 0.997 | — |
+| g | 竖钩 | 竖 钩(左上) | 1,109 | 0.909 / 0.960 | 0.998 | 115 |
+| k | 点 | 点 | 8,944 | 0.935 / 0.976 | 0.999 | — |
+| s | 撇 | 撇 | 11,604 | 0.755 / 0.889 | 0.998 | — |
+| n | 撇折 | 撇 提(折) | 924 | 0.904 / 0.938 | 0.961 | 118 |
+| x | 竖折撇 | 竖 横(折) 撇 | 7 | 0.935 / 0.955 | 1.000 | 94 / 119 |
+| x | 竖折折 | 竖 横(折) 竖(折) | 3 | 0.936 / 0.951 | 1.000 | 81 / 94 |
+| w | 横折折折钩 | 横 竖(折) 横(折) 竖(折) 钩(左上) | 35 | 0.942 / 0.957 | 1.000 | 119 / 110 / 108 / 99 |
+| w | 横撇弯钩 | 横 撇 弯(耳) 钩(左上) | 159 | 0.918 / 0.932 | 0.987 | 118 / 42 / 124 |
+| z | 竖折折钩 | 竖 横(折) 竖(折) 钩(左上) | 270 | 0.931 / 0.960 | 0.970 | 88 / 108 / 101 |
+| i | 提 | 提 | 1,905 | 0.690 / 0.953 | 0.996 | — |
+| t | 弯钩 | 弯(下) 钩(左上) | 145 | 0.863 / 0.904 | 1.000 | 126 |
+| y | 斜钩 | 斜 钩(上) | 184 | 0.916 / 0.943 | 1.000 | 137 |
+| y | 卧钩 | 卧 钩(上) | 145 | 0.830 / 0.877 | 1.000 | 136 |
+| v | 横折折 | 横 竖(折) 横(折) | 44 | 0.937 / 0.945 | 0.977 | 97 / 87 |
+| v | 横折弯 | 横 竖(折) 弯(右) | 3 | 0.944 / 0.953 | 1.000 | 94 / 91 |
+| e | 横撇 | 横 撇 | 1,216 | 0.887 / 0.953 | 0.999 | 132 |
+| e | 横钩 | 横 钩(左下) | 702 | 0.934 / 0.956 | 1.000 | 133 |
+| p | 横折提 | 横 竖(折) 提 | 155 | 0.964 / 0.972 | 1.000 | 105 / 130 |
+| q | 横折折折 | 横 竖(折) 横(折) 竖(折) | 1 | 0.965 / 0.965 | 1.000 | 95 / 93 / 96 |
+| h | 竖提 | 竖 提 | 660 | 0.938 / 0.961 | 0.985 | 114 |
+| m | 撇点 | 撇 点 | 268 | 0.895 / 0.918 | 1.000 | 59 |
+| u | 竖弯钩 | 竖 弯(右) 钩(上) | 711 | 0.946 / 0.956 | 0.999 | 82 / 86 |
+
+横折折撇 by context: in 辶 (code strings ending in `kal`, 137 strokes) no stroke has its third limb 横(折) within range;
+in 廴 and 及 (ending in `al` without the 点, 33 strokes) 72.7 % have every limb within range. 289 typed characters have
+a stroke out of range, 47 of them flagged by the order check. Of the other 242, 140 are out of range only through
+横折折撇; by code, 144 of the 242 have an out-of-range 横折折撇, 39 a 横折钩, 33 a 撇折, 9 a 竖 and 8 a 竖折折钩.
+
+Merged codes: the chosen names over all strokes, and over component families whose stroke type is known (every stroke
+of that code in the listed characters):
+
+| Code | Chosen over all strokes | Family (characters) | Strokes | Chosen |
+|---|---|---|---|---|
+| w | 横折折折钩 35, 横撇弯钩 159 | 阝 (那邦阳队阶防邓邪都部院际陈降限) | 15 | 横撇弯钩 15 |
+| | | 乃 (乃仍扔奶艿孕秀透诱携莠绣锈) | 13 | 横折折折钩 13 |
+| y | 斜钩 184, 卧钩 145 | 心 at the bottom (心必志思忘念忠怎总急意) | 11 | 卧钩 11 |
+| | | 戈 (戈我找式武代成戒或伐战) | 11 | 斜钩 11 |
+| e | 横撇 1,216, 横钩 702 | 宀, 冖, 买 (安宝家它完定宜室宁守宇官写军冠买农) | 17 | 横钩 13, 横撇 4 |
+| | | 又, 夕, 夂, 水, 之 (又双叉对水夕外多名之冬久各务条处) | 18 | 横撇 18 |
+| v | 横折折 44, 横折弯 3 | 殳, 几 without hook (殳没投设股般殴段殷毅役疫朵沿船铅躲跺剁垛) | 20 | 横折折 20 |
+| x | 竖折撇 7, 竖折折 3 | 专 (专传转砖抟啭) | 6 | 竖折撇 6 |
+
+Direction separates 阝 from 乃 and 心 from 戈. The second limbs of 横撇 and 横钩 overlap in direction (横钩 of the
+宀 / 冖 family 116–133°, 横撇 of the 又 family 122–143°) and differ in length (17–25 % against 53–81 % of the stroke);
+the 40 % hook bound excludes 横钩 for the long second limbs, and for the short ones the choice follows the direction
+alone (宝, 室 and 冠, at 116–121°, chose 横撇). The last limbs of 横折折 and 横折弯 have nearly the same expected
+direction (横(折) 0°, 弯(右) −2°), so direction does not separate them: every 殳 and 几 stroke chose 横折折.
+
+### Order check
+
+A stroke is flagged when its first limb's measured direction lies more than 30° outside its kind's range; a character
+is flagged when any stroke is. The number of flagged characters is the same for margins of 30° and 40° (47) and 48
+for 20°. Of the 47:
+- 24 are cleared by swapping the types of two adjacent strokes: 冉 苒 髯 聃 蚺 盖 篝 耩 觏 遘 鞲 锺 陧 芈 (横 and 竖),
+  寝 皲 郓 (提 and 竖), 滚 磙 衮 (撇 and 点), 髓 撅 虐 谑;
+- 7 are cleared by reversing the flagged strokes' medians: 邶 雌 鲺 麒 麟 (a 横 whose median runs right to left,
+  160–180°), 哌 笫 (a 撇 measured at −55° and −9°);
+- 16 are cleared by neither: 兜 啟 夔 毂 瀚 燮 癃 篼 翰 蒯 蔸 蠹 衙 裒 躞 齑. 蒯 has a 横 and a 竖 swapped two strokes
+  apart (strokes 1 and 3); 兜 and 啟 have four consecutive strokes flagged (4–7, 7–10), 夔 and 衙 the strokes 5, 8, 9,
+  12 and 5, 11, 13.
+
+### Observed in the overlays
+
+`runs/stroke_types/overlays/` (88 panels, 85 characters: 永 and fixed sets, the failure-prone types of the
+turning-angle probe, merged codes, order flags, the lowest fit scores, out-of-range strokes and 12 random characters):
+- Corners land at the 折 of 横折, 横折钩, 竖折折钩 and 横折折折钩 (乃, 仍), at the ear corners of 阝, at the turn of
+  竖弯钩 (光, 见, 儿) and at the 撇–点 turn of 撇点 (女, 好, 巡); where the median cuts a corner diagonally, the
+  corner lies on the diagonal.
+- 辶 (这, 巡, 迓, 遨, 遴, 邀): the median of 横折折撇 runs 横 then down and ends; 横(折) gets the minimum length
+  (0.015 em, p50) and 撇 0.05 em (p50) at the end of the median, and 横(折) is measured at 61–79° (137 strokes).
+- 七: the median of 竖弯钩 ends without the upturn; the hook limb is measured at 6°.
+- 横折钩 of 方 and its compounds (放, 施, 旗, 芳, 遨): the 横 limb slopes down at 15–33°.
+- 撇折 of 牙 and 发 (伢, 讶, 芽) and of 兂 (僭, 谮): the 撇 limb is vertical (82–90°).
+- 竖折折钩 of 亏, 号 and 丂 (匏, 枵, 鄂, 颚, 羲): the first limb slopes down-left at 116–121°.
+- 点2 covers two dot directions: the left dot of 宀 and 冖 (90–120°, 909 of 1,031 strokes) and the first dot of 火
+  (炎, 灰, 秋, 淡: 30–70°, 74 strokes, fit score about 0.5).
+- 九, 几, 乙 under 横斜钩: the corners land at the 折 and at the hook; the down-and-right part of 横折弯钩 is one 斜 limb
+  (乙: fit 0.66).
+- 肠: Make Me a Hanzi's strokes 5 and 6 of 𠃓 do not take the shapes of cnchar's 横撇弯钩 and 撇 (横 measured at 44°,
+  撇 at 74° with fit 0.31), without crossing the order check's margin.
 
 ## Other stroke-segmented sources
 

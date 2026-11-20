@@ -10,6 +10,11 @@
 #     github.com/google/fonts at commit cc5661d43cd4f9aad5567033a8e15ca28dc35c86 (2026-11-19).
 #   - LXGW WenKai Regular: GitHub release v1.530 (2026-10-17) of github.com/lxgw/LxgwWenKai; OFL.txt at the
 #     release tag's commit 4becfb4d5cf0c92cfdb60a6e9b504bda43315325.
+#   - cnchar order-plugin stroke data (src/cnchar/plugin/order/dict/stroke-order-jian.json, the simplified stroke
+#     orders as stroke-code strings, and stroke-table.json, the 26 stroke codes) and LICENSE (MIT):
+#     github.com/theajack/cnchar at commit b8397db3e08e88ebbf8acf92b5cbab1a7e4c1550 (2026-08-02), the latest commit of
+#     the default branch on 2026-11-20. The data files were last changed in 7413db9b (2023-03-19,
+#     stroke-order-jian.json) and 7ed2b519 (2021-07-29, stroke-table.json).
 #
 # Downloads are anonymous: no token or credential is read.
 # Usage: bash scripts/fetch_glyph_data.sh
@@ -20,6 +25,7 @@ MAKEMEAHANZI=https://raw.githubusercontent.com/skishore/makemeahanzi/bddc96d41be
 GOOGLE_FONTS=https://raw.githubusercontent.com/google/fonts/cc5661d43cd4f9aad5567033a8e15ca28dc35c86/ofl
 WENKAI_RELEASE=https://github.com/lxgw/LxgwWenKai/releases/download/v1.530
 WENKAI_TREE=https://raw.githubusercontent.com/lxgw/LxgwWenKai/4becfb4d5cf0c92cfdb60a6e9b504bda43315325
+CNCHAR=https://raw.githubusercontent.com/theajack/cnchar/b8397db3e08e88ebbf8acf92b5cbab1a7e4c1550
 
 # fetch <relative target> <url> <sha256>
 fetch() {
@@ -66,5 +72,12 @@ fetch lxgw_wenkai/LXGWWenKai-Regular.ttf "$WENKAI_RELEASE/LXGWWenKai-Regular.ttf
   2d73eea94ad808999d90c0000c239a84a33b09d4bc6ab6c5b8bbf1eda8a7fc8b
 fetch lxgw_wenkai/OFL.txt "$WENKAI_TREE/OFL.txt" \
   1a25e35da1031c6c3436fde545bb9cb5aca954e9873afe510c834b8b79bd21a0
+
+fetch cnchar/stroke-order-jian.json "$CNCHAR/src/cnchar/plugin/order/dict/stroke-order-jian.json" \
+  412e3beb587aa5e8b423655226b956eaef0496e8c06e486d7584b2f3e1dbcdcc
+fetch cnchar/stroke-table.json "$CNCHAR/src/cnchar/plugin/order/dict/stroke-table.json" \
+  3d8faaf8feb76e4e13c3a335a6a3b370a5b1ce0b817c548442852f2090642e4f
+fetch cnchar/LICENSE "$CNCHAR/LICENSE" \
+  d1bd3660226adebd251dcdd72972f7d254564247d6c5ec6b336532c09f496160
 
 du -sh "$DATA_DIR"
