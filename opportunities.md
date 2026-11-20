@@ -305,3 +305,86 @@ Rows per character and IoU with the split rise.
 
 Batch time becomes the limit.
 
+
+# OPT-013
+
+Status: proposed
+
+Area: brush planning (stroke technique)
+
+## Observation
+
+- The planner follows each Make Me a Hanzi median at constant spacing per step and inverts the footprint's swept
+  width into press depth. Entry is a vertical plunge with a 2-row dwell at the first median sample, with the bristles
+  at the fixed tip-set direction; exit is a vertical rise at the last sample. There is no entry reversal (逆锋 / 藏锋),
+  no press at corners (折) or hook roots, no 回锋 and no 出锋 past the median end, and the handle stays vertical.
+- Width matching reproduces 提按 and the outline of heads, corner bulges and hook bodies. The literature models
+  藏锋 / 露锋 entries and 藏锋 / 露锋 exits only as explicit stage rules; no published method models 转 versus 折 or
+  the hook sequence as primitives (`docs/brush_technique_sources.md`).
+- cnchar tags 6,807 of the 6,811 characters it shares with Make Me a Hanzi with a stroke-type sequence of matching
+  length; 5 of its codes each merge two types, and at least 19 characters order 横 and 竖 differently
+  (`docs/brush_technique_sources.md`).
+
+## Opportunity
+
+Plan each stroke from its type as a sequence of technique primitives:
+- tag every Make Me a Hanzi stroke with a stroke type from cnchar, accepted only where the stroke count matches and
+  the median geometry agrees (direction per simple type, corner count equal to cnchar's fold count);
+- split the median at the corners named by the type (折, 弯, 钩);
+- primitives with a path offset, depth profile, speed / dwell profile and bristle-direction target: 露锋 and 藏锋
+  entry, body (the current width inversion), 折 corner (slow down, lift slightly, reset the bristle direction, press
+  and dwell), 转 corner (no lift, speed falls with curvature), hook (press and dwell at the root, short back-move,
+  fast flick with depth to 0), 出锋 exit (continue past the median end to the outline tip while lifting), 回锋 exit
+  (press, dwell, move back along the stroke while lifting);
+- choose entry and exit per stroke from the registered font outline: a tip tapering beyond the median end → 出锋, a
+  blunt end → 回锋, a head wider than the body → 藏锋 entry.
+
+## Expected Mechanism
+
+Hypothesis: these techniques are motion facts that a static outline does not determine, so explicit primitives
+produce the head, corner and tip shapes that width matching along the median leaves out, and extending the motion
+past the median end raises recall at stroke ends (ISSUE-020).
+
+## Required Evidence
+
+- Type-tagging coverage and rejects on the 9,574 characters.
+- Per primitive and per glyph source: IoU and recall within 8 mm of stroke ends, head and tail width profiles, the
+  start–end similarity metric of Wang & Min 2021, and whole-glyph IoU against the current planner, under ideal
+  tracking and on the arm.
+
+## Promotion Condition
+
+Stroke ends and corners become the main remaining error, or the brush output must show recognisable 笔锋 and 顿挫.
+
+# OPT-014
+
+Status: proposed
+
+Area: brush footprint calibration data
+
+## Observation
+
+No public dataset records brush pressure, tilt or rotation and speed of real brush writing, or labels technique
+(`docs/brush_technique_sources.md`). The nearest sources are request-only: CCD-BSM robot-written strokes (signed
+agreement), BCSS brush stroke masks (100 public images, full set by email), and the IJCAI-18 brush videos (4 of 1,540
+public). Published rigs measure brush dynamics with an IMU on the brush head and a force sensor (CalliSense), or film
+the brush–paper contact from below a glass plate (Behavioral Sciences 2025; a robot platform at IROS 2006).
+
+## Opportunity
+
+- Request CCD-BSM and BCSS for footprint and stroke-end shapes.
+- Measure the footprint directly: a robot writes strokes at known depth, speed and heading over a glass plate
+  filmed from below, giving a depth × speed × heading → footprint table.
+
+## Expected Mechanism
+
+Hypothesis: real footprints and stroke ends constrain the footprint offset and tail (OPT-008) and the entry and exit
+primitives (OPT-013) in a way that no simulated tuft does (ISSUE-017).
+
+## Required Evidence
+
+Footprint width, tail and lead against depth and heading, and stroke-end shapes, from real strokes.
+
+## Promotion Condition
+
+Access to one of the datasets is granted, or a robot with a brush and a camera below the paper is available.
