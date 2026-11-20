@@ -496,7 +496,8 @@ Sources: `makemeahanzi`, `ma_shan_zheng`, `lxgw_wenkai`, `noto_serif_sc`; `zhi_m
 (`runs/phase4_planning/pen_regression/pen_regression.json`). Against the Phase 1 baseline
 (`data/generated/ur3/phase1_baseline/pen3.canonical.h5`) the only differences are the three episodes' `source`
 attributes, whose absolute SVG path contains the checkout directory. `check_brush.py footprint` reproduces the Phase 1
-footprint tables byte for byte.
+footprint tables byte for byte. `check_brush.py episodes` (now built on `DrawingRig`) gives the Phase 1 tip error,
+depth error, ink count, inked pixels, IK and joint-speed values in all 24 runs.
 
 #### Planner under ideal tracking
 
