@@ -1,22 +1,28 @@
 """Press depth along a stroke from its width profile, by inverting the footprint model's swept width.
 
+The footprint model is any `FootprintModel` (`ur3_draw/brush/footprint_protocol.py`), as `build_footprint_model`
+selects it from the brush: the kinematic `BrushFootprintModel` or the dragged-contact `DraggedFootprintModel`.
+
 Heading h_k at sample k: the direction from sample k - 1 to sample k (sample 0: towards sample 1); a sample that
 coincides with its predecessor takes the heading of the nearest moving segment.
 
 `direction` False (naive, the prototype's rule): the bristles are taken to trail along the heading, so the swept
-width is that of the centred brush, `swept_width(d, h, h)` = 2 k_radius d, and d = half-width / k_radius.
+width is that of the trailing footprint, `swept_width(d, h, -h)`: 2 k_radius d for the kinematic model and
+2 k_width d for the dragged model (its belly radius at press level 0).
 
 `direction` True: the bristle direction is simulated with the footprint model along the samples as `BrushInk` will
-advance it: a touch-down at sample 0 (bristles at the tip set), then `substeps` linearly interpolated updates between
-consecutive samples, at a positive depth (the turning does not depend on the depth). The swept width per depth at
-sample k is `swept_width(max_depth, h_k, u) / max_depth` with u the bristle direction at sample k.
+advance it: a touch-down at sample 0 (the model's state after `reset`: the kinematic tip set, the dragged model's
+`init_angle_deg` deflection), then `substeps` linearly interpolated updates between consecutive samples, all at the
+probe depth `max_depth`. The kinematic turning does not depend on the depth. The dragged deflection follows the
+contact's pursuit at the lag of the probe depth, lag_touch + k_lag max_depth, the longest lag of the model. The swept
+width per depth at sample k is `swept_width(max_depth, h_k, u) / max_depth` with u the bristle direction at sample k.
 
-Where the heading passes the tip-set direction (ISSUE-009), the simulated direction swings across the stroke over a
-few `turn_length` of travel; the per-sample inversion follows the swing, because each sample is inverted with its own
-simulated direction.
+Where the heading passes the kinematic tip-set direction (ISSUE-009), the simulated direction swings across the
+stroke over a few `turn_length` of travel; the per-sample inversion follows the swing, because each sample is
+inverted with its own simulated direction.
 
 Depth: the target width is twice the half-width; the swept width is proportional to the depth up to `max_depth`
-(belly radius and bristle reach both scale with d), so d_k = target_k / width_per_depth_k, clipped to
+(belly radius and bristle reach both scale with d in either model), so d_k = target_k / width_per_depth_k, clipped to
 [0, `max_depth`]. A sample whose target exceeds the width at `max_depth` is clipped.
 """
 
@@ -24,7 +30,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from ur3_draw.brush.footprint_model import BrushFootprintModel
+from ur3_draw.brush.footprint_protocol import FootprintModel
 from ur3_draw.brush_planning.stroke_profile import StrokeSamples
 from ur3_draw.config.brush_config import BrushConfig
 
@@ -52,10 +58,10 @@ class PressPlanner:
         self.direction = direction
         self.substeps = substeps
 
-    def depths(self, samples: StrokeSamples, model: BrushFootprintModel) -> np.ndarray:
+    def depths(self, samples: StrokeSamples, model: FootprintModel) -> np.ndarray:
         return self.profile(samples, model).depth
 
-    def profile(self, samples: StrokeSamples, model: BrushFootprintModel) -> PressProfile:
+    def profile(self, samples: StrokeSamples, model: FootprintModel) -> PressProfile:
         xy = np.asarray(samples.xy, dtype=float)
         heading = PressPlanner.headings(xy)
         max_depth = self.config.max_depth
@@ -84,7 +90,7 @@ class PressPlanner:
         segment = segment[nearest]
         return np.vstack([segment[:1], segment])
 
-    def _bristle_directions(self, xy: np.ndarray, model: BrushFootprintModel) -> np.ndarray:
+    def _bristle_directions(self, xy: np.ndarray, model: FootprintModel) -> np.ndarray:
         """(N, 2) simulated bristle direction at each sample."""
         probe = self.config.max_depth
         model.reset()

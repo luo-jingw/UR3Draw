@@ -1,5 +1,8 @@
 """Brush target rows for one episode: glyph strokes -> press depths -> tool-tip targets in BURGER's painter frame.
 
+The press depths are `PressPlanner.profile` of the stroke samples with the builder's `FootprintModel` (the brush's
+model, `build_footprint_model`).
+
 `BrushTargetBuilder.build(glyphs)` plans the glyphs' strokes in order, each stroke as (UR3 painter frame, z = paper
 top - press depth, one row per control step):
 1. travel at `lift_height` above the paper to above the stroke's first sample, `travel_step` per row (the episode
@@ -31,7 +34,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from glyph_sources.glyph import Glyph, GlyphStroke
-from ur3_draw.brush.footprint_model import BrushFootprintModel
+from ur3_draw.brush.footprint_protocol import FootprintModel
 from ur3_draw.brush_planning.glyph_placement import GlyphPlacement
 from ur3_draw.brush_planning.press_planner import PressPlanner, PressProfile
 from ur3_draw.brush_planning.stroke_ends import StrokeEndAnalyzer
@@ -105,7 +108,7 @@ class _StrokePlan:
 
 
 class BrushTargetBuilder:
-    def __init__(self, profiler: StrokeProfiler, planner: PressPlanner, model: BrushFootprintModel,
+    def __init__(self, profiler: StrokeProfiler, planner: PressPlanner, model: FootprintModel,
                  canvas: CanvasConfig, motion: MotionSettings, technique: StrokeTechniquePlanner | None = None,
                  ends: StrokeEndAnalyzer | None = None) -> None:
         """`technique` and `ends`: both given (stroke-end technique) or both None (no technique)."""

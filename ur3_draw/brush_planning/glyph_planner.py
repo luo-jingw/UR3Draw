@@ -4,10 +4,10 @@
 - `placement(size)`: `GlyphPlacement.centred` on the canvas centre (`configs/canvas.json` `ur3_centre_xy`) with an em
   box of side `size` (m);
 - `plan(glyph, placement)`: `BrushTargetBuilder` with `StrokeProfiler`, `PressPlanner` (`planner_mode` "naive" or
-  "direction", `INK_SUBSTEPS` footprint updates per sample interval, as `BrushInk`), the brush's
-  `BrushFootprintModel` and `motion` -> `BrushPlan`. With `technique` settings (technique "ends"), the builder also
-  gets `StrokeTechniquePlanner(technique)` and `StrokeEndAnalyzer(StrokeEndSettings.default())`; with None (technique
-  "none") neither;
+  "direction", `INK_SUBSTEPS` footprint updates per sample interval, as `BrushInk`), the brush's footprint model
+  (`build_footprint_model(cell.brush, INK_SUBSTEP_DT)`, the model `BrushInk` stamps) and `motion` -> `BrushPlan`.
+  With `technique` settings (technique "ends"), the builder also gets `StrokeTechniquePlanner(technique)` and
+  `StrokeEndAnalyzer(StrokeEndSettings.default())`; with None (technique "none") neither;
 - `planner_record`: the planner's mode and substeps, the `planner` episode attribute;
 - `motion_record`: the `motion` episode attribute: the `MotionSettings` fields, `technique` ("none" or "ends"), and
   `technique_settings` and `end_settings` (the `TechniqueSettings` and `StrokeEndSettings` fields; None for "none").
@@ -22,14 +22,14 @@ from dataclasses import asdict
 import numpy as np
 
 from glyph_sources.glyph import Glyph
-from ur3_draw.brush.footprint_model import BrushFootprintModel
+from ur3_draw.brush.footprint_factory import build_footprint_model
 from ur3_draw.brush_planning.glyph_placement import GlyphPlacement
 from ur3_draw.brush_planning.press_planner import PressPlanner
 from ur3_draw.brush_planning.stroke_ends import StrokeEndAnalyzer, StrokeEndSettings
 from ur3_draw.brush_planning.stroke_profile import StrokeProfiler
 from ur3_draw.brush_planning.stroke_technique import StrokeTechniquePlanner, TechniqueSettings
 from ur3_draw.brush_planning.target_builder import BrushPlan, BrushTargetBuilder, MotionSettings
-from ur3_draw.runtime.brush_ink import INK_SUBSTEPS
+from ur3_draw.runtime.brush_ink import INK_SUBSTEP_DT, INK_SUBSTEPS
 from ur3_draw.runtime.drawing_rig import Workcell
 
 PLANNER_MODES: tuple[str, str] = ("naive", "direction")
@@ -53,7 +53,7 @@ class GlyphPlanner:
             end_settings=None if technique is None else asdict(end_settings))
         planner = PressPlanner(cell.brush, direction=planner_mode == "direction", substeps=INK_SUBSTEPS)
         self.builder = BrushTargetBuilder(
-            StrokeProfiler(), planner, BrushFootprintModel(cell.brush), cell.canvas, motion,
+            StrokeProfiler(), planner, build_footprint_model(cell.brush, INK_SUBSTEP_DT), cell.canvas, motion,
             None if technique is None else StrokeTechniquePlanner(technique),
             None if technique is None else StrokeEndAnalyzer(end_settings))
 

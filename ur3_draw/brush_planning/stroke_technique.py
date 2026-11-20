@@ -44,7 +44,7 @@ from dataclasses import dataclass, replace
 
 import numpy as np
 
-from ur3_draw.brush.footprint_model import BrushFootprintModel
+from ur3_draw.brush.footprint_protocol import FootprintModel
 from ur3_draw.brush_planning.press_planner import PressPlanner, PressProfile
 from ur3_draw.brush_planning.stroke_ends import EntryKind, ExitKind, StrokeEnds
 from ur3_draw.brush_planning.stroke_profile import StrokeSamples
@@ -109,7 +109,7 @@ class StrokeTechniquePlanner:
         self.settings = settings
 
     def plan(self, samples: StrokeSamples, ends: StrokeEnds, em: float, planner: PressPlanner,
-             model: BrushFootprintModel) -> StrokeTechnique:
+             model: FootprintModel) -> StrokeTechnique:
         path = self.path(samples, ends, em)
         written = path.written(len(samples.xy))
         profile = planner.profile(StrokeSamples(xy=samples.xy[written], half_width=samples.half_width[written]),

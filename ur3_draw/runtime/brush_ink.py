@@ -1,4 +1,10 @@
-"""Brush ink of the drawing scene (`InkModel`): kinematic footprints stamped into the paper texture.
+"""Brush ink of the drawing scene (`InkModel`): the selected footprint model's footprints stamped into the paper
+texture.
+
+The footprint model is `build_footprint_model(config, INK_SUBSTEP_DT)` (`ur3_draw/brush/footprint_factory.py`): the
+kinematic `BrushFootprintModel` when `BrushConfig.dragged` is None, otherwise the dragged-contact
+`DraggedFootprintModel`. `INK_SUBSTEP_DT` is the time of one footprint update, the control step 1 / `CONTROL_FREQ`
+(`ur3_draw/runtime/episode_runner.py`) divided into `INK_SUBSTEPS` updates.
 
 Press depth d = paper-top height - tip-site z (world m); the brush is pressed when d > 0. Each `update` with the
 post-step tip:
@@ -6,7 +12,8 @@ post-step tip:
    the tip xy is interpolated linearly; the depth is interpolated while the brush is pressed at both ends, otherwise
    the sub-steps before the last have depth 0 and the last has this step's depth (touch-down and lift happen at a
    step boundary).
-2. Each sub-step advances `BrushFootprintModel`; each footprint is stamped into `PaperRaster`.
+2. Each sub-step advances the footprint model (`FootprintModel.advance`); each footprint is stamped into
+   `PaperRaster`.
 3. The texels over the stamped footprints' bounding box are written into the paper texture, `model.tex_data` of
    `texture_id`: each texel shows the raster pixel under its centre (texel columns along world +x, rows along world
    -y, `SheetSpecBuilder.add_textured_paper`), in `BrushConfig.ink_rgb` where that pixel is inked and in the paper
@@ -16,24 +23,27 @@ post-step tip:
    axis, so the visible tuft ends at the paper top while its ferrule end stays fixed. `InkChange.kinematics` is set
    when the tuft changed.
 5. Recorded: d after the step (0 in the air), the bristle direction of the step's last footprint ((0, 0) in the air)
-   and its belly radius (0 in the air).
+   and its belly radius (0 in the air). `footprint()` returns that last footprint (None in the air).
 
-`BrushInk` owns the paper texture pixels, the tuft's `model.geom_size` and `model.geom_pos`, the step records and the
-inking count (updates that stamped at least one footprint). Coverage is the share of target points on inked raster
-pixels; points off the paper are not covered.
+`BrushInk` owns the footprint model, the paper texture pixels, the tuft's `model.geom_size` and `model.geom_pos`,
+the step records and the inking count (updates that stamped at least one footprint). Coverage is the share of target
+points on inked raster pixels; points off the paper are not covered.
 """
 
 import mujoco
 import numpy as np
 
-from ur3_draw.brush.footprint_model import BrushFootprintModel
+from ur3_draw.brush.footprint_factory import build_footprint_model
+from ur3_draw.brush.footprint_protocol import BrushFootprint, FootprintModel
 from ur3_draw.brush.paper_raster import INK, PaperRaster
 from ur3_draw.config.brush_config import BrushConfig
 from ur3_draw.config.canvas_config import CanvasConfig
 from ur3_draw.kinematics.painter_frame import PainterFrame
+from ur3_draw.runtime.episode_runner import CONTROL_FREQ
 from ur3_draw.runtime.ink_model import InkChange, InkRecord
 
 INK_SUBSTEPS: int = 8  # footprint updates per control step
+INK_SUBSTEP_DT: float = 1.0 / (CONTROL_FREQ * INK_SUBSTEPS)  # s per footprint update
 RGB_CHANNELS: int = 3
 
 
@@ -48,7 +58,8 @@ class BrushInk:
         self._paper_top = float(origin[2]) + canvas.canvas_map.paper_top_z
         self._raster = PaperRaster(origin[:2] + np.asarray(canvas.paper.centre_xy), np.asarray(canvas.paper.size_xy),
                                    config.paper_px_per_m)
-        self._footprints = BrushFootprintModel(config)
+        self._footprints: FootprintModel = build_footprint_model(config, INK_SUBSTEP_DT)
+        self._footprint: BrushFootprint | None = None
         rows, cols = self._raster.mask().shape
         height, width = int(model.tex_height[texture_id]), int(model.tex_width[texture_id])
         if int(model.tex_nchannel[texture_id]) != RGB_CHANNELS:
@@ -78,6 +89,7 @@ class BrushInk:
         self._raster.reset()
         self._texels[:] = self._paper_texels
         self._footprints.reset()
+        self._footprint = None
         self._set_tuft(0.0)
         self._last_xy = None
         self._last_depth = 0.0
@@ -104,6 +116,7 @@ class BrushInk:
             box_hi = np.maximum(box_hi, px.max(axis=0))
         self._last_xy = xy
         self._last_depth = depth
+        self._footprint = last
         stamped = bool(np.all(np.isfinite(box_lo)))
         if stamped:
             self._count += 1
@@ -117,6 +130,10 @@ class BrushInk:
     def count(self) -> int:
         """Updates that stamped at least one footprint."""
         return self._count
+
+    def footprint(self) -> BrushFootprint | None:
+        """The footprint of the last sub-step of the latest `update`; None after `reset` and while lifted."""
+        return self._footprint
 
     def coverage(self, pressed_targets_xy: np.ndarray) -> float:
         targets = np.asarray(pressed_targets_xy, dtype=float).reshape(-1, 2)

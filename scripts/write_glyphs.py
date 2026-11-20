@@ -34,6 +34,9 @@ The canonical file holds one language (`LANGUAGE`); the character is the episode
 The technique options (`--contact-depth` ... `--tail-hold-rows`, defaults `TechniqueSettings.default()`) apply to
 `--technique ends` only; `summary.json` and the `motion` attribute record the settings used ("none": None).
 
+`--brush` selects the brush and its footprint model (`configs/brush.json` kinematic, `configs/brush_dragged.json`
+dragged-contact); `summary.json` records it as the `generation` attribute does (`UR3CanonicalOutput.brush_record`).
+
 Outputs: `data/generated/ur3/<run>/<name>.canonical.h5`; under `--obs-dir`: `episodes.jsonl`, `samples.npz`,
 `rows.npz`, `ends.npz`, `summary.json`, `failures.json`.
 
@@ -257,8 +260,9 @@ def main() -> None:
         rig.close()
     (obs_dir / "failures.json").write_text(json.dumps(failures, ensure_ascii=False, indent=2) + "\n")
     summary = dict(jobs=len(jobs), failed=len(failures), setup_s=setup_s, wall_s=time.perf_counter() - t_start,
-                   gpu_mib=gpu_mib, validation=validation, brush=asdict(brush), planner=factory.planner.planner_record,
-                   motion=factory.planner.motion_record, args={k: str(v) for k, v in vars(args).items()})
+                   gpu_mib=gpu_mib, validation=validation, brush=UR3CanonicalOutput.brush_record(brush),
+                   planner=factory.planner.planner_record, motion=factory.planner.motion_record,
+                   args={k: str(v) for k, v in vars(args).items()})
     (obs_dir / "summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2) + "\n")
     print(json.dumps(summary, ensure_ascii=False, indent=2))
 

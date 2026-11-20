@@ -1,4 +1,4 @@
-"""Tables and images of the brush planning observations (plan Phase 4), from the outputs of `scripts/write_glyphs.py`.
+"""Tables and images of the brush planning observations, from the outputs of `scripts/write_glyphs.py`.
 
 Sections:
 - `table --dirs D1 D2 ... [--by size,font] [--ink replay|ink] [--pool LABEL]`: one row per (obs dir, group), or per
@@ -52,6 +52,19 @@ Sections:
   from the definition, and the width profile of a round-tipped stroke whose ink stops short, from the circle's chord.
   Not asserted.
 
+- `contact [--canonical-files F1 ...] [--dirs D1 ...] [--cache-dir C] [--workers W] [--out J]`: where the
+  footprint's contact (`BrushFootprint.centre_xy`, the belly centre; the handle axis for the kinematic model) lies on
+  the row of each body sample of the plans rebuilt as in `ends`. Under ideal tracking the plan's tips are fed to
+  `BrushInk` of the recorded brush; for canonical files also the stored tips (`obs/pen_tip_world`), and the rebuilt
+  mask is compared with `arrays/paper_mask`. Per sample: the distance from the contact to the stroke's planned sample
+  polyline (the median the handle follows, extended for `ends`) and to the sample itself. Corners
+  (`MedianGeometry.corners`): a run of samples whose turn between the chords over `CORNER_ARM` of arc before and
+  after exceeds `CORNER_DEG` holds one vertex, its largest turn; a corner window holds the samples from a vertex to
+  `CORNER_AFTER` of arc after it. Per (model, technique, ink, box, source), and the four main sources pooled: the
+  sample count and the lifted samples (no footprint on the row), mean / p95 / max of the distance to the median over
+  all samples, at the vertices and in the windows, and of the distance to the own sample. Printed and written to
+  `--out` as JSON.
+
 Usage (repository root):
   .venv/bin/python scripts/report_planning.py table --dirs runs/phase4_planning/replay/default_naive --by size
   OMP_NUM_THREADS=1 .venv/bin/python scripts/report_planning.py ends --workers 6 --out runs/technique_metrics/x.json \
@@ -83,7 +96,7 @@ from glyph_sources.hanzi_graphics import MakeMeAHanziSource
 from glyph_sources.registered_font import RegisteredFontSource
 from glyph_sources.source_set import GlyphSourceSet
 from glyph_sources.stroke_registration import RegistrationConfig, StrokeRegistrar
-from ur3_draw.brush.footprint_model import BrushFootprintModel
+from ur3_draw.brush.footprint_factory import build_footprint_model
 from ur3_draw.brush.paper_raster import INK, PaperRaster
 from ur3_draw.brush_planning.glyph_placement import GlyphPlacement
 from ur3_draw.brush_planning.glyph_planner import GlyphPlanner
@@ -92,9 +105,10 @@ from ur3_draw.brush_planning.press_planner import PressPlanner
 from ur3_draw.brush_planning.stroke_ends import EntryKind, ExitKind, StrokeEndAnalyzer, StrokeEndSettings
 from ur3_draw.brush_planning.stroke_profile import StrokeProfiler
 from ur3_draw.brush_planning.stroke_technique import TechniqueSettings
-from ur3_draw.brush_planning.target_builder import BrushTargetBuilder, MotionSettings
-from ur3_draw.config.brush_config import BrushConfig
-from ur3_draw.runtime.brush_ink import INK_SUBSTEPS, BrushInk
+from ur3_draw.brush_planning.target_builder import BrushPlan, BrushTargetBuilder, MotionSettings
+from ur3_draw.config.brush_config import DRAGGED_KEY, BrushConfig
+from ur3_draw.config.dragged_footprint_config import DraggedFootprintConfig
+from ur3_draw.runtime.brush_ink import INK_SUBSTEP_DT, INK_SUBSTEPS, BrushInk
 from ur3_draw.runtime.drawing_rig import BRUSH, DrawingRig, Workcell
 
 REPOSITORY_ROOT: Path = Path(__file__).resolve().parents[1]
@@ -132,6 +146,10 @@ END_REFERENCES: tuple[str, str] = ("glyph", "own")
 END_TASK_EPISODES: int = 25  # obs-dir episodes per worker task
 FONT_ORDER: tuple[str, ...] = ("makemeahanzi", "ma_shan_zheng", "lxgw_wenkai", "noto_serif_sc", "zhi_mang_xing")
 MAIN_POOL: str = "main four"  # label of the four main sources pooled
+CORNER_ARM: float = 0.004  # m of median before and after a sample for its turn angle (contact)
+CORNER_DEG: float = 45.0  # turn above which a sample is at a corner (contact)
+CORNER_AFTER: float = 0.010  # m of median after a corner vertex in its window (contact)
+CONTACT_MODELS: tuple[str, str] = ("kinematic", "dragged")  # indexed by `BrushConfig.dragged is not None`
 SYNTH_PX_PER_M: float = 4000.0  # as configs/brush.json
 SYNTH_SIDE: float = 0.04  # m, side of the synthetic raster
 SYNTH_RADIUS_PX: float = 24.0  # 6 mm, the disc radius at a 15 cm box
@@ -175,7 +193,8 @@ def arc(out: Path | None) -> None:
     columns: dict[str, np.ndarray] = {}
     heading_view = np.zeros(0)
     for name, planner in planners.items():
-        builder = BrushTargetBuilder(StrokeProfiler(), planner, BrushFootprintModel(brush), cell.canvas, ARC_MOTION)
+        model = build_footprint_model(brush, INK_SUBSTEP_DT)
+        builder = BrushTargetBuilder(StrokeProfiler(), planner, model, cell.canvas, ARC_MOTION)
         plan = builder.build([(glyph, placement)])
         mask = replay.replay(plan, ink).paper_mask
         stroke = plan.strokes[0]
@@ -416,8 +435,7 @@ def column_image(rows: list[Image.Image]) -> Image.Image:
 def images(canonical: Path, compare: Path | None, chars: str, out_dir: Path, label: str, compare_label: str) -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
     with h5py.File(canonical, "r") as f:
-        brush = BrushConfig(**{**json.loads(f.attrs["generation"])["brush"],
-                               "ink_rgb": tuple(json.loads(f.attrs["generation"])["brush"]["ink_rgb"])})
+        brush = EndInputs.brush(json.loads(f.attrs["generation"])["brush"])
     cell = Workcell(REPOSITORY_ROOT, BrushConfig.load(REPOSITORY_ROOT / BRUSH))
     masks = GlyphMasks(cell, brush)
     other = h5py.File(compare, "r") if compare is not None else None
@@ -532,7 +550,12 @@ class EndInputs:
 
     @staticmethod
     def brush(record: dict) -> BrushConfig:
-        return BrushConfig(**{**record, "ink_rgb": tuple(record["ink_rgb"])})
+        """A recorded brush (the `generation` attribute's `brush`, `summary.json`'s `brush`): the `BrushConfig` fields,
+        with the `dragged` object rebuilt as a `DraggedFootprintConfig`; a record without `dragged` (or with null, as
+        written before `UR3CanonicalOutput.brush_record`) is a kinematic brush."""
+        dragged = record.get(DRAGGED_KEY)
+        return BrushConfig(**{**record, "ink_rgb": tuple(record["ink_rgb"]),
+                              DRAGGED_KEY: None if dragged is None else DraggedFootprintConfig.from_record(dragged)})
 
     @staticmethod
     def overlap(record: dict) -> GlyphOverlap:
@@ -643,9 +666,8 @@ class EndMeasurer:
                                            probe=StrokeWidthProbe(measures.raster, PROBE_STEP, PROBE_REACH))
         return self.tools[brush]
 
-    def measure(self, episode: EndEpisode) -> list[EpisodeEnds]:
-        """The end metrics of one episode, one `EpisodeEnds` per set of `END_POINTS`."""
-        t0 = time.perf_counter()
+    def plan(self, episode: EndEpisode) -> tuple[BrushTools, Glyph, BrushPlan]:
+        """The brush tools, the glyph and the rebuilt plan of one recorded episode."""
         tools = self.brush_tools(episode.brush)
         key = (episode.brush, episode.motion, episode.planner_mode, episode.technique)
         if key not in self.planners:
@@ -653,7 +675,12 @@ class EndMeasurer:
         glyph = self.sources.lookup(episode.font, episode.char).glyph
         if glyph is None:
             raise RuntimeError(f"{episode.font} {episode.char}: no glyph for a recorded episode")
-        plan = self.planners[key].plan(glyph, episode.placement)
+        return tools, glyph, self.planners[key].plan(glyph, episode.placement)
+
+    def measure(self, episode: EndEpisode) -> list[EpisodeEnds]:
+        """The end metrics of one episode, one `EpisodeEnds` per set of `END_POINTS`."""
+        t0 = time.perf_counter()
+        tools, glyph, plan = self.plan(episode)
         replay_mask = tools.replay.replay(plan, tools.ink).paper_mask
         glyph_mask, stroke_masks = tools.measures.glyph_masks(glyph, episode.placement)
         raster = tools.measures.raster
@@ -904,6 +931,216 @@ def ends(canonical: list[Path], dirs: list[Path], cache_dir: Path | None, radius
         print(out)
 
 
+class MedianGeometry:
+    """Distances to, and corners of, a planned sample polyline (world xy, m)."""
+
+    @staticmethod
+    def distance(points: np.ndarray, polyline: np.ndarray) -> np.ndarray:
+        """(N,) distance of each point (N, 2) to the polyline (M, 2); NaN for a NaN point."""
+        a, b = polyline[:-1], polyline[1:]
+        ab = b - a
+        length2 = np.maximum(np.sum(ab * ab, axis=1), 1e-24)
+        rel = points[:, None, :] - a[None, :, :]
+        t = np.clip(np.sum(rel * ab[None], axis=2) / length2[None], 0.0, 1.0)
+        nearest = a[None] + t[..., None] * ab[None]
+        return np.min(np.linalg.norm(points[:, None, :] - nearest, axis=2), axis=1)
+
+    @staticmethod
+    def corners(polyline: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """(N,) bool corner vertices and (N,) bool corner windows of the samples of a polyline. The turn at a sample is
+        the angle between the chords from `CORNER_ARM` of arc before it to it and from it to `CORNER_ARM` after it
+        (no turn within `CORNER_ARM` of either end); a run of samples turning more than `CORNER_DEG` holds one vertex,
+        its largest turn; a window holds the samples from a vertex to `CORNER_AFTER` of arc after it."""
+        seg = np.linalg.norm(np.diff(polyline, axis=0), axis=1)
+        s = np.concatenate([[0.0], np.cumsum(seg)])
+        n = len(polyline)
+        turn = np.zeros(n)
+        inner = (s >= CORNER_ARM) & (s <= s[-1] - CORNER_ARM)
+        if inner.any():
+            before = np.stack([np.interp(s[inner] - CORNER_ARM, s, polyline[:, i]) for i in range(2)], axis=1)
+            after = np.stack([np.interp(s[inner] + CORNER_ARM, s, polyline[:, i]) for i in range(2)], axis=1)
+            u, v = polyline[inner] - before, after - polyline[inner]
+            cos = np.sum(u * v, axis=1) / np.maximum(np.linalg.norm(u, axis=1) * np.linalg.norm(v, axis=1), 1e-24)
+            turn[inner] = np.degrees(np.arccos(np.clip(cos, -1.0, 1.0)))
+        vertex = np.zeros(n, dtype=bool)
+        window = np.zeros(n, dtype=bool)
+        above = turn > CORNER_DEG
+        k = 0
+        while k < n:
+            if not above[k]:
+                k += 1
+                continue
+            end = k
+            while end + 1 < n and above[end + 1]:
+                end += 1
+            v_k = k + int(np.argmax(turn[k:end + 1]))
+            vertex[v_k] = True
+            window |= (s >= s[v_k]) & (s <= s[v_k] + CORNER_AFTER)
+            k = end + 1
+        return vertex, window
+
+
+@dataclass(frozen=True)
+class EpisodeContact:
+    """The contact (footprint centre) on the row of every body sample of one episode, for one ink."""
+    char: str
+    font: str
+    size: float  # m, em box side
+    technique: str  # `EndInputs.technique_label`
+    model: str  # `CONTACT_MODELS`
+    ink: str  # "replay" (ideal tracking) or "arm"
+    median_distance: np.ndarray  # (N,) m, contact to the stroke's planned sample polyline; NaN while lifted
+    sample_distance: np.ndarray  # (N,) m, contact to its own sample (the planned handle xy); NaN while lifted
+    vertex: np.ndarray  # (N,) bool, corner vertices (`MedianGeometry.corners`)
+    window: np.ndarray  # (N,) bool, corner windows
+    differing_px: int | None  # arm: rebuilt mask against `arrays/paper_mask`; None for the replay
+
+
+class ContactMeasurer:
+    """Per process: an `EndMeasurer` for the glyphs, brush tools and rebuilt plans; per episode the footprint centre
+    after the row of each body sample (`BrushInk.footprint`), under ideal tracking (the plan's tips, `PlanInkReplay`)
+    and, for canonical files, from the stored tips (`obs/pen_tip_world[t]` is the tip after step t - 1, so row t is
+    rebuilt from row t + 1's observation, and the last row is not rebuilt)."""
+
+    def __init__(self, settings: EndSettings) -> None:
+        self.plans = EndMeasurer(settings)
+
+    @staticmethod
+    def centres(ink: BrushInk, tips_after_rows: np.ndarray, rows: int) -> np.ndarray:
+        """(rows, 2) world footprint centre after each row; NaN while lifted and for rows without a tip."""
+        out = np.full((rows, 2), np.nan)
+        ink.reset()
+        for t, tip in enumerate(tips_after_rows):
+            ink.update(tip)
+            footprint = ink.footprint()
+            if footprint is not None:
+                out[t] = footprint.centre_xy
+        return out
+
+    def measure(self, episode: EndEpisode) -> list[EpisodeContact]:
+        tools, _, plan = self.plans.plan(episode)
+        origin = tools.cell.frame.origin_world[:2]
+        rows = len(plan.depth)
+        paths: dict[str, tuple[np.ndarray, int | None]] = {
+            "replay": (ContactMeasurer.centres(tools.ink, tools.replay.tips_world(plan), rows), None)}
+        if episode.canonical is not None:
+            with h5py.File(episode.canonical, "r") as f:
+                g = f["episodes"][episode.episode]
+                tips = g["obs/pen_tip_world"][()]
+                stored = g["arrays/paper_mask"][()]
+            if len(tips) != rows:
+                raise ValueError(f"{episode.canonical} {episode.episode}: {len(tips)} rows, plan {rows}")
+            centres = ContactMeasurer.centres(tools.ink, tips[1:], rows)
+            paths["arm"] = (centres, int((tools.ink.record().paper_mask != stored).sum()))
+        model = CONTACT_MODELS[episode.brush.dragged is not None]
+        out = []
+        for ink_name, (centres, differing) in paths.items():
+            parts: dict[str, list[np.ndarray]] = {"median": [], "sample": [], "vertex": [], "window": []}
+            for stroke in plan.strokes:
+                xy = stroke.samples.xy + origin[None, :]
+                contact = centres[stroke.rows]
+                vertex, window = MedianGeometry.corners(xy)
+                parts["median"].append(MedianGeometry.distance(contact, xy))
+                parts["sample"].append(np.linalg.norm(contact - xy, axis=1))
+                parts["vertex"].append(vertex)
+                parts["window"].append(window)
+            out.append(EpisodeContact(
+                char=episode.char, font=episode.font, size=episode.placement.size,
+                technique=EndInputs.technique_label(episode.technique), model=model, ink=ink_name,
+                median_distance=np.concatenate(parts["median"]), sample_distance=np.concatenate(parts["sample"]),
+                vertex=np.concatenate(parts["vertex"]), window=np.concatenate(parts["window"]),
+                differing_px=differing))
+        return out
+
+
+def contact_task(episodes: list[EndEpisode], settings: EndSettings) -> list[EpisodeContact]:
+    measurer = ContactMeasurer(settings)
+    return [c for e in episodes for c in measurer.measure(e)]
+
+
+class ContactReport:
+    @staticmethod
+    def stats(values: np.ndarray) -> dict[str, float | int | None]:
+        """Count, mean, p95 and max (mm) of the finite values."""
+        v = values[np.isfinite(values)]
+        if len(v) == 0:
+            return dict(samples=0, mean_mm=None, p95_mm=None, max_mm=None)
+        return dict(samples=int(len(v)), mean_mm=1e3 * float(np.mean(v)), p95_mm=1e3 * float(np.percentile(v, 95)),
+                    max_mm=1e3 * float(np.max(v)))
+
+    @staticmethod
+    def row(model: str, technique: str, font: str, size: float, ink: str, group: list[EpisodeContact]) -> dict:
+        median = np.concatenate([c.median_distance for c in group])
+        sample = np.concatenate([c.sample_distance for c in group])
+        vertex = np.concatenate([c.vertex for c in group])
+        window = np.concatenate([c.window for c in group])
+        differing = [c.differing_px for c in group if c.differing_px is not None]
+        return dict(model=model, technique=technique, font=font, size=size, ink=ink, episodes=len(group),
+                    samples=int(len(median)), lifted=int(np.sum(~np.isfinite(median))),
+                    median=ContactReport.stats(median), corners=int(vertex.sum()),
+                    vertex=ContactReport.stats(median[vertex]), window=ContactReport.stats(median[window]),
+                    sample=ContactReport.stats(sample),
+                    rebuilt_differing_px_max=max(differing) if differing else None)
+
+    @staticmethod
+    def rows(results: list[EpisodeContact]) -> list[dict]:
+        groups: dict[tuple[str, str, str, float, str], list[EpisodeContact]] = {}
+        for c in results:
+            groups.setdefault((c.model, c.technique, c.font, c.size, c.ink), []).append(c)
+            if c.font in FONT_ORDER[:4]:
+                groups.setdefault((c.model, c.technique, MAIN_POOL, c.size, c.ink), []).append(c)
+        order = {f: i for i, f in enumerate((*FONT_ORDER, MAIN_POOL))}
+        keys = sorted(groups, key=lambda k: (k[0], k[1], k[4], k[3], order.get(k[2], len(order))))
+        return [ContactReport.row(*key, groups[key]) for key in keys]
+
+    @staticmethod
+    def print_table(rows: list[dict]) -> None:
+        def cell(st: dict) -> str:
+            if st["samples"] == 0:
+                return "-"
+            return f"{st['mean_mm']:.2f} / {st['p95_mm']:.2f} / {st['max_mm']:.2f}"
+
+        print("Contact (footprint centre) on the row of each body sample: distance to the stroke's planned sample "
+              f"polyline, mean / p95 / max (mm); corners: turn > {CORNER_DEG:.0f} deg over +-{1e3 * CORNER_ARM:.0f} "
+              f"mm chords, window {1e3 * CORNER_AFTER:.0f} mm after each vertex")
+        print("| model | technique | ink | box | source | episodes | samples (lifted) | to median | corners "
+              "| at vertex | corner window (samples) | to own sample | rebuilt px differing (max) |")
+        print("|---|---|---|---|---|---|---|---|---|---|---|---|---|")
+        for r in rows:
+            print(f"| {r['model']} | {r['technique']} | {r['ink']} | {100 * r['size']:.0f} cm | {r['font']} | "
+                  f"{r['episodes']} | {r['samples']} ({r['lifted']}) | {cell(r['median'])} | {r['corners']} | "
+                  f"{cell(r['vertex'])} | {cell(r['window'])} ({r['window']['samples']}) | {cell(r['sample'])} | "
+                  f"{'-' if r['rebuilt_differing_px_max'] is None else r['rebuilt_differing_px_max']} |")
+
+
+def contact(canonical: list[Path], dirs: list[Path], cache_dir: Path | None, workers: int, out: Path | None) -> None:
+    cell = Workcell(REPOSITORY_ROOT, BrushConfig.load(REPOSITORY_ROOT / BRUSH))
+    centre = np.asarray(cell.canvas.canvas_map.ur3_centre_xy)
+    tasks = [EndInputs.canonical(p) for p in canonical]
+    for directory in dirs:
+        episodes = EndInputs.replay_dir(directory, centre)
+        tasks += [episodes[k:k + END_TASK_EPISODES] for k in range(0, len(episodes), END_TASK_EPISODES)]
+    tasks = [t for t in tasks if t]
+    settings = EndSettings(radius_em=END_RADIUS_EM, sectors=END_SECTORS, cache_dir=cache_dir,
+                           fonts=tuple(sorted({e.font for t in tasks for e in t})))
+    t0 = time.perf_counter()
+    with ProcessPoolExecutor(max_workers=workers, mp_context=multiprocessing.get_context("spawn")) as pool:
+        results = [r for part in pool.map(contact_task, tasks, [settings] * len(tasks)) for r in part]
+    wall = time.perf_counter() - t0
+    rows = ContactReport.rows(results)
+    print(f"{sum(1 for r in results if r.ink == 'replay')} episodes, {len(tasks)} tasks, {workers} workers, "
+          f"{wall:.1f} s wall")
+    ContactReport.print_table(rows)
+    if out is not None:
+        out.parent.mkdir(parents=True, exist_ok=True)
+        record = dict(settings=dict(corner_arm_m=CORNER_ARM, corner_deg=CORNER_DEG, corner_after_m=CORNER_AFTER,
+                                    cache_dir=str(cache_dir) if cache_dir else None),
+                      inputs=dict(canonical=[str(p) for p in canonical], dirs=[str(d) for d in dirs]), wall_s=wall,
+                      rows=rows)
+        out.write_text(json.dumps(record, ensure_ascii=False, indent=2) + "\n")
+        print(out)
+
+
 class SyntheticShapes:
     """Boolean shapes over (row, column) offsets in px from the end point, evaluated at given points."""
 
@@ -1108,7 +1345,7 @@ def ends_synthetic(out: Path | None) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("section", choices=("table", "arc", "images", "ends", "ends-synthetic"))
+    parser.add_argument("section", choices=("table", "arc", "images", "ends", "ends-synthetic", "contact"))
     parser.add_argument("--dirs", type=Path, nargs="*", default=[])
     parser.add_argument("--by", default="size")
     parser.add_argument("--ink", choices=("replay", "ink"), default="replay")
@@ -1120,11 +1357,12 @@ def main() -> None:
     parser.add_argument("--compare-label", default="compare")
     parser.add_argument("--chars", default="永你好世界")
     parser.add_argument("--out-dir", type=Path)
-    parser.add_argument("--canonical-files", type=Path, nargs="*", default=[], help="ends: canonical brush files")
-    parser.add_argument("--cache-dir", type=Path, help="ends: registration cache of the glyph sources")
+    parser.add_argument("--canonical-files", type=Path, nargs="*", default=[],
+                        help="ends, contact: canonical brush files")
+    parser.add_argument("--cache-dir", type=Path, help="ends, contact: registration cache of the glyph sources")
     parser.add_argument("--radius-em", type=float, default=END_RADIUS_EM, help="ends: disc radius, em box sides")
     parser.add_argument("--sectors", type=int, default=END_SECTORS, help="ends: S3 angular sectors")
-    parser.add_argument("--workers", type=int, default=1, help="ends: worker processes")
+    parser.add_argument("--workers", type=int, default=1, help="ends, contact: worker processes")
     args = parser.parse_args()
     if args.section == "table":
         table(args.dirs, [b for b in args.by.split(",") if b], args.ink, args.out, args.pool)
@@ -1134,6 +1372,8 @@ def main() -> None:
         ends(args.canonical_files, args.dirs, args.cache_dir, args.radius_em, args.sectors, args.workers, args.out)
     elif args.section == "ends-synthetic":
         ends_synthetic(args.out)
+    elif args.section == "contact":
+        contact(args.canonical_files, args.dirs, args.cache_dir, args.workers, args.out)
     else:
         if args.canonical is None or args.out_dir is None:
             raise SystemExit("images needs --canonical and --out-dir")
