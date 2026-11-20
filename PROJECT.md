@@ -187,8 +187,21 @@ What a new contributor must read or know before making the first change.
   - The brush JSON takes an optional `dragged` object; `ur3_draw/brush/footprint_factory.py`
     (`build_footprint_model`) is the only selector. `configs/brush.json` is kinematic, `configs/brush_dragged.json`
     the dragged-contact model. The dragged model depends on `substep_dt`, 1/160 s in `BrushInk` (20 Hz, 8 sub-steps).
-  - `scripts/probe_footprint.py` runs the canonical motions on the CPU: about 9 s for two configurations, 7 s more
-    for `--sweep`.
+  - `scripts/probe_footprint.py` runs the canonical motions on the CPU: about 7 s per configuration (16 s wall for
+    two), about 8 s more for `--sweep`.
+  - The `dragged` object has 8 required and 5 optional keys (`tip_growth`, `tip_compression`, `k_release`,
+    `swing_growth`, `twist_gain`); records without the optional keys load with the behaviour of the model before they
+    existed, so episodes written up to `cbde9db` replay bit for bit. The Phase 4 dragged parameters are
+    `git show cbde9db:configs/brush_dragged.json`.
+  - `FootprintModel.set_yaw` exists in both models (a no-op in the kinematic one); nothing in the runtime or planner
+    calls it until the twist wiring.
+  - The direction planner's plans depend on `k_tip` through its swept width; naive and contact-path plans do not.
+  - Calibration grid tools (gitignored, scratch): `runs/brush_model_eval/phase5/scripts/` (`grid.py`,
+    `grid_table.py`, `compare_tables.py`, `arm_tables.py`, `glyph_images.py`, `plan_arrays.py`; `CODE_ROOT` points
+    `plan_arrays.py` at a worktree for baselines). Per configuration and box (50 characters × 4 sources): glyph shapes
+    85–308 s, `ends` 59–253 s, `contact` 60–301 s; replays 10–36 s per 50-character process.
+  - Arm runs of 20 characters at 7 cm take 66 s per process with 8 at once on an idle machine; the canonical files
+    take 41.6 KB per row (5.09 GB for 122,452 rows).
   - `BrushInk` and `GlyphPlanner` build their models with `build_footprint_model(config, INK_SUBSTEP_DT)`
     (`INK_SUBSTEP_DT` in `brush_ink.py`, from `CONTROL_FREQ`). Brush records go through
     `UR3CanonicalOutput.brush_record`, which omits `dragged` when it is None; files written at `287c0e4`–`b967e85`

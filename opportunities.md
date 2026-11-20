@@ -395,3 +395,101 @@ Footprint width, tail and lead against depth and heading, and stroke-end shapes,
 ## Promotion Condition
 
 Access to one of the datasets is granted, or a robot with a brush and a camera below the paper is available.
+
+# OPT-015
+
+Status: proposed
+
+Area: dragged footprint model
+
+## Observation
+
+The calibrated dragged footprint places the bristle tip at c + R u, rigidly along the deflection from the contact.
+When the handle orbits a planted contact (the contact-path arc at a corner), the tip sweeps round it and leaves the 折
+shoulder bump of ISSUE-037. A scratch subclass whose tip is towed by the contact as a second pursuit stage cuts the
+probe's 90° arc shoulder from 0.59 to 0.01 W and the outer-side ink from 30.5 to 3.3 mm²
+(`runs/brush_model_eval/phase5/tiphold_probe.txt`). LIN20's pen 1 re-aligns its footprint more slowly than a single
+pursuit of the lag.
+
+## Opportunity
+
+Add the towed tip to `DraggedFootprintModel` as an optional parameter with a default that reproduces the current
+footprints; recalibrate `k_tip` and the tip's pursuit length with the contact path.
+
+## Expected Mechanism
+
+Hypothesis: a tip that stays on the paper where it was laid, and is dragged by the contact, does not swing round a
+planted contact, so corner shoulders and outer-side ink fall to the brush-written values.
+
+## Required Evidence
+
+Probe rows (arc shoulder, outer-side ink, bend disc, re-alignment against LIN20 Fig. 18), then 折 shoulders, hook
+bends and whole-glyph IoU at 15 and 7 cm with the contact path, against the calibrated model.
+
+## Promotion Condition
+
+Accepted as a model-revision phase before the corner technique.
+
+# OPT-016
+
+Status: proposed
+
+Area: brush handle pose
+
+## Observation
+
+The handle is held vertical. Human writing deviates the trail from straight behind the motion at entries and in
+侧锋, which the evidence ties to a lean of the handle of at least 10–26° (`docs/brush_reference_evidence.md` →
+Mechanisms that need a tilted handle). A vertical handle can only twist about its axis.
+
+## Opportunity
+
+A tilted handle: the scene's brush mount and IK with a lean, and the lean-offset anchor in the footprint model; or a
+virtual lean applied to the footprint only.
+
+## Expected Mechanism
+
+Hypothesis: a lean offsets the contact sideways from the pursuit direction, giving the trail deviations seen at entries
+and in 侧锋.
+
+## Required Evidence
+
+Trail deviation against lean on the probe; reachability of the leaned pose on the canvas; stroke-end shapes against
+the brush-written statistics.
+
+## Promotion Condition
+
+The twist-only technique (plan Phases 6–8) leaves the entry trail deviation or 侧锋 shapes outside the evidence.
+
+# OPT-017
+
+Status: proposed
+
+Area: dragged footprint calibration
+
+## Observation
+
+The Phase 5 calibration ran with plain entries and exits only. The grid prefers `k_tip` 0.7–0.8 (0.8 gains 0.008
+IoU at 15 cm with `ends`, at a pressed length / width of 1.30, below CCD-BSM's 1.4); `press_time` 0.9 and 1.2 s differ
+by at most 0.011 IoU; the lag parameters change IoU by at most 0.002 under ideal tracking and were run on the arm only
+at the chosen values.
+
+## Opportunity
+
+Recalibrate `k_tip` and `press_time` with the entry, exit and corner templates in place, and the lag parameters on
+the arm.
+
+## Expected Mechanism
+
+Hypothesis: templates change how long and where the brush presses, which moves the optimum of the press growth and
+the tip reach.
+
+## Required Evidence
+
+The Phase 5 grid (`runs/brush_model_eval/phase5/scripts/grid.py`) rerun with the templates; arm runs over `lag_touch`
+and `k_lag`.
+
+## Promotion Condition
+
+The entry, exit and corner templates are merged.
+

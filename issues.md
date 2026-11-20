@@ -1041,38 +1041,35 @@ Area: dragged footprint model (`ur3_draw/brush/dragged_footprint.py`)
 
 ## Observation
 
-Canonical-motion probe of `configs/brush_dragged.json` (`scripts/probe_footprint.py`):
-- A pressed footprint rounds into a disc: static length / width at d = 8 mm is 1.54 at touch-down, 1.34 / 1.20 / 1.03
-  after 0.15 / 0.3 / 0.6 s held, and 1.03 for a plunge, against 1.56 [1.4, 1.7] for real pressed footprints
-  (CCD-BSM samples).
-- At d = 2 mm the static ink stays 0.70 mm behind the handle axis after 0.6 s, where LIN20 shows the front 0.3–2.0 mm
-  ahead.
-- After a back-move longer than the lag, returning 0.5 mm beside the held contact paints one-sided ink (2.35 mm at
-  d = 8 mm, 1.70 mm at d = 2 mm); a collinear return paints none.
-- The width settles after 4.75 mm of travel at every depth, against 3 / 5 / 6 mm at z = 1 / 2 / 3 mm (LIN20).
+Canonical-motion probe of the calibrated `configs/brush_dragged.json` (`scripts/probe_footprint.py`):
+- At d = 2 mm the static ink stays 1.04 mm behind the handle axis after 0.6 s (1.71 mm at touch-down), where LIN20
+  shows the front 0.3–2.0 mm ahead right after pressing.
+- After a back-move longer than the lag, returning beside the held contact paints one-sided ink: 0.95 / 1.90 /
+  3.75 mm for returns 0.5 / 1 / 2 mm to the side at d = 8 mm, 0.90 / 1.45 / 2.95 mm at d = 2 mm; a collinear return
+  paints none.
+- The pressed footprint stays a teardrop (static length / width 1.40 after any hold, CCD-BSM 1.4–1.7) and the width
+  settles after 3.0 / 4.5 / 6.0 mm at z = 1 / 2 / 3 mm (LIN20 3 / 5 / 6 mm).
 
 ## Impact
 
-Held presses (顿) give round blobs instead of teardrops; the 藏锋 entry and hook back-moves of Phases 7 and 8 can
-paint a sideways sliver when they pass beside the contact.
+Entry ink starts behind the handle; 藏锋 entries and hook back-moves (plan Phases 7 and 8) paint a sideways sliver
+when they return beside the contact.
 
 ## Evidence
 
-`runs/brush_model_eval/phase1/probe/` (`measurements.csv`, `summary.md`, `press_compare.png`,
-`reversal_compare.png`); `docs/ur3_brush.md` → Footprint model.
+`runs/brush_model_eval/phase5/probe/` (`measurements.csv`, `summary.md`); `docs/ur3_brush.md` → Footprint model and
+→ Measurements → Revised and calibrated dragged model.
 
 ## Hypotheses
 
-- The belly grows with the press level while the tip reach stays `k_tip`·d, and touch-down places the contact at the
-  full lag.
-- Real bristles compress as the handle stands over the contact (KAR24 blends toward the pressed footprint), so the tip
-  reach should shrink with |c − h| / r.
-- `release_length` should scale with depth.
+- Touch-down places the contact at the full dragged lag, while a freshly pressed contact sits closer to the axis.
+- The sliver is the towed contact following a handle displaced sideways; back-moves that return along their own
+  line avoid it.
 
 ## Next Experiment
 
-Scale the tip reach with the press level and with |c − h| / r, and `release_length` with depth; measure the pressed
-length / width, the front position and the side sliver.
+A touch-down lag below `lag_touch + k_lag d` that grows to it over the first millimetres of travel: static front
+position and entry head shapes. The one-sided part of each Phase 7 back-move template on the probe.
 
 ## Resolution
 
@@ -1163,26 +1160,25 @@ on average 10 mm after a corner; `ends` tail holds grow round blobs on TAPERED t
 
 ## Impact
 
-The dragged model is not usable with the handle-path planner; plan Phases 4, 5 and 7 target these effects. With the
-contact path (35° arcs, naive inversion) the low IoU, short tails and cut corners are resolved: 15 cm ideal IoU 0.856
-(`none`) and 0.875 (`ends`) against 0.863 / 0.870 kinematic, 7 cm arm 0.758 / 0.790 against 0.735 / 0.758; the contact
-stays 0.03 mm from the median on average. Head blobs remain (head-disc precision 0.791 / 0.867 against 0.891 / 0.887
-kinematic at 15 cm; arm head-disc IoU 0.633 against 0.707), and `ends` hold rows grow RETURNING tails (precision
-0.901 against 0.979).
+The dragged model is not usable with the handle-path planner. With the contact path (35° arcs, naive inversion) the
+low IoU, short tails and cut corners are resolved; with the calibrated model, whole-glyph IoU (`none` / `ends`) is
+0.865 / 0.899 at 15 cm ideal (kinematic 0.863 / 0.870), 0.877 / 0.889 at 7 cm ideal (0.847 / 0.851) and 0.762 / 0.794
+on the arm at 7 cm (0.735 / 0.758). Plain-entry heads remain: with `none`, the plunge and dwell rows grow pointed
+teardrops (the tip grows with the press), head-disc IoU 0.809 and precision 0.849 at 15 cm against 0.821 / 0.891
+kinematic; with `ends` the head disc is 0.857 against 0.830.
 
 ## Evidence
 
-`runs/brush_model_eval/phase3/tables.md`, `images/`, `contact/`; `docs/ur3_brush.md` → Measurements.
+`runs/brush_model_eval/phase3/tables.md`, `images/`, `contact/`; `runs/brush_model_eval/phase5/tables_compare_15.md`,
+`tables_compare_7.md`, `tables_arm.md`, `images/`; `docs/ur3_brush.md` → Measurements.
 
 ## Hypotheses
 
-The planner places the handle on the median and holds it at touch-down; the dragged contact trails it by the lag and
-grows while held.
+The planner holds the handle at touch-down; the dragged contact grows while held, and its tip grows with it.
 
 ## Next Experiment
 
-Contact-path handle rows (Phase 4), the revised dragged model (Phase 5) and entry and exit templates for it
-(Phase 7).
+Entry and exit templates for the dragged model (plan Phase 7): head-disc precision and recall per entry kind.
 
 ## Resolution
 
@@ -1194,31 +1190,110 @@ Area: contact path with the dragged footprint (`ur3_draw/brush_planning/contact_
 
 ## Observation
 
-With the contact path (50 characters × 4 sources, ideal tracking, 35° arcs):
-- a shoulder bump appears before 折 corners: ink minus target +0.12 W at 15 cm and +0.16 W at 7 cm (raw shoulder
-  0.32 W against 0.08 W for the targets and for brush-written samples); the bristle tip sweeps round the planted
-  contact during the arc;
-- hook bends swell: bend ratio 1.51 against 1.33 for the targets and 1.13 for brush-written samples (+0.22 W); the
-  arc rows at the hook bend hold the contact loose and grow the press;
+With the contact path and the calibrated model (50 characters × 4 sources, ideal tracking, 35° arcs):
+- a shoulder bump remains before 折 corners: ink minus target +0.05 / +0.04 W at 15 cm (`none` / `ends`; kinematic
+  −0.03), raw 横折 shoulder 0.25 / 0.23 W against 0.08 W for the targets and 0.06 W for brush-written samples; on the
+  probe's 90° arc at d = 8 mm the shoulder is 0.41 W and the outer side carries 16.5 mm² outside the round
+  constant-width corner. The arc belly no longer grows (1.02 of steady) and hook bends match their targets (1.32
+  against 1.33); the bump comes from the tip, whose reach points along u and sweeps round the planted contact;
+- a rise-turn-press corner (提-转-按 on the probe, 90°, d = 8 mm) has a shoulder of 1.06 W: the press back to depth
+  at the corner grows the tip;
 - where the median direction wiggles, the handle zigzags sideways by about the lag times the turn while the contact
-  stays smooth (Noto Serif SC 口); the lag shrinks faster than the path advances at 0.8–1.1 % of body steps.
+  stays smooth (Noto Serif SC 口).
 
 ## Impact
 
-Corners and hooks carry blobs and bumps the targets and real strokes do not have; the handle zigzag adds arm motion.
+折 corners carry a bump the targets and real strokes do not have; the handle zigzag adds arm motion.
 
 ## Evidence
 
-`runs/brush_model_eval/phase4/` (`tables_15.md`, `tables_7.md`, `shapes/diff_*.md`, `images/`, `overlays/ends_15/`);
-`docs/ur3_brush.md` → Measurements → Contact path for the dragged model.
+`runs/brush_model_eval/phase4/` (`tables_15.md`, `shapes/diff_*.md`, `overlays/ends_15/`);
+`runs/brush_model_eval/phase5/` (`tables_compare_15.md`, `probe/summary.md`, `probe/arc_compare.png`,
+`tiphold_probe.txt`);
+`docs/ur3_brush.md` → Measurements.
 
 ## Hypotheses
 
-The tip keeps its full reach while the handle swings round a loose contact (ISSUE-033); the press grows during the arc
-rows; the tangent follows median noise.
+- A tip held on the paper and towed by the contact (a second pursuit stage), instead of pointing along u from the
+  contact, does not sweep round a planted contact. A scratch subclass
+  (`runs/brush_model_eval/phase5/scripts/tiphold_probe.py`) cuts the probe's 90° arc shoulder from 0.59 to 0.01 W,
+  the outer-side ink from 30.5 to 3.3 mm² and the bend disc from 1.39 to 1.28 W (Phase 5 candidate settings).
+- The tangent follows median noise.
 
 ## Next Experiment
 
-Tip reach under compression (plan Phase 5); hook and corner templates (Phase 8); a smoothed tangent for the handle.
+The towed tip in the dragged model (OPT-015): probe rows, then 折 shoulders and whole-glyph IoU with the contact
+path; a smoothed tangent for the handle.
+
+## Resolution
+
+# ISSUE-038
+
+Status: open
+
+Area: handle twist in the dragged footprint (`DraggedFootprintModel.set_yaw`)
+
+## Observation
+
+The twist rule rotates a pressed contact and its deflection about the handle by twist_gain × the yaw change
+(LO06 g ≈ 1). On the probe (d = 8 mm):
+- twisting the handle by the turn at a standing 90° corner (GUO25 折笔) paints an outer lobe: shoulder 1.38 W, outer
+  cut −0.63 W;
+- adding a twist by the turn to the contact-path orbit moves the planted contact about one lag (6 mm) off the path;
+- during straight travel a 45° yaw step relaxes back to trailing along the tractrix (7.7° left after 4 mm at
+  d = 2 mm, 21.0° at d = 8 mm) and paints up to 9 mm of ink sideways for a 90° step.
+
+## Impact
+
+A corner template that twists the handle by the turn angle (plan Phase 8 goal) paints lobes or leaves the path with
+the current rule; the contact-path orbit alone already keeps the contact planted.
+
+## Evidence
+
+`runs/brush_model_eval/phase5/probe/` (twist rows of `summary.md`, `twist_compare.png`); `docs/ur3_brush.md` →
+Footprint model; `docs/brush_reference_evidence.md` → Trail direction.
+
+## Hypotheses
+
+- For a round tuft the orbit re-points the bend without torsion, so a twist on top rotates the contact; GUO25's
+  twist turns the flattened tip face, a state the model does not have.
+- A torsion rule (contact rotated by the yaw change minus the orbit angle) keeps a planted contact during a twisting
+  orbit but has no measured source.
+
+## Next Experiment
+
+Phase 8 corner templates with and without a twist by the turn: 折 outer-corner ratios, contact off the path, overlays.
+
+## Resolution
+
+# ISSUE-039
+
+Status: open
+
+Area: dragged footprint geometry (`configs/brush_dragged.json`)
+
+## Observation
+
+With `tip_growth` 1 and `press_ratio` 2, the handle-to-tip distance at full press is 1.5 + 2.4 d mm. It reaches
+25.4 mm, the reach of a straight 30 mm tuft whose ferrule stands 16 mm above the paper, at d = 10 mm; `max_depth` is
+14 mm. Unpressed, the distance is 1.5 + 1.5 d mm (16.5 mm at 10 mm against KAR24's 18 mm).
+
+## Impact
+
+Long held presses deeper than about 10 mm put the tip farther from the handle than the tuft can reach.
+
+## Evidence
+
+`docs/ur3_brush.md` → Footprint model (parameter table, `k_tip`); `runs/brush_model_eval/phase5/probe/summary.md`.
+
+## Hypotheses
+
+The tip reach needs a cap from the tuft geometry, √(tuft_length² − ferrule height²) − lag, or the press growth of
+the tip saturates with depth.
+
+## Next Experiment
+
+Count planned rows deeper than 10 mm with a press level above 0.5 in the written characters; if any, cap the reach
+and compare the probe rows and IoU.
 
 ## Resolution
