@@ -159,7 +159,7 @@ As listed under Structure → Modules.
 
 ## Phase 1
 
-Phase Status: pending
+Phase Status: active
 
 Round: 1
 
@@ -232,7 +232,7 @@ Phase 1.
 
 ## Phase 3
 
-Phase Status: pending
+Phase Status: active
 
 Round: 1
 
@@ -266,7 +266,7 @@ source and box, with the radius stated.
 
 ## Phase 4
 
-Phase Status: pending
+Phase Status: active
 
 Round: 1
 
