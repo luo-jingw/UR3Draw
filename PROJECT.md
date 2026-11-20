@@ -166,10 +166,19 @@ What a new contributor must read or know before making the first change.
     - 10 arm processes at once take about 1 min each for 20 characters at 6 cm. 15 replay-only processes of 198
       episodes at 15 cm take about 64 s.
     - The `motion` attribute also holds `technique`, `technique_settings` and `end_settings`.
-      `scripts/report_planning.py ends` fails with `TypeError` on files written with these fields until plan
-      Phase 5 updates it.
+      `scripts/report_planning.py ends` reads them, rebuilds plans with the recorded technique, reports the ORIGINAL
+      and EXTENDED end points per end class and refuses a non-default `end_settings`; 0.40–0.44 s per episode with
+      16–20 workers.
+    - 34 processes at once: an arm process of 60 GB2312 characters takes 291–397 s, a replay process of 300
+      characters 68–146 s.
     - Run `data/generated/ur3/technique_phase2/` is 4.3 GB (`none` and default `ends` arm files, 20 characters × 4
-      sources at 6 cm).
+      sources at 6 cm). Run `technique_phase5/` holds only the video episodes (158 MB: 永, 心, 我 in LXGW WenKai at
+      15 cm, both techniques). Character sets: `runs/technique_eval/phase5/chars300_seed0.txt` (= `phase5_batch`)
+      and `chars60_arm.txt`.
+    - Episode groups in canonical files are named `ep_<k>`.
+  - `scripts/brush_episode_video.py` renders cam_high | wrist | top-down ink rebuilt from `obs/pen_tip_world` (about
+    14 s per 600 rows). There is no system ffmpeg and `.venv` has no cv2 or PyAV; it uses the imageio-ffmpeg binary
+    under `third_party/BURGER/.venv-lerobot-export/lib/python3.10/site-packages/imageio_ffmpeg/binaries/`.
   - Every file has the language "write the character with a brush". The character and font are the `char` and
     `font` episode attributes.
   - Each row takes about 43 KB, so a character takes 17 MB at a 6 cm box and 27 MB at 15 cm, images included.

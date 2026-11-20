@@ -564,7 +564,9 @@ registered fonts' medians stop up to 55 mm short (ISSUE-028).
 With the medians extended to the outline (`--technique ends`, 50 characters × 4 sources, 15 cm, ideal tracking),
 whole-glyph recall rises from 0.879 to 0.889. The missed band on one side of hooks and the one-sided Song serifs
 (Noto 横 end triangles, the wedge at 永's 撇 head) stay un-inked under both techniques: the median does not pass
-through them.
+through them. Over 300 GB2312 characters × 4 sources (ideal tracking) recall rises from 0.867 to 0.882 at 7 cm and
+from 0.879 to 0.890 at 15 cm (Noto Serif SC at 15 cm 0.843 → 0.864); the lower-left corner of 口 in Noto Serif SC
+also stays un-inked.
 
 ## Impact
 
@@ -573,7 +575,7 @@ Recall caps glyph overlap at about 0.85 even with perfect tracking.
 ## Evidence
 
 `runs/phase4_planning/replay/`; `runs/technique_metrics/`; `runs/technique_ends/`;
-`runs/technique_eval/phase2/grid15/`, `images_15cm/`.
+`runs/technique_eval/phase2/grid15/`, `images_15cm/`; `runs/technique_eval/phase5/tables.md`, `sheets/`.
 
 ## Hypotheses
 
@@ -734,7 +736,9 @@ Rows held at the tail before lifting recover most of it. With `--technique ends`
 sources, extended end points, 0.5 mm contact), arm tail-disc recall is 0.453 / 0.622 / 0.705 / 0.733 for
 0 / 2 / 4 / 6 held rows (0.382 for `none`), and a return move lowers it by 0.015–0.089. The default (4 rows, 1.0 mm
 contact) gives 0.797 at the extended and 0.808 at the original end points (`none` 0.382 / 0.456); ideal tracking
-at 15 cm gives 0.868 at the original end points.
+at 15 cm gives 0.868 at the original end points. Over 60 GB2312 characters × 4 sources, arm tail-disc recall at the
+original end points is 0.503 → 0.804 at 7 cm and 0.689 → 0.817 at 15 cm (`none` → `ends`), against 0.872 / 0.862
+for `ends` under ideal tracking.
 
 ## Impact
 
@@ -743,7 +747,7 @@ The tips that 出锋 and 回锋 shape are the least faithful part of a brush str
 ## Evidence
 
 `runs/technique_metrics/phase4_robot.log`, `phase5_batch.log`, `phase4_robot_r02.log`, `phase4_robot_r08.log`;
-`runs/technique_eval/phase2/arm6/arm_main_four.md`.
+`runs/technique_eval/phase2/arm6/arm_main_four.md`; `runs/technique_eval/phase5/tables.md`.
 
 ## Hypotheses
 
@@ -752,8 +756,9 @@ before the tip reaches the median end.
 
 ## Next Experiment
 
-Per stroke, the arm tip's distance to the last sample at the row where the press depth drops below 0.5 mm; the
-`none` / `ends` comparison at 6 and 15 cm on 60 characters (plan Phase 5).
+Per stroke, the arm tip's distance to the last sample at the row where the press depth drops below 0.5 mm, with
+`--technique ends`, to explain the remaining 0.05–0.07 gap to ideal tracking (needs new arm runs; the Phase 5 arm
+files were deleted).
 
 ## Resolution
 
@@ -770,7 +775,9 @@ precision 0.964–0.970 (main four sources), and the ink is 0.09–0.34 mm wider
 head. Ma Shan Zheng is worst: head precision 0.838–0.855, 0.80–1.16 mm wider.
 
 Starting at the extended head (`--technique ends`) leaves the up-left wedge unchanged: 15 cm head-disc precision
-0.872 against 0.873 for `none`; it is larger at some Ma Shan Zheng heads (中).
+0.872 against 0.873 for `none`; it is larger at some Ma Shan Zheng heads (中). Over 300 characters (ideal tracking,
+original end points) head-disc precision is 0.909 → 0.904 at 15 cm and 0.898 → 0.867 at 7 cm; Ma Shan Zheng stays
+lowest (0.851–0.855).
 
 ## Impact
 
@@ -910,6 +917,11 @@ On the arm at 6 cm (20 characters × 4 sources, extended end points), the touch-
 trades head ink against tapered tips. EXPOSED-head recall is 0.49–0.51 at a 0.5 mm contact depth against 0.655 for
 `none`; 1.0 mm brings it to 0.643. TAPERED-tail precision is 0.900 / 0.762 / 0.624 at 0.5 / 1.0 / 1.5 mm.
 
+The blunting is not only arm lag. Over 300 characters × 4 sources at 7 cm under ideal tracking (original end
+points), TAPERED-tail precision falls from 0.967 to 0.840 with `ends` (Make Me a Hanzi 0.967 → 0.794), and Make Me a
+Hanzi's whole-glyph IoU falls from 0.854 to 0.851, the only cell where it falls. On the arm at 7 cm EXPOSED-head
+recall falls from 0.723 to 0.693 and the depth error p95 rises from 1.36 to 1.68 mm (15 cm: 1.85 to 2.48 mm).
+
 ## Impact
 
 No single contact depth gives both full heads and sharp 出锋 tips on the arm; the default of 1.0 mm blunts tapered
@@ -917,12 +929,14 @@ tips.
 
 ## Evidence
 
-`runs/technique_eval/phase2/arm6/arm_main_four.md`, `arm6/end_metrics.json`.
+`runs/technique_eval/phase2/arm6/arm_main_four.md`, `arm6/end_metrics.json`; `runs/technique_eval/phase5/tables.md`.
 
 ## Hypotheses
 
-The arm's z lags and runs shallow (ISSUE-012), and at 6 cm the planned depth climbs 1.5–3 mm per row just after
-touch-down.
+- The arm's z lags and runs shallow (ISSUE-012), and at 6 cm the planned depth climbs 1.5–3 mm per row just after
+  touch-down.
+- The 1.0 mm depth floor gives a footprint radius of 0.5 mm and a swept width of about 1.0–1.6 mm, wider than
+  tapered tips at 7 cm.
 
 ## Next Experiment
 

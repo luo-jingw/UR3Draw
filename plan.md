@@ -1,6 +1,6 @@
 # Plan
 
-Plan Status: approved
+Plan Status: completed
 
 # Problem
 
@@ -320,7 +320,7 @@ inspected, including the probe's failure cases (竖弯钩, 横折折折钩 / 横
 
 ## Phase 5
 
-Phase Status: active
+Phase Status: completed
 
 Round: 3
 
