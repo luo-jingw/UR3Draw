@@ -57,6 +57,14 @@ The arm and gripper ids (`ArmIndex`) and `gripper_pen_ctrl` are those of the arm
     geoms in the post-step state.
 - `EpisodeRunner(env, ik, monitor, canvas, frame, ink)`: `run(sequence, index)` → (`canonical.Episode`,
   `EpisodeMetrics`). It owns the IK warm start.
+- `Workcell(root, brush)` (`drawing_rig.py`): the layout (`assets/workcell/real_20261103.json`), `configs/pen.json`,
+  `configs/canvas.json`, the painter frame and the `SceneFactory` of the repository at `root`, with the brush config
+  of the brush tool; `paper_top` (world z) and `paper_centre` (world xy); `backend_config(cam_high, wrist)`.
+- `DrawingRig(cell, scene, renderer, ink)` (`drawing_rig.py`): `UR3DrawingEnv`, `PenIK` and `LimitMonitor` with the
+  generator settings (30 substeps, IK 200 iterations, tolerances 1e−4 m and 1e−3 rad, damping 1e−4, step 0.2 rad) and
+  the `EpisodeRunner`. `DrawingRig.build(cell, capacity, backend, tool)` makes the tool's scene (`tool_scene`), a
+  `CameraRenderer` of `cam_high` and the wrist camera at the backend's sizes and the tool's ink (`tool_ink`), in that
+  order. `scripts/generate_ur3.py`, `scripts/check_brush.py` and `scripts/write_glyphs.py` build their rigs with it.
 - `UR3CanonicalOutput(path, language, backend_config, brush)`: wraps BURGER's `CanonicalWriter`; `add(episode)` stores
   the episode as `ep_<svg_index>`; `close()` completes the file and returns `num_episodes` and `total_steps` of
   `validate_file(require_painter=True)`. `brush` is None for the pen tool; for the brush tool the file's robot is
@@ -199,6 +207,21 @@ class UR3CanonicalOutput:
     def __init__(self, path: Path, language: str, backend_config: UR3BackendConfig, brush: BrushConfig | None) -> None: ...
     def add(self, episode: canonical.Episode) -> None: ...
     def close(self) -> dict[str, int]: ...
+
+# ur3_draw/runtime/drawing_rig.py
+class Workcell:
+    def __init__(self, root: Path, brush: BrushConfig) -> None: ...  # layout, pen, brush, canvas, frame, factory,
+                                                                      # paper_top, paper_centre
+    def backend_config(self, cam_high: tuple[int, int], wrist: tuple[int, int]) -> UR3BackendConfig: ...
+class DrawingRig:  # scene, renderer, ink, env, ik, monitor, runner
+    def __init__(self, cell: Workcell, scene: DrawingScene, renderer: CameraRenderer, ink: InkModel) -> None: ...
+    @staticmethod
+    def build(cell: Workcell, capacity: int, backend: UR3BackendConfig, tool: str) -> "DrawingRig": ...
+    @staticmethod
+    def tool_scene(cell: Workcell, capacity: int, tool: str) -> DrawingScene: ...
+    @staticmethod
+    def tool_ink(cell: Workcell, scene: DrawingScene, tool: str) -> InkModel: ...
+    def close(self) -> None: ...
 
 # draw_metrics/ink_metrics.py
 class InkMetrics:

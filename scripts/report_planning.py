@@ -1,7 +1,8 @@
 """Tables and images of the brush planning observations (plan Phase 4), from the outputs of `scripts/write_glyphs.py`.
 
 Sections:
-- `table --dirs D1 D2 ... [--by size,font] [--ink replay|ink]`: one row per (obs dir, group) with the episodes'
+- `table --dirs D1 D2 ... [--by size,font] [--ink replay|ink] [--pool LABEL]`: one row per (obs dir, group), or per
+  group of all dirs pooled under LABEL, with the episodes'
   glyph overlap (mean iou, precision, recall), the clipped share, the pooled per-sample width error (ink run - own
   glyph run, samples not at a crossing: mean, mean |.|, p95 |.|, missed share), its value in the tip-set band
   (heading within `BAND_DEG` of the tip-set direction), the per-stroke mean width error (p50 / p95 of |stroke mean|),
@@ -10,7 +11,7 @@ Sections:
 - `arc --out F`: ISSUE-009 on a synthetic stroke: an arc of `ARC_RADIUS`, constant width `ARC_WIDTH`, drawn clockwise
   in the view over `ARC_SWEEP_DEG`, its heading passing the tip-set direction mid-way. Planned naive and with the
   direction term; the ideal-tracking ink (`PlanInkReplay` on a `BrushInk`) is measured across the heading at every
-  sample. Rows: heading minus tip-set direction in bins, measured width and planned depth per planner (mm).
+  sample after the first `ARC_SKIP` of travel. Rows: heading minus tip-set direction in bins, measured width and planned depth per planner (mm).
 - `images --canonical F [--compare G] --chars C --out-dir D`: per episode of the given characters, a strip of the
   glyph raster, the paper mask and the last `cam_high` and wrist frames of F; with `--compare`, the glyph raster and
   the paper masks of F and G side by side (crops around the glyph).
@@ -53,6 +54,7 @@ BAND_DEG: float = 20.0  # as scripts/write_glyphs.py
 CROSSING_MARGIN: float = 0.0003  # m, as scripts/write_glyphs.py
 RATE_BINS_MM: tuple[float, ...] = (0.0, 0.1, 0.5, 1.0, 1.5, 2.5)  # planned depth change per step
 CROP_MARGIN: float = 0.01  # m around the em box
+POOL_STRIDE: int = 100000  # episode index offset per pooled obs dir
 LABEL_FONT: Path = Path("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc")
 PAPER_RGB: tuple[int, int, int] = (247, 243, 232)
 INK_RGB: tuple[int, int, int] = (24, 22, 20)
@@ -62,6 +64,7 @@ ARC_WIDTH: float = 0.006  # m
 ARC_SWEEP_DEG: float = 330.0
 ARC_EM: float = 0.1  # m, em box of the synthetic glyph
 ARC_BAND_DEG: float = 30.0  # heading band around the tip-set direction in the summary
+ARC_SKIP: float = 0.015  # m of travel after the touch-down left out of the measurement
 ARC_BIN_DEG: float = 15.0
 ARC_MOTION: MotionSettings = MotionSettings(spacing=0.002, travel_step=0.004, lift_height=0.045, approach_height=0.008,
                                             approach_step=0.002, plunge_step=0.0005, rise_step=0.002, dwell_steps=0,
@@ -111,7 +114,7 @@ def arc(out: Path | None) -> None:
         columns[f"{name} depth"] = 1e3 * stroke.profile.depth
         heading_view = np.degrees(np.arctan2(-h[:, 0], h[:, 1])) % 360.0
     travel = np.arange(len(heading_view)) * 2.0
-    keep = travel > 2.0 * ARC_RADIUS * 1e3 / 4  # skip the touch-down transient at the start
+    keep = travel > 1e3 * ARC_SKIP  # past the touch-down transient
     offset = (heading_view - brush.tip_set_angle_deg + 180.0) % 360.0 - 180.0
     names = list(planners)
     print(f"arc R {1e3 * ARC_RADIUS:.0f} mm, width {1e3 * ARC_WIDTH:.1f} mm, clockwise; heading - tip set (deg) | "
@@ -195,10 +198,29 @@ def depth_stats(rows: dict[str, np.ndarray], episodes: set[int]) -> dict[str, fl
         error[pressed], 95)), signed_mean_mm=float(signed[pressed].mean()), by_rate=bins)
 
 
-def table(dirs: list[Path], by: list[str], ink: str, out: Path | None) -> None:
-    results = []
-    for directory in dirs:
+def pooled(dirs: list[Path]) -> Episodes:
+    """The episodes of several obs dirs as one set; episode indices of the k-th dir are offset by k * `POOL_STRIDE`."""
+    logs: list[dict] = []
+    samples: dict[str, list[np.ndarray]] = {}
+    rows: dict[str, list[np.ndarray]] = {}
+    for k, directory in enumerate(dirs):
         data = load(directory)
+        for log in data.logs:
+            log["job"]["index"] += k * POOL_STRIDE
+            logs.append(log)
+        for key, value in data.samples.items():
+            samples.setdefault(key, []).append(value + k * POOL_STRIDE if key == "episode" else value)
+        if data.rows is not None:
+            for key, value in data.rows.items():
+                rows.setdefault(key, []).append(value + k * POOL_STRIDE if key == "episode" else value)
+    return Episodes(logs=logs, samples={k: np.concatenate(v) for k, v in samples.items()},
+                    rows={k: np.concatenate(v) for k, v in rows.items()} if rows else None)
+
+
+def table(dirs: list[Path], by: list[str], ink: str, out: Path | None, pool: str) -> None:
+    results = []
+    sets = [(pool, pooled(dirs))] if pool else [(directory.name, load(directory)) for directory in dirs]
+    for name, data in sets:
         groups: dict[tuple, list[dict]] = {}
         for log in data.logs:
             key = tuple(log["job"][b] for b in by)
@@ -207,7 +229,7 @@ def table(dirs: list[Path], by: list[str], ink: str, out: Path | None) -> None:
             episodes = {log["job"]["index"] for log in logs}
             keep = np.isin(data.samples["episode"], list(episodes))
             overlap_key = "overlap" if ink == "ink" else "replay_overlap"
-            row = dict(dir=directory.name, **dict(zip(by, key)), episodes=len(logs),
+            row = dict(dir=name, **dict(zip(by, key)), episodes=len(logs),
                        iou=float(np.mean([log[overlap_key]["iou"] for log in logs])),
                        precision=float(np.mean([log[overlap_key]["precision"] for log in logs])),
                        recall=float(np.mean([log[overlap_key]["recall"] for log in logs])),
@@ -373,6 +395,7 @@ def main() -> None:
     parser.add_argument("--by", default="size")
     parser.add_argument("--ink", choices=("replay", "ink"), default="replay")
     parser.add_argument("--out", type=Path)
+    parser.add_argument("--pool", default="", help="table: pool all --dirs into one set with this label")
     parser.add_argument("--canonical", type=Path)
     parser.add_argument("--compare", type=Path)
     parser.add_argument("--label", default="sim ink")
@@ -381,7 +404,7 @@ def main() -> None:
     parser.add_argument("--out-dir", type=Path)
     args = parser.parse_args()
     if args.section == "table":
-        table(args.dirs, [b for b in args.by.split(",") if b], args.ink, args.out)
+        table(args.dirs, [b for b in args.by.split(",") if b], args.ink, args.out, args.pool)
     elif args.section == "arc":
         arc(args.out)
     else:
