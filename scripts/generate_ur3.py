@@ -51,7 +51,6 @@ import multiprocessing
 import os
 import resource
 import subprocess
-import threading
 import time
 from dataclasses import asdict, dataclass, fields
 from pathlib import Path
@@ -73,6 +72,7 @@ from ur3_draw.kinematics.rig_limits import LimitReport
 from ur3_draw.runtime.canonical_output import UR3BackendConfig, UR3CanonicalOutput
 from ur3_draw.runtime.drawing_rig import BRUSH, TOOLS, DrawingRig, Workcell
 from ur3_draw.runtime.episode_runner import CONTROL_FREQ, EpisodeMetrics
+from ur3_draw.runtime.gpu_sampler import GpuSampler
 
 REPOSITORY_ROOT: Path = Path(__file__).resolve().parents[1]
 OUTPUT_ROOT: Path = REPOSITORY_ROOT / "data/generated/ur3"
@@ -221,72 +221,6 @@ class Worker:
                                 run_s=run_s, write_s=write_s, wall_s=time.perf_counter() - t_start,
                                 peak_rss_mib=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024)
         Path(config.summary).write_text(json.dumps(asdict(summary), indent=2) + "\n")
-
-
-class GpuSampler:
-    """`nvidia-smi` every `GPU_SAMPLE_S`: device memory and the memory of the watched processes. Sets `violation` and
-    terminates the processes when the GPU budget is broken."""
-
-    def __init__(self, csv_path: Path) -> None:
-        self._csv_path = csv_path
-        self._stop = threading.Event()
-        self._thread = threading.Thread(target=self._loop, daemon=True)
-        self._processes: list[multiprocessing.Process] = []
-        self.violation = ""
-        self.peak_run_mib = 0
-        self.peak_device_mib = 0
-        self.min_free_mib = 1 << 30
-        self.peak_per_pid: dict[int, int] = {}
-
-    def start(self, processes: list[multiprocessing.Process]) -> None:
-        """Watches `processes` and this process, which rendered the hold check."""
-        self._processes = processes
-        self._thread.start()
-
-    def stop(self) -> None:
-        self._stop.set()
-        self._thread.join()
-
-    def _loop(self) -> None:
-        with open(self._csv_path, "w", newline="") as f:
-            writer = csv.writer(f)
-            writer.writerow(["unix_s", "device_used_mib", "device_total_mib", "run_used_mib", "run_processes",
-                             "per_pid_mib"])
-            while not self._stop.is_set():
-                pids = {os.getpid(), *(p.pid for p in self._processes if p.pid is not None)}
-                used, total, per_pid = GpuSampler.sample(pids)
-                run = sum(per_pid.values())
-                writer.writerow([f"{time.time():.3f}", used, total, run, len(per_pid), json.dumps(per_pid)])
-                f.flush()
-                self.peak_run_mib = max(self.peak_run_mib, run)
-                self.peak_device_mib = max(self.peak_device_mib, used)
-                self.min_free_mib = min(self.min_free_mib, total - used)
-                for pid, mib in per_pid.items():
-                    self.peak_per_pid[pid] = max(self.peak_per_pid.get(pid, 0), mib)
-                if total - used < MIN_FREE_MIB or run > RUN_MAX_MIB:
-                    self.violation = f"free {total - used} MiB (minimum {MIN_FREE_MIB}), run {run} MiB (maximum {RUN_MAX_MIB})"
-                    for p in self._processes:
-                        if p.is_alive():
-                            p.terminate()
-                    return
-                self._stop.wait(GPU_SAMPLE_S)
-
-    @staticmethod
-    def sample(pids: set[int]) -> tuple[int, int, dict[int, int]]:
-        """Device used and total MiB, and MiB per listed process of the `nvidia-smi` process table."""
-        query = subprocess.run(["nvidia-smi", "--query-gpu=memory.used,memory.total", "--format=csv,noheader,nounits"],
-                               capture_output=True, text=True, check=True).stdout.split(",")
-        table = subprocess.run(["nvidia-smi"], capture_output=True, text=True, check=True).stdout.splitlines()
-        per_pid: dict[int, int] = {}
-        in_table = False
-        for line in table:
-            in_table = in_table or "Processes:" in line
-            parts = line.split()
-            if in_table and len(parts) > 6 and parts[-1] == "|" and parts[-2].endswith("MiB") and parts[4].isdigit():
-                pid = int(parts[4])
-                if pid in pids:
-                    per_pid[pid] = per_pid.get(pid, 0) + int(parts[-2][:-3])
-        return int(query[0]), int(query[1]), per_pid
 
 
 class HoldCheck:
@@ -485,7 +419,7 @@ def main() -> None:
                             log=str(obs_dir / f"worker_{r}.jsonl"), summary=str(obs_dir / f"worker_{r}.json"),
                             backend=backend, language=languages[0], tool=args.tool) for r in range(workers)]
     processes = [ctx.Process(target=Worker.run, args=(c, jobs, todo)) for c in configs]
-    sampler = GpuSampler(obs_dir / "gpu_samples.csv")
+    sampler = GpuSampler(obs_dir / "gpu_samples.csv", MIN_FREE_MIB, RUN_MAX_MIB, GPU_SAMPLE_S)
     t_gen = time.perf_counter()
     for p in processes:
         p.start()

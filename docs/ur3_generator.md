@@ -64,7 +64,12 @@ The arm and gripper ids (`ArmIndex`) and `gripper_pen_ctrl` are those of the arm
   generator settings (30 substeps, IK 200 iterations, tolerances 1e−4 m and 1e−3 rad, damping 1e−4, step 0.2 rad) and
   the `EpisodeRunner`. `DrawingRig.build(cell, capacity, backend, tool)` makes the tool's scene (`tool_scene`), a
   `CameraRenderer` of `cam_high` and the wrist camera at the backend's sizes and the tool's ink (`tool_ink`), in that
-  order. `scripts/generate_ur3.py`, `scripts/check_brush.py` and `scripts/write_glyphs.py` build their rigs with it.
+  order. `scripts/generate_ur3.py`, `scripts/check_brush.py`, `scripts/write_glyphs.py` and
+  `scripts/generate_glyph_batch.py` build their rigs with it.
+- `GpuSampler(csv_path, min_free_mib, run_max_mib, period_s)` (`gpu_sampler.py`): `nvidia-smi` in a thread every
+  `period_s`, device memory and the memory of the watched processes (one CSV row per sample); it terminates the
+  watched processes when free device memory falls below `min_free_mib` or they together exceed `run_max_mib`.
+  `scripts/generate_ur3.py` (12,288 / 4,096 MiB) and `scripts/generate_glyph_batch.py` use it.
 - `UR3CanonicalOutput(path, language, backend_config, brush)`: wraps BURGER's `CanonicalWriter`; `add(episode)` stores
   the episode as `ep_<svg_index>`; `close()` completes the file and returns `num_episodes` and `total_steps` of
   `validate_file(require_painter=True)`. `brush` is None for the pen tool; for the brush tool the file's robot is

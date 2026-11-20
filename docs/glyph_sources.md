@@ -63,6 +63,9 @@ level 1 completely.
 | `font_catalog.py` | `SourceSpec`, `FontSpec`, `FontCatalog`: the template and the four fonts, their files, licenses and axis locations |
 | `char_sets.py` | `CharSets.gb2312_level1()` |
 | `overlay_image.py` | `GlyphOverlayRenderer`: three-panel inspection images |
+| `registration_flags.py` | `GlyphFlags`: the quality flags of a `RegistrationReport` and their thresholds (Measurements) |
+| `registration_cache.py`, `cached_font.py` | `RegistrationCache`: one file per (font, character) under a key of the registration configuration and the pinned files; `CachedFontSource`: a registered font read from and written to the cache (`docs/glyph_batch.md`) |
+| `source_set.py` | `GlyphSourceSet`, `GlyphLookup`: the template and the registered fonts of one process by source id, with or without the cache |
 
 ```python
 class FontOutlineReader:
