@@ -580,7 +580,7 @@ Pen-tool outputs stay bit-identical after the rig move: the three-SVG check of P
 
 ## Phase 5
 
-Phase Status: pending
+Phase Status: active
 
 Round: 3
 
