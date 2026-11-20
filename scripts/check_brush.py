@@ -60,30 +60,20 @@ from ur3_draw.brush.footprint_model import BrushFootprint, BrushFootprintModel
 from ur3_draw.brush.paper_raster import INK, PaperRaster
 from ur3_draw.config.brush_config import BrushConfig
 from ur3_draw.config.canvas_config import BURGER_CANVAS_TOP_Z, CanvasConfig
-from ur3_draw.config.pen_config import PenConfig
-from ur3_draw.kinematics.painter_frame import PainterFrame
 from ur3_draw.kinematics.pen_ik import PenIK
-from ur3_draw.kinematics.rig_limits import LimitMonitor, RigLimits
 from ur3_draw.runtime.brush_ink import BrushInk
 from ur3_draw.runtime.camera_renderer import CameraRenderer
-from ur3_draw.runtime.drawing_env import CAM_HIGH, WRIST_CAMERA, UR3DrawingEnv
-from ur3_draw.runtime.episode_runner import EpisodeMetrics, EpisodeRunner
+from ur3_draw.runtime.drawing_env import CAM_HIGH, WRIST_CAMERA
+from ur3_draw.runtime.drawing_rig import (BRUSH, IK_DAMPING, IK_ITERATIONS, IK_MAX_STEP, IK_TOL_POS, IK_TOL_ROT,
+                                          DrawingRig, Workcell)
+from ur3_draw.runtime.episode_runner import EpisodeMetrics
 from ur3_draw.runtime.ink_model import InkChange, InkModel, InkRecord
-from ur3_draw.runtime.ink_pool import InkPool
-from ur3_draw.scene.scene_factory import DrawingScene, SceneFactory
-from ur3_draw.scene.workcell_layout import WorkcellLayout
+from ur3_draw.scene.scene_factory import DrawingScene
 
 REPOSITORY_ROOT: Path = Path(__file__).resolve().parents[1]
-LAYOUT: Path = REPOSITORY_ROOT / "assets/workcell/real_20261103.json"
-PEN: Path = REPOSITORY_ROOT / "configs/pen.json"
-BRUSH: Path = REPOSITORY_ROOT / "configs/brush.json"
-CANVAS: Path = REPOSITORY_ROOT / "configs/canvas.json"
-BASE_SCENE: Path = REPOSITORY_ROOT / "scenes/drawing_base.xml"
 OUT: Path = REPOSITORY_ROOT / "runs/phase1_brush"
-SUBSTEPS: int = 30  # physics steps per control step, as scripts/generate_ur3.py
 CAM_HIGH_SIZE: tuple[int, int] = (180, 320)  # as scripts/generate_ur3.py
 WRIST_SIZE: tuple[int, int] = (240, 320)
-IK_SETTINGS: tuple[int, float, float, float, float] = (200, 1e-4, 1e-3, 1e-4, 0.2)  # as scripts/generate_ur3.py
 VIEW_HEADINGS_DEG: tuple[float, ...] = (0.0, 45.0, 90.0, 135.0, 180.0, 225.0, 270.0, 315.0)
 LINE_DEPTHS: tuple[float, ...] = (0.002, 0.004, 0.006, 0.008, 0.010, 0.012, 0.014)  # m
 LINE_LENGTH: float = 0.06  # m
@@ -152,20 +142,6 @@ def polygon_centroid(p: np.ndarray) -> np.ndarray:
     cross = x * yn - xn * y
     area = cross.sum() / 2.0
     return np.array([((x + xn) * cross).sum(), ((y + yn) * cross).sum()]) / (6.0 * area)
-
-
-class Workcell:
-    """Configs, painter frame and scene factory."""
-
-    def __init__(self) -> None:
-        self.layout = WorkcellLayout.load(LAYOUT)
-        self.pen = PenConfig.load(PEN)
-        self.brush = BrushConfig.load(BRUSH)
-        self.canvas = CanvasConfig.load(CANVAS)
-        self.frame = PainterFrame(origin_world=np.asarray(self.layout.right.pos, dtype=float))
-        self.factory = SceneFactory(self.layout, self.pen, BASE_SCENE)
-        self.paper_top = float(self.frame.origin_world[2]) + self.canvas.canvas_map.paper_top_z
-        self.paper_centre = self.frame.origin_world[:2] + np.asarray(self.canvas.paper.centre_xy)
 
 
 # ----------------------------------------------------------------------------------------------------------- footprint
@@ -496,7 +472,7 @@ class TextureCheck:
         """Tip site placed at each press depth by IK, then `BrushInk.update` and the tuft geom in world."""
         model = scene.arm_scene.model
         data = mujoco.MjData(model)
-        ik = PenIK(scene.arm_scene, *IK_SETTINGS)
+        ik = PenIK(scene.arm_scene, IK_ITERATIONS, IK_TOL_POS, IK_TOL_ROT, IK_DAMPING, IK_MAX_STEP)
         quat = PenIK.pen_down_quat(cell.canvas.pen_yaw)
         right = scene.arm_scene.right
         g = scene.tuft_geom_id
@@ -678,21 +654,16 @@ class EpisodeCheck:
     def run_tool(tool: str, out: str) -> ToolReport:
         """Both synthetic sequences with one tool, in this process."""
         out_dir = Path(out)
-        cell = Workcell()
+        cell = Workcell(REPOSITORY_ROOT, BrushConfig.load(REPOSITORY_ROOT / BRUSH))
         sequences = SyntheticSequences(cell.canvas)
         jobs = {"lines": sequences.lines(), "circle": sequences.circle()}
         capacity = max(len(s.targets) for s in jobs.values())
         t0 = time.perf_counter()
-        scene = cell.factory.drawing_scene(cell.canvas, capacity) if tool == "pen" else \
-            cell.factory.brush_scene(cell.canvas, cell.brush)
+        scene = DrawingRig.tool_scene(cell, capacity, tool)
         model = scene.arm_scene.model
         renderer = TimedCameraRenderer(model, {CAM_HIGH: CAM_HIGH_SIZE, WRIST_CAMERA: WRIST_SIZE})
-        inner: InkModel = InkPool(model, scene.ink_geom_ids, cell.canvas, cell.frame) if tool == "pen" else \
-            BrushInk(model, scene.paper_texture_id, scene.tuft_geom_id, cell.canvas, cell.frame, cell.brush)
-        ink = TimedInk(inner)
-        env = UR3DrawingEnv(scene, renderer, ink, SUBSTEPS, cell.layout.home_left)
-        ik = PenIK(scene.arm_scene, *IK_SETTINGS)
-        runner = EpisodeRunner(env, ik, LimitMonitor(scene.arm_scene, RigLimits()), cell.canvas, cell.frame, ink)
+        ink = TimedInk(DrawingRig.tool_ink(cell, scene, tool))
+        runner = DrawingRig(cell, scene, renderer, ink).runner
         setup_s = time.perf_counter() - t0
         results = []
         gpu_mib = used = total = 0
@@ -837,7 +808,7 @@ class Report:
 
     @staticmethod
     def footprint(out: Path) -> None:
-        check = FootprintCheck(BrushConfig.load(BRUSH))
+        check = FootprintCheck(BrushConfig.load(REPOSITORY_ROOT / BRUSH))
         t0 = time.perf_counter()
         lines = check.lines()
         circle = check.circle()
@@ -870,7 +841,7 @@ class Report:
     @staticmethod
     def texture(out: Path) -> None:
         GpuMemory.require_free()
-        report = TextureCheck(Workcell(), out).run()
+        report = TextureCheck(Workcell(REPOSITORY_ROOT, BrushConfig.load(REPOSITORY_ROOT / BRUSH)), out).run()
         (out / "texture.json").write_text(json.dumps(asdict(report), indent=2) + "\n")
         for m in report.markers:
             print(f"{m.camera:13s} marker {m.marker}: projected ({m.projected_rc[0]:7.2f}, {m.projected_rc[1]:7.2f}) "

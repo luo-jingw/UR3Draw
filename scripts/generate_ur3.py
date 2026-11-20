@@ -46,7 +46,6 @@ Usage (repository root):
 
 import argparse
 import csv
-import hashlib
 import json
 import multiprocessing
 import os
@@ -58,7 +57,6 @@ from dataclasses import asdict, dataclass, fields
 from pathlib import Path
 
 import h5py
-import mujoco
 import numpy as np
 from burger.data.canonical import merge_parts, read_info, validate_file
 from PIL import Image
@@ -71,40 +69,18 @@ from burger_repro.target_sequence import (
     TargetSequenceFactory,
 )
 from ur3_draw.config.brush_config import BrushConfig
-from ur3_draw.config.canvas_config import CanvasConfig
-from ur3_draw.config.pen_config import PenConfig
-from ur3_draw.kinematics.painter_frame import PainterFrame
-from ur3_draw.kinematics.pen_ik import PenIK
-from ur3_draw.kinematics.rig_limits import LimitMonitor, LimitReport, RigLimits
-from ur3_draw.runtime.brush_ink import BrushInk
-from ur3_draw.runtime.camera_renderer import CameraRenderer
+from ur3_draw.kinematics.rig_limits import LimitReport
 from ur3_draw.runtime.canonical_output import UR3BackendConfig, UR3CanonicalOutput
-from ur3_draw.runtime.drawing_env import CAM_HIGH, WRIST_CAMERA, UR3DrawingEnv
-from ur3_draw.runtime.episode_runner import CONTROL_FREQ, EpisodeMetrics, EpisodeRunner
-from ur3_draw.runtime.ink_model import InkModel
-from ur3_draw.runtime.ink_pool import InkPool
-from ur3_draw.scene.scene_factory import DrawingScene, SceneFactory
-from ur3_draw.scene.workcell_layout import WorkcellLayout
+from ur3_draw.runtime.drawing_rig import BRUSH, TOOLS, DrawingRig, Workcell
+from ur3_draw.runtime.episode_runner import CONTROL_FREQ, EpisodeMetrics
 
 REPOSITORY_ROOT: Path = Path(__file__).resolve().parents[1]
-LAYOUT: str = "assets/workcell/real_20261103.json"  # relative to the repository root
-PEN: Path = REPOSITORY_ROOT / "configs/pen.json"
-BRUSH: Path = REPOSITORY_ROOT / "configs/brush.json"
-TOOLS: tuple[str, str] = ("pen", "brush")
-CANVAS: Path = REPOSITORY_ROOT / "configs/canvas.json"
-BASE_SCENE: Path = REPOSITORY_ROOT / "scenes/drawing_base.xml"
 OUTPUT_ROOT: Path = REPOSITORY_ROOT / "data/generated/ur3"
 SVG_ROOT: Path = REPOSITORY_ROOT / "data/burger_hf/svg_samples/single"
 LIBERO: str = "painter-libero-single-v6"
 EXPORT_PYTHON: Path = REPOSITORY_ROOT / "third_party/BURGER/.venv-lerobot-export/bin/python"
-SUBSTEPS: int = 30  # physics steps of 1/600 s per 20 Hz control step
 CAM_HIGH_SIZE: tuple[int, int] = (180, 320)  # px: height, width; half of the real 640 x 360
 WRIST_SIZE: tuple[int, int] = (240, 320)  # px: height, width; half of the real 640 x 480
-IK_ITERATIONS: int = 200  # ur3_cloth_sim/ur3_cloth/arm_ik.py defaults
-IK_TOL_POS: float = 1e-4  # m
-IK_TOL_ROT: float = 1e-3  # rad
-IK_DAMPING: float = 1e-4
-IK_MAX_STEP: float = 0.2  # rad
 HOLD_SECONDS: float = 1.0
 MIN_FREE_MIB: int = 12288  # GPU budget: device memory that stays free
 RUN_MAX_MIB: int = 4096  # GPU budget: this project's GPU jobs together
@@ -171,54 +147,6 @@ class HoldResult:
     max_joint_error_per_step: list[float]  # rad, both arms, after each control step
 
 
-class Workcell:
-    """Layout, configs, painter frame and the scene factory of the repository."""
-
-    def __init__(self) -> None:
-        self.layout = WorkcellLayout.load(REPOSITORY_ROOT / LAYOUT)
-        self.pen = PenConfig.load(PEN)
-        self.brush = BrushConfig.load(BRUSH)
-        self.canvas = CanvasConfig.load(CANVAS)
-        self.frame = PainterFrame(origin_world=np.asarray(self.layout.right.pos, dtype=float))
-        self.factory = SceneFactory(self.layout, self.pen, BASE_SCENE)
-
-    def backend_config(self, cam_high: tuple[int, int], wrist: tuple[int, int]) -> UR3BackendConfig:
-        return UR3BackendConfig(
-            layout_path=LAYOUT, layout_sha256=hashlib.sha256((REPOSITORY_ROOT / LAYOUT).read_bytes()).hexdigest(),
-            pen=self.pen, canvas=self.canvas, mujoco_version=mujoco.__version__, substeps=SUBSTEPS,
-            cam_high_size=cam_high, wrist_size=wrist, ik_iterations=IK_ITERATIONS, ik_tol_pos=IK_TOL_POS,
-            ik_tol_rot=IK_TOL_ROT, ik_damping=IK_DAMPING, ik_max_step=IK_MAX_STEP)
-
-
-class DrawingRig:
-    """Drawing scene of one tool with its renderer, ink model, environment, IK, monitor and episode runner.
-    `capacity`: the pen's ink pool (unused by the brush)."""
-
-    def __init__(self, cell: Workcell, capacity: int, backend: UR3BackendConfig, tool: str) -> None:
-        if tool not in TOOLS:
-            raise ValueError(f"tool {tool!r}, expected one of {TOOLS}")
-        if tool == "pen":
-            self.scene: DrawingScene = cell.factory.drawing_scene(cell.canvas, capacity)
-        else:
-            self.scene = cell.factory.brush_scene(cell.canvas, cell.brush)
-        model = self.scene.arm_scene.model
-        if abs(SUBSTEPS * model.opt.timestep - 1.0 / CONTROL_FREQ) > 1e-12:
-            raise ValueError(f"{SUBSTEPS} substeps of {model.opt.timestep} s do not make 1 / {CONTROL_FREQ} s")
-        self.renderer = CameraRenderer(model, {CAM_HIGH: backend.cam_high_size, WRIST_CAMERA: backend.wrist_size})
-        if tool == "pen":
-            self.ink: InkModel = InkPool(model, self.scene.ink_geom_ids, cell.canvas, cell.frame)
-        else:
-            self.ink = BrushInk(model, self.scene.paper_texture_id, self.scene.tuft_geom_id, cell.canvas, cell.frame,
-                                cell.brush)
-        self.env = UR3DrawingEnv(self.scene, self.renderer, self.ink, SUBSTEPS, cell.layout.home_left)
-        self.ik = PenIK(self.scene.arm_scene, IK_ITERATIONS, IK_TOL_POS, IK_TOL_ROT, IK_DAMPING, IK_MAX_STEP)
-        self.monitor = LimitMonitor(self.scene.arm_scene, RigLimits())
-        self.runner = EpisodeRunner(self.env, self.ik, self.monitor, cell.canvas, cell.frame, self.ink)
-
-    def close(self) -> None:
-        self.renderer.close()
-
-
 class JobCatalog:
     @staticmethod
     def svg(root: Path, language: str) -> list[SequenceJob]:
@@ -257,8 +185,8 @@ class Worker:
     def run(config: WorkerConfig, jobs: list[SequenceJob], todo: "multiprocessing.Queue[int]") -> None:
         """Draws the jobs at the positions taken from `todo` until it yields -1."""
         t_start = time.perf_counter()
-        cell = Workcell()
-        rig = DrawingRig(cell, config.capacity, config.backend, config.tool)
+        cell = Workcell(REPOSITORY_ROOT, BrushConfig.load(REPOSITORY_ROOT / BRUSH))
+        rig = DrawingRig.build(cell, config.capacity, config.backend, config.tool)
         output = UR3CanonicalOutput(Path(config.part), config.language, config.backend,
                                     cell.brush if config.tool == "brush" else None)
         setup_s = time.perf_counter() - t_start
@@ -367,7 +295,7 @@ class HoldCheck:
 
     @staticmethod
     def run(cell: Workcell, backend: UR3BackendConfig, tool: str) -> HoldResult:
-        rig = DrawingRig(cell, 1, backend, tool)
+        rig = DrawingRig.build(cell, 1, backend, tool)
         home = np.concatenate([cell.layout.home_left, [0.0], cell.layout.home_right, [0.0]])
         arm_joints = np.r_[0:6, 7:13]
         rig.env.reset(cell.layout.home_right)
@@ -537,7 +465,7 @@ def main() -> None:
     if len(languages) != 1:
         raise SystemExit(f"one language per canonical file, the sequences have {languages}")
     capacity = max(job.steps for job in jobs)
-    cell = Workcell()
+    cell = Workcell(REPOSITORY_ROOT, BrushConfig.load(REPOSITORY_ROOT / BRUSH))
     backend = cell.backend_config((args.cam_high_size[0], args.cam_high_size[1]),
                                   (args.wrist_size[0], args.wrist_size[1]))
     catalog_s = time.perf_counter() - t_start
