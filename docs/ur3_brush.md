@@ -332,9 +332,10 @@ press depths, and `scripts/write_glyphs.py` runs them on the brush rig and write
 character each.
 
 Files: `ur3_draw/brush_planning/` (`glyph_placement.py`, `stroke_profile.py`, `press_planner.py`,
-`target_builder.py`, `plan_replay.py`), `draw_metrics/glyph_overlap.py`, `draw_metrics/stroke_width.py`,
-`ur3_draw/runtime/drawing_rig.py` (`Workcell`, `DrawingRig`, `docs/ur3_generator.md`), `scripts/write_glyphs.py`,
-`scripts/report_planning.py`.
+`target_builder.py`, `plan_replay.py`, `glyph_planner.py`, `glyph_episode.py`), `draw_metrics/glyph_overlap.py`,
+`draw_metrics/stroke_width.py`, `draw_metrics/brush_episode_measures.py`, `ur3_draw/runtime/drawing_rig.py`
+(`Workcell`, `DrawingRig`, `docs/ur3_generator.md`), `scripts/write_glyphs.py`, `scripts/report_planning.py`. The
+episode of one glyph (`GlyphEpisodeFactory`) is shared with the batch generator (`docs/glyph_batch.md`).
 
 ### Placement
 

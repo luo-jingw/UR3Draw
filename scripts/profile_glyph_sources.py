@@ -17,7 +17,8 @@ Writes into --out:
   flags_<font>.txt    characters with a failed registration or a quality flag, with the reasons;
   overlays/<font>_fixed.png, overlays/<font>_flagged.png   `GlyphOverlayRenderer` sheets.
 
-Quality flags are observations, not pass/fail checks; their thresholds are the constants below.
+Quality flags are observations, not pass/fail checks; their thresholds are those of
+`glyph_sources/registration_flags.py`.
 """
 
 import argparse
@@ -34,14 +35,11 @@ import numpy as np
 
 from glyph_sources import (CharSets, FontCatalog, GlyphOverlayRenderer, MakeMeAHanziSource, RegisteredFontSource,
                            RegistrationConfig, RegistrationReport, SourceSpec, StrokeQuality, StrokeRegistrar)
+from glyph_sources.registration_flags import MEDIAN_INSIDE_MIN, SHARE_RATIO_RANGE, GlyphFlags
 
 CHUNK: int = 15                         # characters per worker task
 PANEL_PX: int = 240
 FLAGGED_OVERLAYS: int = 8
-ASSIGNED_MIN: float = 0.97              # flag: share of the font ink assigned to a stroke below this
-SHARE_RATIO_RANGE: tuple[float, float] = (0.5, 2.0)   # flag: a stroke's share ratio outside this range
-MEDIAN_INSIDE_MIN: float = 0.9          # flag: a stroke's median samples inside its outline below this share
-FOLD_DET_MIN: float = 0.05              # flag: smallest relative Jacobian determinant below this (fold or collapse)
 
 
 @dataclass(frozen=True)
@@ -49,13 +47,6 @@ class ChunkJob:
     data_root: Path
     font: str
     chars: tuple[str, ...]
-
-
-@dataclass(frozen=True)
-class GlyphFlags:
-    char: str
-    failure: str
-    reasons: tuple[str, ...]
 
 
 @dataclass(frozen=True)
@@ -162,22 +153,6 @@ def license_row(catalog: FontCatalog, source: SourceSpec) -> LicenseRow:
                       data_sha256=sha256(catalog.path(source)))
 
 
-def flags(report: RegistrationReport) -> GlyphFlags:
-    reasons: list[str] = []
-    if report.ink_assigned_share < ASSIGNED_MIN:
-        reasons.append(f"ink assigned {report.ink_assigned_share:.3f}")
-    if report.min_jacobian_det < FOLD_DET_MIN:
-        reasons.append(f"min Jacobian det {report.min_jacobian_det:.3f}")
-    for k, q in enumerate(report.strokes):
-        if q.empty:
-            continue
-        if not SHARE_RATIO_RANGE[0] <= q.share_ratio <= SHARE_RATIO_RANGE[1]:
-            reasons.append(f"stroke {k + 1} share ratio {q.share_ratio:.2f}")
-        if q.median_inside < MEDIAN_INSIDE_MIN:
-            reasons.append(f"stroke {k + 1} median inside {q.median_inside:.2f}")
-    return GlyphFlags(report.char, report.failure, tuple(reasons))
-
-
 def percentiles(values: list[float]) -> Distribution:
     a = np.asarray(values, dtype=float)
     if len(a) == 0:
@@ -196,7 +171,7 @@ def summarise(reports: list[RegistrationReport], wall_s: float, workers: int) ->
     strokes: list[StrokeQuality] = [q for r in ok for q in r.strokes]
     share_ratio = [q.share_ratio for q in strokes]
     inside = [q.median_inside for q in strokes]
-    glyph_flags = [flags(r) for r in reports]
+    glyph_flags = [GlyphFlags.of(r) for r in reports]
 
     def count(match: str) -> int:
         return sum(1 for f in glyph_flags if any(match in reason for reason in f.reasons))
@@ -302,7 +277,7 @@ def main() -> None:
                 f.write(json.dumps(dataclasses.asdict(r), ensure_ascii=False) + "\n")
         font_summary = summarise(reports, wall, args.workers)
         summaries[font] = font_summary
-        flagged = [(r, flags(r)) for r in reports]
+        flagged = [(r, GlyphFlags.of(r)) for r in reports]
         flagged = [(r, g) for r, g in flagged if g.failure or g.reasons]
         with (out / f"flags_{font}.txt").open("w", encoding="utf-8") as f:
             for r, g in flagged:
