@@ -1,16 +1,21 @@
 """Placement and brush plan of one glyph on the canvas.
 
-`GlyphPlanner(cell, motion, planner_mode, technique)`:
+`GlyphPlanner(cell, motion, planner_mode, technique, contact_path)`:
 - `placement(size)`: `GlyphPlacement.centred` on the canvas centre (`configs/canvas.json` `ur3_centre_xy`) with an em
   box of side `size` (m);
 - `plan(glyph, placement)`: `BrushTargetBuilder` with `StrokeProfiler`, `PressPlanner` (`planner_mode` "naive" or
   "direction", `INK_SUBSTEPS` footprint updates per sample interval, as `BrushInk`), the brush's footprint model
   (`build_footprint_model(cell.brush, INK_SUBSTEP_DT)`, the model `BrushInk` stamps) and `motion` -> `BrushPlan`.
   With `technique` settings (technique "ends"), the builder also gets `StrokeTechniquePlanner(technique)` and
-  `StrokeEndAnalyzer(StrokeEndSettings.default())`; with None (technique "none") neither;
+  `StrokeEndAnalyzer(StrokeEndSettings.default())`; with None (technique "none") neither. With `contact_path`
+  settings (the dragged model only), the builder also gets `ContactPathPlanner(motion.spacing,
+  contact_path.arc_threshold_deg)`: the handle leads the dragged contact along the samples
+  (`ur3_draw/brush_planning/contact_path.py`); with None the handle runs on the samples;
 - `planner_record`: the planner's mode and substeps, the `planner` episode attribute;
 - `motion_record`: the `motion` episode attribute: the `MotionSettings` fields, `technique` ("none" or "ends"), and
-  `technique_settings` and `end_settings` (the `TechniqueSettings` and `StrokeEndSettings` fields; None for "none").
+  `technique_settings` and `end_settings` (the `TechniqueSettings` and `StrokeEndSettings` fields; None for "none");
+  with a contact path also `contact_path` (the `ContactPathSettings` fields), absent without one, so plans without a
+  contact path keep their record.
 
 `ADOPTED_MOTION` is the motion adopted from the Phase 4 measurements (`docs/ur3_brush.md` → Brush planning): samples
 2 mm apart (4 cm/s), travel 4 mm per row at a lift height of 45 mm, slow approach from 8 mm at 2 mm per row, plunge and
@@ -23,6 +28,7 @@ import numpy as np
 
 from glyph_sources.glyph import Glyph
 from ur3_draw.brush.footprint_factory import build_footprint_model
+from ur3_draw.brush_planning.contact_path import ContactPathPlanner, ContactPathSettings
 from ur3_draw.brush_planning.glyph_placement import GlyphPlacement
 from ur3_draw.brush_planning.press_planner import PressPlanner
 from ur3_draw.brush_planning.stroke_ends import StrokeEndAnalyzer, StrokeEndSettings
@@ -40,7 +46,8 @@ ADOPTED_MOTION: MotionSettings = MotionSettings(spacing=0.002, travel_step=0.004
 
 class GlyphPlanner:
     def __init__(self, cell: Workcell, motion: MotionSettings, planner_mode: str,
-                 technique: TechniqueSettings | None = None) -> None:
+                 technique: TechniqueSettings | None = None,
+                 contact_path: ContactPathSettings | None = None) -> None:
         if planner_mode not in PLANNER_MODES:
             raise ValueError(f"planner {planner_mode!r}, expected one of {PLANNER_MODES}")
         self.cell = cell
@@ -51,11 +58,14 @@ class GlyphPlanner:
             **asdict(motion), technique="none" if technique is None else "ends",
             technique_settings=None if technique is None else asdict(technique),
             end_settings=None if technique is None else asdict(end_settings))
+        if contact_path is not None:
+            self.motion_record["contact_path"] = asdict(contact_path)
         planner = PressPlanner(cell.brush, direction=planner_mode == "direction", substeps=INK_SUBSTEPS)
         self.builder = BrushTargetBuilder(
             StrokeProfiler(), planner, build_footprint_model(cell.brush, INK_SUBSTEP_DT), cell.canvas, motion,
             None if technique is None else StrokeTechniquePlanner(technique),
-            None if technique is None else StrokeEndAnalyzer(end_settings))
+            None if technique is None else StrokeEndAnalyzer(end_settings),
+            None if contact_path is None else ContactPathPlanner(motion.spacing, contact_path.arc_threshold_deg))
 
     def placement(self, size: float) -> GlyphPlacement:
         return GlyphPlacement.centred(np.asarray(self.cell.canvas.canvas_map.ur3_centre_xy), size)

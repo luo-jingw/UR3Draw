@@ -35,9 +35,13 @@ Sections:
     `GlyphPlanner.placement` (centred on the canvas centre) and rasterised on the paper raster of `configs/brush.json`
     (`BrushEpisodeMeasures.glyph_masks`); the mask of a stroke is its own outline raster.
   - Ink: the episodes of `write_glyphs.py --replay-only` obs dirs (`summary.json`, `episodes.jsonl`). Each plan is
-    rebuilt from the recorded brush, motion, technique and planner (as `report_planning.py ends`) with
-    `GlyphPlanner.plan` and replayed with `PlanInkReplay` on a `BrushInk`; the rebuilt whole-glyph overlap is printed
+    rebuilt from the recorded brush (its `dragged` object rebuilt as a `DraggedFootprintConfig`; absent or null:
+    kinematic), motion, technique, contact path and planner (as `report_planning.py ends`) with `GlyphPlanner.plan`
+    and replayed with `PlanInkReplay` on a `BrushInk` of that brush; the rebuilt whole-glyph overlap is printed
     against the stored `replay_overlap`. The mask of a stroke is `own_stroke_ink(ink, glyph union, own outline)`.
+    The mask label of an obs dir is its technique ("none", "ends", "ends(non-default)"), followed by "/dragged" for
+    the dragged model and by "+path" (`ContactPathSettings.default()`) or "+path(arc_threshold_deg=X)" for a
+    contact path.
   - Per stroke: the median placed on the raster, w = 2 x `StrokeEndAnalyzer(StrokeEndSettings.default())` body
     half-width (of the outline) x px per em, and the `LimbSegmenter` segmentation under the stroke's cnchar type
     (`StrokeTypeTable`; None for an untyped character). Target and ink of a stroke share median, w and segmentation.
@@ -46,7 +50,8 @@ Sections:
     limb kinds ("竖→钩(左上)"). Strokes whose segmentation has a limb out of its direction range are counted apart
     and left out of the category tables.
   - Writes `D/glyphs.json` (counts, skip reasons, medians and interquartile ranges per source, mask, box and
-    category, and the four sources pooled) and `D/records.csv.gz` (one row per measured or skipped part).
+    category, and the four sources pooled) and `D/records.csv.gz` (one row per measured or skipped part; corners and
+    hooks carry their limb boundary index, so an ink part joins its target's part of the same stroke).
 - `overlays --chars S --fonts ... --size M --dirs D1 ... --cache-dir C --out-dir D`: inspection sheets of the measured
   ends, corners and hooks of the given characters, for the target and for the ink of every obs dir of that font and
   box: mask in grey, median blue, tip red, widest chord green, taper end orange; corners: outer edge lines magenta,
@@ -85,13 +90,15 @@ from glyph_sources.limb_segmentation import LimbSegmenter
 from glyph_sources.source_set import GlyphSourceSet
 from glyph_sources.stroke_types import StrokeNameParser, StrokeType, StrokeTypeTable
 from ur3_draw.brush.paper_raster import INK
+from ur3_draw.brush_planning.contact_path import ContactPathSettings
 from ur3_draw.brush_planning.glyph_placement import GlyphPlacement
 from ur3_draw.brush_planning.glyph_planner import GlyphPlanner
 from ur3_draw.brush_planning.plan_replay import PlanInkReplay
 from ur3_draw.brush_planning.stroke_ends import StrokeEndAnalyzer, StrokeEndSettings
 from ur3_draw.brush_planning.stroke_technique import TechniqueSettings
 from ur3_draw.brush_planning.target_builder import MotionSettings
-from ur3_draw.config.brush_config import BrushConfig
+from ur3_draw.config.brush_config import DRAGGED_KEY, BrushConfig
+from ur3_draw.config.dragged_footprint_config import DraggedFootprintConfig
 from ur3_draw.runtime.brush_ink import INK_SUBSTEPS, BrushInk
 from ur3_draw.runtime.drawing_rig import BRUSH, DrawingRig, Workcell
 
@@ -656,10 +663,11 @@ def bcss(images: Path, corner_exclude: str, out: Path | None, gallery: Path | No
 class ReplaySettings:
     """What rebuilds the plans of one `write_glyphs.py --replay-only` obs dir."""
     directory: Path
-    label: str  # "none" or "ends"
+    label: str  # technique ("none", "ends", "ends(non-default)"), "/dragged", "+path..." (module docstring)
     brush: BrushConfig
     motion: MotionSettings
     technique: TechniqueSettings | None
+    contact_path: ContactPathSettings | None
     planner_mode: str
 
     @staticmethod
@@ -669,7 +677,8 @@ class ReplaySettings:
             raise SystemExit(f"{directory}: not a --replay-only obs dir")
         record = summary["motion"]
         motion_fields = [f.name for f in fields(MotionSettings)]
-        unknown = sorted(set(record) - set(motion_fields) - {"technique", "technique_settings", "end_settings"})
+        unknown = sorted(set(record) - set(motion_fields)
+                         - {"technique", "technique_settings", "end_settings", "contact_path"})
         if unknown:
             raise SystemExit(f"{directory}: motion record has unknown fields {unknown}")
         motion = MotionSettings(**{name: record[name] for name in motion_fields})
@@ -687,9 +696,25 @@ class ReplaySettings:
         planner = summary["planner"]
         if int(planner["substeps"]) != INK_SUBSTEPS or float(planner.get("swing_window", 0.0)) != 0.0:
             raise SystemExit(f"{directory}: planner {planner} is not reproduced by GlyphPlanner")
-        brush = BrushConfig(**{**summary["brush"], "ink_rgb": tuple(summary["brush"]["ink_rgb"])})
+        brush = ReplaySettings.recorded_brush(summary["brush"])
+        if brush.dragged is not None:
+            label += "/dragged"
+        contact_path = None
+        if "contact_path" in record:
+            contact_path = ContactPathSettings(**record["contact_path"])
+            label += ("+path" if contact_path == ContactPathSettings.default()
+                      else f"+path(arc_threshold_deg={contact_path.arc_threshold_deg:g})")
         return ReplaySettings(directory=directory, label=label, brush=brush, motion=motion, technique=technique,
-                              planner_mode=str(planner["mode"]))
+                              contact_path=contact_path, planner_mode=str(planner["mode"]))
+
+    @staticmethod
+    def recorded_brush(record: dict) -> BrushConfig:
+        """A recorded brush (`summary.json`'s `brush`): the `BrushConfig` fields with the `dragged` object rebuilt as
+        a `DraggedFootprintConfig`; without `dragged`, or with null, a kinematic brush (as `report_planning.py`'s
+        `EndInputs.brush`)."""
+        dragged = record.get(DRAGGED_KEY)
+        return BrushConfig(**{**record, "ink_rgb": tuple(record["ink_rgb"]),
+                              DRAGGED_KEY: None if dragged is None else DraggedFootprintConfig.from_record(dragged)})
 
 
 @dataclass(frozen=True)
@@ -819,7 +844,8 @@ class GlyphShapeMeasurer:
         ink = None
         if replay is not None:
             if replay not in self.planners:
-                self.planners[replay] = GlyphPlanner(cell, replay.motion, replay.planner_mode, replay.technique)
+                self.planners[replay] = GlyphPlanner(cell, replay.motion, replay.planner_mode, replay.technique,
+                                                     replay.contact_path)
             plan = self.planners[replay].plan(glyph, placement)
             ink = replayer.replay(plan, ink_model).paper_mask
             rebuilt = glyph_overlap(ink, glyph_mask)
@@ -1044,7 +1070,8 @@ class ShapeTables:
 class RecordFile:
     COLUMNS: tuple[str, ...] = ("source", "mask", "box_cm", "char", "stroke", "code", "name", "in_range", "part",
                                 "category", *END_VALUES, *[v for v in CORNER_VALUES if v not in END_VALUES],
-                                *[v for v in HOOK_VALUES if v not in END_VALUES + CORNER_VALUES], "reason")
+                                *[v for v in HOOK_VALUES if v not in END_VALUES + CORNER_VALUES], "reason",
+                                "boundary")
 
     @staticmethod
     def write(result: JobResult, path: Path) -> None:
@@ -1056,6 +1083,8 @@ class RecordFile:
                     row = RecordFile.base(x.ref, part)
                     row["category"] = x.category
                     row.update({k: f"{v:.4g}" for k, v in ShapeTables.values(x).items()})
+                    if not isinstance(x, EndRecord):
+                        row["boundary"] = str(x.shape.boundary)
                     writer.writerow(row)
             for x in result.skips:
                 row = RecordFile.base(x.ref, "skipped")

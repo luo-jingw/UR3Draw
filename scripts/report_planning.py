@@ -26,7 +26,9 @@ Sections:
   - The recorded `motion` (`GlyphPlanner.motion_record`) holds the `MotionSettings` fields and, in files written
     since the stroke-end technique, `technique` ("none" or "ends"), `technique_settings` and `end_settings`; files
     without `technique` were written without a technique. `GlyphPlanner` plans "ends" with
-    `StrokeEndSettings.default()`, so a file recording other end settings is refused.
+    `StrokeEndSettings.default()`, so a file recording other end settings is refused. Plans with the dragged
+    model's contact path also record `contact_path` (`ContactPathSettings`); without it the handle ran on the
+    samples.
   - The recomputed whole-glyph overlaps and plan rows are printed against the stored `replay_overlap`,
     `glyph_overlap` and row count.
   - End points (`END_POINTS`): per stroke the first (head) and last (tail) point of the original median ("original")
@@ -43,7 +45,8 @@ Sections:
     as the end points) from each end, up to `END_REACH_EM` em or half the median; ink width minus own-outline width,
     stations at a crossing (`CROSSING_MARGIN`) or outside their own outline excluded, binned at `END_BIN_EDGES_EM` em.
   - The technique of a group is "none", "ends" (`TechniqueSettings.default()`) or "ends(field=value, ...)" with the
-    fields that differ from the default, so runs with different settings are not pooled.
+    fields that differ from the default, followed by "+path" for a contact path with `ContactPathSettings.default()`
+    or "+path(field=value)" for another, so runs with different settings are not pooled.
   - The four main sources are also pooled per (technique, end points, box). Tables are printed and written to
     `--out` as JSON. The work runs in `--workers` spawned processes, one task per canonical file or per
     `END_TASK_EPISODES` obs-dir episodes.
@@ -57,7 +60,8 @@ Sections:
   the row of each body sample of the plans rebuilt as in `ends`. Under ideal tracking the plan's tips are fed to
   `BrushInk` of the recorded brush; for canonical files also the stored tips (`obs/pen_tip_world`), and the rebuilt
   mask is compared with `arrays/paper_mask`. Per sample: the distance from the contact to the stroke's planned sample
-  polyline (the median the handle follows, extended for `ends`) and to the sample itself. Corners
+  polyline (the median the handle follows without a contact path and the contact path with one, extended for `ends`)
+  and to the sample itself. Corners
   (`MedianGeometry.corners`): a run of samples whose turn between the chords over `CORNER_ARM` of arc before and
   after exceeds `CORNER_DEG` holds one vertex, its largest turn; a corner window holds the samples from a vertex to
   `CORNER_AFTER` of arc after it. Per (model, technique, ink, box, source), and the four main sources pooled: the
@@ -98,6 +102,7 @@ from glyph_sources.source_set import GlyphSourceSet
 from glyph_sources.stroke_registration import RegistrationConfig, StrokeRegistrar
 from ur3_draw.brush.footprint_factory import build_footprint_model
 from ur3_draw.brush.paper_raster import INK, PaperRaster
+from ur3_draw.brush_planning.contact_path import ContactPathSettings
 from ur3_draw.brush_planning.glyph_placement import GlyphPlacement
 from ur3_draw.brush_planning.glyph_planner import GlyphPlanner
 from ur3_draw.brush_planning.plan_replay import PlanInkReplay
@@ -487,6 +492,7 @@ class EndEpisode:
     planner_mode: str
     motion: MotionSettings
     technique: TechniqueSettings | None  # None for technique "none"
+    contact_path: ContactPathSettings | None  # None: the handle on the samples
     brush: BrushConfig
     canonical: Path | None  # file holding the arm ink `arrays/paper_mask`; None for a replay-only episode
     episode: str | None  # group under `episodes` in `canonical`
@@ -563,18 +569,20 @@ class EndInputs:
                             recall=float(record["recall"]))
 
     @staticmethod
-    def motion(record: dict) -> tuple[MotionSettings, TechniqueSettings | None]:
-        """The motion settings and the technique settings (None for "none") of a recorded `motion`. A record without
-        `technique` predates the technique and holds only the `MotionSettings` fields."""
+    def motion(record: dict) -> tuple[MotionSettings, TechniqueSettings | None, ContactPathSettings | None]:
+        """The motion settings, the technique settings (None for "none") and the contact path settings (None without
+        one) of a recorded `motion`. A record without `technique` predates the technique and holds only the
+        `MotionSettings` fields; a record without `contact_path` was planned with the handle on the samples."""
         motion_fields = [f.name for f in fields(MotionSettings)]
-        technique_keys = ["technique", "technique_settings", "end_settings"]
+        technique_keys = ["technique", "technique_settings", "end_settings", "contact_path"]
         unknown = sorted(set(record) - set(motion_fields) - set(technique_keys))
         if unknown:
             raise SystemExit(f"motion record has unknown fields {unknown}")
         motion = MotionSettings(**{name: record[name] for name in motion_fields})
+        contact_path = None if "contact_path" not in record else ContactPathSettings(**record["contact_path"])
         technique = record.get("technique", "none")
         if technique == "none":
-            return motion, None
+            return motion, None, contact_path
         if technique != "ends":
             raise SystemExit(f"technique {technique!r}, expected 'none' or 'ends'")
         ends = record["end_settings"]
@@ -582,17 +590,24 @@ class EndInputs:
         if recorded != StrokeEndSettings.default():
             raise SystemExit(f"end settings {recorded} differ from StrokeEndSettings.default(), "
                              "which GlyphPlanner uses")
-        return motion, TechniqueSettings(**record["technique_settings"])
+        return motion, TechniqueSettings(**record["technique_settings"]), contact_path
 
     @staticmethod
-    def technique_label(technique: TechniqueSettings | None) -> str:
-        """"none", "ends" for `TechniqueSettings.default()`, else "ends(field=value, ...)" with the differing fields."""
-        if technique is None:
-            return "none"
-        default = TechniqueSettings.default()
-        changed = [f"{f.name}={getattr(technique, f.name)}" for f in fields(TechniqueSettings)
-                   if getattr(technique, f.name) != getattr(default, f.name)]
-        return "ends" if not changed else f"ends({', '.join(changed)})"
+    def technique_label(technique: TechniqueSettings | None, contact_path: ContactPathSettings | None) -> str:
+        """"none", "ends" for `TechniqueSettings.default()`, else "ends(field=value, ...)" with the differing fields;
+        with a contact path followed by "+path" (`ContactPathSettings.default()`) or "+path(field=value, ...)"."""
+        label = "none"
+        if technique is not None:
+            default = TechniqueSettings.default()
+            changed = [f"{f.name}={getattr(technique, f.name)}" for f in fields(TechniqueSettings)
+                       if getattr(technique, f.name) != getattr(default, f.name)]
+            label = "ends" if not changed else f"ends({', '.join(changed)})"
+        if contact_path is None:
+            return label
+        path_default = ContactPathSettings.default()
+        changed = [f"{f.name}={getattr(contact_path, f.name)}" for f in fields(ContactPathSettings)
+                   if getattr(contact_path, f.name) != getattr(path_default, f.name)]
+        return f"{label}+path" if not changed else f"{label}+path({', '.join(changed)})"
 
     @staticmethod
     def planner_mode(record: dict) -> str:
@@ -610,13 +625,13 @@ class EndInputs:
             for name in sorted(f["episodes"], key=lambda s: int(s.split("_")[1])):
                 a = f["episodes"][name].attrs
                 p = json.loads(a["placement"])
-                motion, technique = EndInputs.motion(json.loads(a["motion"]))
+                motion, technique, contact_path = EndInputs.motion(json.loads(a["motion"]))
                 episodes.append(EndEpisode(
                     char=str(a["char"]), font=str(a["font"]),
                     placement=GlyphPlacement(top_left_xy=np.asarray(p["top_left_xy"], dtype=float),
                                              size=float(p["size"])),
                     planner_mode=EndInputs.planner_mode(json.loads(a["planner"])), motion=motion,
-                    technique=technique, brush=brush, canonical=path, episode=name,
+                    technique=technique, contact_path=contact_path, brush=brush, canonical=path, episode=name,
                     replay_overlap=EndInputs.overlap(json.loads(a["replay_overlap"])),
                     overlap=EndInputs.overlap(json.loads(a["glyph_overlap"])), stored_steps=int(a["num_steps"])))
         return episodes
@@ -628,7 +643,7 @@ class EndInputs:
         if summary["args"]["replay_only"] != "True":
             raise SystemExit(f"{directory}: not a --replay-only obs dir; its canonical file holds the episodes")
         brush = EndInputs.brush(summary["brush"])
-        motion, technique = EndInputs.motion(summary["motion"])
+        motion, technique, contact_path = EndInputs.motion(summary["motion"])
         mode = EndInputs.planner_mode(summary["planner"])
         episodes = []
         for line in (directory / "episodes.jsonl").read_text().splitlines():
@@ -636,7 +651,8 @@ class EndInputs:
             job = log["job"]
             episodes.append(EndEpisode(char=str(job["char"]), font=str(job["font"]),
                                        placement=GlyphPlacement.centred(centre_xy, float(job["size"])),
-                                       planner_mode=mode, motion=motion, technique=technique, brush=brush,
+                                       planner_mode=mode, motion=motion, technique=technique,
+                                       contact_path=contact_path, brush=brush,
                                        canonical=None, episode=None,
                                        replay_overlap=EndInputs.overlap(log["replay_overlap"]), overlap=None,
                                        stored_steps=int(log["steps"])))
@@ -645,14 +661,15 @@ class EndInputs:
 
 class EndMeasurer:
     """Per process: the glyph sources, the stroke-end analyzer, per brush the workcell, a replay ink model and the
-    measures, and per (brush, motion, planner mode, technique) a `GlyphPlanner`."""
+    measures, and per (brush, motion, planner mode, technique, contact path) a `GlyphPlanner`."""
 
     def __init__(self, settings: EndSettings) -> None:
         self.settings = settings
         self.sources = GlyphSourceSet(GLYPH_ROOT, list(settings.fonts), settings.cache_dir)
         self.analyzer = StrokeEndAnalyzer(StrokeEndSettings.default())
         self.tools: dict[BrushConfig, BrushTools] = {}
-        self.planners: dict[tuple[BrushConfig, MotionSettings, str, TechniqueSettings | None], GlyphPlanner] = {}
+        self.planners: dict[tuple[BrushConfig, MotionSettings, str, TechniqueSettings | None,
+                                  ContactPathSettings | None], GlyphPlanner] = {}
 
     def brush_tools(self, brush: BrushConfig) -> BrushTools:
         if brush not in self.tools:
@@ -669,9 +686,10 @@ class EndMeasurer:
     def plan(self, episode: EndEpisode) -> tuple[BrushTools, Glyph, BrushPlan]:
         """The brush tools, the glyph and the rebuilt plan of one recorded episode."""
         tools = self.brush_tools(episode.brush)
-        key = (episode.brush, episode.motion, episode.planner_mode, episode.technique)
+        key = (episode.brush, episode.motion, episode.planner_mode, episode.technique, episode.contact_path)
         if key not in self.planners:
-            self.planners[key] = GlyphPlanner(tools.cell, episode.motion, episode.planner_mode, episode.technique)
+            self.planners[key] = GlyphPlanner(tools.cell, episode.motion, episode.planner_mode, episode.technique,
+                                              episode.contact_path)
         glyph = self.sources.lookup(episode.font, episode.char).glyph
         if glyph is None:
             raise RuntimeError(f"{episode.font} {episode.char}: no glyph for a recorded episode")
@@ -720,7 +738,8 @@ class EndMeasurer:
                 arm=arm)
         seconds = time.perf_counter() - t0
         return [EpisodeEnds(char=episode.char, font=episode.font, size=size,
-                            technique=EndInputs.technique_label(episode.technique), end_points=end_points,
+                            technique=EndInputs.technique_label(episode.technique, episode.contact_path),
+                            end_points=end_points,
                             steps=len(plan.depth), stored_steps=episode.stored_steps, end_class=end_class,
                             seconds=seconds, **sets[end_points]) for end_points in END_POINTS]
 
@@ -990,7 +1009,8 @@ class EpisodeContact:
     model: str  # `CONTACT_MODELS`
     ink: str  # "replay" (ideal tracking) or "arm"
     median_distance: np.ndarray  # (N,) m, contact to the stroke's planned sample polyline; NaN while lifted
-    sample_distance: np.ndarray  # (N,) m, contact to its own sample (the planned handle xy); NaN while lifted
+    sample_distance: np.ndarray  # (N,) m, contact to its own sample (the planned handle xy without a contact path,
+    # the planned contact with one); NaN while lifted
     vertex: np.ndarray  # (N,) bool, corner vertices (`MedianGeometry.corners`)
     window: np.ndarray  # (N,) bool, corner windows
     differing_px: int | None  # arm: rebuilt mask against `arrays/paper_mask`; None for the replay
@@ -1046,7 +1066,8 @@ class ContactMeasurer:
                 parts["window"].append(window)
             out.append(EpisodeContact(
                 char=episode.char, font=episode.font, size=episode.placement.size,
-                technique=EndInputs.technique_label(episode.technique), model=model, ink=ink_name,
+                technique=EndInputs.technique_label(episode.technique, episode.contact_path), model=model,
+                ink=ink_name,
                 median_distance=np.concatenate(parts["median"]), sample_distance=np.concatenate(parts["sample"]),
                 vertex=np.concatenate(parts["vertex"]), window=np.concatenate(parts["window"]),
                 differing_px=differing))

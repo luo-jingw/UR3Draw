@@ -1,3 +1,4 @@
+from ur3_draw.brush_planning.contact_path import ContactPathPlanner, ContactPathSettings, ContactRows
 from ur3_draw.brush_planning.glyph_placement import GlyphPlacement
 from ur3_draw.brush_planning.plan_replay import PlanInkReplay
 from ur3_draw.brush_planning.press_planner import PressPlanner, PressProfile
@@ -11,6 +12,9 @@ from ur3_draw.brush_planning.target_builder import BrushPlan, BrushTargetBuilder
 __all__ = [
     "BrushPlan",
     "BrushTargetBuilder",
+    "ContactPathPlanner",
+    "ContactPathSettings",
+    "ContactRows",
     "EntryKind",
     "ExitKind",
     "ExtensionStatus",

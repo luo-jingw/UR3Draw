@@ -37,6 +37,10 @@ The technique options (`--contact-depth` ... `--tail-hold-rows`, defaults `Techn
 `--brush` selects the brush and its footprint model (`configs/brush.json` kinematic, `configs/brush_dragged.json`
 dragged-contact); `summary.json` records it as the `generation` attribute does (`UR3CanonicalOutput.brush_record`).
 
+`--contact-path` (dragged brush only) plans the handle rows so that the dragged contact follows the samples
+(`ContactPathPlanner`, `ur3_draw/brush_planning/contact_path.py`), with corner arcs above `--arc-threshold-deg`
+(default `ContactPathSettings.default()`); the `motion` attribute records it as `contact_path`.
+
 Outputs: `data/generated/ur3/<run>/<name>.canonical.h5`; under `--obs-dir`: `episodes.jsonl`, `samples.npz`,
 `rows.npz`, `ends.npz`, `summary.json`, `failures.json`.
 
@@ -61,6 +65,7 @@ from draw_metrics.glyph_overlap import GlyphOverlap
 from glyph_sources.registered_font import RegistrationError
 from glyph_sources.glyph import Glyph
 from glyph_sources.source_set import GlyphSourceSet
+from ur3_draw.brush_planning.contact_path import ContactPathSettings
 from ur3_draw.brush_planning.glyph_episode import LANGUAGE, GlyphEpisodeFactory, GlyphJob
 from ur3_draw.brush_planning.glyph_placement import GlyphPlacement
 from ur3_draw.brush_planning.glyph_planner import ADOPTED_MOTION, GlyphPlanner
@@ -161,6 +166,9 @@ def main() -> None:
     parser.add_argument("--head-dwell-rows", type=int, default=technique_default.head_dwell_rows)
     parser.add_argument("--return-length", type=float, default=technique_default.return_length)
     parser.add_argument("--tail-hold-rows", type=int, default=technique_default.tail_hold_rows)
+    parser.add_argument("--contact-path", action="store_true", help="dragged brush: handle rows leading the contact")
+    parser.add_argument("--arc-threshold-deg", type=float,
+                        help="with --contact-path; default ContactPathSettings.default()")
     parser.add_argument("--cache-dir", type=Path, help="registration cache root; registers anew without it")
     parser.add_argument("--brush", type=Path, default=REPOSITORY_ROOT / BRUSH)
     parser.add_argument("--plunge-step", type=float, default=ADOPTED_MOTION.plunge_step)
@@ -191,6 +199,13 @@ def main() -> None:
                                       reverse_length=args.reverse_length, head_factor=args.head_factor,
                                       head_dwell_rows=args.head_dwell_rows, return_length=args.return_length,
                                       tail_hold_rows=args.tail_hold_rows)
+    contact_path = None
+    if args.contact_path:
+        contact_path = ContactPathSettings.default()
+        if args.arc_threshold_deg is not None:
+            contact_path = ContactPathSettings(arc_threshold_deg=args.arc_threshold_deg)
+    elif args.arc_threshold_deg is not None:
+        raise SystemExit("--arc-threshold-deg needs --contact-path")
     analyzer = StrokeEndAnalyzer(StrokeEndSettings.default())
     if args.replay_only:
         scene = DrawingRig.tool_scene(cell, 1, "brush")
@@ -209,7 +224,7 @@ def main() -> None:
         output = UR3CanonicalOutput(run_dir / f"{args.name}.canonical.h5", LANGUAGE, backend, brush)
     if not isinstance(replay_ink, BrushInk):
         raise TypeError("the brush rig has no BrushInk")
-    factory = GlyphEpisodeFactory(GlyphPlanner(cell, motion, args.planner, technique), replay_ink, rig)
+    factory = GlyphEpisodeFactory(GlyphPlanner(cell, motion, args.planner, technique, contact_path), replay_ink, rig)
     setup_s = time.perf_counter() - t_start
 
     sample_table = SampleTable()
