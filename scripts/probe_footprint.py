@@ -1,0 +1,988 @@
+"""Canonical-motion probe of the brush footprint models (plan Phase 1). Measured values are printed and written next
+to the evidence they address (`docs/brush_reference_evidence.md`); nothing is asserted.
+
+Usage (repository root):
+  .venv/bin/python scripts/probe_footprint.py --brush configs/brush.json configs/brush_dragged.json \
+      --out runs/brush_model_eval/phase1/probe [--sweep]
+
+Each brush JSON becomes its footprint model through `build_footprint_model` (kinematic without a `dragged` section,
+dragged with one) and is driven through the canonical motions. A motion is a list of 20 Hz rows (`CONTROL_FREQ`) of
+handle xy and press depth, expanded into `INK_SUBSTEPS` footprint updates per row as `BrushInk` does: xy linear;
+depth linear while pressed at both ends of the row, otherwise the updates before the row's last are lifted and the
+last has the row's depth. substep_dt = 1 / (CONTROL_FREQ * INK_SUBSTEPS) = 1 / 160 s. Rows move `SPACING` = 2 mm
+(40 mm/s) and change the depth in place by `DEPTH_STEP` = 0.5 mm, as `ADOPTED_MOTION`. Footprints are stamped into a
+`PaperRaster` at `PX_PER_MM` = 20 px/mm over a box shared by all cases of a motion family, so cases compare pixel by
+pixel. Geometry is in the top-down view, mm: view right = world +y, view up = world -x; headings are view angles
+(0 = view right). W is the steady body width of the same run, measured on the ink.
+
+"Primed" cases first drag `PRIME_LENGTH` = 40 mm along the stroke heading far outside the box, lift and move through
+the air to the start, so a model that keeps its deflection across lifts starts trailing the stroke.
+
+Motion families (cases in `FAMILIES` order):
+- drag: 60 mm straight at constant depth (headings 0 and 270): W, W / d; lag |contact - handle|, footprint front
+  behind the handle, handle-to-tip distance, footprint length / width (along / across the deflection) near 45 mm.
+- press: touch-down at depth d and hold 0 / 0.15 / 0.3 / 0.6 s, lifted in one row; plunge from 0.5 mm at 0.5 mm per
+  row to d with a 2-row dwell: ink length along / across the last deflection, contact offset from the handle, ink
+  past the handle axis on the side away from the tip.
+- release: primed, touch-down, `RELEASE_HOLD` = 1 s hold, 40 mm drag: handle travel until the footprint's extent across
+  the heading stays within 5 % of its steady value (LIN20's stabilisation); first / steady extent.
+- corner: leg 1 of 40 mm along heading 0 into the corner C, leg 2 of 40 mm along -theta (clockwise, 横折-like); plain
+  at several depths and row spacings; at theta 45 / 90 / 135 and d 8 mm also hold (0.3 s at C), tzan (提-转-按: rise
+  in place to 1 mm, 2 mm along leg 2 at 1 mm, press back to d) and back (2 mm back along leg 1 at d, return to C):
+  re-alignment (angle of the deflection from trailing leg 2 against handle travel past C; travel until within 10 deg
+  of its final direction), outer cut (outermost ink inside the mitre of the steady outer edges) and shoulders, ink
+  area against the plain corner.
+- reversal (逆锋): touch-down at H + e h, back to H, 30 mm forward, e = 0 / 1 / 2 / 4 mm, at 8 and 2 mm, from the reset
+  deflection and primed: contact travel during the back-move, largest belly radius in the head / steady belly
+  radius, ink beyond the steady band edges within 5 mm of H on each side (the larger: knob; their difference: the
+  one-sided part, a sideways knob), head width / W, ink behind H. Also back-moves longer than the lag (the handle
+  passes the held contact) returning to H or to a point 0.5 mm to the left of H.
+- end_hold: 40 mm, stop, hold 0 ... 0.6 s at constant depth, rise at 0.5 mm per row: end blob / W (widest within
+  1.5 W of the ink end, as the BCSS shape statistics), ink beyond the handle's end point E.
+- return (回锋): 40 mm to E, then a rise in place (plain) or a back-move of 2 / 4 / 8 / 16 mm while rising at 0.5 mm
+  per row (0.25-2 W at 8 mm), or a 0.3 s hold before the 8 mm back-move: end blob / W, ink beyond E, ink area against
+  plain.
+- taper (出锋): 30 mm, then l = 0 / 2 / 5 / 10 / 20 mm on while the depth falls linearly to 0 (l = 0: rise in place):
+  ink end relative to the handle's lift point E (the handle at the last pressed update; the row that reaches depth 0
+  is lifted from its start, as in `BrushInk`), taper length from the last 0.95 W chord to the ink end.
+- lift: 20 mm at 8 mm, rise, through the air to a new point, touch-down, 0.1 s hold: deflection change across the lift.
+- dwell: 40 mm with a 0 / 0.3 s hold at 20 mm: ink area against no hold, widest chord / W.
+- sweep (`--sweep`, configurations with a `dragged` section): the grid k_lag (0.3, 0.6, 0.9) x press_ratio (1.5, 2,
+  3) x press_time (0.3, 0.6, 1.2 s), other parameters as configured, on the primed reversal (8 mm, e = 2, 4), the end
+  hold (8 mm, 0.3, 0.6 s) and the plain 90 deg corner (8 mm); printed as one-at-a-time slices through the configured
+  values.
+
+Outputs under `--out`: `measurements.csv` (config, family, case, quantity, value), `summary.md` (the evidence table),
+`sweep.csv`, and per family `<family>_<config>.png` (ink grey, contact path red, handle path blue on top, 5 px/mm)
+and, with several configurations, `<family>_compare.png` (one row per configuration).
+"""
+
+import argparse
+import csv
+import math
+import time
+from dataclasses import asdict, dataclass, fields, replace
+from pathlib import Path
+
+import numpy as np
+from PIL import Image, ImageDraw
+
+from ur3_draw.brush.footprint_factory import build_footprint_model
+from ur3_draw.brush.paper_raster import INK, PaperRaster
+from ur3_draw.config.brush_config import BrushConfig
+from ur3_draw.runtime.brush_ink import INK_SUBSTEPS
+from ur3_draw.runtime.episode_runner import CONTROL_FREQ
+
+SUBSTEP_DT: float = 1.0 / (CONTROL_FREQ * INK_SUBSTEPS)  # s per footprint update
+PX_PER_MM: float = 20.0
+PX_MM: float = 1.0 / PX_PER_MM  # pixel size, mm
+SPACING: float = 2.0  # mm per row on the paper
+DEPTH_STEP: float = 0.5  # mm per row, in-place depth change
+AIR_DEPTH: float = -2.0  # mm, rows in the air
+MARGIN: float = 30.0  # mm around the pressed handle rows
+PRIME_AT: np.ndarray = np.array([500.0, 500.0])  # view mm, outside every box
+PRIME_DEPTH: float = 4.0  # mm
+PRIME_LENGTH: float = 40.0  # mm
+IMAGE_SCALE: int = 4  # 20 px/mm -> 5 px/mm in the images
+DRAG_DEPTHS: tuple[float, ...] = (1.0, 2.0, 3.0, 4.0, 6.0, 8.0, 10.0, 12.0, 14.0)
+PRESS_DEPTHS: tuple[float, ...] = (2.0, 4.0, 8.0, 14.0)
+PRESS_HOLDS: tuple[float, ...] = (0.0, 0.15, 0.3, 0.6)  # s
+RELEASE_DEPTHS: tuple[float, ...] = (1.0, 2.0, 3.0, 4.0, 8.0)
+RELEASE_HOLD: float = 1.0  # s
+CORNER_DEPTHS: tuple[float, ...] = (1.0, 2.0, 4.0, 8.0, 12.0)
+CORNER_TURNS: tuple[float, ...] = (45.0, 90.0, 135.0)
+CORNER_TECHNIQUES: tuple[str, ...] = ("plain", "hold", "tzan", "back")
+CORNER_SPACINGS: tuple[float, ...] = (1.0, 4.0)  # mm per row, besides SPACING (90 deg, 8 mm, plain)
+REALIGN_TRAVEL: tuple[float, ...] = (1.0, 2.0, 4.0, 7.0, 12.0)  # mm past the corner
+REVERSES: tuple[float, ...] = (0.0, 1.0, 2.0, 4.0)  # mm
+REVERSAL_DEPTHS: tuple[float, ...] = (8.0, 2.0)
+REVERSAL_CROSSING: tuple[tuple[float, float], ...] = ((8.0, 8.0), (2.0, 4.0))  # (depth, e) mm, e beyond the lag
+CROSSING_OFFSETS: tuple[float, ...] = (0.0, 0.5)  # mm, return point to the left of H
+END_HOLDS: tuple[float, ...] = (0.0, 0.1, 0.2, 0.3, 0.45, 0.6)  # s
+END_DEPTHS: tuple[float, ...] = (8.0, 4.0)
+RETURNS: tuple[str, ...] = ("plain", "back2", "back4", "back8", "back16", "hold_back8")  # back-move, mm
+TAPERS: tuple[float, ...] = (0.0, 2.0, 5.0, 10.0, 20.0)  # mm
+SWEEP_K_LAG: tuple[float, ...] = (0.3, 0.6, 0.9)
+SWEEP_PRESS_RATIO: tuple[float, ...] = (1.5, 2.0, 3.0)
+SWEEP_PRESS_TIME: tuple[float, ...] = (0.3, 0.6, 1.2)  # s
+FAMILIES: tuple[str, ...] = ("drag", "press", "release", "corner", "reversal", "end_hold", "return", "taper", "lift",
+                             "dwell")
+
+
+# ------------------------------------------------------------------------------------------------------ geometry
+
+def view_dir(angle_deg: float) -> np.ndarray:
+    a = math.radians(angle_deg)
+    return np.array([math.cos(a), math.sin(a)])
+
+
+def left_normal(v: np.ndarray) -> np.ndarray:
+    return np.array([-v[1], v[0]])
+
+
+def world_m(view_mm: np.ndarray) -> np.ndarray:
+    """(..., 2) view mm -> world m."""
+    v = np.asarray(view_mm, dtype=float)
+    return np.stack([-v[..., 1], v[..., 0]], axis=-1) * 1e-3
+
+
+def view_mm(world: np.ndarray) -> np.ndarray:
+    """(..., 2) world m -> view mm."""
+    w = np.asarray(world, dtype=float) * 1e3
+    return np.stack([w[..., 1], -w[..., 0]], axis=-1)
+
+
+def view_angle_deg(v: np.ndarray) -> float:
+    return float(math.degrees(math.atan2(v[1], v[0])) % 360.0)
+
+
+def angle_between_deg(a: np.ndarray, b: np.ndarray) -> float:
+    """Unsigned angle (deg, [0, 180]) between two vectors."""
+    return float(math.degrees(math.atan2(abs(a[0] * b[1] - a[1] * b[0]), float(a @ b))))
+
+
+# ------------------------------------------------------------------------------------------------------ motions
+
+@dataclass(frozen=True)
+class Row:
+    xy: np.ndarray  # (2,) view mm, handle axis
+    depth: float  # mm, <= 0 lifted
+    label: str
+
+
+@dataclass(frozen=True)
+class Update:
+    xy: np.ndarray  # (2,) view mm
+    depth: float  # mm
+    label: str
+
+
+class RowPath:
+    """20 Hz handle rows of one motion; `updates` expands them into footprint updates as `BrushInk` does."""
+
+    def __init__(self) -> None:
+        self._rows: list[Row] = []
+
+    def prime(self, heading_deg: float) -> "RowPath":
+        """Drag PRIME_LENGTH along the heading at PRIME_AT (outside every box), then rise into the air."""
+        self.air(PRIME_AT, "prime").touch(PRIME_AT, PRIME_DEPTH, "prime")
+        self.move(PRIME_AT + PRIME_LENGTH * view_dir(heading_deg), label="prime").depth_to(0.0, "prime")
+        return self.air(PRIME_AT + PRIME_LENGTH * view_dir(heading_deg), "prime")
+
+    def air(self, xy: np.ndarray, label: str = "air") -> "RowPath":
+        self._rows.append(Row(np.asarray(xy, dtype=float).copy(), AIR_DEPTH, label))
+        return self
+
+    def touch(self, xy: np.ndarray, depth: float, label: str = "touch") -> "RowPath":
+        self._rows.append(Row(np.asarray(xy, dtype=float).copy(), depth, label))
+        return self
+
+    def move(self, to_xy: np.ndarray, depth: float | None = None, spacing: float = SPACING,
+             label: str = "move", rows: int | None = None) -> "RowPath":
+        """Straight move in rows of at most `spacing` (or exactly `rows` rows), depth linear to `depth` (default
+        kept)."""
+        last = self._rows[-1]
+        q = np.asarray(to_xy, dtype=float)
+        d1 = last.depth if depth is None else depth
+        n = rows if rows is not None else max(1, math.ceil(float(np.linalg.norm(q - last.xy)) / spacing - 1e-9))
+        for k in range(1, n + 1):
+            a = k / n
+            self._rows.append(Row((1.0 - a) * last.xy + a * q, (1.0 - a) * last.depth + a * d1, label))
+        return self
+
+    def hold(self, seconds: float, label: str = "hold") -> "RowPath":
+        last = self._rows[-1]
+        for _ in range(int(round(seconds * CONTROL_FREQ))):
+            self._rows.append(Row(last.xy.copy(), last.depth, label))
+        return self
+
+    def depth_to(self, depth: float, label: str = "depth") -> "RowPath":
+        last = self._rows[-1]
+        n = max(1, math.ceil(abs(depth - last.depth) / DEPTH_STEP - 1e-9))
+        for k in range(1, n + 1):
+            a = k / n
+            self._rows.append(Row(last.xy.copy(), (1.0 - a) * last.depth + a * depth, label))
+        return self
+
+    def rows(self) -> list[Row]:
+        return list(self._rows)
+
+    def updates(self) -> list[Update]:
+        out: list[Update] = []
+        last: Row | None = None
+        for row in self._rows:
+            if last is None:
+                out.append(Update(row.xy, row.depth, row.label))
+            else:
+                pressed = last.depth > 0.0 and row.depth > 0.0
+                for k in range(1, INK_SUBSTEPS + 1):
+                    a = k / INK_SUBSTEPS
+                    if pressed:
+                        depth = (1.0 - a) * last.depth + a * row.depth
+                    else:
+                        depth = row.depth if k == INK_SUBSTEPS else 0.0
+                    out.append(Update((1.0 - a) * last.xy + a * row.xy, depth, row.label))
+            last = row
+        return out
+
+
+@dataclass(frozen=True)
+class Box:
+    lo: np.ndarray  # (2,) view mm
+    hi: np.ndarray  # (2,) view mm
+
+    @staticmethod
+    def around(paths: list[RowPath]) -> "Box":
+        pts = np.array([r.xy for p in paths for r in p.rows() if r.depth > 0.0 and r.label != "prime"])
+        lo = np.floor((pts.min(axis=0) - MARGIN) * PX_PER_MM) / PX_PER_MM
+        hi = np.ceil((pts.max(axis=0) + MARGIN) * PX_PER_MM) / PX_PER_MM
+        return Box(lo, hi)
+
+    def raster(self) -> PaperRaster:
+        corners = world_m(np.array([self.lo, self.hi]))
+        return PaperRaster(corners.mean(axis=0), np.abs(corners[1] - corners[0]), PX_PER_MM * 1e3)
+
+    def pixel_view(self, i: np.ndarray, j: np.ndarray) -> np.ndarray:
+        """(N, 2) view mm of raster pixel centres (rows along world +x = view down, columns along view right)."""
+        return np.stack([self.lo[0] + (j + 0.5) * PX_MM, self.hi[1] - (i + 0.5) * PX_MM], axis=1)
+
+
+@dataclass(frozen=True)
+class ProbeRun:
+    handle: np.ndarray  # (N, 2) view mm per update
+    depth: np.ndarray  # (N,) mm, commanded
+    label: np.ndarray  # (N,) str
+    pressed: np.ndarray  # (N,) bool
+    centre: np.ndarray  # (N, 2) view mm, belly centre (NaN lifted)
+    tip: np.ndarray  # (N, 2) view mm
+    u: np.ndarray  # (N, 2) view unit, bristle direction
+    radius: np.ndarray  # (N,) mm, belly radius (0 lifted)
+    polygons: list[np.ndarray | None]  # per update, (K, 2) view mm
+    mask: np.ndarray  # (H, W) bool
+    box: Box
+
+    def ink(self) -> np.ndarray:
+        """(M, 2) view mm of the inked pixel centres."""
+        i, j = np.nonzero(self.mask)
+        return self.box.pixel_view(i, j)
+
+    def area_mm2(self) -> float:
+        return float(self.mask.sum()) * PX_MM * PX_MM
+
+    def travel(self) -> np.ndarray:
+        """(N,) cumulative handle travel, mm."""
+        return np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(self.handle, axis=0), axis=1))])
+
+
+class Prober:
+    def __init__(self, config: BrushConfig) -> None:
+        self._config = config
+
+    def run(self, path: RowPath, box: Box) -> ProbeRun:
+        model = build_footprint_model(self._config, SUBSTEP_DT)
+        model.reset()
+        raster = box.raster()
+        updates = path.updates()
+        n = len(updates)
+        centre = np.full((n, 2), np.nan)
+        tip = np.full((n, 2), np.nan)
+        u = np.full((n, 2), np.nan)
+        radius = np.zeros(n)
+        polygons: list[np.ndarray | None] = [None] * n
+        for k, up in enumerate(updates):
+            fp = model.advance(world_m(up.xy), up.depth * 1e-3)
+            if fp is None:
+                continue
+            raster.stamp(fp.polygon_xy)
+            centre[k] = view_mm(fp.centre_xy)
+            tip[k] = view_mm(fp.tip_xy)
+            u[k] = view_mm(fp.bristle_dir) * 1e-3
+            radius[k] = fp.radius * 1e3
+            polygons[k] = view_mm(fp.polygon_xy)
+        return ProbeRun(handle=np.array([up.xy for up in updates]), depth=np.array([up.depth for up in updates]),
+                        label=np.array([up.label for up in updates]), pressed=radius > 0.0, centre=centre, tip=tip,
+                        u=u, radius=radius, polygons=polygons, mask=raster.mask() == INK, box=box)
+
+
+# ------------------------------------------------------------------------------------------------------ measures
+
+@dataclass(frozen=True)
+class WidthProfile:
+    """Outer ink extent across a stroke frame (origin, heading) per station s (bins of one pixel)."""
+    s: np.ndarray
+    t_lo: np.ndarray
+    t_hi: np.ndarray
+
+    @staticmethod
+    def of(points: np.ndarray, origin: np.ndarray, heading: np.ndarray) -> "WidthProfile":
+        d = points - origin
+        s = d @ heading
+        t = d @ left_normal(heading)
+        k = np.floor(s / PX_MM).astype(np.int64)
+        bins, inverse = np.unique(k, return_inverse=True)
+        lo = np.full(len(bins), np.inf)
+        hi = np.full(len(bins), -np.inf)
+        np.minimum.at(lo, inverse, t)
+        np.maximum.at(hi, inverse, t)
+        return WidthProfile((bins + 0.5) * PX_MM, lo, hi)
+
+    def width(self) -> np.ndarray:
+        return self.t_hi - self.t_lo + PX_MM
+
+    def steady(self, s0: float, s1: float) -> tuple[float, float, float]:
+        """Median width, t_lo, t_hi over s in [s0, s1)."""
+        sel = (self.s >= s0) & (self.s < s1)
+        return (float(np.median(self.width()[sel])), float(np.median(self.t_lo[sel])),
+                float(np.median(self.t_hi[sel])))
+
+    def widest(self, s0: float, s1: float) -> float:
+        sel = (self.s >= s0) & (self.s <= s1)
+        return float(self.width()[sel].max()) if sel.any() else float("nan")
+
+
+@dataclass(frozen=True)
+class Value:
+    config: str
+    family: str
+    case: str
+    quantity: str
+    value: float
+
+
+class Results:
+    def __init__(self) -> None:
+        self._values: list[Value] = []
+        self._index: dict[tuple[str, str, str, str], float] = {}
+
+    def add(self, config: str, family: str, case: str, quantity: str, value: float) -> None:
+        self._values.append(Value(config, family, case, quantity, float(value)))
+        self._index[(config, family, case, quantity)] = float(value)
+
+    def get(self, config: str, family: str, case: str, quantity: str) -> float:
+        return self._index.get((config, family, case, quantity), float("nan"))
+
+    def values(self) -> list[Value]:
+        return list(self._values)
+
+
+def steady_index(run: ProbeRun, origin: np.ndarray, heading: np.ndarray, s: float) -> int:
+    """Pressed update whose handle is nearest to station s of the frame."""
+    d = np.where(run.pressed, np.abs((run.handle - origin) @ heading - s), np.inf)
+    return int(np.argmin(d))
+
+
+def realign_trace(run: ProbeRun, start: int, h2: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Handle travel past update `start` and the angle (deg) of the deflection from trailing h2, pressed updates."""
+    trav = run.travel() - run.travel()[start]
+    sel = np.nonzero(run.pressed & (np.arange(len(trav)) > start))[0]
+    ang = np.array([angle_between_deg(run.u[k], -h2) for k in sel])
+    return trav[sel], ang
+
+
+class Motions:
+    """Canonical motions of one configuration: measured values into `results`, runs kept per family for images."""
+
+    def __init__(self, name: str, config: BrushConfig, results: Results) -> None:
+        self.name = name
+        self._prober = Prober(config)
+        self._results = results
+        self.sheets: dict[str, list[tuple[str, ProbeRun]]] = {f: [] for f in FAMILIES}
+
+    def _add(self, family: str, case: str, quantity: str, value: float) -> None:
+        self._results.add(self.name, family, case, quantity, value)
+
+    def runs(self, family: str, cases: list[tuple[str, RowPath]], keep: bool = True) -> list[ProbeRun]:
+        box = Box.around([p for _, p in cases])
+        runs = [self._prober.run(p, box) for _, p in cases]
+        if keep:
+            self.sheets[family].extend((c, r) for (c, _), r in zip(cases, runs))
+        return runs
+
+    def drag(self) -> None:
+        for heading in (0.0, 270.0):
+            h = view_dir(heading)
+            cases = [(f"h{heading:.0f}_d{d:g}", RowPath().touch(np.zeros(2), d).move(60.0 * h).depth_to(0.0))
+                     for d in DRAG_DEPTHS]
+            for (case, _), run, d in zip(cases, self.runs("drag", cases, keep=heading == 0.0), DRAG_DEPTHS):
+                prof = WidthProfile.of(run.ink(), np.zeros(2), h)
+                w, _, _ = prof.steady(35.0, 50.0)
+                k = steady_index(run, np.zeros(2), h, 45.0)
+                poly = run.polygons[k]
+                u = run.u[k]
+                self._add("drag", case, "W_mm", w)
+                self._add("drag", case, "W_over_d", w / d)
+                self._add("drag", case, "lag_mm", float(np.linalg.norm(run.centre[k] - run.handle[k])))
+                self._add("drag", case, "front_behind_handle_mm", float(run.handle[k] @ h - (poly @ h).max()))
+                self._add("drag", case, "handle_to_tip_mm", float(np.linalg.norm(run.tip[k] - run.handle[k])))
+                self._add("drag", case, "footprint_L_over_W", float(np.ptp(poly @ u) / np.ptp(poly @ left_normal(u))))
+                self._add("drag", case, "bristle_from_trailing_deg", angle_between_deg(u, -h))
+
+    def press(self) -> None:
+        cases = []
+        for d in PRESS_DEPTHS:
+            for t in PRESS_HOLDS:
+                cases.append((f"d{d:g}_hold{t:g}", RowPath().touch(np.zeros(2), d).hold(t).air(np.zeros(2))))
+            cases.append((f"d{d:g}_plunge", RowPath().touch(np.zeros(2), DEPTH_STEP).depth_to(d).hold(
+                2.0 / CONTROL_FREQ).air(np.zeros(2))))
+        for (case, _), run in zip(cases, self.runs("press", cases)):
+            last = np.nonzero(run.pressed)[0][-1]
+            u = run.u[last]
+            ink = run.ink()
+            length = float(np.ptp(ink @ u)) + PX_MM
+            width = float(np.ptp(ink @ left_normal(u))) + PX_MM
+            self._add("press", case, "length_mm", length)
+            self._add("press", case, "width_mm", width)
+            self._add("press", case, "L_over_W", length / width)
+            self._add("press", case, "contact_offset_mm", float(np.linalg.norm(run.centre[last] - run.handle[last])))
+            self._add("press", case, "front_past_handle_mm", float(((run.handle[last] - ink) @ u).max()))
+
+    def release(self) -> None:
+        h = view_dir(0.0)
+        cases = [(f"d{d:g}", RowPath().prime(0.0).air(np.zeros(2)).touch(np.zeros(2), d).hold(RELEASE_HOLD).move(
+            40.0 * h, label="drag").depth_to(0.0)) for d in RELEASE_DEPTHS]
+        for (case, _), run in zip(cases, self.runs("release", cases)):
+            n = left_normal(h)
+            sel = np.nonzero(run.pressed & (run.label == "drag"))[0]
+            across = np.array([np.ptp(run.polygons[k] @ n) for k in sel])
+            trav = run.travel()[sel] - run.travel()[sel[0] - 1]
+            steady = float(np.median(across[(trav >= 25.0) & (trav <= 35.0)]))
+            off = np.abs(across - steady) > 0.05 * steady
+            stab = float(trav[np.nonzero(off)[0][-1]]) if off.any() else 0.0
+            self._add("release", case, "stabilise_travel_mm", stab)
+            self._add("release", case, "first_over_steady_width", float(across[0] / steady))
+
+    def corner_case(self, turn: float, d: float, technique: str, spacing: float = SPACING) -> RowPath:
+        h1, h2 = view_dir(0.0), view_dir(-turn)
+        c = np.zeros(2)
+        p = RowPath().touch(-40.0 * h1, d).move(c, spacing=spacing, label="leg1")
+        if technique == "hold":
+            p.hold(0.3)
+        elif technique == "tzan":
+            p.depth_to(1.0, "rise").move(2.0 * h2, spacing=spacing, label="turn").depth_to(d, "press")
+        elif technique == "back":
+            p.move(-2.0 * h1, spacing=spacing, label="back").move(c, spacing=spacing, label="return")
+        return p.move(40.0 * h2, spacing=spacing, label="leg2").depth_to(0.0)
+
+    def corner_measure(self, case: str, run: ProbeRun, turn: float, family: str = "corner") -> None:
+        h1, h2 = view_dir(0.0), view_dir(-turn)
+        n1, n2 = left_normal(h1), left_normal(h2)  # outer side of a clockwise turn
+        ink = run.ink()
+        w1, _, hi1 = WidthProfile.of(ink, np.zeros(2), h1).steady(-30.0, -20.0)
+        w2, _, hi2 = WidthProfile.of(ink, np.zeros(2), h2).steady(20.0, 30.0)
+        w = 0.5 * (w1 + w2)
+        mitre = np.linalg.solve(np.stack([n1, n2]), np.array([hi1, hi2]))
+        b_out = (h1 - h2) / np.linalg.norm(h1 - h2)
+        near = ink[np.linalg.norm(ink, axis=1) <= 2.0 * w + 10.0]
+        self._add(family, case, "W_mm", w)
+        self._add(family, case, "outer_cut_over_W", float(mitre @ b_out - (near @ b_out).max()) / w)
+        self._add(family, case, "shoulder1_over_W", float((near @ n1).max() - hi1) / w)
+        self._add(family, case, "shoulder2_over_W", float((near @ n2).max() - hi2) / w)
+        leg2 = np.nonzero(run.label == "leg2")[0]
+        start = int(leg2[0]) - 1
+        trav, ang = realign_trace(run, start, h2)
+        for x in REALIGN_TRAVEL:
+            self._add(family, case, f"angle_after_{x:g}mm_deg", float(np.interp(x, trav, ang)))
+        final = ang[np.argmin(np.abs(trav - 30.0))]
+        k_final = start + 1 + int(np.argmin(np.abs(run.travel()[start + 1:] - run.travel()[start] - 30.0)))
+        off = np.array([angle_between_deg(run.u[k], run.u[k_final]) for k in np.nonzero(
+            run.pressed & (np.arange(len(run.pressed)) > start))[0]]) > 10.0
+        self._add(family, case, "realign10_mm", float(trav[np.nonzero(off)[0][-1]]) if off.any() else 0.0)
+        self._add(family, case, "final_from_trailing_deg", float(final))
+
+    def corner(self) -> None:
+        cases = [(f"t90_d{d:g}_plain", self.corner_case(90.0, d, "plain")) for d in CORNER_DEPTHS]
+        cases += [(f"t90_d8_plain_sp{s:g}", self.corner_case(90.0, 8.0, "plain", s)) for s in CORNER_SPACINGS]
+        for case, run in zip([c for c, _ in cases], self.runs("corner", cases, keep=False)):
+            self.corner_measure(case, run, 90.0)
+        for turn in CORNER_TURNS:
+            group = [(f"t{turn:g}_d8_{t}", self.corner_case(turn, 8.0, t)) for t in CORNER_TECHNIQUES]
+            runs = self.runs("corner", group)
+            for (case, _), run in zip(group, runs):
+                self.corner_measure(case, run, turn)
+                self._add("corner", case, "area_minus_plain_mm2", run.area_mm2() - runs[0].area_mm2())
+                self._add("corner", case, "px_not_in_plain", float((run.mask & ~runs[0].mask).sum()))
+                self._add("corner", case, "px_of_plain_missing", float((runs[0].mask & ~run.mask).sum()))
+
+    def reversal_case(self, e: float, d: float, primed: bool, offset: float = 0.0) -> RowPath:
+        h = view_dir(0.0)
+        back = offset * left_normal(h)
+        p = RowPath()
+        if primed:
+            p.prime(0.0).air(e * h)
+        p.touch(e * h, d, "touch")
+        if e > 0.0:
+            p.move(back, label="reverse")
+        return p.move(back + 30.0 * h, label="forward").depth_to(0.0)
+
+    def reversal_measure(self, case: str, run: ProbeRun, family: str = "reversal") -> None:
+        h = view_dir(0.0)
+        ink = run.ink()
+        prof = WidthProfile.of(ink, np.zeros(2), h)
+        w, lo, hi = prof.steady(15.0, 25.0)
+        st = np.stack([ink @ h, ink @ left_normal(h)], axis=1)
+        head = st[st[:, 0] < 5.0]
+        touch = int(np.nonzero(run.label == "touch")[0][-1])
+        first_fwd = int(np.nonzero(run.label == "forward")[0][0])
+        pre = np.arange(touch, first_fwd)
+        k_ss = steady_index(run, np.zeros(2), h, 20.0)
+        head_upd = np.nonzero(run.pressed & ((run.handle @ h) < 5.0) & (np.arange(len(run.pressed)) >= touch))[0]
+        self._add(family, case, "W_mm", w)
+        self._add(family, case, "contact_travel_reverse_mm",
+                  float(np.linalg.norm(run.centre[pre] - run.centre[touch], axis=1).max()))
+        self._add(family, case, "belly_max_over_steady", float(run.radius[head_upd].max() / run.radius[k_ss]))
+        over_hi, over_lo = float((head[:, 1] - hi).max()), float((lo - head[:, 1]).max())
+        self._add(family, case, "over_left_mm", over_hi)
+        self._add(family, case, "over_right_mm", over_lo)
+        self._add(family, case, "knob_mm", max(over_hi, over_lo))
+        self._add(family, case, "knob_asymmetry_mm", abs(over_hi - over_lo))
+        self._add(family, case, "head_width_over_W", prof.widest(-50.0, 5.0) / w)
+        self._add(family, case, "behind_H_mm", float(-st[:, 0].min()))
+        self._add(family, case, "u_after_reverse_view_deg", view_angle_deg(run.u[first_fwd - 1]))
+
+    def reversal(self) -> None:
+        for d in REVERSAL_DEPTHS:
+            for primed in (False, True):
+                tag = "primed" if primed else "reset"
+                group = [(f"d{d:g}_{tag}_e{e:g}", self.reversal_case(e, d, primed)) for e in REVERSES]
+                runs = self.runs("reversal", group, keep=d == 8.0)
+                for (case, _), run in zip(group, runs):
+                    self.reversal_measure(case, run)
+                    self._add("reversal", case, "area_minus_e0_mm2", run.area_mm2() - runs[0].area_mm2())
+        for d, e in REVERSAL_CROSSING:
+            group = [(f"d{d:g}_primed_e{e:g}_off{o:g}", self.reversal_case(e, d, True, o)) for o in CROSSING_OFFSETS]
+            for (case, _), run in zip(group, self.runs("reversal", group, keep=False)):
+                self.reversal_measure(case, run)
+
+    def end_case(self, d: float, t: float) -> RowPath:
+        return RowPath().prime(0.0).air(np.zeros(2)).touch(np.zeros(2), d).move(40.0 * view_dir(0.0)).hold(
+            t).depth_to(0.0)
+
+    def end_measure(self, case: str, run: ProbeRun, end: float, family: str = "end_hold") -> None:
+        h = view_dir(0.0)
+        prof = WidthProfile.of(run.ink(), np.zeros(2), h)
+        w, _, _ = prof.steady(15.0, 30.0)
+        s_max = float(prof.s.max())
+        self._add(family, case, "W_mm", w)
+        self._add(family, case, "blob_over_W", prof.widest(s_max - 1.5 * w, s_max) / w)
+        self._add(family, case, "ink_beyond_E_mm", s_max + 0.5 * PX_MM - end)
+
+    def end_hold(self) -> None:
+        for d in END_DEPTHS:
+            group = [(f"d{d:g}_hold{t:g}", self.end_case(d, t)) for t in END_HOLDS]
+            for (case, _), run in zip(group, self.runs("end_hold", group, keep=d == 8.0)):
+                self.end_measure(case, run, 40.0)
+
+    def return_stroke(self) -> None:
+        h = view_dir(0.0)
+        e_pt = 40.0 * h
+        for d in END_DEPTHS:
+            group = []
+            for kind in RETURNS:
+                p = RowPath().prime(0.0).air(np.zeros(2)).touch(np.zeros(2), d).move(e_pt)
+                rows = int(math.ceil(d / DEPTH_STEP))
+                if kind == "plain":
+                    p.depth_to(0.0)
+                elif kind == "hold_back8":
+                    p.hold(0.3).move(e_pt - 8.0 * h, 0.0, rows=rows, label="back")
+                else:
+                    p.move(e_pt - float(kind[4:]) * h, 0.0, rows=rows, label="back")
+                group.append((f"d{d:g}_{kind}", p))
+            runs = self.runs("return", group, keep=d == 8.0)
+            for (case, _), run in zip(group, runs):
+                self.end_measure(case, run, 40.0, "return")
+                self._add("return", case, "area_minus_plain_mm2", run.area_mm2() - runs[0].area_mm2())
+                self._add("return", case, "px_not_in_plain", float((run.mask & ~runs[0].mask).sum()))
+                self._add("return", case, "px_of_plain_missing", float((runs[0].mask & ~run.mask).sum()))
+
+    def taper(self) -> None:
+        h = view_dir(0.0)
+        for d in END_DEPTHS:
+            group = []
+            for length in TAPERS:
+                p = RowPath().prime(0.0).air(np.zeros(2)).touch(np.zeros(2), d).move(30.0 * h)
+                if length > 0.0:
+                    p.move((30.0 + length) * h, 0.0, label="taper")
+                else:
+                    p.depth_to(0.0)
+                group.append((f"d{d:g}_l{length:g}", p))
+            for (case, _), run, length in zip(group, self.runs("taper", group, keep=d == 8.0), TAPERS):
+                prof = WidthProfile.of(run.ink(), np.zeros(2), h)
+                w, _, _ = prof.steady(10.0, 25.0)
+                s_max = float(prof.s.max()) + 0.5 * PX_MM
+                wide = np.nonzero((prof.width() >= 0.95 * w - 2.0 * PX_MM) & (prof.s > 10.0))[0]
+                s95 = float(prof.s[wide[-1]])
+                lift_s = float(run.handle[np.nonzero(run.pressed)[0][-1]] @ h)
+                self._add("taper", case, "W_mm", w)
+                self._add("taper", case, "lift_point_mm", lift_s)
+                self._add("taper", case, "ink_end_minus_E_mm", s_max - lift_s)
+                self._add("taper", case, "taper_mm", s_max - s95)
+                self._add("taper", case, "taper_over_W", (s_max - s95) / w)
+
+    def lift(self) -> None:
+        h = view_dir(0.0)
+        group = []
+        for name, gap in (("rise_air", True), ("taper_air", False)):
+            p = RowPath().touch(np.zeros(2), 8.0).move(20.0 * h)
+            if gap:
+                p.depth_to(0.0)
+            else:
+                p.move(30.0 * h, 0.0, label="taper")
+            p.air(np.array([10.0, -25.0]), "air").touch(np.array([10.0, -25.0]), 8.0, "touch2").hold(0.1).air(
+                np.array([10.0, -25.0]))
+            group.append((name, p))
+        for (case, _), run in zip(group, self.runs("lift", group)):
+            t2 = int(np.nonzero(run.label == "touch2")[0][-1])
+            before = int(np.nonzero(run.pressed[:t2])[0][-1])
+            self._add("lift", case, "u_before_lift_view_deg", view_angle_deg(run.u[before]))
+            self._add("lift", case, "u_at_touchdown_view_deg", view_angle_deg(run.u[t2]))
+            self._add("lift", case, "change_deg", angle_between_deg(run.u[before], run.u[t2]))
+
+    def dwell(self) -> None:
+        h = view_dir(0.0)
+        group = [(f"d8_hold{t:g}", RowPath().prime(0.0).air(np.zeros(2)).touch(np.zeros(2), 8.0).move(
+            20.0 * h).hold(t).move(40.0 * h).depth_to(0.0)) for t in (0.0, 0.3)]
+        runs = self.runs("dwell", group)
+        for (case, _), run in zip(group, runs):
+            prof = WidthProfile.of(run.ink(), np.zeros(2), h)
+            w, _, _ = prof.steady(28.0, 36.0)
+            self._add("dwell", case, "widest_over_W", prof.widest(5.0, 30.0) / w)
+            self._add("dwell", case, "area_minus_no_hold_mm2", run.area_mm2() - runs[0].area_mm2())
+
+    def all(self) -> None:
+        self.drag()
+        self.press()
+        self.release()
+        self.corner()
+        self.reversal()
+        self.end_hold()
+        self.return_stroke()
+        self.taper()
+        self.lift()
+        self.dwell()
+
+
+# ------------------------------------------------------------------------------------------------------ sweep
+
+@dataclass(frozen=True)
+class SweepRow:
+    k_lag: float
+    press_ratio: float
+    press_time: float
+    reversal_e2_contact_travel_mm: float
+    reversal_e2_belly_max_over_steady: float
+    reversal_e2_knob_asymmetry_mm: float
+    reversal_e2_head_width_over_W: float
+    reversal_e4_contact_travel_mm: float
+    reversal_e4_belly_max_over_steady: float
+    reversal_e4_knob_asymmetry_mm: float
+    reversal_e4_head_width_over_W: float
+    end_hold03_blob_over_W: float
+    end_hold06_blob_over_W: float
+    corner90_outer_cut_over_W: float
+    corner90_realign10_mm: float
+    corner90_angle_after_4mm_deg: float
+
+
+class Sweep:
+    def __init__(self, name: str, config: BrushConfig) -> None:
+        self._name = name
+        self._config = config
+
+    def run(self) -> list[SweepRow]:
+        rows = []
+        for k_lag in SWEEP_K_LAG:
+            for ratio in SWEEP_PRESS_RATIO:
+                for press_time in SWEEP_PRESS_TIME:
+                    dragged = replace(self._config.dragged, k_lag=k_lag, press_ratio=ratio, press_time=press_time)
+                    rows.append(self._variant(replace(self._config, dragged=dragged), k_lag, ratio, press_time))
+        return rows
+
+    def _variant(self, config: BrushConfig, k_lag: float, ratio: float, press_time: float) -> SweepRow:
+        results = Results()
+        m = Motions("v", config, results)
+        group = [(f"e{e:g}", m.reversal_case(e, 8.0, True)) for e in (2.0, 4.0)]
+        for (case, _), run in zip(group, m.runs("reversal", group, keep=False)):
+            m.reversal_measure(case, run)
+        group = [(f"hold{t:g}", m.end_case(8.0, t)) for t in (0.3, 0.6)]
+        for (case, _), run in zip(group, m.runs("end_hold", group, keep=False)):
+            m.end_measure(case, run, 40.0)
+        group = [("plain", m.corner_case(90.0, 8.0, "plain"))]
+        for (case, _), run in zip(group, m.runs("corner", group, keep=False)):
+            m.corner_measure(case, run, 90.0)
+        g = results.get
+        return SweepRow(
+            k_lag=k_lag, press_ratio=ratio, press_time=press_time,
+            reversal_e2_contact_travel_mm=g("v", "reversal", "e2", "contact_travel_reverse_mm"),
+            reversal_e2_belly_max_over_steady=g("v", "reversal", "e2", "belly_max_over_steady"),
+            reversal_e2_knob_asymmetry_mm=g("v", "reversal", "e2", "knob_asymmetry_mm"),
+            reversal_e2_head_width_over_W=g("v", "reversal", "e2", "head_width_over_W"),
+            reversal_e4_contact_travel_mm=g("v", "reversal", "e4", "contact_travel_reverse_mm"),
+            reversal_e4_belly_max_over_steady=g("v", "reversal", "e4", "belly_max_over_steady"),
+            reversal_e4_knob_asymmetry_mm=g("v", "reversal", "e4", "knob_asymmetry_mm"),
+            reversal_e4_head_width_over_W=g("v", "reversal", "e4", "head_width_over_W"),
+            end_hold03_blob_over_W=g("v", "end_hold", "hold0.3", "blob_over_W"),
+            end_hold06_blob_over_W=g("v", "end_hold", "hold0.6", "blob_over_W"),
+            corner90_outer_cut_over_W=g("v", "corner", "plain", "outer_cut_over_W"),
+            corner90_realign10_mm=g("v", "corner", "plain", "realign10_mm"),
+            corner90_angle_after_4mm_deg=g("v", "corner", "plain", "angle_after_4mm_deg"))
+
+
+# ------------------------------------------------------------------------------------------------------ images
+
+class Sheet:
+    """Tiles of a family's runs: ink grey, contact path red, handle path blue on top, at PX_PER_MM / IMAGE_SCALE."""
+
+    @staticmethod
+    def tile(case: str, run: ProbeRun) -> Image.Image:
+        img = Image.fromarray(np.where(run.mask, 70, 250).astype(np.uint8)).convert("RGB")
+        img = img.resize((img.width // IMAGE_SCALE, img.height // IMAGE_SCALE), Image.Resampling.BOX)
+        draw = ImageDraw.Draw(img)
+        box = run.box
+
+        def px(p: np.ndarray) -> list[tuple[float, float]]:
+            return [((q[0] - box.lo[0]) * PX_PER_MM / IMAGE_SCALE, (box.hi[1] - q[1]) * PX_PER_MM / IMAGE_SCALE)
+                    for q in p]
+
+        for seg in Sheet._segments(run.pressed & (run.label != "prime")):
+            if len(seg) > 1:
+                draw.line(px(run.centre[seg]), fill=(220, 40, 40), width=3)
+                draw.line(px(run.handle[seg]), fill=(40, 90, 220), width=1)
+        draw.text((4, 4), case, fill=(0, 0, 0))
+        return img
+
+    @staticmethod
+    def _segments(sel: np.ndarray) -> list[np.ndarray]:
+        idx = np.nonzero(sel)[0]
+        if len(idx) == 0:
+            return []
+        return np.split(idx, np.nonzero(np.diff(idx) > 1)[0] + 1)
+
+    @staticmethod
+    def grid(rows: list[list[Image.Image]], titles: list[str]) -> Image.Image:
+        cw = max(t.width for r in rows for t in r)
+        ch = max(t.height for r in rows for t in r)
+        head = 16
+        cols = max(len(r) for r in rows)
+        out = Image.new("RGB", (cols * (cw + 4), len(rows) * (ch + head + 4)), (255, 255, 255))
+        draw = ImageDraw.Draw(out)
+        for i, (r, title) in enumerate(zip(rows, titles)):
+            y = i * (ch + head + 4)
+            draw.text((4, y + 2), title, fill=(0, 0, 0))
+            for j, t in enumerate(r):
+                out.paste(t, (j * (cw + 4), y + head))
+        return out
+
+
+# ------------------------------------------------------------------------------------------------------ report
+
+@dataclass(frozen=True)
+class Cell:
+    label: str
+    case: str
+    quantity: str
+
+
+@dataclass(frozen=True)
+class SummaryItem:
+    behaviour: str
+    evidence: str  # "fig." marks values read from a published figure
+    family: str
+    cells: tuple[Cell, ...]
+
+
+def cells(quantity: str, pairs: tuple[tuple[str, str], ...]) -> tuple[Cell, ...]:
+    """Cells of one quantity from (label, case) pairs."""
+    return tuple(Cell(label, case, quantity) for label, case in pairs)
+
+
+SUMMARY: tuple[SummaryItem, ...] = (
+    SummaryItem("Width per depth, W / d (heading 0)", "slopes 0.28-2; most 0.75-1.17 (WANG20 fig., LIN20, ZIN23, "
+                "ARTS18 fig.)", "drag", cells("W_over_d", tuple((f"d{d:g}", f"h0_d{d:g}") for d in (1, 2, 4, 8, 14)))),
+    SummaryItem("Width per depth, W / d (heading 270)", "isotropic for a vertical, non-rotating handle", "drag",
+                cells("W_over_d", tuple((f"d{d:g}", f"h270_d{d:g}") for d in (1, 4, 14)))),
+    SummaryItem("Dragged footprint length / width", "LO06 steady ellipse 1.5-2.3 (derived)", "drag",
+                cells("footprint_L_over_W", (("d2", "h0_d2"), ("d8", "h0_d8")))),
+    SummaryItem("Static footprint length / width (d 8)", "CCD-BSM pressed 1.56 [1.4, 1.7]", "press",
+                cells("L_over_W", (("touch", "d8_hold0"), ("0.15 s", "d8_hold0.15"), ("0.3 s", "d8_hold0.3"),
+                                   ("0.6 s", "d8_hold0.6"), ("plunge", "d8_plunge")))),
+    SummaryItem("Static footprint width (d 8), mm", "pressed 1.4-2.9 x dragged width (LIN20 derived); ZIN23 blob",
+                "press", cells("width_mm", (("touch", "d8_hold0"), ("0.3 s", "d8_hold0.3"), ("0.6 s", "d8_hold0.6"),
+                                            ("plunge", "d8_plunge")))),
+    SummaryItem("Static footprint: ink past the handle axis away from the tip, mm", "LIN20: front 0.3-2.0 mm ahead "
+                "of the handle right after pressing (z 1-3 mm)", "press",
+                cells("front_past_handle_mm", (("d2 touch", "d2_hold0"), ("d2 0.6 s", "d2_hold0.6"),
+                                               ("d8 touch", "d8_hold0"), ("d8 0.6 s", "d8_hold0.6")))),
+    SummaryItem("Contact lag |contact - handle|, mm", "KAR24 force centre ~3 -> 13 mm over z 0-10 (fig.); LIN20 "
+                "tractrix ~1-3 mm at z 1 (fig.)", "drag",
+                cells("lag_mm", tuple((f"d{d:g}", f"h0_d{d:g}") for d in (1, 2, 4, 8, 14)))),
+    SummaryItem("Footprint front behind the handle, mm", "LIN20 1.2-2.2 mm at z 1-3", "drag",
+                cells("front_behind_handle_mm", (("d1", "h0_d1"), ("d2", "h0_d2"), ("d3", "h0_d3")))),
+    SummaryItem("Handle to bristle tip, mm", "KAR24 ~1 -> 18 mm over z 0-10 (fig.)", "drag",
+                cells("handle_to_tip_mm", (("d2", "h0_d2"), ("d4", "h0_d4"), ("d10", "h0_d10")))),
+    SummaryItem("Width stabilises after a 1 s press, handle travel mm", "LIN20 3 / 5 / 6 mm at z 1 / 2 / 3",
+                "release", cells("stabilise_travel_mm", tuple((f"d{d:g}", f"d{d:g}") for d in RELEASE_DEPTHS))),
+    SummaryItem("First / steady footprint width after the press", "LIN20 initial / steady 1.4-2.9 (derived)",
+                "release", cells("first_over_steady_width", tuple((f"d{d:g}", f"d{d:g}") for d in RELEASE_DEPTHS))),
+    SummaryItem("90 deg turn at d 1: angle from trailing after 1 / 2 / 4 / 7 / 12 mm, deg", "LIN20 Fig. 18 (fig.) "
+                "pen 1 ~75 / 52 / 29 / 12 / 0; pen 2 37 / 22 / ~0 / 0 / 0", "corner",
+                tuple(Cell(f"{x:g}", "t90_d1_plain", f"angle_after_{x:g}mm_deg") for x in REALIGN_TRAVEL)),
+    SummaryItem("90 deg turn at d 8: angle from trailing after 1 / 2 / 4 / 7 / 12 mm, deg", "-", "corner",
+                tuple(Cell(f"{x:g}", "t90_d8_plain", f"angle_after_{x:g}mm_deg") for x in REALIGN_TRAVEL)),
+    SummaryItem("90 deg re-alignment to within 10 deg of final, mm", "grows with the lag r(z) (KAR24 tractrix: "
+                "2.43 r)", "corner", cells("realign10_mm", tuple((f"d{d:g}", f"t90_d{d:g}_plain")
+                                                                 for d in CORNER_DEPTHS))),
+    SummaryItem("Final bristle angle from trailing on leg 2, deg", "0 for a vertical non-rotating handle (LIN20, "
+                "KAR24)", "corner", cells("final_from_trailing_deg", (("d4", "t90_d4_plain"), ("d8", "t90_d8_plain")))),
+    SummaryItem("Pursuit step dependence: re-alignment (d 8), mm", "-", "corner",
+                cells("realign10_mm", (("1 mm rows", "t90_d8_plain_sp1"), ("2 mm", "t90_d8_plain"),
+                                       ("4 mm", "t90_d8_plain_sp4")))),
+    SummaryItem("90 deg corner outer cut / W (d 8)", "BCSS 横折 0.58 [0.36, 0.86] W inside the mitre", "corner",
+                cells("outer_cut_over_W", tuple((t, f"t90_d8_{t}") for t in CORNER_TECHNIQUES))),
+    SummaryItem("90 deg corner shoulder beyond the 横 top edge / W (d 8)", "BCSS 0.06 W", "corner",
+                cells("shoulder1_over_W", tuple((t, f"t90_d8_{t}") for t in CORNER_TECHNIQUES))),
+    SummaryItem("Corner ink not in the plain corner, px (d 8, 400 px = 1 mm2)", "顿 / 提-转-按 / back-move change the "
+                "corner; kinematic ink is a subset of plain (evidence doc)", "corner",
+                cells("px_not_in_plain", tuple((f"{a:g} {t}", f"t{a:g}_d8_{t}") for a in CORNER_TURNS
+                                               for t in CORNER_TECHNIQUES[1:]))),
+    SummaryItem("Reversal (d 8, primed): contact travel during the back-move, mm", "KAR24: contact holds under "
+                "compression", "reversal", cells("contact_travel_reverse_mm",
+                                                 tuple((f"e{e:g}", f"d8_primed_e{e:g}") for e in REVERSES[1:]))),
+    SummaryItem("Reversal (d 8, primed): head belly max / steady", "KAR24: blends toward the pressed footprint",
+                "reversal", cells("belly_max_over_steady", tuple((f"e{e:g}", f"d8_primed_e{e:g}") for e in REVERSES))),
+    SummaryItem("Reversal (d 8, primed): ink beyond the band, larger side / one-sided part, mm", "no sideways knob "
+                "(KAR24: the tip still points away from the root)", "reversal",
+                tuple(Cell(f"e{e:g}", f"d8_primed_e{e:g}", q) for e in REVERSES
+                      for q in ("knob_mm", "knob_asymmetry_mm"))),
+    SummaryItem("Reversal (d 8, reset deflection): larger side / one-sided part, mm", "kinematic in the evidence "
+                "doc: knob 2.1 / 3.3 / 4.4 mm at e 1 / 2 / 4", "reversal",
+                tuple(Cell(f"e{e:g}", f"d8_reset_e{e:g}", q) for e in REVERSES
+                      for q in ("knob_mm", "knob_asymmetry_mm"))),
+    SummaryItem("Reversal (d 8, primed): head width / W", "BCSS 横 head widest 1.04 [0.92, 1.16] W", "reversal",
+                cells("head_width_over_W", tuple((f"e{e:g}", f"d8_primed_e{e:g}") for e in REVERSES))),
+    SummaryItem("Reversal (d 2, primed): contact travel / one-sided part, mm", "-", "reversal",
+                (Cell("e2 travel", "d2_primed_e2", "contact_travel_reverse_mm"),
+                 Cell("e4 travel", "d2_primed_e4", "contact_travel_reverse_mm"),
+                 Cell("e2", "d2_primed_e2", "knob_asymmetry_mm"), Cell("e4", "d2_primed_e4", "knob_asymmetry_mm"))),
+    SummaryItem("Back-move past the held contact (primed): one-sided part, mm", "no sideways knob", "reversal",
+                tuple(Cell(f"d{d:g} e{e:g} off{o:g}", f"d{d:g}_primed_e{e:g}_off{o:g}", "knob_asymmetry_mm")
+                      for d, e in REVERSAL_CROSSING for o in CROSSING_OFFSETS)),
+    SummaryItem("Held press at a stroke end (d 8): end blob / W", "IJCAI18 0.3-0.6 s hold -> 1.3-1.95 W; BCSS 横 "
+                "tail 1.27 [1.10, 1.46]", "end_hold", cells("blob_over_W", tuple((f"{t:g} s", f"d8_hold{t:g}")
+                                                                               for t in END_HOLDS))),
+    SummaryItem("Held press at a stroke end (d 4): end blob / W", "as above", "end_hold",
+                cells("blob_over_W", (("0 s", "d4_hold0"), ("0.3 s", "d4_hold0.3"), ("0.6 s", "d4_hold0.6")))),
+    SummaryItem("Deflection change across a lift, deg", "KAR24: deflection persists (hysteresis)", "lift",
+                cells("change_deg", (("rise", "rise_air"), ("出锋", "taper_air")))),
+    SummaryItem("出锋 (d 8): ink end minus the handle lift point E, mm", "the tip trails: ink continues behind the "
+                "lifting handle", "taper", cells("ink_end_minus_E_mm", tuple((f"l{x:g}", f"d8_l{x:g}")
+                                                                              for x in TAPERS))),
+    SummaryItem("出锋 (d 8): taper length / W", "BCSS 撇 tail 1.89 [1.63, 2.27] W; 悬针 1.5-2 W (IJCAI18)", "taper",
+                cells("taper_over_W", tuple((f"l{x:g}", f"d8_l{x:g}") for x in TAPERS))),
+    SummaryItem("回锋 (d 8): ink not in the plain lift, px", "back-moves of 0.15-2 W at 横 ends (IJCAI18); kinematic: "
+                "tail unchanged (evidence doc)", "return",
+                cells("px_not_in_plain", tuple((k, f"d8_{k}") for k in RETURNS[1:]))),
+    SummaryItem("回锋 (d 8): end blob / W", "BCSS 横 tail 1.27 [1.10, 1.46]", "return",
+                cells("blob_over_W", tuple((k, f"d8_{k}") for k in RETURNS))),
+    SummaryItem("Dwell 0.3 s mid-stroke (d 8)", "pressed footprints are wider (ZIN23, LIN20); kinematic: identical "
+                "ink (evidence doc)", "dwell",
+                (Cell("widest/W", "d8_hold0.3", "widest_over_W"), Cell("area mm2", "d8_hold0.3",
+                                                                        "area_minus_no_hold_mm2"))),
+)
+
+
+class Report:
+    @staticmethod
+    def summary(results: Results, names: list[str]) -> str:
+        lines = ["| Behaviour | Evidence | " + " | ".join(names) + " |",
+                 "|---|---|" + "---|" * len(names)]
+        for item in SUMMARY:
+            row = [", ".join(f"{c.label} {results.get(name, item.family, c.case, c.quantity):.2f}" for c in item.cells)
+                   for name in names]
+            lines.append(f"| {item.behaviour} | {item.evidence} | " + " | ".join(row) + " |")
+        return "\n".join(lines) + "\n"
+
+    @staticmethod
+    def write_values(results: Results, path: Path) -> None:
+        with open(path, "w", newline="") as f:
+            writer = csv.writer(f)
+            writer.writerow([fld.name for fld in fields(Value)])
+            for v in results.values():
+                writer.writerow([v.config, v.family, v.case, v.quantity, f"{v.value:.6g}"])
+
+    @staticmethod
+    def write_sweep(rows: list[tuple[str, SweepRow]], path: Path) -> None:
+        with open(path, "w", newline="") as f:
+            writer = csv.writer(f)
+            writer.writerow(["config"] + [fld.name for fld in fields(SweepRow)])
+            for name, row in rows:
+                writer.writerow([name] + [f"{v:.6g}" for v in asdict(row).values()])
+
+    @staticmethod
+    def sweep_slices(rows: list[SweepRow], config: BrushConfig) -> str:
+        """One-at-a-time slices through the configured values."""
+        base = config.dragged
+        cols = [fld.name for fld in fields(SweepRow)][3:]
+        lines = []
+        for name, axis in (("k_lag", SWEEP_K_LAG), ("press_ratio", SWEEP_PRESS_RATIO),
+                           ("press_time", SWEEP_PRESS_TIME)):
+            lines.append(f"\n{name} (others at the configured values)")
+            lines.append("| " + name + " | " + " | ".join(cols) + " |")
+            lines.append("|---|" + "---|" * len(cols))
+            for v in axis:
+                key = {"k_lag": base.k_lag, "press_ratio": base.press_ratio, "press_time": base.press_time, name: v}
+                match = [r for r in rows if math.isclose(r.k_lag, key["k_lag"]) and
+                         math.isclose(r.press_ratio, key["press_ratio"]) and
+                         math.isclose(r.press_time, key["press_time"])]
+                if match:
+                    vals = asdict(match[0])
+                    lines.append(f"| {v:g} | " + " | ".join(f"{vals[c]:.2f}" for c in cols) + " |")
+        return "\n".join(lines) + "\n"
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--brush", type=Path, nargs="+", required=True, help="brush JSON files")
+    parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--sweep", action="store_true", help="k_lag x press_ratio x press_time on dragged configs")
+    args = parser.parse_args()
+    out = args.out.resolve()
+    out.mkdir(parents=True, exist_ok=True)
+    results = Results()
+    configs = {path.stem: BrushConfig.load(path) for path in args.brush}
+    sheets: dict[str, dict[str, list[tuple[str, ProbeRun]]]] = {}
+    for name, config in configs.items():
+        t0 = time.perf_counter()
+        motions = Motions(name, config, results)
+        motions.all()
+        sheets[name] = motions.sheets
+        print(f"{name}: {'dragged' if config.dragged is not None else 'kinematic'} model, "
+              f"{time.perf_counter() - t0:.1f} s")
+    Report.write_values(results, out / "measurements.csv")
+    summary = Report.summary(results, list(configs))
+    for family in FAMILIES:
+        rows = []
+        for name in configs:
+            tiles = [Sheet.tile(case, run) for case, run in sheets[name][family]]
+            if tiles:
+                Sheet.grid([tiles], [f"{family}: {name}"]).save(out / f"{family}_{name}.png")
+                rows.append(tiles)
+        if len(rows) > 1:
+            Sheet.grid(rows, [f"{family}: {n}" for n in configs]).save(out / f"{family}_compare.png")
+    sweep_rows: list[tuple[str, SweepRow]] = []
+    sweep_text = ""
+    if args.sweep:
+        for name, config in configs.items():
+            if config.dragged is None:
+                continue
+            t0 = time.perf_counter()
+            rows = Sweep(name, config).run()
+            sweep_rows.extend((name, r) for r in rows)
+            sweep_text += f"\nsweep of {name} ({len(rows)} variants, {time.perf_counter() - t0:.1f} s)\n"
+            sweep_text += Report.sweep_slices(rows, config)
+        Report.write_sweep(sweep_rows, out / "sweep.csv")
+    (out / "summary.md").write_text(summary + sweep_text)
+    print(summary + sweep_text)
+
+
+if __name__ == "__main__":
+    main()
