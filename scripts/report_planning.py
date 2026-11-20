@@ -20,21 +20,33 @@ Sections:
   - Inputs: canonical brush files (`write_glyphs.py`, `generate_glyph_batch.py`; the arm ink is
     `arrays/paper_mask`) and `write_glyphs.py --replay-only` obs dirs (`summary.json`, `episodes.jsonl`).
   - Per episode, the glyph is rebuilt from its source (`GlyphSourceSet`, through the registration cache under
-    `--cache-dir` when given) and the plan from the recorded placement, planner mode, motion and brush. Canonical
-    files give these in their episode attributes and generation brush; obs dirs in `summary.json`, with the placement
-    centred on the canvas centre. The ideal-tracking ink is recomputed with `PlanInkReplay`.
-  - The recomputed whole-glyph overlaps are printed against the stored `replay_overlap` and `glyph_overlap`.
-  - End points: per stroke the first (head) and last (tail) point of the unextended median, placed with the
-    episode's placement and mapped to raster pixels as `GlyphRasterizer` maps outlines.
-  - Disc radius R = `--radius-em` x the em box side. Per (source, box, ink: replay / arm), for head and tail ends
-    separately, with the whole-glyph and the own-stroke reference: mean per-end IoU / precision / recall, their
-    pooled values (pixel counts summed over the ends), the share of ends without ink in the disc, and S3 with
-    `--sectors` sectors (mean per end, and the per-stroke mean of head and tail, the paper's S3).
-  - Width against distance from an end: stations every `END_SPACING_EM` em along the median from each end, up to
-    `END_REACH_EM` em or half the median; ink width minus own-outline width, stations at a crossing
-    (`CROSSING_MARGIN`) or outside their own outline excluded, binned at `END_BIN_EDGES_EM` em.
-  - The four main sources are also pooled per box. Tables are printed and written to `--out` as JSON. The work runs
-    in `--workers` spawned processes, one task per canonical file or per `END_TASK_EPISODES` obs-dir episodes.
+    `--cache-dir` when given) and the plan from the recorded placement, planner mode, motion, technique and brush.
+    Canonical files give these in their episode attributes and generation brush; obs dirs in `summary.json`, with
+    the placement centred on the canvas centre. The ideal-tracking ink is recomputed with `PlanInkReplay`.
+  - The recorded `motion` (`GlyphPlanner.motion_record`) holds the `MotionSettings` fields and, in files written
+    since the stroke-end technique, `technique` ("none" or "ends"), `technique_settings` and `end_settings`; files
+    without `technique` were written without a technique. `GlyphPlanner` plans "ends" with
+    `StrokeEndSettings.default()`, so a file recording other end settings is refused.
+  - The recomputed whole-glyph overlaps and plan rows are printed against the stored `replay_overlap`,
+    `glyph_overlap` and row count.
+  - End points (`END_POINTS`): per stroke the first (head) and last (tail) point of the original median ("original")
+    and of the median extended to the outline (`StrokeEndAnalyzer(StrokeEndSettings.default())`, "extended"),
+    placed with the episode's placement and mapped to raster pixels as `GlyphRasterizer` maps outlines. Every
+    measure below is reported for both sets. Each end also gets the stroke's end class from the same analysis:
+    entry `exposed` / `hidden` at heads, exit `tapered` / `returning` at tails (`END_CLASSES`), for either technique.
+  - Disc radius R = `--radius-em` x the em box side. Per (technique, end points, source, box, ink: replay / arm),
+    for head and tail ends and for each end class separately, with the whole-glyph and the own-stroke reference:
+    mean per-end IoU / precision / recall, their pooled values (pixel counts summed over the ends), the share of
+    ends without ink in the disc, and S3 with `--sectors` sectors (mean per end, and the per-stroke mean of head and
+    tail, the paper's S3); steps per character of the rebuilt plans.
+  - Width against distance from an end: stations every `END_SPACING_EM` em along the median (original or extended,
+    as the end points) from each end, up to `END_REACH_EM` em or half the median; ink width minus own-outline width,
+    stations at a crossing (`CROSSING_MARGIN`) or outside their own outline excluded, binned at `END_BIN_EDGES_EM` em.
+  - The technique of a group is "none", "ends" (`TechniqueSettings.default()`) or "ends(field=value, ...)" with the
+    fields that differ from the default, so runs with different settings are not pooled.
+  - The four main sources are also pooled per (technique, end points, box). Tables are printed and written to
+    `--out` as JSON. The work runs in `--workers` spawned processes, one task per canonical file or per
+    `END_TASK_EPISODES` obs-dir episodes.
 - `ends-synthetic [--out J]`: the stroke-end metrics on synthetic masks with known overlap, printed next to the
   expected values: continuous areas of the shapes from `SYNTH_SUPERSAMPLE`^2 sub-pixel samples, S3 where it follows
   from the definition, and the width profile of a round-tipped stroke whose ink stops short, from the circle's chord.
@@ -51,7 +63,7 @@ import json
 import multiprocessing
 import time
 from concurrent.futures import ProcessPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from pathlib import Path
 from typing import Callable
 
@@ -77,7 +89,9 @@ from ur3_draw.brush_planning.glyph_placement import GlyphPlacement
 from ur3_draw.brush_planning.glyph_planner import GlyphPlanner
 from ur3_draw.brush_planning.plan_replay import PlanInkReplay
 from ur3_draw.brush_planning.press_planner import PressPlanner
+from ur3_draw.brush_planning.stroke_ends import EntryKind, ExitKind, StrokeEndAnalyzer, StrokeEndSettings
 from ur3_draw.brush_planning.stroke_profile import StrokeProfiler
+from ur3_draw.brush_planning.stroke_technique import TechniqueSettings
 from ur3_draw.brush_planning.target_builder import BrushTargetBuilder, MotionSettings
 from ur3_draw.config.brush_config import BrushConfig
 from ur3_draw.runtime.brush_ink import INK_SUBSTEPS, BrushInk
@@ -111,6 +125,9 @@ END_SPACING_EM: float = 0.005  # station spacing along the median from an end
 END_REACH_EM: float = 0.12  # stations up to this arc length from an end, and at most half the median
 END_BIN_EDGES_EM: tuple[float, ...] = (0.0, 0.01, 0.02, 0.03, 0.04, 0.06, 0.08, 0.12)
 END_KINDS: tuple[str, str] = ("head", "tail")
+END_POINTS: tuple[str, str] = ("original", "extended")  # median end points: as recorded, or extended to the outline
+END_CLASSES: tuple[tuple[int, str], ...] = ((0, EntryKind.EXPOSED.value), (0, EntryKind.HIDDEN.value),
+                                            (1, ExitKind.TAPERED.value), (1, ExitKind.RETURNING.value))
 END_REFERENCES: tuple[str, str] = ("glyph", "own")
 END_TASK_EPISODES: int = 25  # obs-dir episodes per worker task
 FONT_ORDER: tuple[str, ...] = ("makemeahanzi", "ma_shan_zheng", "lxgw_wenkai", "noto_serif_sc", "zhi_mang_xing")
@@ -451,11 +468,13 @@ class EndEpisode:
     placement: GlyphPlacement
     planner_mode: str
     motion: MotionSettings
+    technique: TechniqueSettings | None  # None for technique "none"
     brush: BrushConfig
     canonical: Path | None  # file holding the arm ink `arrays/paper_mask`; None for a replay-only episode
     episode: str | None  # group under `episodes` in `canonical`
     replay_overlap: GlyphOverlap  # as stored
     overlap: GlyphOverlap | None  # arm overlap as stored; None for a replay-only episode
+    stored_steps: int  # rows of the episode as stored
 
 
 @dataclass(frozen=True)
@@ -480,10 +499,16 @@ class InkEnds:
 
 @dataclass(frozen=True)
 class EpisodeEnds:
+    """The end metrics of one episode with one set of end points (`END_POINTS`)."""
     char: str
     font: str
     size: float  # m, em box side
+    technique: str  # `EndInputs.technique_label`
+    end_points: str  # one of `END_POINTS`
+    steps: int  # rows of the rebuilt plan
+    stored_steps: int  # rows of the episode as stored
     end_kind: np.ndarray  # (E,) int, 0 head, 1 tail; the head and tail of stroke 0, then of stroke 1, ...
+    end_class: np.ndarray  # (E,) str, the entry kind value at heads and the exit kind value at tails
     station_end: np.ndarray  # (K,) int, index of the station's end
     station_distance: np.ndarray  # (K,) m from the end along the median
     station_glyph: np.ndarray  # (K,) m, width of the stroke's own outline
@@ -515,6 +540,38 @@ class EndInputs:
                             recall=float(record["recall"]))
 
     @staticmethod
+    def motion(record: dict) -> tuple[MotionSettings, TechniqueSettings | None]:
+        """The motion settings and the technique settings (None for "none") of a recorded `motion`. A record without
+        `technique` predates the technique and holds only the `MotionSettings` fields."""
+        motion_fields = [f.name for f in fields(MotionSettings)]
+        technique_keys = ["technique", "technique_settings", "end_settings"]
+        unknown = sorted(set(record) - set(motion_fields) - set(technique_keys))
+        if unknown:
+            raise SystemExit(f"motion record has unknown fields {unknown}")
+        motion = MotionSettings(**{name: record[name] for name in motion_fields})
+        technique = record.get("technique", "none")
+        if technique == "none":
+            return motion, None
+        if technique != "ends":
+            raise SystemExit(f"technique {technique!r}, expected 'none' or 'ends'")
+        ends = record["end_settings"]
+        recorded = StrokeEndSettings(**{**ends, "body_span": tuple(ends["body_span"])})
+        if recorded != StrokeEndSettings.default():
+            raise SystemExit(f"end settings {recorded} differ from StrokeEndSettings.default(), "
+                             "which GlyphPlanner uses")
+        return motion, TechniqueSettings(**record["technique_settings"])
+
+    @staticmethod
+    def technique_label(technique: TechniqueSettings | None) -> str:
+        """"none", "ends" for `TechniqueSettings.default()`, else "ends(field=value, ...)" with the differing fields."""
+        if technique is None:
+            return "none"
+        default = TechniqueSettings.default()
+        changed = [f"{f.name}={getattr(technique, f.name)}" for f in fields(TechniqueSettings)
+                   if getattr(technique, f.name) != getattr(default, f.name)]
+        return "ends" if not changed else f"ends({', '.join(changed)})"
+
+    @staticmethod
     def planner_mode(record: dict) -> str:
         """The mode of a recorded planner. `GlyphPlanner` reproduces it only with its own substeps and without the
         swing guard of commit `0f44374` (a `swing_window` other than 0)."""
@@ -530,14 +587,15 @@ class EndInputs:
             for name in sorted(f["episodes"], key=lambda s: int(s.split("_")[1])):
                 a = f["episodes"][name].attrs
                 p = json.loads(a["placement"])
+                motion, technique = EndInputs.motion(json.loads(a["motion"]))
                 episodes.append(EndEpisode(
                     char=str(a["char"]), font=str(a["font"]),
                     placement=GlyphPlacement(top_left_xy=np.asarray(p["top_left_xy"], dtype=float),
                                              size=float(p["size"])),
-                    planner_mode=EndInputs.planner_mode(json.loads(a["planner"])),
-                    motion=MotionSettings(**json.loads(a["motion"])), brush=brush, canonical=path, episode=name,
+                    planner_mode=EndInputs.planner_mode(json.loads(a["planner"])), motion=motion,
+                    technique=technique, brush=brush, canonical=path, episode=name,
                     replay_overlap=EndInputs.overlap(json.loads(a["replay_overlap"])),
-                    overlap=EndInputs.overlap(json.loads(a["glyph_overlap"]))))
+                    overlap=EndInputs.overlap(json.loads(a["glyph_overlap"])), stored_steps=int(a["num_steps"])))
         return episodes
 
     @staticmethod
@@ -547,7 +605,7 @@ class EndInputs:
         if summary["args"]["replay_only"] != "True":
             raise SystemExit(f"{directory}: not a --replay-only obs dir; its canonical file holds the episodes")
         brush = EndInputs.brush(summary["brush"])
-        motion = MotionSettings(**summary["motion"])
+        motion, technique = EndInputs.motion(summary["motion"])
         mode = EndInputs.planner_mode(summary["planner"])
         episodes = []
         for line in (directory / "episodes.jsonl").read_text().splitlines():
@@ -555,19 +613,23 @@ class EndInputs:
             job = log["job"]
             episodes.append(EndEpisode(char=str(job["char"]), font=str(job["font"]),
                                        placement=GlyphPlacement.centred(centre_xy, float(job["size"])),
-                                       planner_mode=mode, motion=motion, brush=brush, canonical=None, episode=None,
-                                       replay_overlap=EndInputs.overlap(log["replay_overlap"]), overlap=None))
+                                       planner_mode=mode, motion=motion, technique=technique, brush=brush,
+                                       canonical=None, episode=None,
+                                       replay_overlap=EndInputs.overlap(log["replay_overlap"]), overlap=None,
+                                       stored_steps=int(log["steps"])))
         return episodes
 
 
 class EndMeasurer:
-    """Per process: the glyph sources, and per brush the workcell, a replay ink model and the measures."""
+    """Per process: the glyph sources, the stroke-end analyzer, per brush the workcell, a replay ink model and the
+    measures, and per (brush, motion, planner mode, technique) a `GlyphPlanner`."""
 
     def __init__(self, settings: EndSettings) -> None:
         self.settings = settings
         self.sources = GlyphSourceSet(GLYPH_ROOT, list(settings.fonts), settings.cache_dir)
+        self.analyzer = StrokeEndAnalyzer(StrokeEndSettings.default())
         self.tools: dict[BrushConfig, BrushTools] = {}
-        self.planners: dict[tuple[BrushConfig, MotionSettings, str], GlyphPlanner] = {}
+        self.planners: dict[tuple[BrushConfig, MotionSettings, str, TechniqueSettings | None], GlyphPlanner] = {}
 
     def brush_tools(self, brush: BrushConfig) -> BrushTools:
         if brush not in self.tools:
@@ -581,12 +643,13 @@ class EndMeasurer:
                                            probe=StrokeWidthProbe(measures.raster, PROBE_STEP, PROBE_REACH))
         return self.tools[brush]
 
-    def measure(self, episode: EndEpisode) -> EpisodeEnds:
+    def measure(self, episode: EndEpisode) -> list[EpisodeEnds]:
+        """The end metrics of one episode, one `EpisodeEnds` per set of `END_POINTS`."""
         t0 = time.perf_counter()
         tools = self.brush_tools(episode.brush)
-        key = (episode.brush, episode.motion, episode.planner_mode)
+        key = (episode.brush, episode.motion, episode.planner_mode, episode.technique)
         if key not in self.planners:
-            self.planners[key] = GlyphPlanner(tools.cell, episode.motion, episode.planner_mode)
+            self.planners[key] = GlyphPlanner(tools.cell, episode.motion, episode.planner_mode, episode.technique)
         glyph = self.sources.lookup(episode.font, episode.char).glyph
         if glyph is None:
             raise RuntimeError(f"{episode.font} {episode.char}: no glyph for a recorded episode")
@@ -600,27 +663,39 @@ class EndMeasurer:
         size = episode.placement.size
         radius_px = self.settings.radius_em * size * float(scale[0])
         origin = tools.cell.frame.origin_world[None, :2]
-        medians = [episode.placement.to_painter(s.median) + origin for s in glyph.strokes]
-        ends_px = np.concatenate([raster.world_to_px(m[[0, -1]]) for m in medians])
-        probe = EndWidthProbe(tools.probe, END_SPACING_EM * size, END_REACH_EM * size)
-        stations = [probe.stations(m, from_tail=bool(kind)) for m in medians for kind in (0, 1)]
-        station_end = np.concatenate([np.full(len(st.distance), e) for e, st in enumerate(stations)])
-        arm = None
+        analyses = [self.analyzer.analyze(s) for s in glyph.strokes]
+        end_class = np.array([value for a in analyses for value in (a.entry.value, a.exit.value)])
+        arm_mask = None
         if episode.canonical is not None:
             if episode.overlap is None:
                 raise ValueError(f"{episode.canonical} {episode.episode}: no stored glyph overlap")
             with h5py.File(episode.canonical, "r") as f:
                 arm_mask = f["episodes"][episode.episode]["arrays/paper_mask"][:]
-            arm = self.ink_ends(arm_mask, episode.overlap, glyph_mask, stroke_masks, ends_px, radius_px, probe,
-                                stations)
-        return EpisodeEnds(
-            char=episode.char, font=episode.font, size=size, end_kind=np.tile([0, 1], len(medians)),
-            station_end=station_end, station_distance=np.concatenate([st.distance for st in stations]),
-            station_glyph=np.concatenate([probe.widths(stroke_masks[e // 2], st) for e, st in enumerate(stations)]),
-            station_union=np.concatenate([probe.widths(glyph_mask, st) for st in stations]),
-            replay=self.ink_ends(replay_mask, episode.replay_overlap, glyph_mask, stroke_masks, ends_px, radius_px,
-                                 probe, stations),
-            arm=arm, seconds=time.perf_counter() - t0)
+        probe = EndWidthProbe(tools.probe, END_SPACING_EM * size, END_REACH_EM * size)
+        sets: dict[str, dict] = {}
+        for end_points in END_POINTS:
+            medians = [episode.placement.to_painter(s.median if end_points == "original" else a.median) + origin
+                       for s, a in zip(glyph.strokes, analyses)]
+            ends_px = np.concatenate([raster.world_to_px(m[[0, -1]]) for m in medians])
+            stations = [probe.stations(m, from_tail=bool(kind)) for m in medians for kind in (0, 1)]
+            arm = None
+            if arm_mask is not None and episode.overlap is not None:
+                arm = self.ink_ends(arm_mask, episode.overlap, glyph_mask, stroke_masks, ends_px, radius_px, probe,
+                                    stations)
+            sets[end_points] = dict(
+                end_kind=np.tile([0, 1], len(medians)),
+                station_end=np.concatenate([np.full(len(st.distance), e) for e, st in enumerate(stations)]),
+                station_distance=np.concatenate([st.distance for st in stations]),
+                station_glyph=np.concatenate([probe.widths(stroke_masks[e // 2], st) for e, st in enumerate(stations)]),
+                station_union=np.concatenate([probe.widths(glyph_mask, st) for st in stations]),
+                replay=self.ink_ends(replay_mask, episode.replay_overlap, glyph_mask, stroke_masks, ends_px,
+                                     radius_px, probe, stations),
+                arm=arm)
+        seconds = time.perf_counter() - t0
+        return [EpisodeEnds(char=episode.char, font=episode.font, size=size,
+                            technique=EndInputs.technique_label(episode.technique), end_points=end_points,
+                            steps=len(plan.depth), stored_steps=episode.stored_steps, end_class=end_class,
+                            seconds=seconds, **sets[end_points]) for end_points in END_POINTS]
 
     def ink_ends(self, mask: np.ndarray, stored: GlyphOverlap, glyph_mask: np.ndarray, stroke_masks: list[np.ndarray],
                  ends_px: np.ndarray, radius_px: float, probe: EndWidthProbe,
@@ -642,9 +717,9 @@ class EndMeasurer:
 
 
 def end_task(episodes: list[EndEpisode], settings: EndSettings) -> list[EpisodeEnds]:
-    """One worker task: the episodes of one canonical file or a slice of an obs dir."""
+    """One worker task: the episodes of one canonical file or a slice of an obs dir, each with every end-point set."""
     measurer = EndMeasurer(settings)
-    return [measurer.measure(e) for e in episodes]
+    return [ends for e in episodes for ends in measurer.measure(e)]
 
 
 class EndReport:
@@ -665,11 +740,32 @@ class EndReport:
                     crossing=profile.crossing)
 
     @staticmethod
-    def row(font: str, size: float, ink: str, episodes: list[EpisodeEnds], radius_em: float) -> dict:
+    def part(overlap: EndOverlap, s3: np.ndarray, sel: np.ndarray) -> dict:
+        """Per-end means, pooled ratios, no-ink and no-glyph shares and S3 of the selected ends; None without ends."""
+        n = int(sel.sum())
+
+        def mean(values: np.ndarray) -> float | None:
+            return float(values[sel].mean()) if n else None
+
+        both, inked, covered = (int(overlap.both_px[sel].sum()), int(overlap.ink_px[sel].sum()),
+                                int(overlap.glyph_px[sel].sum()))
+        return dict(ends=n, iou=mean(overlap.iou), precision=mean(overlap.precision), recall=mean(overlap.recall),
+                    pooled_iou=both / max(1, inked + covered - both),
+                    pooled_precision=both / max(1, inked), pooled_recall=both / max(1, covered),
+                    no_ink_share=mean((overlap.ink_px == 0).astype(float)),
+                    no_glyph_share=mean((overlap.glyph_px == 0).astype(float)), s3=mean(s3),
+                    s3_p50=float(np.median(s3[sel])) if n else None)
+
+    @staticmethod
+    def row(technique: str, end_points: str, font: str, size: float, ink: str, episodes: list[EpisodeEnds],
+            radius_em: float) -> dict:
         inks = [e.replay if ink == "replay" else e.arm for e in episodes]
         kind = np.concatenate([e.end_kind for e in episodes])
-        row: dict = dict(font=font, size=size, ink=ink, episodes=len(episodes), strokes=int(len(kind) // 2),
-                         radius_mm=1e3 * radius_em * size)
+        end_class = np.concatenate([e.end_class for e in episodes])
+        row: dict = dict(technique=technique, end_points=end_points, font=font, size=size, ink=ink,
+                         episodes=len(episodes), strokes=int(len(kind) // 2), radius_mm=1e3 * radius_em * size,
+                         steps_per_char=float(np.mean([e.steps for e in episodes])),
+                         steps_stored_max_abs_diff=int(max(abs(e.steps - e.stored_steps) for e in episodes)))
         row["whole"] = {m: float(np.mean([getattr(i.stored, m) for i in inks])) for m in ("iou", "precision", "recall")}
         row["whole_recomputed_max_abs_diff"] = {
             m: float(np.max([abs(getattr(i.whole, m) - getattr(i.stored, m)) for i in inks]))
@@ -679,17 +775,9 @@ class EndReport:
             s3 = np.concatenate([i.s3_glyph if ref == "glyph" else i.s3_own for i in inks])
             part: dict = dict(s3_stroke=float(np.mean(s3.reshape(-1, 2).mean(axis=1))))
             for k, name in enumerate(END_KINDS):
-                sel = kind == k
-                both, inked, covered = (int(overlap.both_px[sel].sum()), int(overlap.ink_px[sel].sum()),
-                                        int(overlap.glyph_px[sel].sum()))
-                part[name] = dict(
-                    ends=int(sel.sum()), iou=float(overlap.iou[sel].mean()),
-                    precision=float(overlap.precision[sel].mean()), recall=float(overlap.recall[sel].mean()),
-                    pooled_iou=both / max(1, inked + covered - both),
-                    pooled_precision=both / max(1, inked), pooled_recall=both / max(1, covered),
-                    no_ink_share=float(np.mean(overlap.ink_px[sel] == 0)),
-                    no_glyph_share=float(np.mean(overlap.glyph_px[sel] == 0)), s3=float(s3[sel].mean()),
-                    s3_p50=float(np.median(s3[sel])))
+                part[name] = EndReport.part(overlap, s3, kind == k)
+            for k, name in END_CLASSES:
+                part[name] = EndReport.part(overlap, s3, (kind == k) & (end_class == name))
             row[ref] = part
         station_kind = np.concatenate([e.end_kind[e.station_end] for e in episodes])
         distance = np.concatenate([e.station_distance for e in episodes])
@@ -705,66 +793,82 @@ class EndReport:
 
     @staticmethod
     def rows(results: list[EpisodeEnds], radius_em: float) -> list[dict]:
-        groups: dict[tuple[str, float], list[EpisodeEnds]] = {}
+        """One row per (technique, end points, source or the main four pooled, box, ink), ordered by end points, box,
+        source and the techniques' order of appearance."""
+        groups: dict[tuple[str, str, str, float], list[EpisodeEnds]] = {}
         for r in results:
-            groups.setdefault((r.font, r.size), []).append(r)
-        for size in sorted({s for _, s in groups}):
-            if all((font, size) in groups for font in FONT_ORDER[:4]):
-                groups[(MAIN_POOL, size)] = [e for font in FONT_ORDER[:4] for e in groups[(font, size)]]
+            groups.setdefault((r.technique, r.end_points, r.font, r.size), []).append(r)
+        for technique, end_points, size in sorted({(t, p, s) for t, p, _, s in groups}):
+            if all((technique, end_points, font, size) in groups for font in FONT_ORDER[:4]):
+                groups[(technique, end_points, MAIN_POOL, size)] = [
+                    e for font in FONT_ORDER[:4] for e in groups[(technique, end_points, font, size)]]
         order = (*FONT_ORDER, MAIN_POOL)
+        techniques = list(dict.fromkeys(r.technique for r in results))
         rows = []
-        for font, size in sorted(groups, key=lambda k: (k[1], order.index(k[0]), k[0])):
+        for key in sorted(groups, key=lambda k: (END_POINTS.index(k[1]), k[3], order.index(k[2]),
+                                                 techniques.index(k[0]))):
+            technique, end_points, font, size = key
             for ink in ("replay", "arm"):
-                episodes = [e for e in groups[(font, size)] if ink == "replay" or e.arm is not None]
+                episodes = [e for e in groups[key] if ink == "replay" or e.arm is not None]
                 if episodes:
-                    rows.append(EndReport.row(font, size, ink, episodes, radius_em))
+                    rows.append(EndReport.row(technique, end_points, font, size, ink, episodes, radius_em))
         return rows
 
     @staticmethod
     def print_tables(rows: list[dict]) -> None:
-        def cells(r: dict, ref: str, name: str, prefix: str) -> str:
-            e = r[ref][name]
+        def ratios(e: dict, prefix: str) -> str:
+            if e["ends"] == 0:
+                return "—"
             return f"{e[prefix + 'iou']:.3f} / {e[prefix + 'precision']:.3f} / {e[prefix + 'recall']:.3f}"
 
-        def box(r: dict) -> str:
-            return f"{100 * r['size']:.0f} cm"
+        def lead(r: dict) -> str:
+            return f"| {r['technique']} | {r['end_points']} | {r['font']} | {100 * r['size']:.0f} cm | {r['ink']} |"
 
-        print("\nRecomputed whole-glyph overlap against the stored one, max |difference| IoU / precision / recall")
-        print("| source | box | ink | episodes | strokes | max abs diff |\n|---|---|---|---|---|---|")
+        lead_header = "| technique | end points | source | box | ink |"
+        print("\nRebuilt plans against the stored episodes: max |difference| of the whole-glyph IoU / precision / "
+              "recall and of the row count")
+        print(f"{lead_header} episodes | strokes | whole glyph max abs diff | rows max abs diff | steps / char |")
+        print("|" + "---|" * 10)
         for r in rows:
             d = r["whole_recomputed_max_abs_diff"]
-            print(f"| {r['font']} | {box(r)} | {r['ink']} | {r['episodes']} | {r['strokes']} | "
-                  f"{d['iou']:.2e} / {d['precision']:.2e} / {d['recall']:.2e} |")
+            print(f"{lead(r)} {r['episodes']} | {r['strokes']} | {d['iou']:.2e} / {d['precision']:.2e} / "
+                  f"{d['recall']:.2e} | {r['steps_stored_max_abs_diff']} | {r['steps_per_char']:.1f} |")
         for ref in END_REFERENCES:
             print(f"\nEnd discs, {ref} reference: mean per end IoU / precision / recall; pooled = pixel counts summed")
-            print("| source | box | R (mm) | ink | strokes | whole glyph | head | tail | head pooled | tail pooled | "
-                  "no ink head / tail |\n|---|---|---|---|---|---|---|---|---|---|---|")
+            print(f"{lead_header} R (mm) | strokes | whole glyph | head | tail | head pooled | tail pooled | "
+                  "no ink head / tail |")
+            print("|" + "---|" * 13)
             for r in rows:
                 w = r["whole"]
-                print(f"| {r['font']} | {box(r)} | {r['radius_mm']:.1f} | {r['ink']} | {r['strokes']} | "
-                      f"{w['iou']:.3f} / {w['precision']:.3f} / {w['recall']:.3f} | {cells(r, ref, 'head', '')} | "
-                      f"{cells(r, ref, 'tail', '')} | {cells(r, ref, 'head', 'pooled_')} | "
-                      f"{cells(r, ref, 'tail', 'pooled_')} | {r[ref]['head']['no_ink_share']:.3f} / "
+                print(f"{lead(r)} {r['radius_mm']:.1f} | {r['strokes']} | "
+                      f"{w['iou']:.3f} / {w['precision']:.3f} / {w['recall']:.3f} | {ratios(r[ref]['head'], '')} | "
+                      f"{ratios(r[ref]['tail'], '')} | {ratios(r[ref]['head'], 'pooled_')} | "
+                      f"{ratios(r[ref]['tail'], 'pooled_')} | {r[ref]['head']['no_ink_share']:.3f} / "
                       f"{r[ref]['tail']['no_ink_share']:.3f} |")
+            print(f"\nEnd discs by end class, {ref} reference: ends, mean per end IoU / precision / recall")
+            print(f"{lead_header} " + " | ".join(f"{name} {END_KINDS[k]}s" for k, name in END_CLASSES) + " |")
+            print("|" + "---|" * (5 + len(END_CLASSES)))
+            for r in rows:
+                print(f"{lead(r)} " + " | ".join(f"{r[ref][name]['ends']}: {ratios(r[ref][name], '')}"
+                                                 for _, name in END_CLASSES) + " |")
         print("\nS3 (mean per end; stroke = mean of the per-stroke head and tail mean, the paper's S3)")
-        print("| source | box | ink | glyph: head / tail / stroke | own: head / tail / stroke |\n|---|---|---|---|---|")
+        print(f"{lead_header} glyph: head / tail / stroke | own: head / tail / stroke |\n" + "|" + "---|" * 7)
         for r in rows:
             g, o = r["glyph"], r["own"]
-            print(f"| {r['font']} | {box(r)} | {r['ink']} | {g['head']['s3']:.3f} / {g['tail']['s3']:.3f} / "
-                  f"{g['s3_stroke']:.3f} | {o['head']['s3']:.3f} / {o['tail']['s3']:.3f} / {o['s3_stroke']:.3f} |")
+            print(f"{lead(r)} {g['head']['s3']:.3f} / {g['tail']['s3']:.3f} / {g['s3_stroke']:.3f} | "
+                  f"{o['head']['s3']:.3f} / {o['tail']['s3']:.3f} / {o['s3_stroke']:.3f} |")
         print("\nWidth error ink - own outline (mm) against distance from the end (bins in em; mm = em x box), "
               "cells: mean error (inked share); last column: stations, excluded at a crossing / outside")
         edges = END_BIN_EDGES_EM
         header = " | ".join(f"{a:.2f}-{b:.2f}" for a, b in zip(edges[:-1], edges[1:]))
-        print(f"| source | box | ink | end | {header} | stations, crossing / outside |")
-        print("|" + "---|" * (len(edges) + 4))
+        print(f"{lead_header} end | {header} | stations, crossing / outside |")
+        print("|" + "---|" * (len(edges) + 6))
         for r in rows:
             for name in END_KINDS:
                 p = r["width"][name]
                 values = " | ".join("—" if m is None else f"{m:+.2f} ({s:.2f})"
                                     for m, s in zip(p["mean_error_mm"], p["inked_share"]))
-                print(f"| {r['font']} | {box(r)} | {r['ink']} | {name} | {values} | {sum(p['stations'])}, "
-                      f"{p['crossing']} / {p['outside']} |")
+                print(f"{lead(r)} {name} | {values} | {sum(p['stations'])}, {p['crossing']} / {p['outside']} |")
 
 
 def ends(canonical: list[Path], dirs: list[Path], cache_dir: Path | None, radius_em: float, sectors: int,
@@ -783,8 +887,9 @@ def ends(canonical: list[Path], dirs: list[Path], cache_dir: Path | None, radius
         results = [r for part in pool.map(end_task, tasks, [settings] * len(tasks)) for r in part]
     wall = time.perf_counter() - t0
     rows = EndReport.rows(results, radius_em)
-    print(f"{len(results)} episodes, {sum(len(r.end_kind) for r in results)} ends, {len(tasks)} tasks, "
-          f"{workers} workers, {wall:.1f} s wall, {np.mean([r.seconds for r in results]):.2f} s per episode")
+    episodes = [r for r in results if r.end_points == END_POINTS[0]]
+    print(f"{len(episodes)} episodes, {sum(len(r.end_kind) for r in episodes)} ends, {len(tasks)} tasks, "
+          f"{workers} workers, {wall:.1f} s wall, {np.mean([r.seconds for r in episodes]):.2f} s per episode")
     EndReport.print_tables(rows)
     if out is not None:
         out.parent.mkdir(parents=True, exist_ok=True)
@@ -792,8 +897,9 @@ def ends(canonical: list[Path], dirs: list[Path], cache_dir: Path | None, radius
                                     reach_em=END_REACH_EM, bin_edges_em=list(END_BIN_EDGES_EM),
                                     crossing_margin_m=CROSSING_MARGIN, probe_step_m=PROBE_STEP,
                                     probe_reach_m=PROBE_REACH, cache_dir=str(cache_dir) if cache_dir else None),
+                      end_points=list(END_POINTS),
                       inputs=dict(canonical=[str(p) for p in canonical], dirs=[str(d) for d in dirs]),
-                      episodes=len(results), wall_s=wall, rows=rows)
+                      episodes=len(episodes), wall_s=wall, rows=rows)
         out.write_text(json.dumps(record, ensure_ascii=False, indent=2) + "\n")
         print(out)
 
