@@ -8,10 +8,9 @@ Sections:
   and for `ink`: the press-depth error (mean, p95, by planned depth rate), tip error, IK failures, limit counts,
   steps and seconds per character. Printed as a Markdown table and written to `--out` as JSON.
 - `arc --out F`: ISSUE-009 on a synthetic stroke: an arc of `ARC_RADIUS`, constant width `ARC_WIDTH`, drawn clockwise
-  in the view over `ARC_SWEEP_DEG`, its heading passing the tip-set direction mid-way. Planned with the direction
-  term without the swing guard and with guards of `ARC_WINDOWS`, and naive; the ideal-tracking ink (`PlanInkReplay`
-  on a `BrushInk`) is measured across the heading at every sample. Rows: heading bins (view degrees), measured width
-  per planner (mm).
+  in the view over `ARC_SWEEP_DEG`, its heading passing the tip-set direction mid-way. Planned naive and with the
+  direction term; the ideal-tracking ink (`PlanInkReplay` on a `BrushInk`) is measured across the heading at every
+  sample. Rows: heading minus tip-set direction in bins, measured width and planned depth per planner (mm).
 - `images --canonical F [--compare G] --chars C --out-dir D`: per episode of the given characters, a strip of the
   glyph raster, the paper mask and the last `cam_high` and wrist frames of F; with `--compare`, the glyph raster and
   the paper masks of F and G side by side (crops around the glyph).
@@ -62,8 +61,7 @@ ARC_RADIUS: float = 0.03  # m
 ARC_WIDTH: float = 0.006  # m
 ARC_SWEEP_DEG: float = 330.0
 ARC_EM: float = 0.1  # m, em box of the synthetic glyph
-ARC_WINDOWS: tuple[float, ...] = (0.004, 0.008)  # m, swing guard windows
-ARC_BAND_DEG: float = 30.0
+ARC_BAND_DEG: float = 30.0  # heading band around the tip-set direction in the summary
 ARC_BIN_DEG: float = 15.0
 ARC_MOTION: MotionSettings = MotionSettings(spacing=0.002, travel_step=0.004, lift_height=0.045, approach_height=0.008,
                                             approach_step=0.002, plunge_step=0.0005, rise_step=0.002, dwell_steps=0,
@@ -97,10 +95,7 @@ def arc(out: Path | None) -> None:
     ink = DrawingRig.tool_ink(cell, scene, "brush")
     raster = PaperRaster(cell.paper_centre, np.asarray(cell.canvas.paper.size_xy), brush.paper_px_per_m)
     probe = StrokeWidthProbe(raster, 0.00005, 0.03)
-    planners = {"naive": PressPlanner(brush, False, 0.0, ARC_BAND_DEG, INK_SUBSTEPS),
-                "direction": PressPlanner(brush, True, 0.0, ARC_BAND_DEG, INK_SUBSTEPS)}
-    for window in ARC_WINDOWS:
-        planners[f"guard {1e3 * window:.0f} mm"] = PressPlanner(brush, True, window, ARC_BAND_DEG, INK_SUBSTEPS)
+    planners = {"naive": PressPlanner(brush, False, INK_SUBSTEPS), "direction": PressPlanner(brush, True, INK_SUBSTEPS)}
     replay = PlanInkReplay(cell.canvas, cell.frame)
     columns: dict[str, np.ndarray] = {}
     heading_view = np.zeros(0)

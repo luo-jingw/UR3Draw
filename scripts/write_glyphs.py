@@ -5,7 +5,7 @@ Per job (character, source, size), in one process:
    catalog (`ma_shan_zheng`, `lxgw_wenkai`, `noto_serif_sc`, `zhi_mang_xing`). A failed registration skips the job.
 2. `GlyphPlacement.centred` on the canvas centre (`configs/canvas.json` `ur3_centre_xy`) with the em box size.
 3. `BrushTargetBuilder` with `StrokeProfiler` (samples `SPACING` apart), `PressPlanner` (`--planner naive` or
-   `direction`, `--swing-window`) and `MotionSettings` -> `BrushPlan`.
+   `direction`) and `MotionSettings` -> `BrushPlan`.
 4. Ideal-tracking ink: `PlanInkReplay` on the rig's `BrushInk` (no arm), its paper mask.
 5. The episode: `TargetSequence` of the plan's targets, `EpisodeRunner.run` on the brush `DrawingRig`; the episode
    gets `arrays/press_depth_planned` (the plan's depth per row) and `arrays/stroke_index`, and the attributes `char`,
@@ -81,8 +81,6 @@ PLUNGE_STEP: float = 0.0005  # m per control step into the paper
 RISE_STEP: float = 0.0005  # m per control step out of the paper
 DWELL_STEPS: int = 2
 DEPTH_LEAD_STEPS: int = 0
-SWING_WINDOW: float = 0.0  # m
-SWING_BAND_DEG: float = 30.0  # guarded headings around the tip-set direction
 PROBE_STEP: float = 0.00005  # m along the probe line
 PROBE_REACH: float = 0.03  # m on each side of a sample
 CROSSING_MARGIN: float = 0.0003  # m
@@ -289,8 +287,6 @@ def main() -> None:
     parser.add_argument("--fonts", required=True, help="comma-separated source ids")
     parser.add_argument("--sizes", required=True, help="comma-separated em box sizes, m")
     parser.add_argument("--planner", choices=("naive", "direction"), required=True)
-    parser.add_argument("--swing-window", type=float, default=SWING_WINDOW, help="m, 0 = no swing guard")
-    parser.add_argument("--swing-band", type=float, default=SWING_BAND_DEG, help="deg around the tip-set direction")
     parser.add_argument("--brush", type=Path, default=REPOSITORY_ROOT / BRUSH)
     parser.add_argument("--plunge-step", type=float, default=PLUNGE_STEP)
     parser.add_argument("--rise-step", type=float, default=RISE_STEP)
@@ -316,8 +312,7 @@ def main() -> None:
                             approach_height=APPROACH_HEIGHT, approach_step=APPROACH_STEP,
                             plunge_step=args.plunge_step, rise_step=args.rise_step, dwell_steps=args.dwell_steps,
                             depth_lead_steps=args.depth_lead)
-    planner = PressPlanner(brush, direction=args.planner == "direction", swing_window=args.swing_window,
-                           swing_band_deg=args.swing_band, substeps=INK_SUBSTEPS)
+    planner = PressPlanner(brush, direction=args.planner == "direction", substeps=INK_SUBSTEPS)
     builder = BrushTargetBuilder(StrokeProfiler(), planner, BrushFootprintModel(brush), cell.canvas, motion)
     replay = PlanInkReplay(cell.canvas, cell.frame)
     measures = Measures(cell, brush)
@@ -339,8 +334,7 @@ def main() -> None:
     if not isinstance(replay_ink, BrushInk):
         raise TypeError("the brush rig has no BrushInk")
     setup_s = time.perf_counter() - t_start
-    planner_record = dict(mode=args.planner, swing_window=args.swing_window, swing_band_deg=args.swing_band,
-                          substeps=INK_SUBSTEPS)
+    planner_record = dict(mode=args.planner, substeps=INK_SUBSTEPS)
 
     sample_table = SampleTable()
     row_table = SampleTable()
