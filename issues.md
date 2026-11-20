@@ -1126,7 +1126,10 @@ model the difference is 0.00°. The direction planner gains 0.009–0.011 IoU ov
 
 ## Impact
 
-Depths inverted with the dragged model's deflection are off where the deflection is still turning.
+Depths inverted with the dragged model's deflection are off where the deflection is still turning. With the contact
+path (`--contact-path`) the deflection along the path is minus the heading, so the naive inversion is exact (planned
+and replayed deflection 1.2–1.3° apart on average, width per depth ratio 1.000), while the direction planner's
+simulated deflection is 15–16° off (p95 52–55°); the issue remains for the dragged model without the contact path.
 
 ## Evidence
 
@@ -1160,7 +1163,12 @@ on average 10 mm after a corner; `ends` tail holds grow round blobs on TAPERED t
 
 ## Impact
 
-The dragged model is not usable with the handle-path planner; plan Phases 4 to 6 target these effects.
+The dragged model is not usable with the handle-path planner; plan Phases 4 to 6 target these effects. With the
+contact path (35° arcs, naive inversion) the low IoU, short tails and cut corners are resolved: 15 cm ideal IoU 0.856
+(`none`) and 0.875 (`ends`) against 0.863 / 0.870 kinematic, 7 cm arm 0.758 / 0.790 against 0.735 / 0.758; the contact
+stays 0.03 mm from the median on average. Head blobs remain (head-disc precision 0.791 / 0.867 against 0.891 / 0.887
+kinematic at 15 cm; arm head-disc IoU 0.633 against 0.707), and `ends` hold rows grow RETURNING tails (precision
+0.901 against 0.979).
 
 ## Evidence
 
@@ -1175,5 +1183,42 @@ grows while held.
 
 Contact-path handle rows (Phase 4), the revised dragged model (Phase 5) and entry and exit templates for it
 (Phase 6).
+
+## Resolution
+
+# ISSUE-037
+
+Status: open
+
+Area: contact path with the dragged footprint (`ur3_draw/brush_planning/contact_path.py`)
+
+## Observation
+
+With the contact path (50 characters × 4 sources, ideal tracking, 35° arcs):
+- a shoulder bump appears before 折 corners: ink minus target +0.12 W at 15 cm and +0.16 W at 7 cm (raw shoulder
+  0.32 W against 0.08 W for the targets and for brush-written samples); the bristle tip sweeps round the planted
+  contact during the arc;
+- hook bends swell: bend ratio 1.51 against 1.33 for the targets and 1.13 for brush-written samples (+0.22 W); the
+  arc rows at the hook bend hold the contact loose and grow the press;
+- where the median direction wiggles, the handle zigzags sideways by about the lag times the turn while the contact
+  stays smooth (Noto Serif SC 口); the lag shrinks faster than the path advances at 0.8–1.1 % of body steps.
+
+## Impact
+
+Corners and hooks carry blobs and bumps the targets and real strokes do not have; the handle zigzag adds arm motion.
+
+## Evidence
+
+`runs/brush_model_eval/phase4/` (`tables_15.md`, `tables_7.md`, `shapes/diff_*.md`, `images/`, `overlays/ends_15/`);
+`docs/ur3_brush.md` → Measurements → Contact path for the dragged model.
+
+## Hypotheses
+
+The tip keeps its full reach while the handle swings round a loose contact (ISSUE-033); the press grows during the arc
+rows; the tangent follows median noise.
+
+## Next Experiment
+
+Tip reach under compression (plan Phase 5); hook and corner templates (Phase 7); a smoothed tangent for the handle.
 
 ## Resolution

@@ -198,10 +198,18 @@ What a new contributor must read or know before making the first change.
   - Run `data/generated/ur3/brush_phase3/` holds only `yw_dragged_ends_15.canonical.h5` (226 MB: 永, 我 × 4 sources,
     dragged, `ends`, 15 cm; the LXGW 永 video is `ep_4`).
   - The BURGER ffmpeg binary (v9) takes `-fps_mode` and rejects `-vsync`.
+  - `write_glyphs.py --contact-path [--arc-threshold-deg X]` (dragged brush only; default 35°) is recorded as
+    `motion.contact_path`, present only when set; `report_planning.py` appends "+path" to the technique label and
+    `report_stroke_shapes.py` adds "/dragged" and "+path" to mask labels. `records.csv.gz` has a `boundary` column;
+    `report_stroke_shapes.py glyphs` needs one source and one box per obs dir.
+  - 30 replay processes of 50 characters at 15 cm take 15–31 s each; 24 arm processes of 20 characters at 7 cm
+    take 145–159 s each.
 - Stroke-shape metrics (`docs/stroke_shapes.md`): `scripts/report_stroke_shapes.py glyphs` takes 136–138 s with 16
   processes (`OMP_NUM_THREADS=1`) for 300 characters × 4 sources × 2 boxes plus 16 replay dirs; `bcss` 11.6 s for 100
   images. The BCSS sample images have no redistribution licence: they are passed by path from outside the repository
   and are never copied into it or into `runs/`; only measured numbers and file names are recorded.
+- Other GPU users vary widely: on 2026-11-20 another user's vLLM engine held 31.5 of 32.6 GB for several minutes,
+  which fails `write_glyphs.py`'s 12 GB free check until it ends.
 - Glyph batches (`docs/glyph_batch.md`):
   - `scripts/generate_glyph_batch.py run` writes `data/generated/ur3/<run>/<font>/chunk_<k>.canonical.h5` from
     spawned workers.

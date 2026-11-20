@@ -346,7 +346,7 @@ Phase 1.
 
 ## Phase 4
 
-Phase Status: active
+Phase Status: completed
 
 Round: 3
 
@@ -381,7 +381,7 @@ the glyph targets; a sweep of `arc_threshold_deg`; overlays of corners inspected
 
 ## Phase 5
 
-Phase Status: pending
+Phase Status: active
 
 Round: 4
 
