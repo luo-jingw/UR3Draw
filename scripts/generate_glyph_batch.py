@@ -52,6 +52,7 @@ import time
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import asdict, dataclass
 from pathlib import Path
+from typing import TextIO
 
 import numpy as np
 
@@ -294,7 +295,7 @@ class Worker:
 
     @staticmethod
     def _chunk(job: ChunkJob, config: WorkerConfig, cell: Workcell, sources: GlyphSourceSet,
-               factory: GlyphEpisodeFactory, log) -> tuple[ChunkLog, float]:
+               factory: GlyphEpisodeFactory, log: TextIO) -> tuple[ChunkLog, float]:
         output: UR3CanonicalOutput | None = None
         episodes = failed = 0
         busy_s = 0.0

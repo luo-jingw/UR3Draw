@@ -18,7 +18,10 @@ Sections:
   - `projection`: rows of the template plan (`--plan`, `plan_steps.csv` of `generate_glyph_batch.py plan`) for GB2312
     level 1 and all Make Me a Hanzi characters, scaled per font by the measured row ratio (font rows / template rows,
     same characters), times the measured bytes and worker seconds per row and per character; per font and for the
-    four fonts together, with and without images and with the bit-packed gzip mask.
+    four fonts together, with and without images and with the bit-packed gzip mask. Worker seconds per character =
+    rows x worker seconds per row (lookup excluded; from the `--storage` run's jobs of the source, or from the
+    source's jobs in the `--quality` runs when the `--storage` run has none) + the lookup: the measured registration
+    time (first run) or the mean cache read of all `--runs` (cached; the template needs neither).
 - `sheet --runs D1 ... --cache-dir C --out F`: per font a row of `--sample` random written characters and the
   `--lowest` lowest-IoU ones: the simulated `arrays/paper_mask` around the em box, ink on the glyph dark, ink off the
   glyph red, glyph pixels not inked light blue, labelled with the character and the IoU.
@@ -301,9 +304,14 @@ class Registration:
         return out
 
 
+def is_template(font: str) -> bool:
+    """The template source needs no registration, so it has nothing to cache."""
+    return font == FONT_ORDER[0]
+
+
 class Projection:
     @staticmethod
-    def of(runs: list[BatchRun], storage: dict, plan_dir: Path, reference: BatchRun) -> dict:
+    def of(runs: list[BatchRun], storage: dict, plan_dir: Path, reference: BatchRun, cache_runs: list[BatchRun]) -> dict:
         plan = list(csv.DictReader((plan_dir / "plan_steps.csv").open(encoding="utf-8")))
         template_rows = {r["char"]: int(r["steps"]) for r in plan}
         sets = dict(gb2312_level1=[r["char"] for r in plan if r["gb2312_level1"] == "True"],
@@ -316,7 +324,9 @@ class Projection:
         mask = storage["paper_mask_per_episode"]
         overhead = storage["overhead_bytes_per_character"]
         workers = int(reference.summary["workers"])
-        out: dict = dict(reference_run=reference.name, workers=workers, per_font={}, total={})
+        cache_read_s = float(np.mean([j["glyph_s"] for r in cache_runs for j in r.jobs if j["cache_hit"]]))
+        out: dict = dict(reference_run=reference.name, workers=workers, cache_read_s=cache_read_s, per_font={},
+                         total={})
         for font in MAIN_FONTS + ("zhi_mang_xing",):
             jobs = [j for j in written if j["font"] == font]
             if not jobs:
@@ -326,8 +336,8 @@ class Projection:
             ref_jobs = ref_jobs or jobs
             s_per_row = float(np.sum([j["wall_s"] - j["glyph_s"] for j in ref_jobs]) /
                               np.sum([j["steps"] for j in ref_jobs]))
-            glyph_cold = float(np.mean([j["glyph_s"] for j in jobs if not j["cache_hit"]] or [0.0]))
-            glyph_warm = float(np.mean([j["glyph_s"] for j in jobs if j["cache_hit"]] or [glyph_cold]))
+            glyph_cold = float(np.mean([j["glyph_s"] for j in jobs if not j["cache_hit"]]))
+            glyph_warm = glyph_cold if is_template(font) else cache_read_s
             failure_share = float(np.mean([j["status"] == "registration_failure"
                                            for r in runs for j in r.jobs if j["font"] == font]))
             out["per_font"][font] = {}
@@ -459,7 +469,7 @@ def main() -> None:
                       quality=Quality.by_font(quality_runs),
                       iou_below=Quality.iou_floor_shares(quality_runs, (0.6, 0.65, 0.7, 0.75, 0.8)),
                       failures=Failures.by_font(quality_runs), registration=Registration.by_run(runs),
-                      projection=Projection.of(quality_runs, storage, args.plan, storage_run))
+                      projection=Projection.of(quality_runs, storage, args.plan, storage_run, runs))
         args.out.parent.mkdir(parents=True, exist_ok=True)
         args.out.write_text(json.dumps(report, ensure_ascii=False, indent=1, default=asdict) + "\n")
         print(json.dumps(dict(throughput=[{k: v for k, v in t.items() if not isinstance(v, (dict, Distribution))}
