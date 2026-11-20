@@ -493,3 +493,31 @@ and `k_lag`.
 
 The entry, exit and corner templates are merged.
 
+# OPT-018
+
+Status: proposed
+
+Area: planning reports (`scripts/report_planning.py`)
+
+## Observation
+
+`report_planning.py` checks a rebuilt plan's row count against the stored episode, but not its planned yaw against
+the stored `arrays/yaw_planned`. Twists that are not recorded in the motion settings (the Phase 6 synthetic twist
+plans) are replayed without twist by the report, while the arm rebuild uses the stored yaw.
+
+## Opportunity
+
+Compare the rebuilt plan's yaw with `arrays/yaw_planned` and report the difference beside the row-count check.
+
+## Expected Mechanism
+
+Hypothesis: a stored-versus-rebuilt yaw check catches replays that silently drop a twist.
+
+## Required Evidence
+
+The report's yaw difference on twist and zero-twist episodes.
+
+## Promotion Condition
+
+A planner that emits twist (plan Phases 7–8) is merged.
+

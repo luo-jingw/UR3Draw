@@ -193,8 +193,19 @@ What a new contributor must read or know before making the first change.
     `swing_growth`, `twist_gain`); records without the optional keys load with the behaviour of the model before they
     existed, so episodes written up to `cbde9db` replay bit for bit. The Phase 4 dragged parameters are
     `git show cbde9db:configs/brush_dragged.json`.
-  - `FootprintModel.set_yaw` exists in both models (a no-op in the kinematic one); nothing in the runtime or planner
-    calls it until the twist wiring.
+  - Handle twist: `BrushPlan.yaw` (rad offset from `pen_yaw`, zeros from every current planner),
+    `EpisodeRunner.run(sequence, index, yaw_offset)` and `InkModel.update(tip_world, tip_yaw)` are the current
+    signatures; `BrushInk` calls `FootprintModel.set_yaw` with the executed tool yaw before every sub-step. Brush
+    episodes from `c0df3f7` on carry `arrays/yaw` (executed), glyph episodes `arrays/yaw_planned`, `rows.npz` both
+    columns; older files are read with `pen_yaw` on every row.
+  - A yaw offset turns only wrist_3, by minus the offset; ±90° keeps the whole 15 cm box reachable with unchanged
+    elbow and wrist margins. The wrist_3 servo settles a step to within 10 % in 5–6 rows and lags a ramp by 1 row;
+    the 2.5 rad/s joint-speed limit is 7.2° of yaw per row. The wrist camera image rotates with the twist.
+  - With zero twist the executed yaw deviates from `pen_yaw` by at most 0.025°; the dragged arm ink differs from a
+    constant-yaw rebuild by 0–14 px per glyph (glyph IoU change ≤ 0.0002); kinematic ink is unchanged.
+  - A `git archive <commit>` copy with `data` linked to the main checkout serves as a baseline (`CODE_ROOT`, or
+    `PYTHONPATH=<copy>`) without a git worktree. Phase 6 scratch tools: `runs/brush_model_eval/phase6/scripts/`.
+  - 16 arm processes of 20 characters at 7 cm at once take 100–125 s each; 订 fails registration in Noto Serif SC.
   - The direction planner's plans depend on `k_tip` through its swept width; naive and contact-path plans do not.
   - Calibration grid tools (gitignored, scratch): `runs/brush_model_eval/phase5/scripts/` (`grid.py`,
     `grid_table.py`, `compare_tables.py`, `arm_tables.py`, `glyph_images.py`, `plan_arrays.py`; `CODE_ROOT` points

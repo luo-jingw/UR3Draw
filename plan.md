@@ -436,7 +436,7 @@ Phase 4.
 
 ## Phase 6
 
-Phase Status: active
+Phase Status: completed
 
 Round: 5
 

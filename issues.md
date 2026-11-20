@@ -1243,15 +1243,25 @@ The twist rule rotates a pressed contact and its deflection about the handle by 
 - during straight travel a 45° yaw step relaxes back to trailing along the tractrix (7.7° left after 4 mm at
   d = 2 mm, 21.0° at d = 8 mm) and paints up to 9 mm of ink sideways for a 90° step.
 
+Synthetic twists in written glyphs (永口心我 × 2 sources, contact path, no technique; glyph IoU ideal / arm):
+- zero 0.906 / 0.802 at 7 cm, 0.901 / 0.872 at 15 cm;
+- steps of 30 / 90° on the middle third of each stroke: 0.777 / 0.737 and 0.547 / 0.554 at 7 cm. Under ideal
+  tracking the whole step rotates the planted contact within one row and paints serrated fans; on the arm the
+  wrist servo spreads it over 5–6 rows;
+- triangle ramps to 45 / 90°: 0.804 / 0.738 and 0.697 / 0.663 at 7 cm, 0.842 / 0.823 and 0.765 / 0.760 at 15 cm. Even a
+  slow ramp moves the band sideways: new ink on one side of the stroke, missing ink on the other.
+
 ## Impact
 
 A corner template that twists the handle by the turn angle (plan Phase 8 goal) paints lobes or leaves the path with
-the current rule; the contact-path orbit alone already keeps the contact planted.
+the current rule; the contact-path orbit alone already keeps the contact planted. Any twist in a template moves the band
+sideways unless the handle path compensates for the rotated contact.
 
 ## Evidence
 
-`runs/brush_model_eval/phase5/probe/` (twist rows of `summary.md`, `twist_compare.png`); `docs/ur3_brush.md` →
-Footprint model; `docs/brush_reference_evidence.md` → Trail direction.
+`runs/brush_model_eval/phase5/probe/` (twist rows of `summary.md`, `twist_compare.png`);
+`runs/brush_model_eval/phase6/twist/` (`tables.md`, `images/`); `docs/ur3_brush.md` → Footprint model and → Handle
+twist from the plan to the ink; `docs/brush_reference_evidence.md` → Trail direction.
 
 ## Hypotheses
 
