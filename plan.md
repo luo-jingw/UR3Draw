@@ -379,7 +379,7 @@ The engine comparison runs separately, and its fitted footprint parameters are a
 
 ## Phase 1
 
-Phase Status: active
+Phase Status: completed
 
 Round: 1
 

@@ -119,5 +119,15 @@ What a new contributor must read or know before making the first change.
 - The BURGER release covers data generation only (SVG → waypoints → simulator replay → canonical HDF5 → LeRobot v2.1).
   Prompt-to-image generation, the paper's data splits, policy training and evaluation, the DINOv3 metric and the
   real-robot code are not released.
+- Brush tool (`docs/ur3_brush.md`):
+  - `scripts/generate_ur3.py --tool brush` uses `configs/brush.json`.
+  - Brush ink appears only where targets lie below the paper top, so it needs planned press depths. Pen-tip
+    sequences, whose targets lie on the paper top, leave no brush ink.
+  - `CameraRenderer` owns explicit GL contexts, `MjrContext`s and scenes, one per camera, because `mujoco.Renderer`
+    keeps its context private. `mjr_uploadTexture` needs that context to be current.
+  - Run-time textures use power-of-two sides: a 1188 × 840 texture shifted the minified `cam_high` image by about
+    0.5–0.7 px.
+- `Workcell` and `DrawingRig` are defined in `scripts/generate_ur3.py`.
+- In `nvidia-smi`, EGL rendering processes appear with type "G".
 - The workcell frame is the `ur3_cloth_sim` sim world: x across the table away from the robot bases, y towards the
   left arm, z up, table top at z = 0.75 m (`assets/workcell/real_20261103.json`).

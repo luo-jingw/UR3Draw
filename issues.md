@@ -389,3 +389,126 @@ UR3-specific export.
 
 ## Resolution
 
+# ISSUE-009
+
+Status: open
+
+Area: brush footprint model (plan Phase 1)
+
+## Observation
+
+On a constant-depth circle with the tip-set brush, the measured stroke width at heading 135° is 11.40 mm. The
+prediction of `swept_width` with the local bristle direction is 8.00 mm. At every other heading the error is −0.25 to
++0.05 mm.
+
+## Impact
+
+Depth planning that inverts `swept_width` (plan Phase 4) mispredicts width where the stroke heading is close to the
+tip-set direction.
+
+## Evidence
+
+`runs/phase1_brush/` footprint tables (`scripts/check_brush.py footprint`), `docs/ur3_brush.md`.
+
+## Hypotheses
+
+The equilibrium bristle direction is normalize(0.5 · (−heading) + 0.5 · tip set). It is undefined when the heading
+equals the tip-set direction (150°), so the bristles swing by about 170° over about 16 mm of arc. The swept width
+then is not a function of the local direction.
+
+## Next Experiment
+
+Compare the measured width near 150° with a model that limits the bristle turn rate, or plan headings within a band
+around the tip-set direction as transitions. Compare with the physical bristle benchmark of plan Phase 3.
+
+## Resolution
+
+# ISSUE-010
+
+Status: open
+
+Area: brush ink stamping (plan Phase 1)
+
+## Observation
+
+Tip-set strokes are 0.02–0.13 mm narrower than `swept_width`, about the same at every depth for a given heading.
+
+## Impact
+
+A systematic width bias below half a raster pixel at 4 px/mm.
+
+## Evidence
+
+`runs/phase1_brush/` footprint tables at 20 px/mm.
+
+## Hypotheses
+
+A sawtooth at the bristle-tip apex between stamps 0.25 mm apart (8 ink sub-steps per control step).
+
+## Next Experiment
+
+Rerun the footprint tables with 16 and 32 sub-steps, and with the swept hull of consecutive footprints stamped per
+sub-step.
+
+## Resolution
+
+# ISSUE-011
+
+Status: open
+
+Area: brush runtime performance (plan Phase 1)
+
+## Observation
+
+Brush render time per step ranged from 0.47 to 4.3 ms between runs. Pen render time was 0.71–1.31 ms. Brush
+episodes ran at 175–481 steps/s against 491–712 for the pen.
+
+## Impact
+
+Batch throughput estimates for brush episodes (plan Phase 5) are uncertain by a factor of about 3.
+
+## Evidence
+
+`runs/phase1_brush/` episode timings: 6 alternating runs per tool, load average 11–12, GPU utilisation from other
+users' jobs up to 100 %.
+
+## Hypotheses
+
+- A: contention for the GPU with other users' jobs.
+- B: the texture upload and mipmap generation are deferred into the next render's pixel readback.
+
+## Next Experiment
+
+On an idle GPU, time steps with and without an upload, with the upload synchronised (`glFinish`) before the render.
+
+## Resolution
+
+# ISSUE-012
+
+Status: open
+
+Area: brush press-depth tracking (plan Phase 1)
+
+## Observation
+
+The press-depth error p95 is 2.2–2.9 mm on rows where the target depth changes by about 2 mm per step (plunge and
+rise). On steady rows it is 0.41–0.59 mm.
+
+## Impact
+
+Stroke starts and ends, where the depth changes fastest, are the least accurate parts of a brush stroke.
+
+## Evidence
+
+`runs/phase1_brush/` synthetic line episodes: depth ramps 1→14 mm.
+
+## Hypotheses
+
+The position servo lags depth changes of 2 mm per 20 Hz step.
+
+## Next Experiment
+
+Plan Phase 4: measure the depth error against the planned depth rate, and compare slower depth changes or a lag-aware
+target shift.
+
+## Resolution

@@ -28,7 +28,7 @@ A batch wall time dominated by the export.
 
 # OPT-002
 
-Status: proposed
+Status: promoted
 
 Area: UR3 generator inputs (Chinese characters, filled regions)
 
@@ -75,7 +75,7 @@ Chinese writing or region colouring becomes a project goal.
 
 # OPT-003
 
-Status: proposed
+Status: promoted
 
 Area: UR3 ink model (line width, pen pressure)
 
@@ -107,3 +107,84 @@ stability at 20 Hz control with 30 substeps.
 ## Promotion Condition
 
 A task needs line-width variation, such as calligraphy, or force data.
+
+# OPT-004
+
+Status: proposed
+
+Area: brush canonical output
+
+## Observation
+
+`arrays/paper_mask` is stored uncompressed by BURGER's canonical writer: 1.0 MB per episode, for a 1188 × 840 uint8
+mask.
+
+## Opportunity
+
+Store the mask bit-packed or with HDF5 compression.
+
+## Expected Mechanism
+
+Hypothesis: the mask is binary and mostly empty, so bit-packing alone gives 8× and compression a further large factor.
+
+## Required Evidence
+
+Bytes per episode and write time with each storage option, on a glyph batch.
+
+## Promotion Condition
+
+Brush batches where `paper_mask` dominates storage once images are excluded.
+
+# OPT-005
+
+Status: proposed
+
+Area: brush rendering
+
+## Observation
+
+Each texture change uploads the whole 1024 × 1024 texture to both camera contexts: 0.80–1.35 ms per upload. A step
+changes only the footprint's neighbourhood.
+
+## Opportunity
+
+Upload only the changed sub-rectangle (`glTexSubImage2D`) through the GL texture ids held in `MjrContext`.
+
+## Expected Mechanism
+
+Hypothesis: the upload cost scales with the uploaded area, which is under 1 % of the texture per step.
+
+## Required Evidence
+
+Upload time per step and rendered images identical to a full upload.
+
+## Promotion Condition
+
+Upload time is a measurable share of the brush step time on an idle GPU (ISSUE-011).
+
+# OPT-006
+
+Status: proposed
+
+Area: brush visuals
+
+## Observation
+
+The tuft visual shortens and widens with press depth but stays straight.
+
+## Opportunity
+
+Bend the tuft visual along the bristle direction.
+
+## Expected Mechanism
+
+Hypothesis: a bent tuft brings the camera view of the brush closer to a real pressed brush.
+
+## Required Evidence
+
+Frames of both cameras with and without bending.
+
+## Promotion Condition
+
+Camera realism of the brush becomes a goal.
+
