@@ -10,8 +10,9 @@
    samples, the glyph overlap of the replay mask and of `arrays/paper_mask`, the width summaries and the press-depth
    summary.
 6. With a rig, the episode gets `arrays/press_depth_planned` (the plan's depth per row) and `arrays/stroke_index`,
-   and the attributes `char`, `font`, `placement` (top-left painter xy and size), `planner`, `motion`,
-   `glyph_overlap`, `replay_overlap`, `clipped_share` and `width_error`.
+   and the attributes `char`, `font`, `placement` (top-left painter xy and size), `planner`, `motion`
+   (`GlyphPlanner.motion_record`: the motion settings, the technique and its settings), `glyph_overlap`,
+   `replay_overlap`, `clipped_share` and `width_error`.
 
 The replay ink may be the rig's own `BrushInk`: the episode run resets it.
 """
@@ -103,7 +104,7 @@ class GlyphEpisodeFactory:
             episode.arrays["stroke_index"] = plan.stroke_index
             episode.meta.update(char=job.char, font=job.font,
                                 placement=dict(top_left_xy=placement.top_left_xy.tolist(), size=placement.size),
-                                planner=self.planner.planner_record, motion=asdict(self.planner.motion),
+                                planner=self.planner.planner_record, motion=self.planner.motion_record,
                                 glyph_overlap=asdict(overlap), replay_overlap=asdict(replay_overlap),
                                 clipped_share=clipped_share, width_error=asdict(width))
         t4 = time.perf_counter()

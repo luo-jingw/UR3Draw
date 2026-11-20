@@ -1,17 +1,23 @@
 """Placement and brush plan of one glyph on the canvas.
 
-`GlyphPlanner(cell, motion, planner_mode)`:
+`GlyphPlanner(cell, motion, planner_mode, technique)`:
 - `placement(size)`: `GlyphPlacement.centred` on the canvas centre (`configs/canvas.json` `ur3_centre_xy`) with an em
   box of side `size` (m);
 - `plan(glyph, placement)`: `BrushTargetBuilder` with `StrokeProfiler`, `PressPlanner` (`planner_mode` "naive" or
   "direction", `INK_SUBSTEPS` footprint updates per sample interval, as `BrushInk`), the brush's
-  `BrushFootprintModel` and `motion` -> `BrushPlan`;
-- `planner_record`: the planner's mode and substeps, the `planner` episode attribute.
+  `BrushFootprintModel` and `motion` -> `BrushPlan`. With `technique` settings (technique "ends"), the builder also
+  gets `StrokeTechniquePlanner(technique)` and `StrokeEndAnalyzer(StrokeEndSettings.default())`; with None (technique
+  "none") neither;
+- `planner_record`: the planner's mode and substeps, the `planner` episode attribute;
+- `motion_record`: the `motion` episode attribute: the `MotionSettings` fields, `technique` ("none" or "ends"), and
+  `technique_settings` and `end_settings` (the `TechniqueSettings` and `StrokeEndSettings` fields; None for "none").
 
 `ADOPTED_MOTION` is the motion adopted from the Phase 4 measurements (`docs/ur3_brush.md` → Brush planning): samples
 2 mm apart (4 cm/s), travel 4 mm per row at a lift height of 45 mm, slow approach from 8 mm at 2 mm per row, plunge and
 rise 0.5 mm per row, a dwell of 2 rows at the first sample, no depth lead.
 """
+
+from dataclasses import asdict
 
 import numpy as np
 
@@ -19,7 +25,9 @@ from glyph_sources.glyph import Glyph
 from ur3_draw.brush.footprint_model import BrushFootprintModel
 from ur3_draw.brush_planning.glyph_placement import GlyphPlacement
 from ur3_draw.brush_planning.press_planner import PressPlanner
+from ur3_draw.brush_planning.stroke_ends import StrokeEndAnalyzer, StrokeEndSettings
 from ur3_draw.brush_planning.stroke_profile import StrokeProfiler
+from ur3_draw.brush_planning.stroke_technique import StrokeTechniquePlanner, TechniqueSettings
 from ur3_draw.brush_planning.target_builder import BrushPlan, BrushTargetBuilder, MotionSettings
 from ur3_draw.runtime.brush_ink import INK_SUBSTEPS
 from ur3_draw.runtime.drawing_rig import Workcell
@@ -31,15 +39,23 @@ ADOPTED_MOTION: MotionSettings = MotionSettings(spacing=0.002, travel_step=0.004
 
 
 class GlyphPlanner:
-    def __init__(self, cell: Workcell, motion: MotionSettings, planner_mode: str) -> None:
+    def __init__(self, cell: Workcell, motion: MotionSettings, planner_mode: str,
+                 technique: TechniqueSettings | None = None) -> None:
         if planner_mode not in PLANNER_MODES:
             raise ValueError(f"planner {planner_mode!r}, expected one of {PLANNER_MODES}")
         self.cell = cell
         self.motion = motion
         self.planner_record: dict[str, str | int] = dict(mode=planner_mode, substeps=INK_SUBSTEPS)
+        end_settings = StrokeEndSettings.default()
+        self.motion_record: dict[str, object] = dict(
+            **asdict(motion), technique="none" if technique is None else "ends",
+            technique_settings=None if technique is None else asdict(technique),
+            end_settings=None if technique is None else asdict(end_settings))
         planner = PressPlanner(cell.brush, direction=planner_mode == "direction", substeps=INK_SUBSTEPS)
-        self.builder = BrushTargetBuilder(StrokeProfiler(), planner, BrushFootprintModel(cell.brush), cell.canvas,
-                                          motion)
+        self.builder = BrushTargetBuilder(
+            StrokeProfiler(), planner, BrushFootprintModel(cell.brush), cell.canvas, motion,
+            None if technique is None else StrokeTechniquePlanner(technique),
+            None if technique is None else StrokeEndAnalyzer(end_settings))
 
     def placement(self, size: float) -> GlyphPlacement:
         return GlyphPlacement.centred(np.asarray(self.cell.canvas.canvas_map.ur3_centre_xy), size)

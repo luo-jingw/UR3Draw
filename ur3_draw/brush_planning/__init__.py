@@ -4,6 +4,8 @@ from ur3_draw.brush_planning.press_planner import PressPlanner, PressProfile
 from ur3_draw.brush_planning.stroke_ends import (EntryKind, ExitKind, ExtensionStatus, StrokeEndAnalyzer,
                                                  StrokeEnds, StrokeEndSettings)
 from ur3_draw.brush_planning.stroke_profile import StrokeProfiler, StrokeSamples
+from ur3_draw.brush_planning.stroke_technique import (StrokeTechnique, StrokeTechniquePlanner, TechniquePath,
+                                                      TechniqueRows, TechniqueSettings)
 from ur3_draw.brush_planning.target_builder import BrushPlan, BrushTargetBuilder, MotionSettings, PlannedStroke
 
 __all__ = [
@@ -23,4 +25,9 @@ __all__ = [
     "StrokeEnds",
     "StrokeProfiler",
     "StrokeSamples",
+    "StrokeTechnique",
+    "StrokeTechniquePlanner",
+    "TechniquePath",
+    "TechniqueRows",
+    "TechniqueSettings",
 ]

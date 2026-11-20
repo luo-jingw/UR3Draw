@@ -1,16 +1,18 @@
 """Brush writing of glyphs: characters x glyph sources x em box sizes -> brush canonical episodes, one character each.
 
 Per job (character, source, size), in one process:
-1. The glyph from its source (`GlyphSourceSet`): `MakeMeAHanziSource` (`makemeahanzi`) or a `RegisteredFontSource`
-   of the Phase 2 font catalog (`ma_shan_zheng`, `lxgw_wenkai`, `noto_serif_sc`, `zhi_mang_xing`). A failed
-   registration skips the job.
+1. The glyph from its source (`GlyphSourceSet`, through the registration cache under `--cache-dir` when given):
+   `MakeMeAHanziSource` (`makemeahanzi`) or a `RegisteredFontSource` of the Phase 2 font catalog (`ma_shan_zheng`,
+   `lxgw_wenkai`, `noto_serif_sc`, `zhi_mang_xing`). A failed registration skips the job.
 2. `GlyphEpisodeFactory.make` (`ur3_draw/brush_planning/glyph_episode.py`): placement centred on the canvas centre
    with the em box size, `BrushPlan` (`ADOPTED_MOTION` with the plunge, rise, dwell and lead options,
-   `--planner naive` or `direction`),
+   `--planner naive` or `direction`; `--technique none`, or `ends` with `TechniqueSettings` from the technique
+   options, `ur3_draw/brush_planning/stroke_technique.py`),
    the ideal-tracking ink of `PlanInkReplay` on the rig's `BrushInk` (no arm), the episode on the brush
    `DrawingRig` with `arrays/press_depth_planned`, `arrays/stroke_index` and the attributes `char`, `font`,
-   `placement`, `planner`, `motion`, `glyph_overlap`, `replay_overlap`, `clipped_share` and `width_error`.
-3. Measures (`episodes.jsonl`, `samples.npz`, `rows.npz`):
+   `placement`, `planner`, `motion` (motion settings, technique and its settings), `glyph_overlap`,
+   `replay_overlap`, `clipped_share` and `width_error`.
+3. Measures (`episodes.jsonl`, `samples.npz`, `rows.npz`, `ends.npz`):
    - glyph overlap (iou, precision, recall) of `arrays/paper_mask` and of the replay mask against the glyph raster
      (`GlyphRasterizer` on the paper raster's grid);
    - per stroke sample (`samples.npz`): heading, the angle between heading and the tip-set direction, the target
@@ -20,17 +22,25 @@ Per job (character, source, size), in one process:
      the own stroke's by more than `CROSSING_MARGIN`;
    - per row (`rows.npz`): planned depth, press depth after the step (`arrays/press_depth`), the planned depth rate
      |d_t - d_(t-1)| and the stroke index;
+   - per glyph stroke (`ends.npz`, for either technique): `StrokeEndAnalyzer(StrokeEndSettings.default())` of the
+     stroke, placed with the episode's placement: the first and last point of the glyph's median and of the extended
+     median (painter m), the extension statuses, the entry and exit kinds, the extensions and the head, body and tail
+     half-widths (m);
    - `EpisodeMetrics` (tip error, IK, contacts, limits), steps and wall times.
    With `--replay-only` the arm is not run: no canonical file, and only the replay measures.
 
 The canonical file holds one language (`LANGUAGE`); the character is the episode attribute `char`.
 
+The technique options (`--contact-depth` ... `--tail-hold-rows`, defaults `TechniqueSettings.default()`) apply to
+`--technique ends` only; `summary.json` and the `motion` attribute record the settings used ("none": None).
+
 Outputs: `data/generated/ur3/<run>/<name>.canonical.h5`; under `--obs-dir`: `episodes.jsonl`, `samples.npz`,
-`rows.npz`, `summary.json`, `failures.json`.
+`rows.npz`, `ends.npz`, `summary.json`, `failures.json`.
 
 Usage (repository root):
   MUJOCO_GL=egl .venv/bin/python scripts/write_glyphs.py --chars 永你好世界 --fonts makemeahanzi,lxgw_wenkai \
-      --sizes 0.07 --planner direction --run phase4_demo --name demo --obs-dir runs/phase4_planning/demo
+      --sizes 0.07 --planner direction --technique ends --cache-dir data/generated/ur3/phase5_glyph_cache \
+      --run phase4_demo --name demo --obs-dir runs/phase4_planning/demo
 """
 
 import argparse
@@ -46,9 +56,13 @@ import numpy as np
 from draw_metrics.brush_episode_measures import DepthSummary, WidthSummary
 from draw_metrics.glyph_overlap import GlyphOverlap
 from glyph_sources.registered_font import RegistrationError
+from glyph_sources.glyph import Glyph
 from glyph_sources.source_set import GlyphSourceSet
 from ur3_draw.brush_planning.glyph_episode import LANGUAGE, GlyphEpisodeFactory, GlyphJob
+from ur3_draw.brush_planning.glyph_placement import GlyphPlacement
 from ur3_draw.brush_planning.glyph_planner import ADOPTED_MOTION, GlyphPlanner
+from ur3_draw.brush_planning.stroke_ends import StrokeEndAnalyzer, StrokeEndSettings
+from ur3_draw.brush_planning.stroke_technique import TechniqueSettings
 from ur3_draw.config.brush_config import BrushConfig
 from ur3_draw.runtime.brush_ink import BrushInk
 from ur3_draw.runtime.canonical_output import UR3CanonicalOutput
@@ -63,6 +77,7 @@ CAM_HIGH_SIZE: tuple[int, int] = (180, 320)  # as scripts/generate_ur3.py
 WRIST_SIZE: tuple[int, int] = (240, 320)
 MIN_FREE_MIB: int = 12288  # device memory that stays free (PROJECT.md)
 PROCESS_MIB: int = 512  # GPU memory of one rendering process, rounded up
+TECHNIQUES: tuple[str, str] = ("none", "ends")
 
 
 @dataclass(frozen=True)
@@ -100,6 +115,25 @@ class SampleTable:
         np.savez_compressed(path, **{k: np.concatenate(v) for k, v in self.columns.items()})
 
 
+def stroke_ends(analyzer: StrokeEndAnalyzer, glyph: Glyph, placement: GlyphPlacement) -> dict[str, np.ndarray]:
+    """Columns of `ends.npz` for the strokes of one glyph."""
+    rows: dict[str, list] = {}
+    for k, stroke in enumerate(glyph.strokes):
+        e = analyzer.analyze(stroke)
+        original = placement.to_painter(stroke.median[[0, -1]])
+        extended = placement.to_painter(e.median[[0, -1]])
+        values = dict(stroke=k, head_xy=original[0], tail_xy=original[1], extended_head_xy=extended[0],
+                      extended_tail_xy=extended[1], head_status=e.head_status.value, tail_status=e.tail_status.value,
+                      entry=e.entry.value, exit=e.exit.value, head_extension=e.head_extension * placement.size,
+                      tail_extension=e.tail_extension * placement.size,
+                      head_half_width=e.head_half_width * placement.size,
+                      body_half_width=e.body_half_width * placement.size,
+                      tail_half_width=e.tail_half_width * placement.size)
+        for key, value in values.items():
+            rows.setdefault(key, []).append(value)
+    return {key: np.array(value) for key, value in rows.items()}
+
+
 def jobs_of(chars: str, fonts: list[str], sizes: list[float]) -> list[GlyphJob]:
     jobs = []
     for size in sizes:
@@ -115,6 +149,16 @@ def main() -> None:
     parser.add_argument("--fonts", required=True, help="comma-separated source ids")
     parser.add_argument("--sizes", required=True, help="comma-separated em box sizes, m")
     parser.add_argument("--planner", choices=("naive", "direction"), required=True)
+    parser.add_argument("--technique", choices=TECHNIQUES, required=True)
+    technique_default = TechniqueSettings.default()
+    parser.add_argument("--contact-depth", type=float, default=technique_default.contact_depth)
+    parser.add_argument("--press-step", type=float, default=technique_default.press_step)
+    parser.add_argument("--reverse-length", type=float, default=technique_default.reverse_length)
+    parser.add_argument("--head-factor", type=float, default=technique_default.head_factor)
+    parser.add_argument("--head-dwell-rows", type=int, default=technique_default.head_dwell_rows)
+    parser.add_argument("--return-length", type=float, default=technique_default.return_length)
+    parser.add_argument("--tail-hold-rows", type=int, default=technique_default.tail_hold_rows)
+    parser.add_argument("--cache-dir", type=Path, help="registration cache root; registers anew without it")
     parser.add_argument("--brush", type=Path, default=REPOSITORY_ROOT / BRUSH)
     parser.add_argument("--plunge-step", type=float, default=ADOPTED_MOTION.plunge_step)
     parser.add_argument("--rise-step", type=float, default=ADOPTED_MOTION.rise_step)
@@ -135,9 +179,16 @@ def main() -> None:
 
     brush = BrushConfig.load(args.brush)
     cell = Workcell(REPOSITORY_ROOT, brush)
-    sources = GlyphSourceSet(GLYPH_ROOT, fonts, None)
+    sources = GlyphSourceSet(GLYPH_ROOT, fonts, args.cache_dir.resolve() if args.cache_dir else None)
     motion = dataclasses.replace(ADOPTED_MOTION, plunge_step=args.plunge_step, rise_step=args.rise_step,
                                  dwell_steps=args.dwell_steps, depth_lead_steps=args.depth_lead)
+    technique = None
+    if args.technique == "ends":
+        technique = TechniqueSettings(contact_depth=args.contact_depth, press_step=args.press_step,
+                                      reverse_length=args.reverse_length, head_factor=args.head_factor,
+                                      head_dwell_rows=args.head_dwell_rows, return_length=args.return_length,
+                                      tail_hold_rows=args.tail_hold_rows)
+    analyzer = StrokeEndAnalyzer(StrokeEndSettings.default())
     if args.replay_only:
         scene = DrawingRig.tool_scene(cell, 1, "brush")
         replay_ink = DrawingRig.tool_ink(cell, scene, "brush")
@@ -155,11 +206,12 @@ def main() -> None:
         output = UR3CanonicalOutput(run_dir / f"{args.name}.canonical.h5", LANGUAGE, backend, brush)
     if not isinstance(replay_ink, BrushInk):
         raise TypeError("the brush rig has no BrushInk")
-    factory = GlyphEpisodeFactory(GlyphPlanner(cell, motion, args.planner), replay_ink, rig)
+    factory = GlyphEpisodeFactory(GlyphPlanner(cell, motion, args.planner, technique), replay_ink, rig)
     setup_s = time.perf_counter() - t_start
 
     sample_table = SampleTable()
     row_table = SampleTable()
+    end_table = SampleTable()
     failures = []
     gpu_mib = 0
     with open(obs_dir / "episodes.jsonl", "w") as log:
@@ -177,6 +229,8 @@ def main() -> None:
                               actual=result.episode.arrays["press_depth"], stroke=result.plan.stroke_index)
             columns = result.samples.columns()
             sample_table.add(episode=np.full(len(result.samples.stroke), job.index), **columns)
+            ends = stroke_ends(analyzer, glyph, result.placement)
+            end_table.add(episode=np.full(len(glyph.strokes), job.index), **ends)
             t5 = time.perf_counter()
             if result.episode is not None and output is not None:
                 output.add(result.episode)
@@ -196,13 +250,15 @@ def main() -> None:
     sample_table.save(obs_dir / "samples.npz")
     if row_table.columns:
         row_table.save(obs_dir / "rows.npz")
+    if end_table.columns:
+        end_table.save(obs_dir / "ends.npz")
     validation = output.close() if output is not None else None
     if rig is not None:
         rig.close()
     (obs_dir / "failures.json").write_text(json.dumps(failures, ensure_ascii=False, indent=2) + "\n")
     summary = dict(jobs=len(jobs), failed=len(failures), setup_s=setup_s, wall_s=time.perf_counter() - t_start,
                    gpu_mib=gpu_mib, validation=validation, brush=asdict(brush), planner=factory.planner.planner_record,
-                   motion=asdict(motion), args={k: str(v) for k, v in vars(args).items()})
+                   motion=factory.planner.motion_record, args={k: str(v) for k, v in vars(args).items()})
     (obs_dir / "summary.json").write_text(json.dumps(summary, ensure_ascii=False, indent=2) + "\n")
     print(json.dumps(summary, ensure_ascii=False, indent=2))
 
