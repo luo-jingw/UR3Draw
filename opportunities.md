@@ -577,6 +577,8 @@ Technique templates for the dragged model, taken from the human-writing evidence
   `corner_technique.py` (fold press, orbit of the handle about the planted tip, twist only where it keeps the tip in
   the stroke; 转 without a stop; hook press, back-move and flick).
 
+The interfaces and flow are designed in the completed plan (`git show 6349f80:plan.md`).
+
 ## Expected Mechanism
 
 Hypothesis: templates taken from the written evidence, applied per stroke type on a footprint model that responds to
