@@ -756,3 +756,38 @@ File size, peak RSS and write time with each storage choice on one whole copy; t
 ## Promotion Condition
 
 Batch generation of sketch episodes for training data.
+
+# OPT-026
+
+Status: proposed
+
+Area: runtime rendering (`ur3_draw/runtime/camera_renderer.py`, `ur3_draw/scene/sheet_spec.py`)
+
+## Observation
+
+A cProfile of 2,167 rows of a pencil episode (`runs/sketch/profile/arm60.prof`) spends 4.97 s of the 9.43 s episode
+loop in `mjr_uploadTexture` (3,170 calls): `CameraRenderer` keeps one OpenGL context per camera, so every pen-down
+step uploads the paper texture twice, and the texture is 2,048 × 2,048 texels (12.6 MB with mipmaps). Rendering takes
+2.2 s, `mj_step` 0.99 s, `PencilInk.update` 0.60 s.
+
+## Opportunity
+
+- One shared OpenGL context and `MjrContext` for all cameras of a `CameraRenderer` (one upload per step), each camera
+  with its own scene, camera and viewport;
+- a display factor for the paper texture (texture side = raster side / factor, power of two).
+
+## Expected Mechanism
+
+Hypothesis: the shared context halves the upload time with bitwise-equal images (about 1.4× faster loop); a factor of
+2–4 cuts the remaining upload 4–16× (about 2× faster loop in total) with small changes to the camera images and none to
+`paper_tone` / `paper_mask`.
+
+## Required Evidence
+
+Bitwise comparison of camera frames for the shared context; rows/s; per-pixel image differences (mean, p99, wrist
+crops) per factor for pencil and brush.
+
+## Promotion Condition
+
+The data-generation speed matters enough to accept the change, and for the factor, small changes to the camera images.
+

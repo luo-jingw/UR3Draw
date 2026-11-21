@@ -719,7 +719,8 @@ Line character measures:
 
 ### `scripts/sketch_episode_video.py`
 
-`sketch_episode_video.py <canonical.h5> <episode> <title> <subtitle> <out.mp4> [--every 10] [--sigma 0.002]`: cam_high
+`sketch_episode_video.py <canonical.h5> <episode> <title> <subtitle> <out.mp4> [--every 10] [--sigma 0.002]
+[--original <image file>] [--plain]`: cam_high
 (640 × 360) and the wrist camera (480 × 360) on the left; on the right a 2 × 2 grid of 340 px panels of the drawing
 box: the drawing rebuilt row by row with the episode's own `PencilInk` (the file's pencil) from `obs/pen_tip_world`
 (row t ≥ 1 updates with the tip after step t − 1, so frame t shows what the cameras show), the target, and both
@@ -727,6 +728,15 @@ blurred at `--sigma`, with the live blurred MAE and correlation; a circle marks 
 blue above). One frame per `--every` rows at 40 fps (20× at `--every 10`), the last frame held 4 s and saved as
 `<out>.last.png`. At the end it prints the pixels where the rebuilt `paper_tone` differs from `arrays/paper_tone` and
 the largest difference between the rebuilt box scores and the stored `blurred_scores`.
+
+Per frame the drawing is blurred once (panel and live score); the target is blurred once per video; the live score
+is the MAE and Pearson r of the two blurred images (the formulas of `BlurredTone.compare`, without SSIM). Measured on
+`still_life_002` of `data/generated/ur3/sketch_hatchdir4/` (32,264 rows, `--every 20`, 1,775 frames): 284 s before
+this (three blurs and an SSIM per frame) and 128 s after, with byte-identical video files (same MD5); the remaining
+time is mostly that blur, the panel resizes and the ink rebuild (`runs/sketch/profile/video_after.prof`).
+
+`--plain` drops the blurred row and the live score and shows the drawing and the target (or original) as two 520 px
+panels: 79–86 s for the three `sketch_hatchdir4` copies, three processes at once (`runs/sketch/hatchdir4/video_plain/`).
 
 `--original <image file>` (targets loaded with `ImageFileTarget`): the script loads the file again at the stored
 target's side and requires its `darkness_uint8()` to equal `arrays/target_image` (`ValueError` otherwise); the upper

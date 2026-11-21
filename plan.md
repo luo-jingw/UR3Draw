@@ -1,6 +1,6 @@
 # Plan
 
-Plan Status: proposed
+Plan Status: completed
 
 # Problem
 
@@ -22,13 +22,11 @@ Plan Status: proposed
 
 ## Problem
 
-Data generation and video rendering spend most of their time on avoidable work: duplicate texture uploads, an
-oversized display texture, and repeated full-resolution blurs and SSIM per video frame.
+Video rendering spends most of its time on repeated full-resolution blurs and SSIM per frame. (The episode-loop
+speed-ups are recorded in `opportunities.md` → OPT-026.)
 
 ## Goal
 
-- Episode loop at least 1.5× faster with bitwise-equal camera images (shared context), and a measured speed / image
-  difference table for smaller paper textures, from which a default is chosen;
 - video rendering at least 3× faster with the same frames except the live score text (same final scores);
 - every change validated by rows/s or wall time and by image or array comparisons against the current outputs.
 
@@ -36,57 +34,48 @@ oversized display texture, and repeated full-resolution blurs and SSIM per video
 
 ## Modules
 
-- `ur3_draw/runtime/camera_renderer.py`: offscreen rendering of the model cameras.
-- `ur3_draw/scene/sheet_spec.py`: paper texture size (`paper_texture_size`).
 - `scripts/sketch_episode_video.py`: the copy video.
 
 ## Responsibilities
 
-- `CameraRenderer`: one OpenGL context and `MjrContext` for all cameras, each camera with its own `MjvScene`,
-  `MjvCamera` and viewport; `upload_texture` uploads once.
-- `paper_texture_size`: texture side as the raster side divided by a display factor, rounded to a power of two.
-- Video script: per frame one blur of the drawing (for the panel and the score), the target blur computed once; MAE and
-  r only.
+- Per frame one blur of the drawing, shared by the panel and the live score; the target's blur computed once; the
+  live score is MAE and r of the two blurred images (the formulas of `BlurredTone.compare`).
+- `--plain`: drawing and target (or original) panels only, larger, no blurred row and no live score.
 
 ## State Ownership
 
-- OpenGL context and textures: `CameraRenderer`.
-- Paper texels: `PencilInk` / `BrushInk` (unchanged; they already map texels to raster pixels for any texture size).
+- All state is local to one script run.
 
 # Interface
 
 ## Interfaces
 
-- `CameraRenderer(model, sizes)` unchanged in signature; `render`, `upload_texture`, `close` unchanged.
-- `paper_texture_size(raster_shape, display_factor: int)`; the factor comes from the tool config (pencil, brush).
-- `scripts/sketch_episode_video.py` unchanged in options.
+- `scripts/sketch_episode_video.py <canonical.h5> <episode> <title> <subtitle> <out.mp4> [--every] [--sigma]
+  [--original] [--plain]`.
 
 ## Inputs
 
-- Model, camera sizes; raster shape and display factor.
+- The stored episode (unchanged).
 
 ## Outputs
 
-- Camera images (bitwise equal for the shared context; measured differences for smaller textures).
+- The video and `<out>.last.png`; the printed rebuild and stored-score checks (unchanged).
 
 ## State Changes
 
-- One GL context per renderer instead of one per camera.
+- None.
 
 # Flow
 
 ## Main Flow
 
-`EpisodeRunner.run` → `DrawingEnv.step` → ink update → `CameraRenderer.upload_texture` (once) → `observe` →
-`CameraRenderer.render` per camera into the shared offscreen buffer with that camera's viewport.
+Rebuild the ink row by row as now; at each frame row crop the drawing box, blur it once (not in `--plain`), draw the
+panels, write the frame.
 
 # Code Mapping
 
 ## Modules
 
-- Renderer → `ur3_draw/runtime/camera_renderer.py`
-- Texture size → `ur3_draw/scene/sheet_spec.py`, tool configs (`configs/pencil.json`, `configs/brush*.json`) and their
-  dataclasses (`ur3_draw/config/pencil_config.py`, `brush_config.py`)
 - Video → `scripts/sketch_episode_video.py`
 
 ## Interfaces
@@ -95,82 +84,20 @@ oversized display texture, and repeated full-resolution blurs and SSIM per video
 
 ## State
 
-- GL context → `camera_renderer.py`.
+- None.
 
 # Implementation
 
 ## Phase 1
 
-Phase Status: pending
+Phase Status: completed
 
 Round: 1
 
 ### Goal
 
-Shared OpenGL context in `CameraRenderer`.
-
-### Files
-
-`ur3_draw/runtime/camera_renderer.py`.
-
-### Structures
-
-`CameraView` without its own GL context.
-
-### Affected Modules
-
-Runtime rendering.
-
-### Dependencies
-
-None.
-
-### Observation
-
-Camera frames of a short pencil episode and a brush episode bitwise equal to the current renderer; rows/s of the
-2,167-row profile episode before and after; GPU memory per process.
-
-## Phase 2
-
-Phase Status: pending
-
-Round: 2
-
-### Goal
-
-Display factor for the paper texture; measure upload time, rows/s and camera-image differences (mean absolute and
-p99 per pixel, crops of the wrist view) at factors 1, 2 and 4 for pencil and brush; choose the default.
-
-### Files
-
-`ur3_draw/scene/sheet_spec.py`, `ur3_draw/config/pencil_config.py`, `ur3_draw/config/brush_config.py`, configs.
-
-### Structures
-
-Config field `display_factor`.
-
-### Affected Modules
-
-Scene, tool configs.
-
-### Dependencies
-
-Phase 1.
-
-### Observation
-
-Table per factor; with factor 1 the episode is bitwise equal to Phase 1; `paper_tone` / `paper_mask` are unchanged at
-every factor (they are the raster, not the texture).
-
-## Phase 3
-
-Phase Status: pending
-
-Round: 1
-
-### Goal
-
-Video script: one blur per frame shared by panel and score, target blur once, MAE and r without SSIM.
+Video script: one blur per frame shared by panel and score, target blur once, MAE and r without SSIM; option
+`--plain` for a layout without the blurred row and the score (drawing and target or original side by side, larger).
 
 ### Files
 

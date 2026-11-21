@@ -4,7 +4,7 @@ the live blurred MAE and correlation of drawing against target.
 
 Usage (repository root):
   MUJOCO_GL=egl .venv/bin/python scripts/sketch_episode_video.py <canonical.h5> <episode> <title> <subtitle> \
-      <out.mp4> [--every 10] [--sigma 0.002] [--original <image file>]
+      <out.mp4> [--every 10] [--sigma 0.002] [--original <image file>] [--plain]
 
 `<episode>` is a group under `episodes` (e.g. `ep_0`) written by `scripts/write_sketches.py`: it needs
 `arrays/target_image` (uint8 darkness) and the attribute `placement` (`top_left_xy`, `size`: the drawing box in the
@@ -16,8 +16,12 @@ model, `PencilInk` of the pencil scene (`DrawingRig.tool_ink`), reset before row
 `obs/pen_tip_world[t]`, the tip after step t - 1, so frame t shows the graphite of steps 0 ... t - 1 as the cameras
 do; a circle marks the tip (red below the paper top, blue above). Drawing box and target as in
 `SketchEpisodeFactory` (`SketchBox`: the box window of the paper raster, the target bilinear at its pixel centres);
-blur and scores are `BlurredTone` at `--sigma`. Panels show paper (`PAPER_RGB`) mixed with the pencil's
-`graphite_rgb` by the darkness.
+blur is `BlurredTone.blur` at `--sigma`: the target is blurred once, the drawing once per frame, and the live score is
+the MAE and Pearson r of these two blurred images (the formulas of `BlurredTone.compare`, without its SSIM). Panels
+show paper (`PAPER_RGB`) mixed with the pencil's `graphite_rgb` by the darkness.
+
+`--plain` drops the blurred row and the live score: the right side holds the drawing and the target (or original) as
+two `PLAIN_PANEL` px panels side by side; nothing is blurred per frame.
 
 `--original` names the image file the episode's target was loaded from with `ImageFileTarget`
 (`sketch_targets/image_file.py`). The file is loaded again at the stored target's side; its `darkness_uint8()` must
@@ -43,7 +47,7 @@ import h5py
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
-from draw_metrics.blurred_tone import BlurredTone
+from draw_metrics.blurred_tone import CONSTANT_RANGE, BlurredTone
 from sketch_targets.image_file import ALPHA_MODES, ImageFileSource, ImageFileTarget
 from ur3_draw.brush_planning.glyph_placement import GlyphPlacement
 from ur3_draw.config.brush_config import BrushConfig
@@ -66,6 +70,8 @@ PANEL: int = 340  # px, side of a drawing-box panel
 PANEL_GAP: int = 16  # px between panels
 LABEL_H: int = 36  # px above a panel row
 FRAME_PX: tuple[int, int] = (LEFT_W + 2 * PANEL + 50, HEADER + 2 * PANEL + 130)
+PLAIN_PANEL: int = 520  # px, side of a panel with --plain
+PLAIN_FRAME_PX: tuple[int, int] = (LEFT_W + 2 * PLAIN_PANEL + 3 * PANEL_GAP, HEADER + 2 * CAM_HIGH_PX[1])
 FPS: float = 40.0
 HOLD_S: float = 4.0
 CRF: int = 22
@@ -135,13 +141,31 @@ class OriginalPanel:
 class PanelPainter:
     """Darkness images of the drawing box as panel images."""
 
-    def __init__(self, pencil: PencilConfig) -> None:
+    def __init__(self, pencil: PencilConfig, side: int) -> None:
         self.graphite = np.array(pencil.graphite_rgb, dtype=np.float32) * np.float32(TONE_SCALE)
+        self.side = side
 
     def image(self, darkness: np.ndarray) -> Image.Image:
         d = darkness[..., None].astype(np.float32)
         rgb = (PAPER_RGB * (1.0 - d) + self.graphite * d).clip(0, 255).astype(np.uint8)
-        return Image.fromarray(rgb).resize((PANEL, PANEL), Image.LANCZOS)
+        return Image.fromarray(rgb).resize((self.side, self.side), Image.LANCZOS)
+
+
+class LiveScore:
+    """MAE and Pearson r of a blurred drawing against the blurred target, as `BlurredTone.compare` computes them."""
+
+    def __init__(self, target_blurred: np.ndarray) -> None:
+        self.target = target_blurred
+        self.target_centred = target_blurred - target_blurred.mean()
+        self.target_norm = float(np.sum(self.target_centred * self.target_centred))
+
+    def scores(self, drawn_blurred: np.ndarray) -> tuple[float, float]:
+        mae = float(np.mean(np.abs(drawn_blurred - self.target)))
+        if np.ptp(drawn_blurred) <= CONSTANT_RANGE or np.ptp(self.target) <= CONSTANT_RANGE:
+            return mae, float("nan")
+        centred = drawn_blurred - drawn_blurred.mean()
+        r = float(np.sum(centred * self.target_centred) / np.sqrt(np.sum(centred * centred) * self.target_norm))
+        return mae, r
 
 
 def main() -> None:
@@ -154,6 +178,7 @@ def main() -> None:
     parser.add_argument("--every", type=int, default=10, help="observation rows per video frame")
     parser.add_argument("--sigma", type=float, default=SIGMAS[0], help="m, blur of the lower panels and the score")
     parser.add_argument("--original", type=Path, help="image file of the target (ImageFileTarget); shown in colour")
+    parser.add_argument("--plain", action="store_true", help="drawing and target only, no blurred row or score")
     args = parser.parse_args()
     f = h5py.File(args.canonical, "r")
     stored = StoredSketch.read(f, args.episode)
@@ -167,18 +192,21 @@ def main() -> None:
     box = SketchBox(cell, pencil, stored.placement)
     n = box.rows.stop - box.rows.start
     target = box.resample(stored.target_image.astype(np.float32) / np.float32(TONE_SCALE))
-    painter = PanelPainter(pencil)
+    panel = PLAIN_PANEL if args.plain else PANEL
+    painter = PanelPainter(pencil, panel)
     target_panel = painter.image(target)
     target_label, target_blur_label = "目标图", "目标图模糊后"
     if args.original is not None:
-        target_panel = OriginalPanel.image(args.original, stored.target_image)
+        target_panel = OriginalPanel.image(args.original, stored.target_image).resize((panel, panel), Image.LANCZOS)
         target_label, target_blur_label = "原图", "原图转灰度后模糊"
-    target_blur_panel = painter.image(BlurredTone.blur(target, args.sigma, pencil.paper_px_per_m))
-    live = BlurredTone((args.sigma,))
+    target_blurred = BlurredTone.blur(target, args.sigma, pencil.paper_px_per_m)
+    target_blur_panel = painter.image(target_blurred)
+    live = LiveScore(target_blurred)
     font = ImageFont.truetype(str(LABEL_FONT), 22, index=LABEL_FONT_INDEX)
     small = ImageFont.truetype(str(LABEL_FONT), 16, index=LABEL_FONT_INDEX)
     speed = args.every * FPS / stored.control_freq
-    frame_size = (FRAME_PX[0] + FRAME_PX[0] % 2, FRAME_PX[1] + FRAME_PX[1] % 2)
+    size = PLAIN_FRAME_PX if args.plain else FRAME_PX
+    frame_size = (size[0] + size[0] % 2, size[1] + size[1] % 2)
     args.out.parent.mkdir(parents=True, exist_ok=True)
     encoder = subprocess.Popen([str(FFMPEG), "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s",
                                 f"{frame_size[0]}x{frame_size[1]}", "-r", f"{FPS:g}", "-i", "-", "-c:v", "libx264",
@@ -202,12 +230,11 @@ def main() -> None:
         if tone is None:
             raise TypeError("PencilInk records no paper tone")
         drawn = box.crop(tone).astype(np.float64) / TONE_SCALE
-        score = live.compare(drawn, target, pencil.paper_px_per_m).scales[0]
         drawn_panel = painter.image(drawn)
         mark = ImageDraw.Draw(drawn_panel)
         tip = raster.world_to_px(stored.tip_world[t][:2]) - np.array([box.rows.start, box.cols.start])
-        x, y = tip[1] * PANEL / n, tip[0] * PANEL / n
-        if 0 <= x < PANEL and 0 <= y < PANEL:
+        x, y = tip[1] * panel / n, tip[0] * panel / n
+        if 0 <= x < panel and 0 <= y < panel:
             colour = PRESSED_RGB if stored.tip_world[t][2] < paper_top else LIFTED_RGB
             mark.ellipse([x - TIP_MARK, y - TIP_MARK, x + TIP_MARK, y + TIP_MARK], outline=colour, width=3)
         image = Image.new("RGB", frame_size, BACKGROUND_RGB)
@@ -215,17 +242,19 @@ def main() -> None:
         image.paste(Image.fromarray(stored.wrist[t]).resize(WRIST_PX, Image.BILINEAR),
                     ((LEFT_W - WRIST_PX[0]) // 2, HEADER + CAM_HIGH_PX[1]))
         image.paste(drawn_panel, (x0, y0))
-        image.paste(target_panel, (x0 + PANEL + PANEL_GAP, y0))
-        image.paste(painter.image(BlurredTone.blur(drawn, args.sigma, pencil.paper_px_per_m)),
-                    (x0, y0 + PANEL + LABEL_H))
-        image.paste(target_blur_panel, (x0 + PANEL + PANEL_GAP, y0 + PANEL + LABEL_H))
+        image.paste(target_panel, (x0 + panel + PANEL_GAP, y0))
         draw = ImageDraw.Draw(image)
         draw.text((x0, y0 - 24), "机械臂画出的（红圈落笔，蓝圈抬笔）", fill=LABEL_RGB, font=small)
-        draw.text((x0 + PANEL + PANEL_GAP, y0 - 24), target_label, fill=LABEL_RGB, font=small)
-        draw.text((x0, y0 + PANEL + 12), f"模糊后（σ = {args.sigma * 1e3:g} mm）", fill=LABEL_RGB, font=small)
-        draw.text((x0 + PANEL + PANEL_GAP, y0 + PANEL + 12), target_blur_label, fill=LABEL_RGB, font=small)
-        score_text = f"模糊后平均误差 {score.mae:.3f}　相关系数 {score.correlation:.3f}"
-        draw.text((x0, y0 + 2 * PANEL + LABEL_H + 10), score_text, fill=SCORE_RGB, font=font)
+        draw.text((x0 + panel + PANEL_GAP, y0 - 24), target_label, fill=LABEL_RGB, font=small)
+        if not args.plain:
+            drawn_blurred = BlurredTone.blur(drawn, args.sigma, pencil.paper_px_per_m)
+            image.paste(painter.image(drawn_blurred), (x0, y0 + PANEL + LABEL_H))
+            image.paste(target_blur_panel, (x0 + PANEL + PANEL_GAP, y0 + PANEL + LABEL_H))
+            draw.text((x0, y0 + PANEL + 12), f"模糊后（σ = {args.sigma * 1e3:g} mm）", fill=LABEL_RGB, font=small)
+            draw.text((x0 + PANEL + PANEL_GAP, y0 + PANEL + 12), target_blur_label, fill=LABEL_RGB, font=small)
+            mae, correlation = live.scores(drawn_blurred)
+            score_text = f"模糊后平均误差 {mae:.3f}　相关系数 {correlation:.3f}"
+            draw.text((x0, y0 + 2 * PANEL + LABEL_H + 10), score_text, fill=SCORE_RGB, font=font)
         draw.text((12, 6), args.title, fill=TEXT_RGB, font=font)
         draw.text((12, 36), f"{args.subtitle}   step {t + 1}/{steps}   {stored.control_freq:.0f} Hz 录制，{speed:g} 倍速",
                   fill=SUBTITLE_RGB, font=small)
