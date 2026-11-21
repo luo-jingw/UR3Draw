@@ -297,22 +297,23 @@ What a new contributor must read or know before making the first change.
     from the headlight.
   - `BlurredTone.compare` takes about 0.46 s per 800 × 800 pair at σ 2 / 4 / 8 mm, almost all of it Gaussian blurs;
     `scripts/check_blurred_tone.py` writes `runs/sketch/phase3/` in about 33 s.
-  - Sketch planning (`docs/sketch_planning.md`): plan, build and replay of one target take about 3 s; the 24-target
-    replay takes about 40 s with 6 processes. Phase 4 scratch tools are in `runs/sketch/phase4/scripts/`; the crop of
-    `paper_tone` to the drawing box and the resampling of the target are `SketchBox`
-    (`ur3_draw/sketch_planning/sketch_episode.py`).
+  - Sketch planning (`docs/sketch_planning.md`): plans are deterministic (no random draws), and so are the arm
+    episodes written from them (two processes give bitwise-equal files). Plan, build and replay of one target take
+    about 3.1 s; the 24-target replay takes about 65 s with 6 processes on a loaded machine. Phase 4 scratch tools are
+    in `runs/sketch/phase4/scripts/`; the crop of `paper_tone` to the drawing box and the resampling of the target are
+    `SketchBox` (`ur3_draw/sketch_planning/sketch_episode.py`).
   - Sketch episodes: `scripts/write_sketches.py` (`docs/sketch_planning.md` → Episodes) and
-    `scripts/sketch_episode_video.py`. `--replay-only` takes about 0.9 GB RSS per process; 24 targets at the defaults
-    take 55–107 s per process with 16 in parallel. On the arm, a rule-based whole copy is 18–23k rows, 90–120 s,
-    0.86–1.07 GB on disk and 7.9–9.8 GiB peak RSS; an optimised one 26–30k rows, 112–163 s plus 39–52 s of
-    optimisation, 1.24–1.46 GB and 11.4–13.5 GiB. Both take 486 MiB of GPU memory and about 47 KB per row (camera
-    images are 98.6 % of still_life_012); two arm processes run at 178–272 steps/s each. The video script takes 6–8 min and about 1.0 GB RSS
-    per whole copy at `--every 10`. Phase 6 scratch tools: `runs/sketch/phase6/scripts/`; kept episodes:
-    `data/generated/ur3/sketch_phase6/` (2.1 GB). The earlier scratch tools in `runs/sketch/video/`
-    (`value_scale.py`, `pencil_video.py`, `copy_episode.py`, `copy_video.py`; episodes in
-    `data/generated/ur3/sketch_video/`) resample the target with PIL bilinear, so their stored scores differ slightly
-    from `SketchBox` scores.
-  - `StrokeOptimizer` (`OptimizerSettings.default()`): about 39 s per target at 450 strokes on one core
-    (`OMP_NUM_THREADS=1`); the Phase 5 run of 24 targets × 3 budgets took 447 s with 12 workers. Its
-    `builder_force` must equal the force given to `SketchTargetBuilder`. Phase 5 scratch tools and the
-    rule-based baseline dump: `runs/sketch/phase5/scripts/`, `runs/sketch/phase5/baseline/plans.npz`.
+    `scripts/sketch_episode_video.py`. `--replay-only` takes about 0.9 GB RSS per process and 53–150 s for 24 targets
+    per process with 16 in parallel. On the arm, a rule-based whole copy is 18–24k rows, 88–163 s, 0.85–1.07 GB on disk
+    and 7.9–10.1 GiB peak RSS; an optimised one 23–30.5k rows, 107–192 s plus 39–53 s of optimisation, 1.05–1.45 GB
+    and 9.8–13.5 GiB. Both take 486 MiB of GPU memory and about 47 KB per row (camera images are 98.6 % of
+    still_life_012); three arm processes run at 147–284 steps/s each. The video script takes 4.5–5.3 min and about
+    1.0 GB RSS per whole copy at `--every 15`. Scratch tools of the current measurements:
+    `runs/sketch/deterministic/scripts/` (raw output beside them); kept episodes:
+    `data/generated/ur3/sketch_deterministic/` (4.0 GB: still_life_012 and 002, rule-based and optimised).
+    `data/generated/ur3/sketch_phase6/`, `data/generated/ur3/sketch_video/` and `runs/sketch/phase5/baseline/plans.npz`
+    hold plans and episodes of the earlier jittered hatching; the scratch tools in `runs/sketch/video/` resample the
+    target with PIL bilinear, so their stored scores differ slightly from `SketchBox` scores.
+  - `StrokeOptimizer` (`OptimizerSettings.default()`): about 38 s per target at 450 strokes on one core
+    (`OMP_NUM_THREADS=1`); 24 targets × 3 budgets take about 450 s with 12 workers. Its `builder_force` must equal the
+    force given to `SketchTargetBuilder`. Phase 5 scratch tools: `runs/sketch/phase5/scripts/`.

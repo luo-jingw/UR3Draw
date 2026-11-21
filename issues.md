@@ -1443,14 +1443,14 @@ Area: sketch planning tone (`ur3_draw/sketch_planning/hatching.py`)
 
 ## Observation
 
-The default rule-based plans (8 levels, 450 strokes, 0.6 mm mark) are lighter than the targets: mean darkness 0.243
-against 0.433 over the 24 targets, blurred MAE 0.189 at every sigma while the correlation stays 0.971 / 0.979 / 0.985
-at 2 / 4 / 8 mm. The MAE falls linearly with the budget (0.261 / 0.189 / 0.133 at 300 / 450 / 600 strokes) at
-constant correlation; 600 strokes cost 29 % more rows and densify the darkest regions. Even without a budget, eight
+The default rule-based plans (8 levels, 450 strokes, 0.6 mm mark) are lighter than the targets: mean darkness 0.244
+against 0.433 over the 24 targets, blurred MAE 0.188 at every sigma while the correlation stays 0.976 / 0.981 / 0.985
+at 2 / 4 / 8 mm. The MAE falls linearly with the budget (0.259 / 0.188 / 0.130 at 300 / 450 / 600 strokes) at
+constant correlation; 600 strokes cost 32 % more rows and densify the darkest regions. Even without a budget, eight
 hatch directions at the 1.2 mm minimum gap cap darkness at about 0.70 against target shadows of 0.80–1.0. At budgets
 of 300 and below, star-like knots remain where eight directions cross at wide spacing. On the arm (8 targets) the
-rule-based drawing is a further 0.005 lighter than its replay (MAE +0.0046 to +0.0051 at 2 mm). `StrokeOptimizer`
-reaches the target's tone at the same budget (mean 0.405, MAE 0.049 / 0.035 / 0.028) but changes the line character
+rule-based drawing is a further 0.005 lighter than its replay (MAE +0.0045 to +0.0051 at 2 mm). `StrokeOptimizer`
+reaches the target's tone at the same budget (mean 0.405, MAE 0.048 / 0.034 / 0.028) but changes the line character
 (ISSUE-045), so the default stays rule-based.
 
 ## Impact
@@ -1459,8 +1459,8 @@ MAE of the default sketches is dominated by the overall lightness, not by the to
 
 ## Evidence
 
-`docs/sketch_planning.md` → Stroke budget, Settings grid, Chosen defaults; `runs/sketch/phase6/grid_tables.md`,
-`runs/sketch/phase6/arm_tables.md`.
+`docs/sketch_planning.md` → Stroke budget, Settings grid, Chosen defaults; `runs/sketch/deterministic/grid_tables.md`,
+`runs/sketch/deterministic/arm_tables.md`.
 
 ## Hypotheses
 
@@ -1483,19 +1483,19 @@ Area: budgeted stroke optimisation (`ur3_draw/sketch_planning/stroke_optimizer.p
 ## Observation
 
 The squared blurred loss trades line character for tone where the budget cannot reach the target's darkness. At 450
-strokes the correlation at 2 mm falls from 0.971 to 0.948 (per target −0.064 to +0.007) while the MAE falls 0.189 →
-0.049; at 300 and 150 strokes it falls to 0.872 and 0.649, and at 150 strokes the hatching becomes a web of long lines
+strokes the correlation at 2 mm falls from 0.976 to 0.947 (per target −0.098 to +0.006) while the MAE falls 0.188 →
+0.048; at 300 and 150 strokes it falls to 0.856 and 0.614, and at 150 strokes the hatching becomes a web of long lines
 (median 76 mm) with the backdrop band lost. On the arm, still_life_012 (dark backdrop and black shadows) drew long
-lines across the lit table and radial knots in the shadows (MAE 0.212 → 0.073, r 0.990 → 0.972), while
-still_life_002 kept parallel layers (MAE 0.038 → 0.027). Forces saturate: 94–100 % of optimised strokes sit at the
-16 N maximum (8 mm depth); the arm tracked 8 mm with executed − planned depth p5 −0.50 mm, p95 +0.45 mm. Over
-the 24 targets the share of hatch length drawn outside the tone region of its layer is 0.271 / 0.167 / 0.104 for the
-optimiser at 300 / 450 / 600 strokes against 0.009 for the rule-based plans, and the optimiser lowers the correlation
-at 2 mm by 0.089 / 0.023 / 0.009 per target on average; at 600 strokes the web of long lines across the lit table
-remains on still_life_005 and 012. The highlights stay almost empty (share of drawn darkness where the target blurred at
-2 mm is below 0.15: 0.0050 / 0.0025 / 0.0023 against 0.0024–0.0026), so the lines cross mid-tones such as the lit
-table (0.20–0.25), not highlights. On the arm (8 targets at 450) the optimised tone equals its replay tone
-(|ΔMAE| ≤ 0.0005 at 2 mm).
+lines across the lit table and radial knots in the shadows (MAE 0.211 → 0.072, r 0.993 → 0.973), while
+still_life_002 kept parallel layers with a few lines across the lit cylinder (MAE 0.036 → 0.024, r 0.975 → 0.963).
+Forces saturate: 92–100 % of optimised strokes sit at the 16 N maximum (8 mm depth); the arm tracked 8 mm with
+executed − planned depth p5 −0.50 mm, p95 +0.41 to +0.45 mm. Over the 24 targets the share of hatch length drawn
+outside the tone region of its layer is 0.264 / 0.161 / 0.102 for the optimiser at 300 / 450 / 600 strokes against at
+most 0.0001 for the rule-based plans, and the optimiser lowers the correlation at 2 mm by 0.115 / 0.029 / 0.010 per
+target on average; at 600 strokes the web of long lines across the lit table remains on still_life_005. The highlights
+stay almost empty (share of drawn darkness where the target blurred at 2 mm is below 0.15: 0.0045 / 0.0024 / 0.0025
+against 0.0021–0.0023), so the lines cross mid-tones such as the lit table (0.20–0.25), not highlights. On the arm
+(8 targets at 450) the optimised tone equals its replay tone (|ΔMAE| ≤ 0.0004 at 2 mm).
 
 ## Impact
 
@@ -1503,9 +1503,10 @@ Optimised plans match the tone better but can stop reading as a hatched sketch o
 
 ## Evidence
 
-`docs/sketch_planning.md` → Stroke optimiser; `runs/sketch/phase5/final/` (tables, sheets);
-`data/generated/ur3/sketch_video/copies_v2_optimized.canonical.h5`, `runs/sketch/video/copy_opt_012.mp4`;
-`runs/sketch/phase6/grid_tables.md` (outside share), `runs/sketch/phase6/video/still_life_012_opt.mp4`.
+`docs/sketch_planning.md` → Stroke optimiser, Settings grid; `runs/sketch/deterministic/phase5/final/`,
+`runs/sketch/deterministic/grid_tables.md` (outside share);
+`data/generated/ur3/sketch_deterministic/still_life_{012,002}_opt.canonical.h5`,
+`runs/sketch/deterministic/video/still_life_012_opt.mp4`.
 
 ## Hypotheses
 
@@ -1529,12 +1530,13 @@ Area: pencil press-depth tracking (`ur3_draw/sketch_planning/sketch_target_build
 
 ## Observation
 
-On the arm, rows where the planned press depth changes (plunge, rise, or a force change between strokes) press
-shallower than planned: on still_life_012 the executed − planned depth over those rows has p5 / median / p95 of
-−0.84 / −0.33 / +0.41 mm (rule-based, 4 mm depth) and −0.87 / −0.33 / +0.50 mm (optimised, up to 8 mm), against
-−0.29 / −0.01 / 0.00 mm on rows of constant planned depth. Over 8 targets the signed p5 is −0.48 to −0.50 mm; at the
-optimiser's 8 mm depth the p95 is +0.41 to +0.45 mm. The rule-based arm drawings are 0.005 lighter than their replays
-(MAE at 2 mm), the optimised ones within 0.0005.
+On the arm, rows whose planned press depth differs from the previous or the next row (plunge, rise, or a force change
+between strokes) press shallower than planned: on still_life_012 the executed − planned depth over those rows has
+p5 / median / p95 of −0.84 / −0.33 / +0.41 mm (rule-based, 4 mm depth) and −0.87 / −0.33 / +0.50 mm (optimised, up to
+8 mm), against −0.29 / −0.01 / 0.00 mm on pressed rows whose planned depth equals both neighbours. Over 8 targets
+the signed p5 is −0.45 to −0.49 mm rule-based and −0.50 mm optimised; at the optimiser's 8 mm depth the p95 is +0.41
+to +0.45 mm. The rule-based arm drawings are 0.005 lighter than their replays (MAE at 2 mm), the optimised ones within
+0.0004.
 
 ## Impact
 
@@ -1542,8 +1544,9 @@ Stroke ends draw lighter than planned; small at the current settings, larger for
 
 ## Evidence
 
-`runs/sketch/phase6/arm_tables.md`; `data/generated/ur3/sketch_phase6/still_life_012_{rule,opt}.canonical.h5`
-(`arrays/press_depth`, `arrays/press_depth_planned`).
+`runs/sketch/deterministic/arm_tables.md`;
+`data/generated/ur3/sketch_deterministic/still_life_012_{rule,opt}.canonical.h5` (`arrays/press_depth`,
+`arrays/press_depth_planned`).
 
 ## Hypotheses
 

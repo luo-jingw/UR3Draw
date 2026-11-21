@@ -671,12 +671,12 @@ Area: sketch planning motion (`ur3_draw/sketch_planning/`)
 
 ## Observation
 
-A default whole copy draws about 14 m of line in 441 strokes over about 20.5k rows (rows every 1 mm, travel share
-0.15); graphite is deposited per sliding length, so the replay tone does not depend on the row spacing
-(`docs/sketch_planning.md`, `docs/ur3_pencil.md`). At 2 mm per row the replay tone is unchanged (MAE +0.0004 to
-+0.0021) with 31–38 % fewer rows and about 40 % less arm time, but on the arm (8 targets) the arm − replay MAE gap
-doubles (+0.0089 against +0.0049), the mean tip error rises from 1.50 to 2.27 mm and pen-down coverage falls from
-0.986 to 0.889 (`docs/sketch_planning.md` → Arm).
+A default whole copy draws about 14.3 m of line in 441 strokes over about 20.6k rows (rows every 1 mm, travel share
+0.145); graphite is deposited per sliding length, so the replay tone does not depend on the row spacing
+(`docs/sketch_planning.md`, `docs/ur3_pencil.md`). At 2 mm per row the replay tone is unchanged (MAE +0.0005 to
++0.0019) with 31–38 % fewer rows and about 38 % less arm time, but on the arm (8 targets) the arm − replay MAE gap
+nearly doubles (+0.0087 against +0.0048), the mean tip error rises from 1.50 to 2.27 mm and pen-down coverage falls
+from 0.987 to 0.883 (smallest of the 8 targets; `docs/sketch_planning.md` → Arm).
 
 ## Opportunity
 
@@ -734,8 +734,9 @@ Area: pencil sketch episodes (`scripts/write_sketches.py`)
 
 ## Observation
 
-A whole-copy episode at the defaults is about 21k rows, 0.86–1.07 GB and 90–120 s on the arm; the two camera
-streams are 98.6 % of the bytes of still_life_012 (about 47 KB per row) and the episode holds them in memory (7.9–9.8 GiB peak RSS).
+A whole-copy episode at the defaults is about 21k rows, 0.85–1.06 GB and 91–146 s on the arm; the two camera
+streams are 98.6 % of the bytes of still_life_012 (about 47 KB per row) and the episode holds them in memory
+(7.9–9.9 GiB peak RSS).
 
 ## Opportunity
 
