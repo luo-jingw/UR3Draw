@@ -115,8 +115,8 @@ scene = DrawingRig.tool_scene(cell, 1, "pencil")
 tone = PlanInkReplay(cell.canvas, cell.frame).replay(plan, DrawingRig.tool_ink(cell, scene, "pencil")).paper_tone
 ```
 
-For `still_life_003` this gives 449 strokes (budget 450, spacing scale 1.98), 21,365 rows, planned depth 4 mm,
-18,388 pressed rows; the process takes 3.0 s wall time from start to the replayed tone.
+For `still_life_003` this gives 448 strokes (budget 450, spacing scale 1.98), 21,432 rows, planned depth 4 mm,
+18,490 pressed rows; the process takes 3.1 s wall time from start to the replayed tone.
 
 ## Planner
 
@@ -173,9 +173,9 @@ The runs are a deterministic function of the target and the settings (Measuremen
 
 `StrokeOrder.order` per group: the contours, then the layers in ascending level; within a group greedy nearest
 neighbour with reversal, continuing from the last point of the previous group (the first group starts with its first
-stroke as given). At the defaults, 91.8 % of consecutive hatch strokes of one layer are drawn in opposite directions
-(10,133 pairs over the 24 targets), the pen-up move between them has a median of 3.3 mm, p90 8.0 mm, maximum
-109 mm.
+stroke as given). At the defaults, 92.4 % of consecutive hatch strokes of one layer are drawn in opposite directions
+(10,132 pairs over the 24 targets), the pen-up move between them has a median of 3.2 mm, p90 7.7 mm, maximum
+104 mm.
 
 ## Row builder
 
@@ -233,7 +233,7 @@ midpoints) is:
 | 8 layers at 1.4 mm / 1.6 mm | up to 0.651 / 0.608 | 0.0443 / 0.0475 |
 | 6 layers at 1.2 mm | up to 0.616 | 0.0536 |
 
-With the budget unlimited and the jitter off, the blurred (2 mm) replay darkness in the interior of each level
+With the budget unlimited, the blurred (2 mm) replay darkness in the interior of each level
 region (pixels at least 3 mm from another level) follows these values (pooled over the 24 targets):
 
 | Level | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
@@ -255,82 +255,78 @@ Code at the commit of this document, `.venv` (MuJoCo 3.17.0), CPU only. Targets 
 440–1240, 800 × 800 px at 0.125 mm), the target resampled bilinearly to the raster pixel centres, and
 `BlurredTone((0.002, 0.004, 0.008)).compare(drawn, target, 8000)`. Coverage is the share of box pixels with
 darkness > 0.05. Rows in the air are rows with planned depth 0; travel share is their share of all rows. Raw output:
-`runs/sketch/phase4/` (scratch tools in `scripts/`, gitignored).
+`runs/sketch/deterministic/phase4/` (scratch tools in `runs/sketch/phase4/scripts/` and
+`runs/sketch/deterministic/scripts/`, gitignored).
 
 ### Stroke budget
 
 Means over the 24 targets (MAE / r at σ 2, 4, 8 mm of contours and hatching together; target mean darkness 0.433;
 "unlimited" is `max_strokes` 1,000,000):
 
-| Budget | Jitter | Strokes used | Spacing scale | Coverage | Drawn length (m) | Rows | Air rows | Travel share | Drawn mean | MAE 2 / 4 / 8 | r 2 / 4 / 8 | SSIM 2 |
-|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| unlimited | off | 933.9 | 1.00 | 0.816 | 29.94 | 42,821 | 5,868 | 0.137 | 0.424 | 0.039 / 0.035 / 0.031 | 0.968 / 0.972 / 0.974 | 0.984 |
-| 600 | off | 584.1 | 1.61 | 0.666 | 18.93 | 27,119 | 3,803 | 0.141 | 0.306 | 0.131 / 0.130 / 0.130 | 0.975 / 0.979 / 0.983 | 0.917 |
-| 450 | off | 441.1 | 2.15 | 0.566 | 14.31 | 20,593 | 2,970 | 0.145 | 0.244 | 0.188 / 0.188 / 0.188 | 0.976 / 0.981 / 0.985 | 0.828 |
-| 300 | off | 294.2 | 3.25 | 0.430 | 9.58 | 13,994 | 2,191 | 0.158 | 0.173 | 0.259 / 0.259 / 0.259 | 0.972 / 0.979 / 0.984 | 0.664 |
-| 150 | off | 146.0 | 6.86 | 0.246 | 4.77 | 7,179 | 1,299 | 0.183 | 0.092 | 0.341 / 0.341 / 0.341 | 0.867 / 0.956 / 0.967 | 0.383 |
-| unlimited | on | 770.4 | 1.22 | 0.749 | 24.57 | 35,284 | 4,914 | 0.139 | 0.369 | 0.065 / 0.064 / 0.063 | 0.972 / 0.978 / 0.982 | 0.971 |
-| 600 | on | 573.8 | 1.63 | 0.656 | 18.44 | 26,515 | 3,754 | 0.142 | 0.300 | 0.133 / 0.132 / 0.132 | 0.973 / 0.979 / 0.984 | 0.914 |
-| **450 (default)** | on | 441.1 | 2.14 | 0.564 | 14.22 | 20,548 | 2,998 | 0.147 | 0.243 | 0.189 / 0.189 / 0.189 | 0.971 / 0.979 / 0.985 | 0.826 |
-| 300 | on | 293.4 | 3.26 | 0.426 | 9.46 | 13,872 | 2,193 | 0.159 | 0.171 | 0.261 / 0.261 / 0.261 | 0.961 / 0.975 / 0.982 | 0.658 |
-| 150 | on | 146.9 | 6.79 | 0.246 | 4.77 | 7,197 | 1,311 | 0.183 | 0.092 | 0.341 / 0.341 / 0.341 | 0.863 / 0.949 / 0.962 | 0.384 |
+| Budget | Strokes used | Spacing scale | Coverage | Drawn length (m) | Rows | Air rows | Travel share | Drawn mean | MAE 2 / 4 / 8 | r 2 / 4 / 8 | SSIM 2 |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| unlimited | 933.9 | 1.00 | 0.816 | 29.94 | 42,821 | 5,868 | 0.137 | 0.424 | 0.039 / 0.035 / 0.031 | 0.968 / 0.972 / 0.974 | 0.984 |
+| 600 | 584.1 | 1.61 | 0.666 | 18.93 | 27,119 | 3,803 | 0.141 | 0.306 | 0.130 / 0.130 / 0.130 | 0.975 / 0.979 / 0.983 | 0.917 |
+| **450 (default)** | 441.1 | 2.15 | 0.566 | 14.31 | 20,593 | 2,970 | 0.145 | 0.244 | 0.188 / 0.188 / 0.188 | 0.976 / 0.981 / 0.985 | 0.828 |
+| 300 | 294.2 | 3.25 | 0.430 | 9.58 | 13,994 | 2,191 | 0.158 | 0.173 | 0.259 / 0.259 / 0.259 | 0.972 / 0.979 / 0.984 | 0.664 |
+| 150 | 146.0 | 6.86 | 0.246 | 4.77 | 7,179 | 1,299 | 0.183 | 0.092 | 0.341 / 0.341 / 0.341 | 0.867 / 0.956 / 0.967 | 0.383 |
 
 - Every run kept all contours (10.9 per target, 0.38 m); the budget is spent on hatch runs. Contours alone (567 rows,
   air share 0.144): drawn mean 0.008, MAE 0.425, r 0.181 / 0.155 / 0.138, SSIM 0.041 at 2 / 4 / 8 mm, the same in
-  every run. Hatching alone has an MAE 0.0005–0.007 higher than contours and hatching together (the contours add
-  darkness); its correlation at 2 mm differs from theirs by at most 0.005 down to 300 strokes and is 0.013 higher at
-  150 strokes (0.020 at 4 mm).
+  every run. Hatching alone has an MAE 0.004–0.007 higher than contours and hatching together from 600 down to 150
+  strokes (the contours add darkness) and within 0.0008 of it at the unlimited budget; its correlation at 2 mm differs
+  from theirs by at most 0.004 down to 300 strokes and is 0.013 higher at 150 strokes (0.020 at 4 mm).
 - MAE grows almost linearly as the budget falls, because the drawing gets lighter as a whole (drawn mean 0.42 →
-  0.09); the correlation stays at 0.961–0.976 at 2 mm from the unlimited budget down to 300 strokes and drops to
-  0.86–0.87 at 150, where the lines are 8 mm apart and σ = 2 mm no longer smooths them (σ / spacing 0.24).
-- With jitter on and the budget unlimited, the minimum-gap rule sets the spacing scale to 1.22 (1.2 mm /
-  (1.2 mm × 0.85), rounded up in the 1.05 sequence): 770 strokes instead of 934 and MAE 0.065 instead of 0.039.
-- In the native-resolution crops (`final_budget_sheets/raw_sheet_*.png`, 320 × 320 raster px = 40 mm at 1 px per
-  raster pixel), the unlimited budget fills the darkest regions: 8 directions at 1.2 mm leave almost no paper
-  (coverage 0.82). At 600 strokes the dark regions are a dense mesh with small holes, at 450 a mesh of lines with
-  visible paper between them, at 300 and 150 single lines with large gaps; table and backdrop are open
-  cross-hatching from 600 strokes down.
+  0.09); the correlation stays at 0.968–0.976 at 2 mm from the unlimited budget down to 300 strokes and drops to 0.867
+  at 150, where the lines are 8 mm apart and σ = 2 mm no longer smooths them (σ / spacing 0.24).
+- The smallest distance between runs on neighbouring lines of one layer (exact segment distance, all targets) is
+  1.459 mm at 450 strokes and 1.200 mm, the minimum gap, at the unlimited budget.
+- In the native-resolution crops (`budget_sheets/raw_sheet_*.png`, 320 × 320 raster px = 40 mm at 1 px per raster
+  pixel), the unlimited budget fills the darkest regions: 8 directions at 1.2 mm leave almost no paper (coverage
+  0.82). At 600 strokes the dark regions are a dense mesh with small holes, at 450 a mesh of lines with visible paper
+  between them, at 300 and 150 single lines with large gaps, where the eight directions cross in star-like knots; table
+  and backdrop are open cross-hatching from 600 strokes down.
 
 Default budget 450: of the budgets measured, the largest at which the darkest regions remain distinguishable lines
-in the native-resolution crops; it keeps the correlation of 600 strokes (0.971–0.985 at 2–8 mm with jitter, against
-0.973–0.984) and the lines it leaves are 2.6 mm apart on average (σ / spacing 0.78 at 2 mm, so the blurred image
-shows no line pattern), with 20,548 rows (23 % fewer than 600 strokes). Its cost is tone: MAE 0.189 against 0.133 at
-600 strokes, drawn mean 0.243 against the target's 0.433.
+in the native-resolution crops; it keeps the correlation of 600 strokes (0.976 / 0.981 / 0.985 at 2 / 4 / 8 mm against
+0.975 / 0.979 / 0.983) and the lines it leaves are 2.6 mm apart on average (σ / spacing 0.78 at 2 mm, so the blurred
+image shows no line pattern), with 20,593 rows (24 % fewer than 600 strokes). Its cost is tone: MAE 0.188 against
+0.130 at 600 strokes, drawn mean 0.244 against the target's 0.433.
 
 ### Default plans, per target
 
-Default settings (budget 450, jitter on). Hatch lines per layer L0–L7; strokes = pen lifts; drawn length of contours
-and hatching:
+Default settings (budget 450). Hatch lines per layer L0–L7; strokes = pen lifts; drawn length of contours and
+hatching:
 
 | Target | Contours | Hatch lines L0–L7 | Strokes | Scale | Drawn (m) | Rows | Travel share | Coverage | MAE 2 / 4 / 8 | r 2 / 4 / 8 | SSIM 2 |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| 000 | 7 | 74 / 89 / 75 / 79 / 24 / 32 / 27 / 32 | 439 | 1.89 | 16.95 | 23,106 | 0.123 | 0.633 | 0.163 / 0.163 / 0.164 | 0.976 / 0.985 / 0.986 | 0.900 |
-| 001 | 13 | 58 / 82 / 71 / 75 / 59 / 30 / 33 / 21 | 442 | 2.18 | 15.03 | 21,289 | 0.138 | 0.580 | 0.183 / 0.183 / 0.183 | 0.963 / 0.972 / 0.974 | 0.861 |
-| 002 | 8 | 111 / 114 / 57 / 29 / 40 / 26 / 30 / 26 | 441 | 1.22 | 17.60 | 23,761 | 0.119 | 0.692 | 0.034 / 0.032 / 0.032 | 0.975 / 0.985 / 0.993 | 0.981 |
-| 003 | 13 | 75 / 82 / 78 / 73 / 54 / 25 / 28 / 21 | 449 | 1.98 | 15.00 | 21,365 | 0.139 | 0.585 | 0.155 / 0.155 / 0.155 | 0.975 / 0.981 / 0.981 | 0.890 |
-| 004 | 9 | 49 / 62 / 53 / 57 / 44 / 58 / 58 / 37 | 427 | 2.53 | 15.23 | 21,389 | 0.138 | 0.539 | 0.237 / 0.237 / 0.237 | 0.978 / 0.986 / 0.991 | 0.808 |
-| 005 | 15 | 56 / 61 / 38 / 64 / 47 / 63 / 62 / 41 | 447 | 2.93 | 12.36 | 19,034 | 0.172 | 0.468 | 0.296 / 0.296 / 0.296 | 0.978 / 0.985 / 0.991 | 0.673 |
-| 006 | 11 | 56 / 62 / 53 / 61 / 39 / 59 / 52 / 43 | 436 | 2.53 | 14.29 | 20,598 | 0.147 | 0.522 | 0.233 / 0.232 / 0.232 | 0.956 / 0.971 / 0.984 | 0.788 |
-| 007 | 5 | 75 / 78 / 29 / 66 / 42 / 62 / 63 / 13 | 433 | 2.18 | 14.67 | 20,795 | 0.138 | 0.562 | 0.137 / 0.136 / 0.137 | 0.977 / 0.984 / 0.990 | 0.892 |
-| 008 | 18 | 47 / 65 / 60 / 58 / 49 / 55 / 57 / 38 | 447 | 2.53 | 14.19 | 20,744 | 0.153 | 0.517 | 0.266 / 0.266 / 0.266 | 0.975 / 0.984 / 0.988 | 0.754 |
-| 009 | 10 | 57 / 58 / 54 / 62 / 46 / 60 / 57 / 41 | 445 | 2.53 | 14.49 | 21,028 | 0.151 | 0.522 | 0.273 / 0.273 / 0.273 | 0.987 / 0.995 / 0.998 | 0.762 |
-| 010 | 13 | 56 / 77 / 60 / 73 / 40 / 74 / 28 / 29 | 450 | 2.29 | 14.63 | 21,130 | 0.147 | 0.556 | 0.230 / 0.230 / 0.230 | 0.949 / 0.958 / 0.966 | 0.800 |
-| 011 | 4 | 71 / 76 / 35 / 68 / 45 / 67 / 63 / 21 | 450 | 2.29 | 15.02 | 21,440 | 0.141 | 0.565 | 0.143 / 0.143 / 0.143 | 0.981 / 0.986 / 0.988 | 0.899 |
-| 012 | 18 | 68 / 70 / 33 / 61 / 44 / 59 / 55 / 39 | 447 | 2.93 | 11.60 | 18,042 | 0.171 | 0.469 | 0.208 / 0.207 / 0.207 | 0.990 / 0.994 / 0.995 | 0.715 |
-| 013 | 12 | 64 / 74 / 64 / 70 / 52 / 34 / 27 / 33 | 430 | 2.29 | 13.88 | 20,065 | 0.147 | 0.540 | 0.227 / 0.227 / 0.227 | 0.972 / 0.982 / 0.983 | 0.800 |
-| 014 | 6 | 96 / 87 / 37 / 86 / 53 / 25 / 25 / 16 | 431 | 1.62 | 12.21 | 18,300 | 0.156 | 0.590 | 0.103 / 0.103 / 0.103 | 0.979 / 0.985 / 0.993 | 0.876 |
-| 015 | 16 | 54 / 61 / 55 / 52 / 51 / 57 / 61 / 42 | 449 | 2.79 | 12.72 | 19,310 | 0.166 | 0.484 | 0.287 / 0.287 / 0.286 | 0.960 / 0.971 / 0.981 | 0.701 |
-| 016 | 9 | 65 / 73 / 59 / 71 / 48 / 69 / 21 / 22 | 437 | 2.18 | 14.98 | 21,245 | 0.140 | 0.574 | 0.197 / 0.196 / 0.196 | 0.962 / 0.968 / 0.973 | 0.844 |
-| 017 | 12 | 73 / 81 / 48 / 75 / 52 / 38 / 28 / 35 | 442 | 2.18 | 12.33 | 18,685 | 0.161 | 0.537 | 0.160 / 0.159 / 0.159 | 0.987 / 0.993 / 0.996 | 0.851 |
-| 018 | 6 | 71 / 72 / 34 / 63 / 44 / 60 / 57 / 42 | 449 | 2.18 | 15.00 | 21,424 | 0.142 | 0.567 | 0.186 / 0.185 / 0.185 | 0.974 / 0.984 / 0.995 | 0.825 |
-| 019 | 19 | 78 / 79 / 41 / 71 / 50 / 65 / 29 / 17 | 449 | 2.29 | 11.25 | 17,650 | 0.172 | 0.506 | 0.163 / 0.163 / 0.163 | 0.977 / 0.984 / 0.988 | 0.772 |
-| 020 | 13 | 68 / 79 / 40 / 68 / 46 / 69 / 20 / 27 | 430 | 2.29 | 12.83 | 19,030 | 0.155 | 0.527 | 0.197 / 0.197 / 0.197 | 0.956 / 0.962 / 0.967 | 0.797 |
-| 021 | 3 | 68 / 64 / 55 / 60 / 40 / 50 / 57 / 35 | 432 | 2.29 | 16.47 | 22,635 | 0.129 | 0.575 | 0.218 / 0.218 / 0.218 | 0.944 / 0.955 / 0.972 | 0.829 |
-| 022 | 17 | 74 / 81 / 50 / 78 / 45 / 34 / 41 / 26 | 446 | 2.18 | 12.66 | 19,012 | 0.157 | 0.545 | 0.183 / 0.183 / 0.183 | 0.969 / 0.975 / 0.977 | 0.821 |
-| 023 | 5 | 103 / 107 / 47 / 90 / 22 / 24 / 20 / 21 | 439 | 1.34 | 15.95 | 22,066 | 0.128 | 0.651 | 0.063 / 0.062 / 0.062 | 0.969 / 0.975 / 0.983 | 0.973 |
-| mean | 10.9 | 69.5 / 76.4 / 51.1 / 67.1 / 44.8 / 49.8 / 41.6 / 29.9 | 441.1 | 2.14 | 14.22 | 20,548 | 0.147 | 0.564 | 0.189 / 0.189 / 0.189 | 0.971 / 0.979 / 0.985 | 0.825 |
+| 000 | 7 | 74 / 89 / 75 / 79 / 25 / 32 / 27 / 32 | 440 | 1.71 | 17.08 | 23,198 | 0.122 | 0.673 | 0.162 / 0.162 / 0.162 | 0.982 / 0.988 / 0.987 | 0.903 |
+| 001 | 13 | 58 / 82 / 72 / 75 / 59 / 30 / 34 / 21 | 444 | 2.08 | 15.14 | 21,428 | 0.137 | 0.617 | 0.181 / 0.181 / 0.181 | 0.973 / 0.974 / 0.972 | 0.866 |
+| 002 | 8 | 110 / 114 / 57 / 29 / 40 / 26 / 30 / 26 | 440 | 1.22 | 17.71 | 23,829 | 0.118 | 0.698 | 0.032 / 0.031 / 0.031 | 0.979 / 0.987 / 0.995 | 0.983 |
+| 003 | 13 | 75 / 82 / 78 / 72 / 54 / 25 / 28 / 21 | 448 | 1.98 | 15.10 | 21,432 | 0.137 | 0.603 | 0.155 / 0.155 / 0.155 | 0.980 / 0.981 / 0.979 | 0.891 |
+| 004 | 9 | 52 / 67 / 56 / 60 / 46 / 62 / 61 / 37 | 450 | 2.41 | 16.10 | 22,639 | 0.139 | 0.612 | 0.225 / 0.225 / 0.225 | 0.983 / 0.988 / 0.992 | 0.831 |
+| 005 | 15 | 56 / 60 / 38 / 63 / 48 / 62 / 63 / 41 | 446 | 2.93 | 12.41 | 18,983 | 0.170 | 0.491 | 0.295 / 0.295 / 0.295 | 0.982 / 0.988 / 0.992 | 0.674 |
+| 006 | 11 | 55 / 62 / 53 / 61 / 39 / 60 / 54 / 42 | 437 | 2.53 | 14.44 | 20,766 | 0.145 | 0.575 | 0.230 / 0.230 / 0.231 | 0.962 / 0.972 / 0.984 | 0.793 |
+| 007 | 5 | 75 / 77 / 29 / 66 / 42 / 62 / 63 / 13 | 432 | 1.89 | 14.76 | 20,891 | 0.137 | 0.563 | 0.136 / 0.136 / 0.136 | 0.979 / 0.984 / 0.990 | 0.895 |
+| 008 | 18 | 47 / 65 / 60 / 58 / 49 / 55 / 57 / 37 | 446 | 2.79 | 14.30 | 20,813 | 0.152 | 0.561 | 0.265 / 0.265 / 0.265 | 0.979 / 0.984 / 0.987 | 0.758 |
+| 009 | 10 | 57 / 60 / 54 / 62 / 47 / 61 / 58 / 41 | 450 | 2.65 | 14.60 | 21,190 | 0.150 | 0.568 | 0.272 / 0.272 / 0.272 | 0.992 / 0.996 / 0.998 | 0.767 |
+| 010 | 13 | 56 / 77 / 61 / 73 / 40 / 74 / 27 / 29 | 450 | 2.29 | 14.73 | 21,157 | 0.144 | 0.597 | 0.229 / 0.229 / 0.229 | 0.958 / 0.961 / 0.965 | 0.804 |
+| 011 | 4 | 68 / 73 / 34 / 66 / 43 / 65 / 62 / 21 | 436 | 2.08 | 14.51 | 20,713 | 0.141 | 0.554 | 0.150 / 0.150 / 0.150 | 0.982 / 0.984 / 0.985 | 0.890 |
+| 012 | 18 | 68 / 70 / 33 / 63 / 44 / 59 / 56 / 38 | 449 | 2.18 | 11.70 | 18,072 | 0.168 | 0.427 | 0.207 / 0.207 / 0.206 | 0.992 / 0.995 / 0.996 | 0.718 |
+| 013 | 12 | 64 / 73 / 64 / 71 / 52 / 34 / 27 / 33 | 430 | 2.29 | 13.95 | 20,069 | 0.143 | 0.581 | 0.226 / 0.226 / 0.226 | 0.981 / 0.986 / 0.986 | 0.804 |
+| 014 | 6 | 95 / 87 / 37 / 86 / 53 / 25 / 25 / 15 | 429 | 1.48 | 12.26 | 18,286 | 0.154 | 0.488 | 0.103 / 0.103 / 0.103 | 0.980 / 0.986 / 0.994 | 0.878 |
+| 015 | 16 | 52 / 59 / 53 / 52 / 48 / 51 / 58 / 42 | 431 | 3.07 | 12.26 | 18,654 | 0.168 | 0.514 | 0.294 / 0.294 / 0.293 | 0.971 / 0.979 / 0.986 | 0.687 |
+| 016 | 9 | 65 / 72 / 59 / 71 / 48 / 69 / 21 / 22 | 436 | 2.18 | 15.10 | 21,275 | 0.136 | 0.602 | 0.195 / 0.195 / 0.195 | 0.966 / 0.968 / 0.971 | 0.848 |
+| 017 | 12 | 73 / 82 / 47 / 75 / 52 / 38 / 28 / 35 | 442 | 2.08 | 12.45 | 18,764 | 0.158 | 0.520 | 0.158 / 0.158 / 0.158 | 0.991 / 0.995 / 0.997 | 0.856 |
+| 018 | 6 | 71 / 72 / 34 / 63 / 44 / 60 / 57 / 42 | 449 | 1.98 | 15.13 | 21,432 | 0.137 | 0.558 | 0.185 / 0.185 / 0.184 | 0.976 / 0.984 / 0.995 | 0.827 |
+| 019 | 19 | 78 / 79 / 41 / 71 / 50 / 65 / 29 / 17 | 449 | 2.08 | 11.28 | 17,638 | 0.169 | 0.441 | 0.163 / 0.163 / 0.163 | 0.980 / 0.984 / 0.989 | 0.774 |
+| 020 | 13 | 69 / 81 / 40 / 68 / 46 / 69 / 21 / 28 | 435 | 2.18 | 12.92 | 19,112 | 0.154 | 0.523 | 0.196 / 0.196 / 0.196 | 0.959 / 0.962 / 0.967 | 0.801 |
+| 021 | 3 | 68 / 64 / 54 / 61 / 40 / 50 / 57 / 36 | 433 | 2.18 | 16.61 | 22,698 | 0.125 | 0.623 | 0.217 / 0.217 / 0.217 | 0.946 / 0.954 / 0.972 | 0.833 |
+| 022 | 17 | 74 / 80 / 51 / 77 / 45 / 34 / 40 / 25 | 443 | 1.98 | 12.73 | 18,986 | 0.155 | 0.535 | 0.183 / 0.183 / 0.183 | 0.975 / 0.980 / 0.982 | 0.823 |
+| 023 | 5 | 104 / 107 / 47 / 91 / 22 / 24 / 20 / 21 | 441 | 1.34 | 16.06 | 22,203 | 0.128 | 0.655 | 0.061 / 0.061 / 0.061 | 0.971 / 0.974 / 0.982 | 0.975 |
+| mean | 10.9 | 69.3 / 76.4 / 51.1 / 67.2 / 44.8 / 49.7 / 41.8 / 29.8 | 441.1 | 2.15 | 14.31 | 20,593 | 0.145 | 0.566 | 0.188 / 0.188 / 0.188 | 0.976 / 0.981 / 0.985 | 0.828 |
 
-Rows range 17,650–23,761; about 14.3 rows per stroke beyond the drawn length (1 mm per row), of which 6.8 in the air.
+Rows range 17,638–23,829; about 14.3 rows per stroke beyond the drawn length (1 mm per row), of which 6.7 in the air.
 
 ### Determinism
 
@@ -338,9 +334,10 @@ The hatching is a deterministic function of the target and the settings, and so 
 processes of the 24 targets at budgets 150, 300, 450, 600 and unlimited give bitwise equal strokes (kind, layer, force,
 points), `SketchStrokes` records and `SketchPlan` arrays (`runs/sketch/deterministic/scripts/plan_dump.py`).
 
-Evidence at the default budget, means over the 24 targets: a seeded perturbation of the hatching (gaps between
-consecutive lines varied by up to ±15 %, runs turned by up to 2.5°, run ends moved by up to 1.5 mm) lowered the
-correlation on every target (by 0.0002–0.0119 at 2 mm, mean 0.0047) and raised the mean MAE:
+At the default budget (means over the 24 targets), a seeded perturbation of the hatching (gaps between consecutive
+lines varied by up to ±15 %, runs turned by up to 2.5°, run ends moved by up to 1.5 mm) lowered the correlation on
+every target (by 0.0002–0.0119 at 2 mm, mean 0.0047), raised the mean MAE and drew 0.94 % of the hatch length outside
+its layer's tone region (outside share, Episodes → `scripts/write_sketches.py`: 0.0094 against 0.0000):
 
 | Hatching | Strokes | Spacing scale | Coverage | Rows | MAE 2 / 4 / 8 | r 2 / 4 / 8 | SSIM 2 / 4 / 8 |
 |---|---|---|---|---|---|---|---|
@@ -364,10 +361,10 @@ correlation on every target (by 0.0002–0.0119 at 2 mm, mean 0.0047) and raised
 
 ### Timing
 
-Default plans, 24 targets, 6 processes while 24 other replay processes ran (32 threads): planning 0.15–1.37 s per
-target (mean 0.89 s, of which the budget's scale search is most: 0.14 s without a budget), row building 0.06 s,
-replay 1.5–3.7 s (20,548 rows on average), `BlurredTone.compare` 0.69 s; 41 s wall time for the 24 targets × 3
-replays. A single process plans, builds and replays `still_life_003` in 3.0 s including imports and the scene build.
+Default plans, 24 targets, 6 processes while 16 other replay processes ran (32 threads): planning 0.53–3.11 s per
+target (mean 1.64 s, of which the budget's scale search is most: 0.21 s without a budget), row building 0.09 s,
+replay 1.6–7.5 s (20,593 rows on average), `BlurredTone.compare` 0.95 s; 65 s wall time for the 24 targets × 3
+replays. A single process plans, builds and replays `still_life_003` in 3.1 s including imports and the scene build.
 
 ### Brush plans after the `RowPlan` change
 
@@ -459,12 +456,12 @@ The number of strokes, their order, kinds and layers and the contours stay as pl
 
 | Budget | Strokes | Mean signed (predicted − replay) 2 / 4 / 8 mm | Mean absolute 2 / 4 / 8 | Largest absolute 2 / 4 / 8 |
 |---|---|---|---|---|
-| 150 | rule-based | −0.0008 / −0.0008 / −0.0008 | 0.0008 / 0.0008 / 0.0008 | 0.0084 / 0.0041 / 0.0023 |
-| 150 | optimised | +0.0007 / +0.0007 / +0.0007 | 0.0014 / 0.0010 / 0.0008 | 0.0108 / 0.0045 / 0.0019 |
-| 300 | rule-based | −0.0014 / −0.0014 / −0.0014 | 0.0014 / 0.0014 / 0.0014 | 0.0122 / 0.0070 / 0.0040 |
-| 300 | optimised | 0.0000 / 0.0000 / 0.0000 | 0.0019 / 0.0014 / 0.0009 | 0.0155 / 0.0072 / 0.0036 |
-| 450 | rule-based | −0.0019 / −0.0019 / −0.0019 | 0.0020 / 0.0019 / 0.0019 | 0.0154 / 0.0089 / 0.0051 |
-| 450 | optimised | −0.0008 / −0.0008 / −0.0008 | 0.0024 / 0.0018 / 0.0013 | 0.0200 / 0.0103 / 0.0057 |
+| 150 | rule-based | −0.0008 / −0.0008 / −0.0008 | 0.0010 / 0.0008 / 0.0008 | 0.0103 / 0.0052 / 0.0028 |
+| 150 | optimised | +0.0025 / +0.0025 / +0.0025 | 0.0030 / 0.0027 / 0.0026 | 0.0121 / 0.0076 / 0.0053 |
+| 300 | rule-based | −0.0014 / −0.0014 / −0.0014 | 0.0016 / 0.0015 / 0.0014 | 0.0169 / 0.0094 / 0.0052 |
+| 300 | optimised | +0.0020 / +0.0020 / +0.0020 | 0.0034 / 0.0028 / 0.0023 | 0.0152 / 0.0081 / 0.0054 |
+| 450 | rule-based | −0.0018 / −0.0018 / −0.0018 | 0.0021 / 0.0019 / 0.0018 | 0.0218 / 0.0118 / 0.0065 |
+| 450 | optimised | +0.0006 / +0.0006 / +0.0006 | 0.0032 / 0.0025 / 0.0019 | 0.0200 / 0.0106 / 0.0057 |
 
   One 30 mm stroke replayed alone is darker than predicted: total darkness (sum × pixel area) 6.215 against
   6.117 mm² at 8 N and 9.974 against 9.720 mm² at 16 N, over its middle 20 mm 4.098 against 4.072 mm² and 6.529
@@ -481,30 +478,33 @@ the other; per target):
 |---|---|---|---|---|---|---|---|---|
 | ends free in painter x, y (direction free), step 0.2 mm, no penalty | 450 | 0.058 / 0.036 | 0.971 / 0.992 | 0.074 | 17.3 | 124.7 | 7.1° / 62.3° | 25 |
 | same | 150 | 0.208 / 0.198 | 0.765 / 0.831 | 0.359 | 0.0 | 15.0 | 12.2° / 61.8° | 21 |
-| direction fixed, step 0.2 mm, no penalty | 450 | 0.074 / 0.048 | 0.946 / 0.976 | 0.121 | 7.7 | 74.0 | 0 | 26 |
-| same | 150 | 0.226 / 0.212 | 0.635 / 0.647 | 0.445 | 0.0 | 6.0 | 0 | 21 |
-| direction fixed, step 0.5 mm, no penalty | 450 | 0.060 / 0.035 | 0.960 / 0.984 | 0.094 | 20.7 | 125.0 | 0 | 26 |
-| same | 150 | 0.179 / 0.156 | 0.660 / 0.703 | 0.304 | 0.0 | 9.3 | 0 | 23 |
-| direction fixed, step 0.2 mm, `spacing_weight` 0.3 | 450 | 0.080 / 0.055 | 0.937 / 0.976 | 0.144 | 0.0 | 0.0 | 0 | 67 |
-| same | 150 | 0.229 / 0.215 | 0.627 / 0.650 | 0.454 | 0.0 | 0.0 | 0 | 45 |
-| **direction fixed, step 0.5 mm, `spacing_weight` 0.3 (default)** | 450 | 0.070 / 0.043 | 0.949 / 0.987 | 0.123 | 0.0 | 0.0 | 0 | 65 |
-| same | 150 | 0.183 / 0.161 | 0.661 / 0.710 | 0.317 | 0.0 | 0.0 | 0 | 50 |
-| direction fixed, step 0.2 mm, `spacing_weight` 3 | 450 | 0.084 / 0.058 | 0.933 / 0.976 | 0.158 | 0.0 | 0.0 | 0 | 64 |
-| same | 150 | 0.231 / 0.216 | 0.626 / 0.644 | 0.459 | 0.0 | 0.0 | 0 | 43 |
-| direction fixed, step 0.5 mm, `spacing_weight` 3 | 450 | 0.078 / 0.050 | 0.937 / 0.983 | 0.151 | 0.0 | 0.0 | 0 | 63 |
-| same | 150 | 0.188 / 0.168 | 0.643 / 0.690 | 0.335 | 0.0 | 0.0 | 0 | 48 |
+| direction fixed, step 0.2 mm, no penalty | 450 | 0.076 / 0.051 | 0.941 / 0.970 | 0.129 | 19.0 | 72.3 | 0 | 24 |
+| same | 150 | 0.235 / 0.219 | 0.587 / 0.608 | 0.466 | 0.0 | 13.3 | 0 | 21 |
+| direction fixed, step 0.5 mm, no penalty | 450 | 0.060 / 0.036 | 0.960 / 0.982 | 0.092 | 43.0 | 146.7 | 0 | 26 |
+| same | 150 | 0.188 / 0.164 | 0.619 / 0.651 | 0.324 | 0.0 | 15.0 | 0 | 22 |
+| direction fixed, step 0.2 mm, `spacing_weight` 0.3 | 450 | 0.081 / 0.056 | 0.935 / 0.974 | 0.145 | 0.0 | 0.0 | 0 | 61 |
+| same | 150 | 0.239 / 0.224 | 0.587 / 0.607 | 0.481 | 0.0 | 0.0 | 0 | 45 |
+| **direction fixed, step 0.5 mm, `spacing_weight` 0.3 (default)** | 450 | 0.069 / 0.043 | 0.949 / 0.985 | 0.120 | 0.0 | 0.0 | 0 | 66 |
+| same | 150 | 0.190 / 0.168 | 0.618 / 0.629 | 0.335 | 0.0 | 0.0 | 0 | 46 |
+| direction fixed, step 0.2 mm, `spacing_weight` 3 | 450 | 0.084 / 0.058 | 0.931 / 0.974 | 0.154 | 0.0 | 0.0 | 0 | 61 |
+| same | 150 | 0.241 / 0.226 | 0.571 / 0.604 | 0.490 | 0.0 | 0.0 | 0 | 38 |
+| direction fixed, step 0.5 mm, `spacing_weight` 3 | 450 | 0.075 / 0.047 | 0.941 / 0.984 | 0.135 | 0.0 | 0.0 | 0 | 62 |
+| same | 150 | 0.197 / 0.176 | 0.605 / 0.618 | 0.355 | 0.0 | 0.0 | 0 | 52 |
 
-Times are with 6–12 runs in parallel on 32 threads. The rule-based plans have no such pairs at any budget.
+Times are with 6–12 runs in parallel on 32 threads. The rule-based plans have no such pairs at any budget. The two
+direction-free rows were measured with an optimiser variant in which both ends moved freely in painter x, y; that
+variant is not part of the code base, and it ran on the plans of the planner at `d52d871`. The direction-fixed rows
+run on the plans of the current planner (`runs/sketch/deterministic/phase5/grid1/`).
 
 - Free directions score best, but in the native-resolution crops the strokes turn by up to 62° and radiate from the
   dark regions at arbitrary angles: the parallel layers are gone. The optimiser therefore keeps every stroke's
   planned direction.
 - With fixed directions and no penalty, strokes of one layer slide onto each other in the dark regions: bundles of
-  parallel lines within one mark diameter (20.7 pairs per target at 450 strokes and step 0.5 mm). `spacing_weight`
+  parallel lines within one mark diameter (43.0 pairs per target at 450 strokes and step 0.5 mm). `spacing_weight`
   0.3 removes them and keeps the lines of a layer apart; 3 does the same at a higher loss. The crops at 0.3 and 3 look
   alike: the dark regions become dense cross-hatching of the eight directions.
 - The larger step lowers L at both budgets. With 0.2 mm a coordinate moves at most 31.5 mm over the 300 decayed
-  steps; at 150 strokes the default run moves the ends by 34.8 mm (median, p90 57.1 mm).
+  steps; at 150 strokes the default run moves the ends by 33.4 mm (median, p90 57.3 mm).
 
 ### Measurements
 
@@ -513,77 +513,76 @@ Code at the commit of this document. The 24 targets `still_life_v1` in a 10 cm b
 `StrokeOptimizer(OptimizerSettings.default(), pencil).optimize` (optimised); both built with
 `SketchTargetBuilder(..., settings.force)` and replayed with `PlanInkReplay` on `PencilInk`, scored as in the planner
 measurements above (box crop, target bilinear on the raster, `BlurredTone` at 2 / 4 / 8 mm, coverage = share of box
-pixels darker than 0.05). Target mean darkness 0.433. Raw output: `runs/sketch/phase5/` (scratch tools in
-`scripts/`, gitignored).
+pixels darker than 0.05). Target mean darkness 0.433. Raw output: `runs/sketch/deterministic/phase5/` (scratch tools
+in `runs/sketch/phase5/scripts/`, gitignored).
 
 Means over the 24 targets:
 
 | Budget | Strokes | Kind | Mean force (N) | Hatch length (m) | Rows | Air rows | Coverage | Drawn mean | MAE 2 / 4 / 8 | r 2 / 4 / 8 | SSIM 2 / 4 / 8 |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| 150 | 146.9 | rule-based | 8.00 | 4.38 | 7,197 | 1,311 | 0.246 | 0.092 | 0.341 / 0.341 / 0.341 | 0.863 / 0.949 / 0.962 | 0.384 / 0.396 / 0.403 |
-| 150 | 146.9 | optimised | 16.00 | 10.35 | 14,683 | 1,738 | 0.487 | 0.285 | 0.162 / 0.151 / 0.146 | 0.649 / 0.711 / 0.707 | 0.827 / 0.892 / 0.913 |
-| 300 | 293.4 | rule-based | 8.00 | 9.08 | 13,872 | 2,193 | 0.426 | 0.171 | 0.261 / 0.261 / 0.261 | 0.961 / 0.975 / 0.982 | 0.658 / 0.669 / 0.676 |
-| 300 | 293.4 | optimised | 15.97 | 14.65 | 22,022 | 2,510 | 0.607 | 0.371 | 0.084 / 0.068 / 0.061 | 0.872 / 0.918 / 0.927 | 0.929 / 0.972 / 0.984 |
-| 450 | 441.1 | rule-based | 8.00 | 13.84 | 20,548 | 2,998 | 0.564 | 0.243 | 0.189 / 0.189 / 0.189 | 0.971 / 0.979 / 0.985 | 0.825 / 0.835 / 0.840 |
-| 450 | 441.1 | optimised | 15.76 | 16.95 | 27,345 | 3,322 | 0.647 | 0.405 | 0.049 / 0.035 / 0.028 | 0.948 / 0.977 / 0.987 | 0.964 / 0.990 / 0.996 |
+| 150 | 146.0 | rule-based | 8.00 | 4.39 | 7,179 | 1,299 | 0.246 | 0.092 | 0.341 / 0.341 / 0.341 | 0.867 / 0.956 / 0.967 | 0.383 / 0.396 / 0.402 |
+| 150 | 146.0 | optimised | 16.00 | 10.30 | 14,593 | 1,720 | 0.478 | 0.282 | 0.166 / 0.155 / 0.149 | 0.614 / 0.654 / 0.639 | 0.819 / 0.883 / 0.906 |
+| 300 | 294.2 | rule-based | 8.00 | 9.20 | 13,994 | 2,191 | 0.430 | 0.173 | 0.259 / 0.259 / 0.259 | 0.972 / 0.979 / 0.984 | 0.664 / 0.673 / 0.680 |
+| 300 | 294.2 | optimised | 15.95 | 14.71 | 22,027 | 2,459 | 0.603 | 0.371 | 0.085 / 0.069 / 0.061 | 0.856 / 0.894 / 0.896 | 0.930 / 0.971 / 0.983 |
+| 450 | 441.1 | rule-based | 8.00 | 13.92 | 20,593 | 2,970 | 0.566 | 0.244 | 0.188 / 0.188 / 0.188 | 0.976 / 0.981 / 0.985 | 0.828 / 0.836 / 0.841 |
+| 450 | 441.1 | optimised | 15.73 | 17.03 | 27,310 | 3,232 | 0.646 | 0.405 | 0.048 / 0.034 / 0.028 | 0.947 / 0.974 / 0.983 | 0.965 / 0.990 / 0.996 |
 
-- MAE falls at every budget and on every target (at 2 mm by 0.007–0.204 at 450 strokes, 0.097–0.226 at 300,
-  0.141–0.207 at 150), mostly by darkening: the drawn mean rises to 0.405 of the target's 0.433 at 450 strokes.
-- Correlation falls as the budget falls. At 450 strokes r at 2 mm changes by −0.064 to +0.007 (mean −0.023) and r at
-  8 mm by −0.028 to +0.027 (mean +0.003); at 300 by −0.167 to −0.004 at 2 mm and −0.141 to +0.010 at 8 mm; at 150 by
-  −0.346 to −0.090 at 2 mm and −0.444 to −0.092 at 8 mm (lower on all 24 targets).
-- Rows grow with the drawn length: 33 % more at 450 strokes, 59 % at 300 and 104 % at 150. Strokes get longer
-  (hatch length p10 / median 5.9 / 22.6 mm rule-based, 14.5 / 31.6 mm optimised at 450; 44.3 / 76.3 mm at 150); 160
-  of the 10,325 optimised strokes at 450 end at `min_length`, none at 150.
-- Forces go to the top of the range: share of the optimised hatch strokes at 16 N 1.000 / 0.987 / 0.936 at
-  150 / 300 / 450 strokes, mean 16.00 / 15.97 / 15.76 N; at 450, 3.6 % lie between 2 and 14 N. Every optimised plan
+- MAE falls at every budget and on every target (at 2 mm by 0.008–0.205 at 450 strokes, 0.099–0.222 at 300,
+  0.139–0.200 at 150), mostly by darkening: the drawn mean rises to 0.405 of the target's 0.433 at 450 strokes.
+- Correlation falls as the budget falls. At 450 strokes r at 2 mm changes by −0.098 to +0.006 (mean −0.029) and r at
+  8 mm by −0.066 to +0.029 (mean −0.002); at 300 by −0.214 to −0.005 at 2 mm and −0.311 to +0.011 at 8 mm; at 150 by
+  −0.340 to −0.171 at 2 mm and −0.594 to −0.117 at 8 mm (lower on all 24 targets).
+- Rows grow with the drawn length: 33 % more at 450 strokes, 57 % at 300 and 103 % at 150. Strokes get longer
+  (hatch length p10 / median 5.8 / 23.0 mm rule-based, 14.5 / 31.6 mm optimised at 450; 43.4 / 76.4 mm at 150); 178
+  of the 10,324 optimised strokes at 450 end at `min_length`, none at 150.
+- Forces go to the top of the range: share of the optimised hatch strokes at 16 N 1.000 / 0.980 / 0.923 at
+  150 / 300 / 450 strokes, mean 16.00 / 15.95 / 15.73 N; at 450, 4.3 % lie between 2 and 14 N. Every optimised plan
   presses to 8 mm.
-- L end / start, means: 0.262 / 0.123 / 0.087 at 150 / 300 / 450. The end points move by 34.8 / 13.5 / 4.9 mm
-  (median; p90 57.1 / 34.9 / 19.6 mm). The loss falls monotonically except for `still_life_002` at 450 (start
-  0.0100, 0.0074 at step 5, 0.0098 at step 15, end 0.0033).
-- Near-coincident pairs as in Design trials, per target: with the default penalty 0 at 150 and 300 strokes and
-  0.5 pairs within 1.2 mm at 450 (none within 0.6 mm). Without it (`spacing_weight` 0, otherwise the defaults): 0.1 /
-  5.0 / 31.0 pairs within 0.6 mm over half the shorter stroke (0.0 / 1.0 / 15.1 over 90 %), involving 0.2 / 9.4 /
-  54.6 strokes, and 9.2 / 52.3 / 136.2 pairs within 1.2 mm (17.1 / 86.6 / 202.3 strokes) at 150 / 300 / 450. The
-  penalty costs score: without it MAE 0.038 / 0.025 / 0.019 and r 0.966 / 0.985 / 0.991 at 450 strokes, drawn mean
-  0.414.
+- L end / start, means: 0.271 / 0.125 / 0.083 at 150 / 300 / 450. The end points move by 33.4 / 12.7 / 5.0 mm
+  (median; p90 57.3 / 33.9 / 18.5 mm). The loss falls with rebounds of at most 0.6 % except for `still_life_002` at
+  450 (start 0.0098, 0.0062 at step 6, 0.0076 at step 18, end 0.0029).
+- Near-coincident pairs as in Design trials, per target: with the default penalty none at any budget. Without it
+  (`spacing_weight` 0, otherwise the defaults): 0.7 / 12.0 / 48.3 pairs within 0.6 mm over half the shorter stroke
+  (0.5 / 10.0 / 43.6 over 90 %), involving 1.2 / 21.6 / 82.1 strokes, and 22.5 / 70.5 / 153.2 pairs within 1.2 mm
+  (39.0 / 111.0 / 221.6 strokes) at 150 / 300 / 450. The penalty costs score: without it MAE 0.039 / 0.027 / 0.021
+  and r 0.963 / 0.981 / 0.986 at 450 strokes, drawn mean 0.412.
 
 Per target at 450 strokes (rule-based → optimised):
 
 | Target | Target mean | Drawn mean | MAE 2 / 8 | r 2 / 8 | Coverage | Rows | Optimise (s) |
 |---|---|---|---|---|---|---|---|
-| 000 | 0.454 | 0.290 → 0.439 | 0.163 / 0.164 → 0.031 / 0.016 | 0.976 / 0.986 → 0.933 / 0.985 | 0.668 → 0.698 | 23,106 → 28,296 | 64 |
-| 001 | 0.445 | 0.261 → 0.425 | 0.183 / 0.182 → 0.039 / 0.020 | 0.963 / 0.974 → 0.932 / 0.982 | 0.614 → 0.681 | 21,289 → 27,757 | 90 |
-| 002 | 0.332 | 0.299 → 0.322 | 0.034 / 0.032 → 0.027 / 0.011 | 0.975 / 0.993 → 0.957 / 0.993 | 0.692 → 0.555 | 23,761 → 22,870 | 77 |
-| 003 | 0.417 | 0.260 → 0.407 | 0.155 / 0.155 → 0.025 / 0.011 | 0.975 / 0.981 → 0.960 / 0.996 | 0.608 → 0.654 | 21,365 → 26,885 | 85 |
-| 004 | 0.495 | 0.258 → 0.446 | 0.237 / 0.237 → 0.075 / 0.050 | 0.978 / 0.991 → 0.942 / 0.987 | 0.589 → 0.697 | 21,389 → 29,331 | 105 |
-| 005 | 0.508 | 0.212 → 0.435 | 0.296 / 0.295 → 0.112 / 0.072 | 0.978 / 0.991 → 0.917 / 0.971 | 0.491 → 0.680 | 19,034 → 29,798 | 98 |
-| 006 | 0.478 | 0.245 → 0.451 | 0.233 / 0.232 → 0.047 / 0.027 | 0.956 / 0.984 → 0.943 / 0.991 | 0.570 → 0.708 | 20,598 → 29,618 | 109 |
-| 007 | 0.384 | 0.247 → 0.373 | 0.137 / 0.136 → 0.024 / 0.011 | 0.977 / 0.990 → 0.979 / 0.998 | 0.565 → 0.598 | 20,795 → 25,588 | 96 |
-| 008 | 0.509 | 0.242 → 0.452 | 0.266 / 0.266 → 0.085 / 0.056 | 0.975 / 0.988 → 0.924 / 0.984 | 0.559 → 0.708 | 20,744 → 30,131 | 101 |
-| 009 | 0.520 | 0.246 → 0.447 | 0.273 / 0.273 → 0.104 / 0.073 | 0.987 / 0.998 → 0.922 / 0.972 | 0.562 → 0.698 | 21,028 → 29,979 | 82 |
-| 010 | 0.484 | 0.253 → 0.455 | 0.230 / 0.230 → 0.053 / 0.029 | 0.949 / 0.966 → 0.919 / 0.981 | 0.589 → 0.716 | 21,130 → 29,842 | 88 |
-| 011 | 0.393 | 0.250 → 0.375 | 0.143 / 0.143 → 0.039 / 0.020 | 0.981 / 0.988 → 0.974 / 0.997 | 0.565 → 0.595 | 21,440 → 26,544 | 88 |
-| 012 | 0.398 | 0.190 → 0.352 | 0.207 / 0.207 → 0.074 / 0.047 | 0.990 / 0.995 → 0.970 / 0.993 | 0.426 → 0.559 | 18,042 → 25,666 | 73 |
-| 013 | 0.470 | 0.242 → 0.439 | 0.227 / 0.227 → 0.053 / 0.031 | 0.972 / 0.983 → 0.920 / 0.978 | 0.573 → 0.696 | 20,065 → 28,509 | 86 |
-| 014 | 0.311 | 0.207 → 0.308 | 0.103 / 0.103 → 0.015 / 0.004 | 0.978 / 0.993 → 0.985 / 0.999 | 0.486 → 0.519 | 18,300 → 22,272 | 65 |
-| 015 | 0.509 | 0.221 → 0.451 | 0.287 / 0.286 → 0.083 / 0.057 | 0.960 / 0.981 → 0.905 / 0.952 | 0.521 → 0.709 | 19,310 → 30,135 | 90 |
-| 016 | 0.456 | 0.259 → 0.436 | 0.197 / 0.196 → 0.039 / 0.020 | 0.962 / 0.973 → 0.944 / 0.992 | 0.600 → 0.690 | 21,245 → 28,513 | 88 |
-| 017 | 0.376 | 0.216 → 0.360 | 0.160 / 0.159 → 0.038 / 0.017 | 0.987 / 0.996 → 0.967 / 0.995 | 0.517 → 0.582 | 18,685 → 24,901 | 78 |
-| 018 | 0.434 | 0.247 → 0.418 | 0.186 / 0.185 → 0.033 / 0.016 | 0.974 / 0.995 → 0.974 / 0.998 | 0.557 → 0.657 | 21,424 → 28,631 | 72 |
-| 019 | 0.355 | 0.191 → 0.339 | 0.163 / 0.163 → 0.036 / 0.016 | 0.977 / 0.988 → 0.980 / 0.997 | 0.442 → 0.547 | 17,650 → 24,481 | 71 |
-| 020 | 0.419 | 0.222 → 0.400 | 0.197 / 0.197 → 0.041 / 0.020 | 0.956 / 0.967 → 0.953 / 0.994 | 0.521 → 0.640 | 19,030 → 26,595 | 62 |
-| 021 | 0.495 | 0.275 → 0.468 | 0.218 / 0.218 → 0.043 / 0.027 | 0.944 / 0.972 → 0.936 / 0.983 | 0.622 → 0.728 | 22,635 → 30,461 | 72 |
-| 022 | 0.407 | 0.223 → 0.389 | 0.183 / 0.183 → 0.037 / 0.018 | 0.969 / 0.977 → 0.950 / 0.978 | 0.537 → 0.632 | 19,012 → 26,106 | 69 |
-| 023 | 0.340 | 0.277 → 0.338 | 0.063 / 0.062 → 0.016 / 0.004 | 0.969 / 0.983 → 0.973 / 0.997 | 0.651 → 0.585 | 22,066 → 23,365 | 65 |
+| 000 | 0.454 | 0.292 → 0.439 | 0.162 / 0.162 → 0.029 / 0.016 | 0.982 / 0.987 → 0.938 / 0.989 | 0.673 → 0.696 | 23,198 → 28,302 | 54 |
+| 001 | 0.445 | 0.263 → 0.423 | 0.181 / 0.181 → 0.039 / 0.021 | 0.973 / 0.972 → 0.929 / 0.977 | 0.617 → 0.675 | 21,428 → 27,686 | 51 |
+| 002 | 0.332 | 0.301 → 0.326 | 0.032 / 0.031 → 0.024 / 0.008 | 0.979 / 0.995 → 0.962 / 0.995 | 0.698 → 0.563 | 23,829 → 22,968 | 81 |
+| 003 | 0.417 | 0.261 → 0.406 | 0.155 / 0.155 → 0.024 / 0.011 | 0.980 / 0.979 → 0.964 / 0.996 | 0.603 → 0.653 | 21,432 → 26,791 | 71 |
+| 004 | 0.495 | 0.270 → 0.449 | 0.225 / 0.225 → 0.070 / 0.047 | 0.983 / 0.992 → 0.945 / 0.986 | 0.612 → 0.699 | 22,639 → 30,126 | 106 |
+| 005 | 0.508 | 0.212 → 0.435 | 0.295 / 0.295 → 0.112 / 0.073 | 0.982 / 0.992 → 0.912 / 0.965 | 0.491 → 0.677 | 18,983 → 29,763 | 128 |
+| 006 | 0.478 | 0.248 → 0.451 | 0.230 / 0.231 → 0.046 / 0.026 | 0.962 / 0.984 → 0.943 / 0.990 | 0.575 → 0.705 | 20,766 → 29,619 | 79 |
+| 007 | 0.384 | 0.248 → 0.375 | 0.136 / 0.136 → 0.021 / 0.009 | 0.979 / 0.990 → 0.980 / 0.999 | 0.563 → 0.603 | 20,891 → 25,682 | 87 |
+| 008 | 0.509 | 0.244 → 0.454 | 0.265 / 0.265 → 0.084 / 0.055 | 0.979 / 0.987 → 0.924 / 0.979 | 0.561 → 0.708 | 20,813 → 30,274 | 114 |
+| 009 | 0.520 | 0.248 → 0.448 | 0.272 / 0.272 → 0.105 / 0.071 | 0.992 / 0.998 → 0.914 / 0.970 | 0.568 → 0.697 | 21,190 → 30,066 | 115 |
+| 010 | 0.484 | 0.254 → 0.452 | 0.229 / 0.229 → 0.054 / 0.031 | 0.958 / 0.965 → 0.917 / 0.971 | 0.597 → 0.709 | 21,157 → 29,559 | 55 |
+| 011 | 0.393 | 0.243 → 0.372 | 0.150 / 0.150 → 0.041 / 0.022 | 0.982 / 0.985 → 0.975 / 0.997 | 0.554 → 0.590 | 20,713 → 26,032 | 48 |
+| 012 | 0.398 | 0.192 → 0.352 | 0.207 / 0.206 → 0.072 / 0.047 | 0.992 / 0.996 → 0.971 / 0.993 | 0.427 → 0.557 | 18,072 → 25,636 | 79 |
+| 013 | 0.470 | 0.244 → 0.435 | 0.226 / 0.226 → 0.054 / 0.034 | 0.981 / 0.986 → 0.903 / 0.945 | 0.581 → 0.688 | 20,069 → 28,373 | 93 |
+| 014 | 0.311 | 0.208 → 0.308 | 0.103 / 0.103 → 0.014 / 0.004 | 0.980 / 0.994 → 0.986 / 0.999 | 0.488 → 0.521 | 18,286 → 22,268 | 87 |
+| 015 | 0.509 | 0.215 → 0.447 | 0.294 / 0.293 → 0.089 / 0.061 | 0.971 / 0.986 → 0.873 / 0.920 | 0.514 → 0.702 | 18,654 → 29,471 | 94 |
+| 016 | 0.456 | 0.260 → 0.436 | 0.195 / 0.195 → 0.037 / 0.019 | 0.966 / 0.971 → 0.950 / 0.993 | 0.602 → 0.688 | 21,275 → 28,440 | 78 |
+| 017 | 0.376 | 0.218 → 0.359 | 0.158 / 0.158 → 0.037 / 0.017 | 0.991 / 0.997 → 0.967 / 0.993 | 0.520 → 0.581 | 18,764 → 24,854 | 45 |
+| 018 | 0.434 | 0.249 → 0.419 | 0.185 / 0.184 → 0.029 / 0.014 | 0.976 / 0.995 → 0.979 / 0.998 | 0.558 → 0.657 | 21,432 → 28,652 | 69 |
+| 019 | 0.355 | 0.191 → 0.339 | 0.163 / 0.163 → 0.036 / 0.016 | 0.980 / 0.989 → 0.981 / 0.998 | 0.441 → 0.546 | 17,638 → 24,419 | 63 |
+| 020 | 0.419 | 0.223 → 0.400 | 0.196 / 0.196 → 0.038 / 0.019 | 0.959 / 0.967 → 0.957 / 0.995 | 0.523 → 0.638 | 19,112 → 26,853 | 75 |
+| 021 | 0.495 | 0.277 → 0.469 | 0.217 / 0.217 → 0.041 / 0.025 | 0.946 / 0.972 → 0.943 / 0.986 | 0.623 → 0.725 | 22,698 → 30,495 | 73 |
+| 022 | 0.407 | 0.223 → 0.386 | 0.183 / 0.183 → 0.039 / 0.021 | 0.975 / 0.982 → 0.945 / 0.964 | 0.535 → 0.625 | 18,986 → 25,873 | 47 |
+| 023 | 0.340 | 0.279 → 0.338 | 0.061 / 0.061 → 0.014 / 0.003 | 0.971 / 0.982 → 0.977 / 0.999 | 0.655 → 0.589 | 22,203 → 23,228 | 48 |
 
-Timing: one process (`OMP_NUM_THREADS=1`, load average 8–12 on 32 threads) optimises `still_life_003` at 450
-strokes in 39.2 s, 131 ms per step: 54 ms the six blurs, 50 ms the spacing penalty (24.2 s without it), the rest the
-soft lines and their gradient; planning takes 0.4 s, building and replaying the optimised plan 2.5 s. With 12 runs in
-parallel the optimisation takes 36–52 s per target at 150 strokes, 44–82 s at 300 and 62–109 s at 450 (447 s wall
-time for the 72 runs, including the replays).
+Timing: one process (`OMP_NUM_THREADS=1`, otherwise idle machine) optimises `still_life_003` at 450 strokes in
+38.2 s; under the profiler (38.6 s, 128 ms per step) 54 ms of a step are the six blurs and 49 ms the spacing penalty
+(23.7 s without it), the rest the soft lines and their gradient; planning takes 0.5 s, building and replaying the
+optimised plan 2.5 s. With 12 runs in parallel the optimisation takes 32–59 s per target at 150 strokes, 42–93 s at
+300 and 45–128 s at 450 (450 s wall time for the 72 runs, including the replays).
 
-Sheets (`runs/sketch/phase5/final/sheets/`: `raw_b<budget>.png`, 320 × 320 raster pixels at native resolution
+Sheets (`runs/sketch/deterministic/phase5/final/sheets/`: `raw_b<budget>.png`, 320 × 320 raster pixels at native resolution
 centred on the box, and `blur_b<budget>.png`, the whole box blurred at 2 mm; target | rule-based | optimised for
 `still_life_003`, `005`, `012`, `014`); loss curves `plots/loss_b<budget>.png`; force histogram
 `plots/force_hist.png`:
@@ -615,8 +614,8 @@ scene = DrawingRig.tool_scene(cell, 1, "pencil")
 tone = PlanInkReplay(cell.canvas, cell.frame).replay(plan, DrawingRig.tool_ink(cell, scene, "pencil")).paper_tone
 ```
 
-For `still_life_003` this gives 449 strokes, 26,885 rows, planned depth up to 8 mm, L 0.0814 → 0.0029, replay MAE
-0.025 / 0.016 / 0.011 and r 0.960 / 0.987 / 0.996 at 2 / 4 / 8 mm.
+For `still_life_003` this gives 448 strokes, 26,791 rows, planned depth up to 8 mm, L 0.0802 → 0.0025, replay MAE
+0.024 / 0.015 / 0.011 and r 0.964 / 0.989 / 0.996 at 2 / 4 / 8 mm.
 
 ### Rule-based plans
 
@@ -652,9 +651,9 @@ of `arrays/paper_tone`) between the rounded raster coordinates of the box corner
 440–1240 for the 10 cm box at the canvas centre; `resample(darkness)` is the target bilinear at the window's pixel
 centres (nearest beyond the outer target pixel centres), clipped to [0, 1]. These are the crop and the resampling of the
 planner and optimiser measurements above: the replay scores (MAE, r, SSIM at 2 / 4 / 8 mm) and rows of the 24 targets at
-the defaults equal the records of the planner measurements (`runs/sketch/phase4/default/records.jsonl`) exactly, 216 of
-216 values, and those of the optimised strokes at 300 and 450 strokes the records of Stroke optimiser → Measurements
-(`runs/sketch/phase5/final/records.jsonl`), 432 of 432.
+the defaults equal the records of the planner measurements (`runs/sketch/deterministic/phase4/default/records.jsonl`)
+exactly, 240 of 240 values, and those of the rule-based and optimised strokes at 300 and 450 strokes the records of
+Stroke optimiser → Measurements (`runs/sketch/deterministic/phase5/final/records.jsonl`), 960 of 960.
 
 ### `scripts/write_sketches.py`
 
@@ -706,9 +705,10 @@ the largest difference between the rebuilt box scores and the stored `blurred_sc
 
 Code at the commit of this section, `.venv`, CPU only. The 24 targets `still_life_v1` in a 10 cm box at the canvas
 centre, `write_sketches.py --replay-only` (ideal-tracking replay), one process per configuration, 16 processes at a
-time with `OMP_NUM_THREADS=1` (32 threads; load average up to 25 with these processes and one arm episode); the 48
-processes (36 rule-based configurations, 3 optimised configurations in 4 chunks of 6 targets) took 699 s. Raw output:
-`runs/sketch/phase6/grid/<configuration>/` (gitignored), tables `runs/sketch/phase6/grid_tables.md`.
+time with `OMP_NUM_THREADS=1` (32 threads; six more replay processes ran beside them for the first five minutes); the
+48 processes (36 rule-based configurations, 3 optimised configurations in 4 chunks of 6 targets) took 656 s. Raw
+output: `runs/sketch/deterministic/grid/<configuration>/` (gitignored), tables
+`runs/sketch/deterministic/grid_tables.md`.
 
 Dimensions: tone levels 6 (the first six thresholds and layers of the defaults: 45°, 135°, 0°, 90°, 22.5°, 112.5°,
 darkest design level 0.616) or 8 (the defaults); stroke budget 300, 450, 600; mark diameter 2 `tip_radius` = 0.5, 0.6
@@ -721,240 +721,263 @@ Rule-based, 1 mm sample spacing:
 
 | Levels | Budget | Mark (mm) | Strokes | Spacing scale | Rows | Coverage | Drawn mean | MAE 2 / 4 / 8 | r 2 / 4 / 8 | SSIM 2 | Light-ink share | Outside share |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|
-| 6 | 300 | 0.5 | 293.0 | 3.25 | 14,709 | 0.406 | 0.180 | 0.252 / 0.252 / 0.252 | 0.946 / 0.963 / 0.972 | 0.690 | 0.0029 | 0.0087 |
-| 6 | 300 | 0.6 | 291.2 | 2.72 | 14,620 | 0.465 | 0.188 | 0.245 / 0.245 / 0.245 | 0.946 / 0.962 / 0.971 | 0.710 | 0.0030 | 0.0080 |
-| 6 | 300 | 0.8 | 293.5 | 2.03 | 14,669 | 0.570 | 0.199 | 0.233 / 0.233 / 0.233 | 0.947 / 0.963 / 0.971 | 0.738 | 0.0029 | 0.0066 |
-| 6 | 450 | 0.5 | 439.7 | 2.14 | 21,831 | 0.545 | 0.256 | 0.177 / 0.177 / 0.177 | 0.953 / 0.962 / 0.968 | 0.852 | 0.0026 | 0.0082 |
-| 6 | 450 | 0.6 | 435.2 | 1.79 | 21,595 | 0.610 | 0.265 | 0.168 / 0.167 / 0.167 | 0.952 / 0.962 / 0.968 | 0.867 | 0.0026 | 0.0074 |
-| 6 | 450 | 0.8 | 421.7 | 1.38 | 20,805 | 0.704 | 0.270 | 0.162 / 0.162 / 0.162 | 0.953 / 0.962 / 0.968 | 0.879 | 0.0025 | 0.0061 |
-| 6 | 600 | 0.5 | 577.5 | 1.61 | 28,554 | 0.647 | 0.319 | 0.115 / 0.114 / 0.114 | 0.952 / 0.960 / 0.965 | 0.931 | 0.0026 | 0.0077 |
-| 6 | 600 | 0.6 | 560.5 | 1.38 | 27,643 | 0.703 | 0.323 | 0.110 / 0.109 / 0.109 | 0.952 / 0.959 / 0.965 | 0.937 | 0.0025 | 0.0071 |
-| 6 | 600 | 0.8 | 479.5 | 1.22 | 23,520 | 0.747 | 0.298 | 0.134 / 0.134 / 0.134 | 0.952 / 0.960 / 0.966 | 0.915 | 0.0026 | 0.0059 |
-| 8 | 300 | 0.5 | 293.4 | 3.92 | 13,897 | 0.371 | 0.164 | 0.268 / 0.268 / 0.268 | 0.960 / 0.975 / 0.982 | 0.637 | 0.0028 | 0.0102 |
-| 8 | 300 | 0.6 | 293.4 | 3.26 | 13,872 | 0.426 | 0.171 | 0.261 / 0.261 / 0.261 | 0.961 / 0.975 / 0.982 | 0.658 | 0.0026 | 0.0095 |
-| 8 | 300 | 0.8 | 294.2 | 2.44 | 13,873 | 0.523 | 0.181 | 0.251 / 0.251 / 0.251 | 0.962 / 0.976 / 0.983 | 0.686 | 0.0026 | 0.0081 |
-| 8 | 450 | 0.5 | 440.4 | 2.59 | 20,510 | 0.498 | 0.232 | 0.200 / 0.200 / 0.200 | 0.972 / 0.980 / 0.985 | 0.805 | 0.0025 | 0.0100 |
-| **8** | **450** | **0.6** | 441.1 | 2.14 | 20,548 | 0.564 | 0.243 | 0.189 / 0.189 / 0.189 | 0.971 / 0.979 / 0.985 | 0.825 | 0.0024 | 0.0094 |
-| 8 | 450 | 0.8 | 431.2 | 1.64 | 19,953 | 0.657 | 0.250 | 0.183 / 0.182 / 0.182 | 0.972 / 0.979 / 0.985 | 0.842 | 0.0025 | 0.0080 |
-| 8 | 600 | 0.5 | 584.0 | 1.93 | 27,045 | 0.598 | 0.293 | 0.141 / 0.141 / 0.140 | 0.973 / 0.979 / 0.985 | 0.902 | 0.0025 | 0.0096 |
-| 8 | 600 | 0.6 | 573.8 | 1.63 | 26,515 | 0.656 | 0.300 | 0.133 / 0.132 / 0.132 | 0.973 / 0.979 / 0.984 | 0.914 | 0.0025 | 0.0089 |
-| 8 | 600 | 0.8 | 538.0 | 1.31 | 24,711 | 0.731 | 0.297 | 0.135 / 0.135 / 0.135 | 0.973 / 0.979 / 0.984 | 0.913 | 0.0024 | 0.0072 |
+| 6 | 300 | 0.5 | 292.3 | 3.26 | 14,751 | 0.408 | 0.181 | 0.252 / 0.252 / 0.252 | 0.956 / 0.965 / 0.972 | 0.693 | 0.0024 | 0.0000 |
+| 6 | 300 | 0.6 | 291.6 | 2.72 | 14,695 | 0.469 | 0.189 | 0.244 / 0.244 / 0.244 | 0.956 / 0.965 / 0.971 | 0.714 | 0.0024 | 0.0000 |
+| 6 | 300 | 0.8 | 292.7 | 2.03 | 14,707 | 0.573 | 0.200 | 0.233 / 0.233 / 0.233 | 0.957 / 0.965 / 0.972 | 0.742 | 0.0023 | 0.0001 |
+| 6 | 450 | 0.5 | 439.6 | 2.14 | 21,940 | 0.548 | 0.258 | 0.176 / 0.176 / 0.175 | 0.956 / 0.962 / 0.967 | 0.855 | 0.0022 | 0.0001 |
+| 6 | 450 | 0.6 | 437.8 | 1.78 | 21,816 | 0.615 | 0.268 | 0.167 / 0.167 / 0.166 | 0.956 / 0.962 / 0.967 | 0.870 | 0.0021 | 0.0001 |
+| 6 | 450 | 0.8 | 434.2 | 1.34 | 21,503 | 0.720 | 0.279 | 0.154 / 0.154 / 0.154 | 0.956 / 0.962 / 0.967 | 0.890 | 0.0021 | 0.0001 |
+| 6 | 600 | 0.5 | 584.2 | 1.59 | 29,037 | 0.655 | 0.325 | 0.116 / 0.115 / 0.115 | 0.954 / 0.959 / 0.963 | 0.933 | 0.0022 | 0.0000 |
+| 6 | 600 | 0.6 | 578.7 | 1.34 | 28,641 | 0.719 | 0.334 | 0.104 / 0.103 / 0.103 | 0.953 / 0.958 / 0.962 | 0.944 | 0.0021 | 0.0001 |
+| 6 | 600 | 0.8 | 547.1 | 1.06 | 26,942 | 0.799 | 0.334 | 0.099 / 0.099 / 0.099 | 0.953 / 0.957 / 0.961 | 0.947 | 0.0021 | 0.0000 |
+| 8 | 300 | 0.5 | 292.7 | 3.92 | 13,968 | 0.373 | 0.166 | 0.267 / 0.267 / 0.267 | 0.972 / 0.979 / 0.984 | 0.641 | 0.0023 | 0.0000 |
+| 8 | 300 | 0.6 | 294.2 | 3.25 | 13,994 | 0.430 | 0.173 | 0.259 / 0.259 / 0.259 | 0.972 / 0.979 / 0.984 | 0.664 | 0.0023 | 0.0001 |
+| 8 | 300 | 0.8 | 294.3 | 2.43 | 13,954 | 0.527 | 0.183 | 0.249 / 0.249 / 0.249 | 0.972 / 0.979 / 0.984 | 0.691 | 0.0022 | 0.0001 |
+| 8 | 450 | 0.5 | 440.5 | 2.59 | 20,611 | 0.500 | 0.234 | 0.198 / 0.198 / 0.198 | 0.976 / 0.981 / 0.985 | 0.809 | 0.0021 | 0.0001 |
+| **8** | **450** | **0.6** | 441.1 | 2.15 | 20,593 | 0.566 | 0.244 | 0.188 / 0.188 / 0.188 | 0.976 / 0.981 / 0.985 | 0.828 | 0.0021 | 0.0000 |
+| 8 | 450 | 0.8 | 439.2 | 1.61 | 20,419 | 0.669 | 0.256 | 0.177 / 0.177 / 0.177 | 0.976 / 0.980 / 0.985 | 0.850 | 0.0020 | 0.0001 |
+| 8 | 600 | 0.5 | 586.8 | 1.93 | 27,303 | 0.602 | 0.296 | 0.140 / 0.140 / 0.140 | 0.976 / 0.980 / 0.984 | 0.905 | 0.0020 | 0.0001 |
+| 8 | 600 | 0.6 | 584.1 | 1.61 | 27,119 | 0.666 | 0.306 | 0.130 / 0.130 / 0.130 | 0.975 / 0.979 / 0.983 | 0.917 | 0.0021 | 0.0001 |
+| 8 | 600 | 0.8 | 565.8 | 1.24 | 26,096 | 0.755 | 0.311 | 0.121 / 0.121 / 0.121 | 0.975 / 0.979 / 0.982 | 0.928 | 0.0020 | 0.0000 |
 
-- No rule-based configuration has a near-coincident pair within the minimum gap; the hatch stroke length median is
-  22.4–24.4 mm (p90 75.8–83.0 mm) in every configuration.
-- Levels: at equal budget and mark, 6 levels give a darker drawing and a lower MAE (by 0.001–0.026 at 2 mm, means)
-  but a lower correlation (r at 2 mm 0.946–0.953 against 0.960–0.973; at 450 strokes and 0.6 mm, 8 levels are higher
-  on 19 of the 24 targets, by −0.006 to +0.053). With fewer layers the same budget is spread over fewer directions, so
-  the spacing scale is smaller (1.79 against 2.14 at 450 / 0.6 mm); the darkest design level is 0.616 instead of
+- No rule-based configuration has a hatch pair within one mark diameter. Pairs within the minimum gap occur only on
+  targets planned at spacing scale 1, where neighbouring lines of a layer lie exactly the minimum gap apart: in 7 of
+  the 18 level, budget and mark combinations, on 1–13 targets each (at 8 levels, 600 strokes and 0.6 mm
+  `still_life_002` and `023`, 17.8 pairs per target over the 24). The hatch stroke length median is 22.7–24.3 mm
+  (p90 76.5–83.6 mm) in every configuration.
+- Levels: at equal budget and mark, 6 levels give a darker drawing and a lower MAE (by 0.015–0.026 at 2 mm, means)
+  but a lower correlation (r at 2 mm 0.953–0.957 against 0.972–0.976; at 450 strokes and 0.6 mm, 8 levels are higher
+  on 20 of the 24 targets, by −0.008 to +0.056). With fewer layers the same budget is spread over fewer directions, so
+  the spacing scale is smaller (1.78 against 2.15 at 450 / 0.6 mm); the darkest design level is 0.616 instead of
   0.698.
-- Mark diameter: at 300 and 450 strokes a wider mark lowers the MAE by about 0.01 per step (0.200 / 0.189 / 0.183 at
-  8 levels and 450) and raises coverage (0.498 / 0.564 / 0.657); the correlation changes by at most 0.002. At 600
-  strokes the 0.8 mm mark's minimum gap (1.6 mm) binds: 15 of 24 targets at 8 levels (22 of 24 at 6 levels) stay at
-  the smallest spacing scale (1.2155) below the budget (538 strokes used of 600), and the drawing is no darker than at
-  0.6 mm.
-- Budget: MAE falls almost linearly with the budget (0.261 / 0.189 / 0.133 at 8 levels, 0.6 mm), the correlation stays
-  0.961–0.973 at 2 mm, rows grow 13,872 / 20,548 / 26,515.
+- Mark diameter: at every budget a wider mark lowers the MAE by about 0.01 per step (0.198 / 0.188 / 0.177 at 8 levels
+  and 450 strokes, 0.140 / 0.130 / 0.121 at 600) and raises coverage (0.500 / 0.566 / 0.669 at 450); the correlation
+  changes by at most 0.001. At 600 strokes the 0.8 mm mark's minimum gap (1.6 mm) binds: 4 of the 24 targets at 8
+  levels (13 of 24 at 6 levels) stay at spacing scale 1 below the budget (565.8 strokes used of 600).
+- Budget: MAE falls almost linearly with the budget (0.259 / 0.188 / 0.130 at 8 levels, 0.6 mm), the correlation stays
+  0.972–0.976 at 2 mm, rows grow 13,994 / 20,593 / 27,119.
 
 Sample spacing 2 mm against 1 mm (rule-based, the same 18 configurations; the strokes are the same, only the rows
 along them change):
 
-- Rows fall by 31.1–38.1 % per target (8 levels, 450, 0.6 mm: 20,548 → 13,437; air rows unchanged at 2,998).
-- The tone is unchanged to within 0.003: the drawn mean is lower at 2 mm by 0.0004–0.0024 (configuration means;
-  largest per target 0.0028), the MAE at 2 / 4 / 8 mm higher by +0.0004 to +0.0021, the correlation within ±0.0002.
-  The difference is largest for the 0.5 mm mark (+0.0013 to +0.0021 MAE) and smallest for the 0.8 mm mark
-  (+0.0004 to +0.0007). At 2 mm per row the 8 ink sub-steps of `PencilInk` are 0.25 mm apart (two raster pixels)
+- Rows fall by 31.3–38.3 % per target (8 levels, 450, 0.6 mm: 20,593 → 13,442; air rows unchanged at 2,970).
+- The tone is unchanged to within 0.003: the drawn mean is lower at 2 mm by 0.0005–0.0024 (configuration means;
+  largest per target 0.0029), the MAE at 2 / 4 / 8 mm higher by +0.0005 to +0.0019, the correlation within +0.0003.
+  The difference is largest for the 0.5 mm mark (+0.0014 to +0.0019 MAE) and smallest for the 0.8 mm mark
+  (+0.0005 to +0.0007). At 2 mm per row the 8 ink sub-steps of `PencilInk` are 0.25 mm apart (two raster pixels)
   instead of 0.125 mm; the graphite per sliding length is the same.
 
 Rule-based against optimised (8 levels, 0.6 mm mark, 1 mm sample spacing):
 
 | Budget | Kind | Mean hatch force (N) | Drawn length (m) | Rows | Coverage | Drawn mean | MAE 2 / 4 / 8 | r 2 / 4 / 8 | SSIM 2 | Light-ink share | Outside share | Pairs ≤ 0.6 / ≤ 1.2 mm | Hatch median / p90 (mm) | Optimise (s) |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| 300 | rule-based | 8.00 | 9.46 | 13,872 | 0.426 | 0.171 | 0.261 / 0.261 / 0.261 | 0.961 / 0.975 / 0.982 | 0.658 | 0.0026 | 0.0095 | 0 / 0 | 22.7 / 75.9 | |
-| 300 | optimised | 15.97 | 15.04 | 22,022 | 0.607 | 0.371 | 0.084 / 0.068 / 0.061 | 0.872 / 0.918 / 0.927 | 0.929 | 0.0050 | 0.2710 | 0 / 0 | 47.5 / 88.7 | 96 |
-| 450 | rule-based | 8.00 | 14.22 | 20,548 | 0.564 | 0.243 | 0.189 / 0.189 / 0.189 | 0.971 / 0.979 / 0.985 | 0.825 | 0.0024 | 0.0094 | 0 / 0 | 22.6 / 76.3 | |
-| 450 | optimised | 15.76 | 17.33 | 27,345 | 0.647 | 0.405 | 0.049 / 0.035 / 0.028 | 0.948 / 0.977 / 0.987 | 0.964 | 0.0025 | 0.1670 | 0 / 0.5 | 31.6 / 77.7 | 107 |
-| 600 | rule-based | 8.00 | 18.44 | 26,515 | 0.656 | 0.300 | 0.133 / 0.132 / 0.132 | 0.973 / 0.979 / 0.984 | 0.914 | 0.0025 | 0.0089 | 0 / 0 | 22.6 / 76.5 | |
-| 600 | optimised | 15.43 | 18.66 | 31,474 | 0.664 | 0.418 | 0.034 / 0.023 / 0.016 | 0.964 / 0.985 / 0.994 | 0.974 | 0.0023 | 0.1045 | 0.1 / 1.4 | 23.1 / 71.7 | 107 |
+| 300 | rule-based | 8.00 | 9.58 | 13,994 | 0.430 | 0.173 | 0.259 / 0.259 / 0.259 | 0.972 / 0.979 / 0.984 | 0.664 | 0.0023 | 0.0001 | 0 / 0 | 22.9 / 76.8 |  |
+| 300 | optimised | 15.95 | 15.09 | 22,027 | 0.603 | 0.371 | 0.085 / 0.069 / 0.061 | 0.856 / 0.894 / 0.896 | 0.930 | 0.0045 | 0.2638 | 0 / 0 | 47.2 / 89.3 | 87 |
+| 450 | rule-based | 8.00 | 14.31 | 20,593 | 0.566 | 0.244 | 0.188 / 0.188 / 0.188 | 0.976 / 0.981 / 0.985 | 0.828 | 0.0021 | 0.0000 | 0 / 0 | 23.0 / 77.0 |  |
+| 450 | optimised | 15.73 | 17.41 | 27,310 | 0.646 | 0.405 | 0.048 / 0.034 / 0.028 | 0.947 / 0.974 / 0.983 | 0.965 | 0.0024 | 0.1605 | 0 / 0 | 31.6 / 78.8 | 93 |
+| 600 | rule-based | 8.00 | 18.93 | 27,119 | 0.666 | 0.306 | 0.130 / 0.130 / 0.130 | 0.975 / 0.979 / 0.983 | 0.917 | 0.0021 | 0.0001 | 0 / 17.8 | 22.9 / 76.8 |  |
+| 600 | optimised | 15.32 | 18.90 | 31,784 | 0.666 | 0.418 | 0.033 / 0.021 / 0.016 | 0.965 / 0.986 / 0.994 | 0.975 | 0.0025 | 0.1016 | 0.3 / 3.5 | 22.6 / 71.8 | 98 |
 
 - The rule-based and optimised rows at 300 and 450 strokes equal Stroke optimiser → Measurements.
-- Optimised minus rule-based, per target: r at 2 mm −0.167 to −0.004 (mean −0.089) at 300 strokes, −0.064 to +0.007
-  (−0.023) at 450, −0.037 to +0.007 (−0.009) at 600; r at 8 mm −0.141 to +0.010 (−0.055), −0.028 to +0.027 (+0.003),
-  −0.004 to +0.027 (+0.010).
-- Outside share: rule-based 0.006–0.015 per target at 8 levels and 0.6 mm (0.004–0.016 over all 36 rule-based
-  configurations: the jittered run ends and the bridged gaps); optimised 0.068–0.345 at 300 strokes, 0.071–0.256 at
-  450 and 0.064–0.200 at 600. The highlights (blurred target below 0.15) do not gain ink: light-ink share
-  0.0023–0.0025 at 450 and 600 strokes for both kinds. At 450 strokes the largest outside shares are
-  `still_life_015` (0.256), `005` (0.241) and `006` (0.222); `still_life_012` has 0.216.
-- In the replay images (`runs/sketch/phase6/grid/*/png/`) of `still_life_005` and `012` the optimised drawings at 450
-  and 600 strokes cover the lit table with long lines in all eight directions converging on the shadows, and the
+- Optimised minus rule-based, per target: r at 2 mm −0.214 to −0.005 (mean −0.115) at 300 strokes, −0.098 to +0.006
+  (−0.029) at 450, −0.035 to +0.007 (−0.010) at 600; r at 8 mm −0.311 to +0.011 (−0.088), −0.066 to +0.029 (−0.002),
+  −0.005 to +0.030 (+0.011). The MAE at 2 mm falls on every target at 300 and 450 strokes and on 23 of 24 at 600;
+  `still_life_023`, the lightest target, gains 0.0011 at 600 (rule-based MAE 0.021).
+- Outside share: rule-based at most 0.0004 per target at 8 levels and 0.6 mm and at most 0.00045 over all 36 rule-based
+  configurations; optimised 0.057–0.332 at 300 strokes, 0.073–0.267 at 450 and 0.057–0.191 at 600. The highlights
+  (blurred target below 0.15) do not gain ink: light-ink share 0.0021–0.0025 at 450 and 600 strokes for both kinds. At
+  450 strokes the largest outside shares are `still_life_015` (0.267), `005` (0.238) and `006` (0.214);
+  `still_life_012` has 0.208.
+- In the replay images (`runs/sketch/deterministic/grid/*/png/`) of `still_life_005` and `012` the optimised drawings
+  at 450 and 600 strokes cover the lit table with long lines in all eight directions converging on the shadows, and the
   shadows and the box faces become one cross-hatched mass with radial knots; the rule-based drawings at 450 and 600
-  keep one parallel layer on the table, the backdrop and shadows as layered cross-hatching and the object outlines
-  readable.
+  keep one or two parallel layers on the table, the backdrop and shadows as layered cross-hatching and the object
+  outlines readable.
 
-Timing (16 processes on 32 threads): rule-based 2.2–4.4 s per target for plan, replay and measures (configuration
-means), 55–107 s per configuration of 24 targets; optimised 101–112 s per target, of which the optimiser takes
-96–107 s (configuration means; 39 s for one process alone, Stroke optimiser → Measurements).
+Timing (16 processes on 32 threads): rule-based 2.2–6.2 s per target for plan, replay and measures (configuration
+means), 53–150 s per configuration of 24 targets; optimised 92–102 s per target, of which the optimiser takes 87–98 s
+(configuration means; 38.6 s for one process alone, Stroke optimiser → Measurements).
 
 ### Chosen defaults
 
 The defaults stay `SketchSettings.default()` with rule-based strokes (`write_sketches.py --optimize off`):
 
-- 8 levels: the higher correlation at every budget and mark (0.971 / 0.979 / 0.985 against 0.952 / 0.962 / 0.968 for
+- 8 levels: the higher correlation at every budget and mark (0.976 / 0.981 / 0.985 against 0.956 / 0.962 / 0.967 for
   6 levels at 450 strokes and 0.6 mm); 6 levels have the lower MAE with a darker drawing and a lower correlation.
-- 450 strokes: the budget trades tone for row count at a constant correlation and line character (outside share 0.009 at
-  every budget); 600 strokes lower the MAE to 0.133 at 29 % more rows (26,515) and fill the darkest regions to a dense
-  mesh with small holes, 450 keeps lines with paper between them in the darkest regions (Measurements → Stroke budget).
+- 450 strokes: the budget trades tone for row count at a constant correlation and line character (outside share at
+  most 0.0001 at every budget, means); 600 strokes lower the MAE to 0.130 at 32 % more rows (27,119) and fill the
+  darkest regions to a dense mesh with small holes, 450 keeps lines with paper between them in the darkest regions
+  (Measurements → Stroke budget).
 - 0.6 mm mark (`tip_radius` 0.3 mm, `configs/pencil.json`): the mark moves the MAE by about 0.01 and the correlation by
-  at most 0.002; the 0.8 mm mark covers more of the paper (0.657) and at 600 strokes its 1.6 mm minimum gap stops the
-  hatching below the budget.
+  at most 0.001; the 0.8 mm mark covers more of the paper (0.669) and at 600 strokes its 1.6 mm minimum gap stops the
+  hatching below the budget on 4 of the 24 targets.
 - 1 mm sample spacing: 2 mm gives the same replay tone (within 0.003) with 31–38 % fewer rows, but on the arm it
-  doubles the arm − replay MAE gap (+0.0089 against +0.0049 at 2 mm) and raises the mean tip error from 1.50 to
-  2.27 mm (Arm below).
-- Rule-based rather than optimised: the optimiser lowers the MAE from 0.189 to 0.049 at 450 strokes (0.034 at 600) by
-  darkening the drawing to the target's mean, but it moves 10–27 % of the hatch length (by budget) out of the tone
+  nearly doubles the arm − replay MAE gap (+0.0087 against +0.0048 at 2 mm) and raises the mean tip error from 1.50
+  to 2.27 mm (Arm below).
+- Rule-based rather than optimised: the optimiser lowers the MAE from 0.188 to 0.048 at 450 strokes (0.033 at 600) by
+  darkening the drawing to the target's mean, but it moves 10–26 % of the hatch length (by budget) out of the tone
   region its layer was planned for, lowers the correlation at 2 mm at every budget, and on dark-heavy targets turns the
-  lit table into long lines converging on the shadows (ISSUE-045); it also adds 33 % rows at 450 strokes and about 100 s
-  of optimisation per target with 16 processes in parallel. The rule-based drawing keeps 99 % of the hatch length in
-  its layer's region (outside share 0.009) at the cost of tone (drawn mean 0.243 against 0.433, ISSUE-044).
+  lit table into long lines converging on the shadows (ISSUE-045); it also adds 33 % rows at 450 strokes and about 90 s
+  of optimisation per target with 16 processes in parallel. The rule-based drawing keeps at least 99.98 % of each
+  target's hatch length in its layer's region at 450 strokes (outside share at most 0.0002) at the cost of tone (drawn
+  mean 0.244 against 0.433, ISSUE-044).
 
 ### Arm
 
-`write_sketches.py` on the pencil rig, one canonical file per episode (`runs/sketch/phase6/scripts/arm_runs.sh`): 8
-targets (every third: `still_life_000`, `003`, …, `021`) at the chosen defaults (rule-based), the same targets optimised
-at 450 strokes, and the rule-based defaults at 2 mm sample spacing. Two processes at a time (one rule-based, one
-optimised; the two videos below rendered beside them for about 15 minutes), load average 4.7–6.5 on 32 threads when
-sampled; 486 MiB of GPU memory per process; 1,635 s for the 24 episodes. Every file passes `validate_file`. Raw output:
-`runs/sketch/phase6/arm/` (`episodes.jsonl`, `summary.json`, PNGs), tables `runs/sketch/phase6/arm_tables.md`.
+`write_sketches.py` on the pencil rig, one canonical file per episode (`runs/sketch/deterministic/scripts/arm_runs.sh`):
+8 targets (every third: `still_life_000`, `003`, …, `021`) at the chosen defaults (rule-based), the same targets
+optimised at 450 strokes, and the rule-based defaults at 2 mm sample spacing; then the four episodes of the videos
+below. Three processes at a time (rule-based; optimised; the 2 mm runs followed by the four video episodes; the four
+videos rendered beside them for about 13 minutes), load average 3.0–3.9 on 32 threads when sampled; 486 MiB of GPU
+memory per process; 1,694 s for the 28 episodes. Every file passes `validate_file`. Raw output:
+`runs/sketch/deterministic/arm/` and `runs/sketch/deterministic/canonical/` (`episodes.jsonl`, `summary.json`, PNGs),
+tables `runs/sketch/deterministic/arm_tables.md`.
 
 Means over the 8 targets (depth error = executed press depth after the step − planned depth of the row, over the rows
 with a planned depth; steady rows have a planned depth rate of at most 0.5 mm per row):
 
-| Run | Rows | Replay MAE 2 / 4 / 8 | Arm MAE 2 / 4 / 8 | Arm − replay MAE 2 / 4 / 8 | Replay r 2 / 4 / 8 | Arm r 2 / 4 / 8 | Arm − replay r 2 / 4 / 8 | Drawn mean replay / arm | |Depth error| mean / p95, steady p95 (mm) | Depth error p5 / p95 (mm) | Tip error mean / p95 / max (mm) |
+| Run | Rows | Replay MAE 2 / 4 / 8 | Arm MAE 2 / 4 / 8 | Arm − replay MAE 2 / 4 / 8 | Replay r 2 / 4 / 8 | Arm r 2 / 4 / 8 | Arm − replay r 2 / 4 / 8 | Drawn mean replay / arm | \|Depth error\| mean / p95, steady p95 (mm) | Depth error p5 / p95 (mm) | Tip error mean / p95 / max (mm) |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| rule-based (defaults) | 20,938 | 0.215 / 0.215 / 0.215 | 0.220 / 0.220 / 0.220 | +0.0049 / +0.0047 / +0.0046 | 0.970 / 0.979 / 0.986 | 0.967 / 0.977 / 0.984 | −0.0035 / −0.0025 / −0.0020 | 0.247 / 0.242 | 0.106 / 0.477, 0.368 | −0.477 / +0.059 | 1.50 / 1.97 / 6.28 |
-| optimised | 28,709 | 0.055 / 0.041 / 0.034 | 0.055 / 0.042 / 0.036 | +0.0000 / +0.0005 / +0.0022 | 0.943 / 0.972 / 0.984 | 0.944 / 0.973 / 0.984 | +0.0015 / +0.0004 / +0.0001 | 0.429 / 0.426 | 0.141 / 0.500, 0.313 | −0.500 / +0.431 | 1.54 / 2.01 / 6.28 |
-| rule-based, 2 mm spacing | 13,655 | 0.217 / 0.217 / 0.217 | 0.226 / 0.225 / 0.225 | +0.0089 / +0.0086 / +0.0084 | 0.970 / 0.979 / 0.986 | 0.961 / 0.973 / 0.982 | −0.0087 / −0.0060 / −0.0043 | 0.246 / 0.236 | 0.179 / 0.522, 0.483 | −0.522 / +0.214 | 2.27 / 3.03 / 6.28 |
+| rule-based (defaults) | 20,930 | 0.215 / 0.215 / 0.215 | 0.220 / 0.220 / 0.220 | +0.0048 / +0.0047 / +0.0046 | 0.975 / 0.981 / 0.987 | 0.974 / 0.980 / 0.986 | −0.0014 / −0.0015 / −0.0016 | 0.248 / 0.242 | 0.105 / 0.476, 0.368 | −0.476 / +0.058 | 1.50 / 1.92 / 6.22 |
+| optimised | 28,629 | 0.054 / 0.041 / 0.034 | 0.054 / 0.041 / 0.036 | +0.0000 / +0.0006 / +0.0023 | 0.941 / 0.969 / 0.980 | 0.942 / 0.969 / 0.980 | +0.0014 / +0.0003 / 0.0000 | 0.429 / 0.426 | 0.140 / 0.500, 0.313 | −0.500 / +0.428 | 1.53 / 1.92 / 6.22 |
+| rule-based, 2 mm spacing | 13,616 | 0.217 / 0.217 / 0.217 | 0.225 / 0.225 / 0.225 | +0.0087 / +0.0084 / +0.0083 | 0.975 / 0.981 / 0.987 | 0.970 / 0.977 / 0.984 | −0.0053 / −0.0041 / −0.0035 | 0.246 / 0.237 | 0.178 / 0.521, 0.483 | −0.521 / +0.214 | 2.27 / 3.03 / 6.22 |
 
 | Run | Arm run (s) | Steps/s | Episode wall time (s) | File (GB) | Bytes per row | Peak RSS (GiB) |
 |---|---|---|---|---|---|---|
-| rule-based (defaults) | 90–120 | 178–223 | 102–133 | 0.86–1.07 | 46,923 | 7.9–9.8 |
-| optimised | 112–163 | 184–272 | 176–232 (optimiser 39–52 s) | 1.24–1.46 | 47,503 | 11.4–13.5 |
-| rule-based, 2 mm spacing | 49–73 | 189–250 | 57–82 | 0.58–0.68 | 47,058 | 5.7–6.7 |
+| rule-based (defaults) | 91–146 | 147–205 | 102–159 | 0.85–1.06 | 46,602 | 7.9–9.9 |
+| optimised | 107–192 | 157–284 | 166–259 (optimiser 42–53 s) | 1.23–1.45 | 47,405 | 10.8–13.5 |
+| rule-based, 2 mm spacing | 61–82 | 174–206 | 69–91 | 0.58–0.68 | 46,778 | 5.7–6.6 |
 
 Per target (MAE and r at 2 / 8 mm; depth error p5 / p95; tip error mean / p95):
 
 | Target | Run | Rows | Replay MAE | Arm MAE | Replay r | Arm r | Depth error (mm) | Tip error (mm) | Arm run (s) | File (GB) |
 |---|---|---|---|---|---|---|---|---|---|---|
-| 000 | optimised | 28,296 | 0.031 / 0.016 | 0.031 / 0.018 | 0.933 / 0.985 | 0.937 / 0.986 | -0.50 / +0.44 | 1.52 / 1.77 | 141 | 1.31 |
-| 000 | rule-based | 23,106 | 0.163 / 0.164 | 0.168 / 0.168 | 0.976 / 0.986 | 0.970 / 0.982 | -0.45 / +0.00 | 1.47 / 1.63 | 111 | 1.06 |
-| 000 | rule-based, 2 mm | 14,629 | 0.165 / 0.165 | 0.174 / 0.174 | 0.976 / 0.986 | 0.961 / 0.977 | -0.49 / +0.21 | 2.30 / 3.03 | 66 | 0.67 |
-| 003 | optimised | 26,885 | 0.025 / 0.011 | 0.025 / 0.013 | 0.960 / 0.996 | 0.962 / 0.996 | -0.50 / +0.45 | 1.51 / 1.85 | 141 | 1.26 |
-| 003 | rule-based | 21,365 | 0.155 / 0.155 | 0.160 / 0.160 | 0.975 / 0.981 | 0.967 / 0.973 | -0.48 / +0.01 | 1.49 / 1.89 | 96 | 0.99 |
-| 003 | rule-based, 2 mm | 13,854 | 0.157 / 0.157 | 0.166 / 0.166 | 0.975 / 0.981 | 0.958 / 0.966 | -0.50 / +0.21 | 2.26 / 3.03 | 60 | 0.64 |
-| 006 | optimised | 29,618 | 0.047 / 0.027 | 0.047 / 0.029 | 0.943 / 0.991 | 0.943 / 0.990 | -0.50 / +0.41 | 1.55 / 2.13 | 146 | 1.41 |
-| 006 | rule-based | 20,598 | 0.233 / 0.232 | 0.237 / 0.237 | 0.956 / 0.984 | 0.950 / 0.982 | -0.48 / +0.01 | 1.51 / 2.08 | 109 | 0.97 |
-| 006 | rule-based, 2 mm | 13,465 | 0.234 / 0.234 | 0.243 / 0.242 | 0.956 / 0.984 | 0.944 / 0.981 | -0.50 / +0.21 | 2.27 / 3.03 | 60 | 0.64 |
-| 009 | optimised | 29,979 | 0.104 / 0.073 | 0.104 / 0.075 | 0.922 / 0.972 | 0.923 / 0.972 | -0.50 / +0.42 | 1.55 / 2.14 | 163 | 1.43 |
-| 009 | rule-based | 21,028 | 0.273 / 0.273 | 0.278 / 0.278 | 0.987 / 0.998 | 0.984 / 0.996 | -0.48 / +0.01 | 1.53 / 2.09 | 95 | 0.99 |
-| 009 | rule-based, 2 mm | 13,788 | 0.275 / 0.275 | 0.284 / 0.284 | 0.987 / 0.998 | 0.980 / 0.995 | -0.50 / +0.21 | 2.29 / 3.03 | 73 | 0.65 |
-| 012 | optimised | 25,666 | 0.074 / 0.047 | 0.073 / 0.049 | 0.970 / 0.993 | 0.972 / 0.994 | -0.50 / +0.45 | 1.56 / 2.14 | 125 | 1.24 |
-| 012 | rule-based | 18,042 | 0.207 / 0.207 | 0.212 / 0.212 | 0.990 / 0.995 | 0.990 / 0.996 | -0.49 / +0.21 | 1.51 / 2.09 | 91 | 0.86 |
-| 012 | rule-based, 2 mm | 12,235 | 0.209 / 0.208 | 0.217 / 0.216 | 0.990 / 0.995 | 0.989 / 0.996 | -0.66 / +0.23 | 2.18 / 3.03 | 49 | 0.58 |
-| 015 | optimised | 30,135 | 0.083 / 0.057 | 0.083 / 0.060 | 0.905 / 0.952 | 0.905 / 0.953 | -0.50 / +0.42 | 1.59 / 2.14 | 155 | 1.44 |
-| 015 | rule-based | 19,310 | 0.287 / 0.286 | 0.292 / 0.291 | 0.960 / 0.981 | 0.958 / 0.980 | -0.49 / +0.21 | 1.52 / 2.09 | 90 | 0.91 |
-| 015 | rule-based, 2 mm | 12,946 | 0.288 / 0.288 | 0.298 / 0.297 | 0.959 / 0.980 | 0.953 / 0.979 | -0.54 / +0.22 | 2.23 / 3.03 | 56 | 0.61 |
-| 018 | optimised | 28,631 | 0.033 / 0.016 | 0.033 / 0.018 | 0.974 / 0.998 | 0.976 / 0.998 | -0.50 / +0.45 | 1.54 / 2.13 | 141 | 1.37 |
-| 018 | rule-based | 21,424 | 0.186 / 0.185 | 0.190 / 0.190 | 0.974 / 0.995 | 0.973 / 0.994 | -0.48 / +0.01 | 1.50 / 2.00 | 120 | 1.01 |
-| 018 | rule-based, 2 mm | 13,928 | 0.187 / 0.187 | 0.195 / 0.195 | 0.974 / 0.995 | 0.970 / 0.994 | -0.50 / +0.21 | 2.27 / 3.03 | 65 | 0.66 |
-| 021 | optimised | 30,461 | 0.043 / 0.027 | 0.044 / 0.029 | 0.936 / 0.983 | 0.937 / 0.983 | -0.50 / +0.41 | 1.52 / 1.77 | 112 | 1.46 |
-| 021 | rule-based | 22,635 | 0.218 / 0.218 | 0.223 / 0.223 | 0.944 / 0.972 | 0.942 / 0.971 | -0.46 / +0.00 | 1.50 / 1.86 | 103 | 1.07 |
-| 021 | rule-based, 2 mm | 14,398 | 0.220 / 0.220 | 0.229 / 0.228 | 0.944 / 0.972 | 0.937 / 0.970 | -0.49 / +0.21 | 2.32 / 3.03 | 60 | 0.68 |
+| 000 | optimised | 28,302 | 0.029 / 0.016 | 0.029 / 0.018 | 0.938 / 0.989 | 0.943 / 0.990 | -0.50 / +0.42 | 1.50 / 1.63 | 170 | 1.31 |
+| 000 | rule-based | 23,198 | 0.162 / 0.162 | 0.167 / 0.167 | 0.982 / 0.987 | 0.981 / 0.985 | -0.45 / +0.00 | 1.48 / 1.63 | 130 | 1.05 |
+| 000 | rule-based, 2 mm | 14,673 | 0.164 / 0.164 | 0.173 / 0.172 | 0.982 / 0.987 | 0.974 / 0.981 | -0.49 / +0.21 | 2.30 / 3.03 | 74 | 0.67 |
+| 003 | optimised | 26,791 | 0.024 / 0.011 | 0.024 / 0.014 | 0.964 / 0.996 | 0.966 / 0.996 | -0.50 / +0.45 | 1.50 / 1.74 | 157 | 1.25 |
+| 003 | rule-based | 21,432 | 0.155 / 0.155 | 0.160 / 0.160 | 0.980 / 0.979 | 0.975 / 0.972 | -0.48 / +0.01 | 1.48 / 1.78 | 116 | 0.98 |
+| 003 | rule-based, 2 mm | 13,882 | 0.157 / 0.157 | 0.165 / 0.165 | 0.980 / 0.979 | 0.968 / 0.967 | -0.50 / +0.21 | 2.25 / 3.03 | 80 | 0.64 |
+| 006 | optimised | 29,619 | 0.046 / 0.026 | 0.046 / 0.028 | 0.943 / 0.990 | 0.943 / 0.989 | -0.50 / +0.41 | 1.54 / 2.08 | 170 | 1.41 |
+| 006 | rule-based | 20,766 | 0.230 / 0.231 | 0.235 / 0.235 | 0.962 / 0.984 | 0.959 / 0.983 | -0.48 / +0.01 | 1.51 / 2.08 | 123 | 0.98 |
+| 006 | rule-based, 2 mm | 13,519 | 0.232 / 0.232 | 0.241 / 0.240 | 0.962 / 0.984 | 0.955 / 0.982 | -0.50 / +0.21 | 2.28 / 3.03 | 73 | 0.64 |
+| 009 | optimised | 30,066 | 0.105 / 0.071 | 0.105 / 0.073 | 0.914 / 0.970 | 0.915 / 0.969 | -0.50 / +0.42 | 1.54 / 2.08 | 192 | 1.43 |
+| 009 | rule-based | 21,190 | 0.272 / 0.272 | 0.277 / 0.277 | 0.992 / 0.998 | 0.990 / 0.997 | -0.48 / +0.01 | 1.52 / 2.09 | 107 | 0.99 |
+| 009 | rule-based, 2 mm | 13,876 | 0.273 / 0.274 | 0.283 / 0.283 | 0.992 / 0.998 | 0.987 / 0.996 | -0.50 / +0.21 | 2.28 / 3.03 | 70 | 0.65 |
+| 012 | optimised | 25,636 | 0.072 / 0.047 | 0.072 / 0.049 | 0.971 / 0.993 | 0.973 / 0.994 | -0.50 / +0.45 | 1.54 / 2.14 | 132 | 1.23 |
+| 012 | rule-based | 18,072 | 0.207 / 0.206 | 0.211 / 0.211 | 0.992 / 0.996 | 0.993 / 0.997 | -0.49 / +0.21 | 1.51 / 2.08 | 106 | 0.85 |
+| 012 | rule-based, 2 mm | 12,240 | 0.208 / 0.208 | 0.216 / 0.215 | 0.992 / 0.996 | 0.993 / 0.997 | -0.66 / +0.23 | 2.19 / 3.03 | 69 | 0.58 |
+| 015 | optimised | 29,471 | 0.089 / 0.061 | 0.089 / 0.063 | 0.873 / 0.920 | 0.874 / 0.921 | -0.50 / +0.41 | 1.60 / 2.26 | 137 | 1.40 |
+| 015 | rule-based | 18,654 | 0.294 / 0.293 | 0.299 / 0.298 | 0.971 / 0.986 | 0.971 / 0.985 | -0.49 / +0.21 | 1.54 / 2.14 | 91 | 0.88 |
+| 015 | rule-based, 2 mm | 12,504 | 0.295 / 0.295 | 0.304 / 0.303 | 0.971 / 0.986 | 0.968 / 0.983 | -0.54 / +0.22 | 2.27 / 3.04 | 61 | 0.59 |
+| 018 | optimised | 28,652 | 0.029 / 0.014 | 0.029 / 0.017 | 0.979 / 0.998 | 0.980 / 0.998 | -0.50 / +0.45 | 1.52 / 1.80 | 110 | 1.37 |
+| 018 | rule-based | 21,432 | 0.185 / 0.184 | 0.189 / 0.189 | 0.976 / 0.995 | 0.975 / 0.995 | -0.48 / +0.01 | 1.48 / 1.78 | 146 | 1.01 |
+| 018 | rule-based, 2 mm | 13,869 | 0.186 / 0.186 | 0.194 / 0.194 | 0.976 / 0.995 | 0.973 / 0.994 | -0.50 / +0.21 | 2.26 / 3.03 | 72 | 0.65 |
+| 021 | optimised | 30,495 | 0.041 / 0.025 | 0.041 / 0.028 | 0.943 / 0.986 | 0.944 / 0.986 | -0.50 / +0.41 | 1.51 / 1.66 | 107 | 1.45 |
+| 021 | rule-based | 22,698 | 0.217 / 0.217 | 0.222 / 0.221 | 0.946 / 0.972 | 0.946 / 0.971 | -0.46 / +0.00 | 1.49 / 1.78 | 122 | 1.06 |
+| 021 | rule-based, 2 mm | 14,368 | 0.219 / 0.219 | 0.227 / 0.227 | 0.946 / 0.972 | 0.943 / 0.969 | -0.49 / +0.21 | 2.32 / 3.03 | 82 | 0.68 |
 
 - No episode has IK non-convergence, arm contacts, joint- or tip-speed violations, or elbow or wrist-axis band entries;
-  the largest joint speed is 0.531 rad/s, the largest tip speed 0.089 m/s, the smallest elbow bend 92.6° and the
+  the largest joint speed is 0.528 rad/s, the largest tip speed 0.089 m/s, the smallest elbow bend 92.5° and the
   smallest wrist axis distance 0.174 m.
-- Rule-based: the arm drawing is lighter than the replay by 0.005 on average (drawn mean 0.242 against 0.247), its MAE
-  higher by +0.0046 to +0.0051 at 2 mm on every target, its correlation at 2 mm −0.0080 to +0.0004. The arm presses
-  shallower than planned in the plunge and rise rows (transition p95 of |error| 0.846 mm, signed p5 −0.477 mm at a
+- Rule-based: the arm drawing is lighter than the replay by 0.005 on average (drawn mean 0.242 against 0.248), its MAE
+  higher by +0.0045 to +0.0051 at 2 mm on every target, its correlation at 2 mm −0.0054 to +0.0010. The arm presses
+  shallower than planned in the plunge and rise rows (transition p95 of |error| 0.845 mm, signed p5 −0.476 mm at a
   planned 4 mm); the median over the pressed rows is −0.005 mm.
-- Optimised: the arm tone equals the replay tone to within 0.0005 MAE at 2 mm (+0.0017 to +0.0028 at 8 mm) and
-  −0.0002 to +0.0039 in correlation at 2 mm; the arm presses deeper than planned on part of the rows (signed p95
+- Optimised: the arm tone equals the replay tone to within 0.0004 MAE at 2 mm (+0.0017 to +0.0029 at 8 mm) and
+  −0.0004 to +0.0044 in correlation at 2 mm; the arm presses deeper than planned on part of the rows (signed p95
   +0.41 to +0.45 mm at the planned 8 mm of the 16 N strokes) and shallower in the plunges (p5 −0.50 mm). The strokes
-  are those of the replay runs (outside share 0.181, mean of the 8 targets; `still_life_012`: video below).
-- 2 mm sample spacing on the arm: 35 % fewer rows and bytes and 40 % less arm time, but the arm − replay gap doubles
-  (MAE +0.0089 against +0.0049, r at 2 mm −0.0087 against −0.0035), the tip error grows (mean 2.27 against 1.50 mm,
-  p95 3.03 against 1.97 mm), the steady-row depth error p95 grows from 0.368 to 0.483 mm, and the share of pen-down
-  targets on graphite (`EpisodeMetrics.ink_coverage`) falls from 0.986 to 0.889 (smallest of the 8 targets). The
-  default stays at 1 mm.
+  are those of the replay runs (outside share 0.176, mean of the 8 targets; `still_life_012`: video below).
+- 2 mm sample spacing on the arm: 35 % fewer rows and bytes and 38 % less arm time, but the arm − replay MAE gap nearly
+  doubles (+0.0087 against +0.0048 at 2 mm) and the correlation gap grows (r at 2 mm −0.0053 against −0.0014), the tip
+  error grows (mean 2.27 against 1.50 mm, p95 3.03 against 1.92 mm), the steady-row depth error p95 grows from 0.368 to
+  0.483 mm, and the share of pen-down targets on graphite (`EpisodeMetrics.ink_coverage`) falls from 0.987 to 0.883
+  (smallest of the 8 targets). The default stays at 1 mm.
 - Bytes: about 47 KB per row; in `still_life_012` (rule-based) the two camera streams are 98.6 % of the episode's
-  858 MB (`obs/agentview_rgb` 459 MB, `obs/eye_in_hand_rgb` 387 MB, `arrays/paper_tone` 4.0 MB). The two camera
+  850 MB (`obs/agentview_rgb` 459 MB, `obs/eye_in_hand_rgb` 379 MB, `arrays/paper_tone` 4.0 MB). The two camera
   images of a row are 0.40 MB uncompressed (180 × 320 and 240 × 320 RGB), held for the whole episode.
+- The arm episodes are deterministic: the video episodes of `still_life_012`, written by separate processes, are
+  bitwise equal to the arm-set episodes of the same target and kind in all 17 datasets and every episode attribute
+  (`runs/sketch/deterministic/scripts/compare_episodes.py`).
 
-Kept: `data/generated/ur3/sketch_phase6/still_life_012_rule.canonical.h5` (0.86 GB) and
-`still_life_012_opt.canonical.h5` (1.24 GB), the episodes of the videos; the other 22 files were deleted after the
-measurements.
+Kept: `data/generated/ur3/sketch_deterministic/` (4.0 GB), the episodes of the videos: `still_life_012_rule.canonical.h5`
+(0.85 GB), `still_life_012_opt.canonical.h5` (1.23 GB), `still_life_002_rule.canonical.h5` (1.07 GB) and
+`still_life_002_opt.canonical.h5` (1.05 GB); the 24 files of the arm set were deleted after the measurements.
 
 ### Videos
 
-`scripts/sketch_episode_video.py` at `--every 10` (20× speed, 40 fps), `--sigma 0.002`, in `runs/sketch/phase6/video/`:
+`scripts/sketch_episode_video.py` at `--every 15` (30× speed, 40 fps), `--sigma 0.002`, in
+`runs/sketch/deterministic/video/`, each with its last frame as a 1280 × 813 JPEG poster (`<name>.jpg`):
 
-| Video | Episode | Rows | Frames | Size (MB) | Render (s) | Rebuilt vs stored `paper_tone` | Rebuilt vs stored scores | Last frame: MAE / r at 2 mm |
-|---|---|---|---|---|---|---|---|---|
-| `still_life_012_rule.mp4` | rule-based defaults | 18,042 | 1,966 | 2.40 | 378 | 0 differing px (275,413 px with graphite) | 0.0 | 0.212 / 0.990 |
-| `still_life_012_opt.mp4` | optimised, 450 strokes | 25,666 | 2,728 | 3.68 | 491 | 0 differing px (363,318 px with graphite) | 0.0 | 0.073 / 0.972 |
+| Video | Episode | Strokes | Rows | Frames | Duration (s) | Size (MB) | Render (s) | Rebuilt vs stored `paper_tone` | Rebuilt vs stored scores | Arm MAE / r at 2 mm | Replay MAE at 2 mm |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| `still_life_012_rule.mp4` | rule-based defaults | 449 | 18,072 | 1,366 | 34.2 | 1.75 | 269 | 0 differing px (275,159 px with graphite) | 0.0 | 0.211 / 0.993 | 0.207 |
+| `still_life_012_opt.mp4` | optimised, 450 strokes | 449 | 25,636 | 1,870 | 46.8 | 2.70 | 319 | 0 differing px (361,948 px with graphite) | 0.0 | 0.072 / 0.973 | 0.072 |
+| `still_life_002_rule.mp4` | rule-based defaults | 440 | 23,829 | 1,750 | 43.8 | 2.29 | 317 | 0 differing px (445,278 px with graphite) | 0.0 | 0.036 / 0.975 | 0.032 |
+| `still_life_002_opt.mp4` | optimised, 450 strokes | 440 | 22,968 | 1,693 | 42.3 | 2.38 | 271 | 0 differing px (365,145 px with graphite) | 0.0 | 0.024 / 0.963 | 0.024 |
 
-The render processes peak at 1.0 GB RSS and ran beside the arm runs. In the last frames (`.last.png`) the rule-based
-drawing shows the backdrop band as cross-hatching, the lit table as one parallel layer, the box faces and the cast
-shadows as layered hatching lighter than the target; the optimised drawing has the target's darkness in the backdrop and
-the shadows, while long lines of every direction cross the lit table and converge on the two cast shadows as radial
-knots.
+The render processes peak at 1.0 GB RSS and ran four at a time beside the arm runs. In the last frames: the rule-based
+`still_life_012` shows the backdrop band as cross-hatching of all eight directions with regular rosette knots, the lit
+table as one parallel layer, the box faces and the cast shadows as layered hatching lighter than the target; the
+optimised `still_life_012` has the target's darkness in the backdrop and the shadows, while long lines of every
+direction cross the lit table and converge on the two cast shadows as radial knots. The rule-based `still_life_002`
+(spacing scale 1.22) is dense cross-hatching close to the target's tone, its cast shadows the darkest regions; the
+optimised `still_life_002` keeps the parallel layers on table and backdrop, darkens the cast shadows into dense knots
+and draws a few lines across the lit cylinder.
 
 ## Reproduction
 
-From the repository root (scratch tools, gitignored):
+From the repository root (scratch tools, gitignored; `D=runs/sketch/deterministic`):
 
 ```bash
-.venv/bin/python runs/sketch/phase4/scripts/sketch_replay.py --out runs/sketch/phase4/default --workers 6
-.venv/bin/python runs/sketch/phase4/scripts/sketch_replay.py --out runs/sketch/phase4/budget_450 \
-    --override '{"max_strokes": 450, "angle_jitter_deg": 0.0, "spacing_jitter": 0.0, "length_jitter_m": 0.0}'
-.venv/bin/python runs/sketch/phase4/scripts/sketch_tables.py runs/sketch/phase4/default
-.venv/bin/python runs/sketch/phase4/scripts/sketch_sheets.py runs/sketch/phase4/default
+.venv/bin/python $D/scripts/plan_dump.py {save,compare} $D/baseline/zero_amplitude_plans.npz
+.venv/bin/python runs/sketch/phase4/scripts/brush_plan_dump.py {save,compare} NPZ
+$D/scripts/phase4_runs.sh
+.venv/bin/python runs/sketch/phase4/scripts/sketch_replay.py --out $D/phase4/budget_600 --workers 6 \
+    --override '{"max_strokes": 600}'
+.venv/bin/python runs/sketch/phase4/scripts/sketch_tables.py $D/phase4/default
+.venv/bin/python runs/sketch/phase4/scripts/sketch_sheets.py $D/phase4/default
 .venv/bin/python runs/sketch/phase4/scripts/budget_tables.py OUT.md RUN [RUN ...]
 .venv/bin/python runs/sketch/phase4/scripts/budget_sheets.py OUT_DIR RUN [RUN ...]
 .venv/bin/python runs/sketch/phase4/scripts/min_gap.py RUN [RUN ...]
-.venv/bin/python runs/sketch/phase4/scripts/brush_plan_dump.py {save,compare} NPZ
+.venv/bin/python runs/sketch/phase4/scripts/call_sequence.py
+.venv/bin/python $D/scripts/default_table.py $D/phase4/default
+.venv/bin/python $D/scripts/order_stats.py $D/phase4/default
 ```
 
 Stroke optimiser (scratch tools in `runs/sketch/phase5/scripts/`, `OMP_NUM_THREADS=1`):
 
 ```bash
-.venv/bin/python runs/sketch/phase5/scripts/plan_dump.py {save,compare} runs/sketch/phase5/baseline/plans.npz
+.venv/bin/python runs/sketch/phase5/scripts/plan_dump.py {save,compare} NPZ
 .venv/bin/python runs/sketch/phase5/scripts/line_calibration.py
 .venv/bin/python runs/sketch/phase5/scripts/grid_aliasing.py
 .venv/bin/python runs/sketch/phase5/scripts/grad_check.py
 .venv/bin/python runs/sketch/phase5/scripts/cap_check.py
-runs/sketch/phase5/scripts/trial_grid.sh
+$D/scripts/phase5_runs.sh
 .venv/bin/python runs/sketch/phase5/scripts/trial_table.py RUN [RUN ...]
-runs/sketch/phase5/scripts/final_runs.sh
-.venv/bin/python runs/sketch/phase5/scripts/tables.py runs/sketch/phase5/final [RUN ...] --per-target 450
-.venv/bin/python runs/sketch/phase5/scripts/sheets.py runs/sketch/phase5/final OUT_DIR BUDGET TARGET [TARGET ...]
-.venv/bin/python runs/sketch/phase5/scripts/plots.py runs/sketch/phase5/final OUT_DIR
+.venv/bin/python runs/sketch/phase5/scripts/tables.py $D/phase5/final [RUN ...] --per-target 450
+.venv/bin/python $D/scripts/phase5_stats.py $D/phase5/final $D/phase5/final_no_spacing
+.venv/bin/python runs/sketch/phase5/scripts/sheets.py $D/phase5/final OUT_DIR BUDGET TARGET [TARGET ...]
+.venv/bin/python runs/sketch/phase5/scripts/plots.py $D/phase5/final OUT_DIR
 .venv/bin/python runs/sketch/phase5/scripts/call_sequence.py
 .venv/bin/python runs/sketch/phase5/scripts/profile_iteration.py still_life_003 450 '{}'
 ```
 
-Episodes (`scripts/`), and the Phase 6 grid and arm runs (scratch tools in `runs/sketch/phase6/scripts/`):
+Episodes (`scripts/`), and the grid, arm and video runs (scratch tools in `runs/sketch/deterministic/scripts/`):
 
 ```bash
 MUJOCO_GL=egl .venv/bin/python scripts/write_sketches.py --targets still_life_003 --optimize off \
     --run sketch_demo --name demo --obs-dir runs/sketch/demo
 OMP_NUM_THREADS=1 .venv/bin/python scripts/write_sketches.py --replay-only --max-strokes 600 \
     --obs-dir runs/sketch/replay_b600
-.venv/bin/python runs/sketch/phase6/scripts/grid_commands.py > runs/sketch/phase6/grid.cmds
-xargs -P 16 -I{} sh -c "{}" < runs/sketch/phase6/grid.cmds
-.venv/bin/python runs/sketch/phase6/scripts/grid_tables.py runs/sketch/phase6/grid
-runs/sketch/phase6/scripts/arm_runs.sh
-.venv/bin/python runs/sketch/phase6/scripts/arm_tables.py runs/sketch/phase6/arm
+.venv/bin/python $D/scripts/grid_commands.py > $D/grid.cmds
+xargs -P 16 -I{} sh -c "{}" < $D/grid.cmds
+.venv/bin/python $D/scripts/grid_tables.py $D/grid
+.venv/bin/python $D/scripts/grid_extra.py $D/grid
+.venv/bin/python $D/scripts/grid_spacing.py $D/grid
+$D/scripts/arm_runs.sh
+.venv/bin/python $D/scripts/arm_tables.py $D/arm
+$D/scripts/video_runs.sh
 MUJOCO_GL=egl .venv/bin/python scripts/sketch_episode_video.py \
-    data/generated/ur3/sketch_phase6/still_life_012_rule.canonical.h5 ep_0 TITLE SUBTITLE OUT.mp4
+    data/generated/ur3/sketch_deterministic/still_life_012_rule.canonical.h5 ep_0 TITLE SUBTITLE OUT.mp4 --every 15
 ```

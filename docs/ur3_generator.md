@@ -173,9 +173,9 @@ Episode attributes, besides those of every episode (objects and lists stored as 
 | `blurred_scores` | `BlurredTone` scores of `arrays/paper_tone` on the drawing box against the target resampled to it: per sigma 2 / 4 / 8 mm `sigma_m`, `sigma_px`, `mae`, `correlation`, `ssim` |
 | `replay_scores` | the same for the ideal-tracking replay of the plan (`PlanInkReplay`) |
 
-A whole copy in a 10 cm box at the default settings has 17,650–23,761 rows (the 24 targets of `still_life_v1`); the 8
-measured on the arm took 0.86–1.07 GB, about 47 KB per row, of which the two camera streams are 98.6 %
-(`still_life_012`), and the writing process peaked at 7.9–9.8 GiB RSS while it held the episode
+A whole copy in a 10 cm box at the default settings has 17,638–23,829 rows (the 24 targets of `still_life_v1`); the 8
+measured on the arm took 0.85–1.06 GB, about 47 KB per row, of which the two camera streams are 98.6 %
+(`still_life_012`), and the writing process peaked at 7.9–9.9 GiB RSS while it held the episode
 (`docs/sketch_planning.md` → Arm). `scripts/sketch_episode_video.py` rebuilds `arrays/paper_tone` from
 `obs/pen_tip_world` with the file's pencil and renders cam_high, the wrist camera, the drawing box and the target
 (`docs/sketch_planning.md` → Videos).
