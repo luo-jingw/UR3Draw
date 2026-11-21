@@ -161,7 +161,8 @@ class BrushInk:
         return InkRecord(dots_xyz=None, press_depth=np.array(self._depth, dtype=float),
                          bristle_dir=np.array(self._dir, dtype=float).reshape(-1, 2),
                          footprint_radius=np.array(self._radius, dtype=float),
-                         paper_mask=self._raster.mask().copy(), yaw=np.array(self._yaw, dtype=float))
+                         paper_mask=self._raster.mask().copy(), yaw=np.array(self._yaw, dtype=float),
+                         paper_tone=None)
 
     def _substeps(self, xy: np.ndarray, depth: float, yaw: float) -> list[tuple[np.ndarray, float, float]]:
         """(tip xy, depth, yaw) of each sub-step from the previous update to this one (module docstring, step 1)."""

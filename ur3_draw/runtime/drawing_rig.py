@@ -1,15 +1,17 @@
 """The repository's workcell and the drawing rig built from it, shared by the generator and the brush scripts.
 
-- `Workcell(root, brush)`: the workcell layout, pen config, canvas config, painter frame and scene factory read from
-  the repository at `root` (`LAYOUT`, `PEN`, `CANVAS`, `BASE_SCENE`, relative to `root`), and the brush config of the
-  brush tool. `paper_top` is the world z of the paper top, `paper_centre` the world xy of the paper centre.
+- `Workcell(root, brush, pencil)`: the workcell layout, pen config, canvas config, painter frame and scene factory
+  read from the repository at `root` (`LAYOUT`, `PEN`, `CANVAS`, `BASE_SCENE`, relative to `root`), the brush config
+  of the brush tool and the pencil config of the pencil tool (None: the workcell has no pencil). `paper_top` is the
+  world z of the paper top, `paper_centre` the world xy of the paper centre.
   `backend_config` is the `UR3BackendConfig` of canonical files written with this workcell.
 - `DrawingRig(cell, scene, renderer, ink)`: `UR3DrawingEnv`, `PenIK`, `LimitMonitor` and `EpisodeRunner` on a drawing
   scene with its camera renderer and ink model. `DrawingRig.build(cell, capacity, backend, tool)` makes the tool's
   scene (`tool_scene`), a `CameraRenderer` of `cam_high` and the wrist camera at the backend's image sizes and the
-  tool's ink model (`tool_ink`: `InkPool` for the pen, `BrushInk` for the brush), in that order.
+  tool's ink model (`tool_ink`: `InkPool` for the pen, `BrushInk` for the brush, `PencilInk` for the pencil), in that
+  order. The pencil tool needs a workcell with a pencil config.
 
-`capacity` is the pen's ink-dot pool; the brush scene has none and ignores it.
+`capacity` is the pen's ink-dot pool; the brush and pencil scenes have none and ignore it.
 """
 
 import hashlib
@@ -21,6 +23,7 @@ import numpy as np
 from ur3_draw.config.brush_config import BrushConfig
 from ur3_draw.config.canvas_config import CanvasConfig
 from ur3_draw.config.pen_config import PenConfig
+from ur3_draw.config.pencil_config import PencilConfig
 from ur3_draw.kinematics.painter_frame import PainterFrame
 from ur3_draw.kinematics.pen_ik import PenIK
 from ur3_draw.kinematics.rig_limits import LimitMonitor, RigLimits
@@ -31,15 +34,17 @@ from ur3_draw.runtime.drawing_env import CAM_HIGH, WRIST_CAMERA, UR3DrawingEnv
 from ur3_draw.runtime.episode_runner import CONTROL_FREQ, EpisodeRunner
 from ur3_draw.runtime.ink_model import InkModel
 from ur3_draw.runtime.ink_pool import InkPool
+from ur3_draw.runtime.pencil_ink import PencilInk
 from ur3_draw.scene.scene_factory import DrawingScene, SceneFactory
 from ur3_draw.scene.workcell_layout import WorkcellLayout
 
 LAYOUT: str = "assets/workcell/real_20261103.json"  # relative to the repository root
 PEN: str = "configs/pen.json"
 BRUSH: str = "configs/brush.json"
+PENCIL: str = "configs/pencil.json"
 CANVAS: str = "configs/canvas.json"
 BASE_SCENE: str = "scenes/drawing_base.xml"
-TOOLS: tuple[str, str] = ("pen", "brush")
+TOOLS: tuple[str, str, str] = ("pen", "brush", "pencil")
 SUBSTEPS: int = 30  # physics steps of 1/600 s per 20 Hz control step
 IK_ITERATIONS: int = 200  # ur3_cloth_sim/ur3_cloth/arm_ik.py defaults
 IK_TOL_POS: float = 1e-4  # m
@@ -51,11 +56,12 @@ IK_MAX_STEP: float = 0.2  # rad
 class Workcell:
     """Layout, configs, painter frame and the scene factory of the repository at `root`."""
 
-    def __init__(self, root: Path, brush: BrushConfig) -> None:
+    def __init__(self, root: Path, brush: BrushConfig, pencil: PencilConfig | None = None) -> None:
         self.root = root
         self.layout = WorkcellLayout.load(root / LAYOUT)
         self.pen = PenConfig.load(root / PEN)
         self.brush = brush
+        self.pencil = pencil
         self.canvas = CanvasConfig.load(root / CANVAS)
         self.frame = PainterFrame(origin_world=np.asarray(self.layout.right.pos, dtype=float))
         self.factory = SceneFactory(self.layout, self.pen, root / BASE_SCENE)
@@ -98,14 +104,27 @@ class DrawingRig:
             raise ValueError(f"tool {tool!r}, expected one of {TOOLS}")
         if tool == "pen":
             return cell.factory.drawing_scene(cell.canvas, capacity)
-        return cell.factory.brush_scene(cell.canvas, cell.brush)
+        if tool == "brush":
+            return cell.factory.brush_scene(cell.canvas, cell.brush)
+        return cell.factory.pencil_scene(cell.canvas, DrawingRig._pencil(cell))
 
     @staticmethod
     def tool_ink(cell: Workcell, scene: DrawingScene, tool: str) -> InkModel:
         model = scene.arm_scene.model
         if tool == "pen":
             return InkPool(model, scene.ink_geom_ids, cell.canvas, cell.frame)
-        return BrushInk(model, scene.paper_texture_id, scene.tuft_geom_id, cell.canvas, cell.frame, cell.brush)
+        if tool == "brush":
+            return BrushInk(model, scene.paper_texture_id, scene.tuft_geom_id, cell.canvas, cell.frame, cell.brush)
+        if tool != "pencil":
+            raise ValueError(f"tool {tool!r}, expected one of {TOOLS}")
+        return PencilInk(model, scene.paper_texture_id, scene.pencil_geom_id, cell.canvas, cell.frame,
+                         DrawingRig._pencil(cell))
+
+    @staticmethod
+    def _pencil(cell: Workcell) -> PencilConfig:
+        if cell.pencil is None:
+            raise ValueError("the pencil tool needs a Workcell built with a pencil config")
+        return cell.pencil
 
     def close(self) -> None:
         self.renderer.close()

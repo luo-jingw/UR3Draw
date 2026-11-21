@@ -1,4 +1,4 @@
-"""Compose the MuJoCo models of the UR3 drawing simulation from the base scene, the workcell layout and the pen.
+"""Compose the MuJoCo models of the UR3 drawing simulation from the base scene, the workcell layout and the tools.
 
 - Workcell scene: base scene + workcell (`WorkcellSpecBuilder`), the model `ur3_cloth_sim` builds from the same
   inputs.
@@ -9,13 +9,20 @@
   `ur3_cloth_sim/pick_place_sim/sim_scene.py` sets it:
   - pen tool (`drawing_scene`): workcell + pen + white paper + the ink-dot pool (`SheetSpecBuilder`);
   - brush tool (`brush_scene`): workcell + brush (`BrushSpecBuilder`) + the paper with the ink texture, sized by
-    `paper_texture_size` from the `PaperRaster` over the paper at `BrushConfig.paper_px_per_m`; no ink-dot pool.
+    `paper_texture_size` from the `PaperRaster` over the paper at `BrushConfig.paper_px_per_m`; no ink-dot pool;
+  - pencil tool (`pencil_scene`): workcell + the pencil as a pen (`PenSpecBuilder` with a `PenConfig` of the
+    pencil's `tip_offset`, `diameter`, `length` and `rgba`: geom "<arm>/pen" and site "<arm>/pen_tip") + the paper
+    with the texture, sized by `paper_texture_size` from the `GraphiteCanvas` over the paper at
+    `PencilConfig.paper_px_per_m`; no ink-dot pool.
 
 The gripper closure is read from the finger lookup: for each lookup command c (0 = open, 1 = closed) the finger joints
 are set to the lookup row and the gap between the two finger pads is measured (`mj_geomDistance` between the pad
-collision geoms). The closure whose pad gap equals the held diameter (pen diameter, or the brush handle diameter in
-the brush scene) is interpolated and converted to the `fingers_actuator` control, c times the actuator's upper control
-limit.
+collision geoms). The closure whose pad gap equals the held diameter (pen diameter, the brush handle diameter in
+the brush scene, the pencil diameter in the pencil scene) is interpolated and converted to the `fingers_actuator`
+control, c times the actuator's upper control limit.
+
+`DrawingScene` ids that a tool does not have are -1: `paper_texture_id` in the pen scene, `tuft_geom_id` outside the
+brush scene, `pencil_geom_id` outside the pencil scene.
 """
 
 from dataclasses import dataclass
@@ -28,6 +35,8 @@ from ur3_draw.brush.paper_raster import PaperRaster
 from ur3_draw.config.brush_config import BrushConfig
 from ur3_draw.config.canvas_config import CanvasConfig
 from ur3_draw.config.pen_config import PenConfig
+from ur3_draw.config.pencil_config import PencilConfig
+from ur3_draw.pencil.graphite_canvas import GraphiteCanvas
 from ur3_draw.scene.arm_index import ArmIndex, build_arm_index
 from ur3_draw.scene.brush_spec import BrushSpecBuilder, tuft_geom_name
 from ur3_draw.scene.pen_spec import PenSpecBuilder
@@ -39,6 +48,7 @@ DRAWING_ARM: str = "right"
 PAD_GEOMS: tuple[str, str] = ("left_tip_part_001", "right_tip_part_024")  # AG-105 finger pads, class "pad"
 PAD_DISTANCE_MAX: float = 0.3  # m, distance cap of mj_geomDistance, above the 0.145 m stroke
 ARM_PREFIXES: tuple[str, str] = ("left/", "right/")
+PENCIL_GEOM: str = f"{DRAWING_ARM}/pen"  # the cylinder PenSpecBuilder adds on the drawing arm
 
 
 @dataclass(frozen=True)
@@ -52,10 +62,11 @@ class ArmScene:
 @dataclass(frozen=True)
 class DrawingScene:
     arm_scene: ArmScene  # the drawing scene's model with the ids of both arms
-    ink_geom_ids: np.ndarray  # (capacity,) int, geoms "ink_0" ... "ink_<capacity-1>"; (0,) in the brush scene
+    ink_geom_ids: np.ndarray  # (capacity,) int, geoms "ink_0" ... "ink_<capacity-1>"; (0,) for brush and pencil
     canvas: CanvasConfig
     paper_texture_id: int  # texture "paper_ink"; -1 in the pen scene
-    tuft_geom_id: int  # geom "<arm>/brush_tuft"; -1 in the pen scene
+    tuft_geom_id: int  # geom "<arm>/brush_tuft"; -1 in the pen and pencil scenes
+    pencil_geom_id: int  # geom "<arm>/pen" of the pencil scene; -1 in the pen and brush scenes
 
 
 class SceneFactory:
@@ -83,7 +94,7 @@ class SceneFactory:
         model = self._compile_drawing(spec)
         ink = np.array([model.geom(f"ink_{i}").id for i in range(ink_capacity)], dtype=np.int64)
         return DrawingScene(arm_scene=self._index(model, self._pen.diameter), ink_geom_ids=ink, canvas=canvas,
-                            paper_texture_id=-1, tuft_geom_id=-1)
+                            paper_texture_id=-1, tuft_geom_id=-1, pencil_geom_id=-1)
 
     def brush_scene(self, canvas: CanvasConfig, brush: BrushConfig) -> DrawingScene:
         """Brush tool; the paper texture size follows the `PaperRaster` over the paper."""
@@ -99,7 +110,22 @@ class SceneFactory:
         return DrawingScene(arm_scene=self._index(model, brush.handle_diameter),
                             ink_geom_ids=np.zeros(0, dtype=np.int64), canvas=canvas,
                             paper_texture_id=model.texture(PAPER_TEXTURE).id,
-                            tuft_geom_id=model.geom(tuft_geom_name(DRAWING_ARM)).id)
+                            tuft_geom_id=model.geom(tuft_geom_name(DRAWING_ARM)).id, pencil_geom_id=-1)
+
+    def pencil_scene(self, canvas: CanvasConfig, pencil: PencilConfig) -> DrawingScene:
+        """Pencil tool; the paper texture size follows the `GraphiteCanvas` over the paper."""
+        self._check_arm(canvas)
+        spec = self._workcell_spec()
+        PenSpecBuilder(DRAWING_ARM, PenConfig(tip_offset=pencil.tip_offset, diameter=pencil.diameter,
+                                              length=pencil.length, rgba=pencil.rgba)).apply(spec)
+        base = np.asarray(self._layout.right.pos, dtype=float)
+        graphite = GraphiteCanvas(base[:2] + np.asarray(canvas.paper.centre_xy), np.asarray(canvas.paper.size_xy),
+                                  pencil.paper_px_per_m, pencil)
+        SheetSpecBuilder(canvas, base).add_textured_paper(spec, paper_texture_size(graphite.shape))
+        model = self._compile_drawing(spec)
+        return DrawingScene(arm_scene=self._index(model, pencil.diameter), ink_geom_ids=np.zeros(0, dtype=np.int64),
+                            canvas=canvas, paper_texture_id=model.texture(PAPER_TEXTURE).id, tuft_geom_id=-1,
+                            pencil_geom_id=model.geom(PENCIL_GEOM).id)
 
     @staticmethod
     def _check_arm(canvas: CanvasConfig) -> None:

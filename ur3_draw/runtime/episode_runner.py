@@ -13,10 +13,10 @@ Flow of `EpisodeRunner.run(sequence, index, yaw_offset)` for T targets and T yaw
 4. `LimitMonitor.measure` on the commanded joints (the IK solutions sent to the arm) with the targets as tip positions
    and dt = 1 / `CONTROL_FREQ`: the command the real rig would receive.
 5. Ink: `InkModel.coverage` of the pen-down targets, BURGER z < `TOUCH_Z_THRESHOLD` (0.035 m), in world xy (pen:
-   BURGER's definition, a dot within 2 * `BRUSH_RADIUS` * s, 8 mm in BURGER; brush: on an inked paper-raster pixel),
-   and `InkModel.record`, whose non-None fields become the episode arrays `ink_dots_xyz`, `press_depth`,
-   `bristle_dir`, `footprint_radius`, `paper_mask` and `yaw` (brush: the tool yaw after each step, as given to the
-   ink).
+   BURGER's definition, a dot within 2 * `BRUSH_RADIUS` * s, 8 mm in BURGER; brush: on an inked paper-raster pixel;
+   pencil: on a raster pixel holding graphite), and `InkModel.record`, whose non-None fields become the episode
+   arrays `ink_dots_xyz`, `press_depth`, `bristle_dir`, `footprint_radius`, `paper_mask`, `yaw` (brush: the tool yaw
+   after each step, as given to the ink) and `paper_tone` (pencil: the final darkness raster).
 
 Tracking errors are Euclidean pen-tip distances in metres; the pen-down mean is over the pen-down targets (0 when there
 are none, as in BURGER). `ik_nonconverged` counts warm-started solves that do not converge.
@@ -48,7 +48,7 @@ class EpisodeMetrics:
     ik_nonconverged: int  # warm-started IK solves not converged
     contact_steps: int  # steps whose post-step state has right-arm contacts with the table or the left arm
     limits: LimitReport  # commanded joints, targets as tip positions
-    ink_count: int  # InkModel.count: pen dots, brush steps that stamped a footprint
+    ink_count: int  # InkModel.count: pen dots, brush steps that stamped a footprint, pencil steps that deposited
     ink_coverage: float  # InkModel.coverage of the pen-down targets
 
 
@@ -119,7 +119,8 @@ class EpisodeRunner:
     def _ink_arrays(ink: InkRecord) -> dict[str, np.ndarray]:
         """The non-None ink record fields under their episode array names."""
         named = (("ink_dots_xyz", ink.dots_xyz), ("press_depth", ink.press_depth), ("bristle_dir", ink.bristle_dir),
-                 ("footprint_radius", ink.footprint_radius), ("paper_mask", ink.paper_mask), ("yaw", ink.yaw))
+                 ("footprint_radius", ink.footprint_radius), ("paper_mask", ink.paper_mask), ("yaw", ink.yaw),
+                 ("paper_tone", ink.paper_tone))
         return {name: value for name, value in named if value is not None}
 
 

@@ -7,7 +7,8 @@ robot and the generation record:
 - pen: robot `ur3_ag105145_pen`, generation `{}` (the pen is `backend_config.pen`);
 - brush: robot `ur3_ag105145_brush`, generation `{"tool": "brush", "brush": <brush record>}`. The brush record
   (`UR3CanonicalOutput.brush_record`) holds the `BrushConfig` fields, with the optional `dragged` key only when
-  `BrushConfig.dragged` is set, so a kinematic brush is recorded as before the dragged model existed.
+  `BrushConfig.dragged` is set, so a kinematic brush is recorded as before the dragged model existed;
+- pencil: robot `ur3_ag105145_pencil`, generation `{"tool": "pencil", "pencil": <PencilConfig fields>}`.
 Episodes are stored as `ep_<svg_index>`. `close` completes the file and returns the result of
 `validate_file(require_painter=True)`.
 
@@ -23,12 +24,15 @@ from burger.data.canonical import CanonicalWriter, DatasetInfo, Episode, validat
 from ur3_draw.config.brush_config import DRAGGED_KEY, BrushConfig
 from ur3_draw.config.canvas_config import CanvasConfig
 from ur3_draw.config.pen_config import PenConfig
+from ur3_draw.config.pencil_config import PencilConfig
 from ur3_draw.runtime.episode_runner import CONTROL_FREQ
 
 BACKEND: str = "ur3_mujoco"
 ROBOT: str = "ur3_ag105145_pen"
 BRUSH_ROBOT: str = "ur3_ag105145_brush"
 BRUSH_TOOL: str = "brush"
+PENCIL_ROBOT: str = "ur3_ag105145_pencil"
+PENCIL_TOOL: str = "pencil"
 CAMERAS: tuple[str, str] = ("agentview_rgb", "eye_in_hand_rgb")
 ACTION_TYPE: str = "ur3_bimanual_joint_position"
 ACTION_DIM: int = 14
@@ -56,14 +60,22 @@ class UR3BackendConfig:
 
 
 class UR3CanonicalOutput:
-    def __init__(self, path: Path, language: str, backend_config: UR3BackendConfig, brush: BrushConfig | None) -> None:
-        """`brush`: the brush of a brush-tool file, None for the pen tool."""
-        info = DatasetInfo(backend=BACKEND, language=language, control_freq=CONTROL_FREQ,
-                           robot=ROBOT if brush is None else BRUSH_ROBOT, cameras=list(CAMERAS),
+    def __init__(self, path: Path, language: str, backend_config: UR3BackendConfig, brush: BrushConfig | None,
+                 pencil: PencilConfig | None = None) -> None:
+        """`brush`: the brush of a brush-tool file; `pencil`: the pencil of a pencil-tool file; both None for the pen
+        tool."""
+        if brush is not None and pencil is not None:
+            raise ValueError("one tool per canonical file: brush and pencil both given")
+        robot = ROBOT
+        generation: dict[str, object] = {}
+        if brush is not None:
+            robot, generation = BRUSH_ROBOT, dict(tool=BRUSH_TOOL, brush=UR3CanonicalOutput.brush_record(brush))
+        if pencil is not None:
+            robot, generation = PENCIL_ROBOT, dict(tool=PENCIL_TOOL, pencil=asdict(pencil))
+        info = DatasetInfo(backend=BACKEND, language=language, control_freq=CONTROL_FREQ, robot=robot,
+                           cameras=list(CAMERAS),
                            action_space=dict(type=ACTION_TYPE, dim=ACTION_DIM, description=ACTION_DESCRIPTION),
-                           backend_config=asdict(backend_config),
-                           generation={} if brush is None else dict(tool=BRUSH_TOOL,
-                                                                    brush=UR3CanonicalOutput.brush_record(brush)))
+                           backend_config=asdict(backend_config), generation=generation)
         self._path = path
         self._writer = CanonicalWriter(path, info)
 
