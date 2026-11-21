@@ -138,25 +138,40 @@ closed paths. Each path through the pixel centres is simplified with Ramer–Dou
 centre within `contour_tolerance` of the result) and dropped when its simplified length is below
 `min_contour_length`. Each remaining polyline is one stroke, drawn with the pencil down through its corners.
 
+### Direction zones
+
+`HatchDirections.zones` (`hatch_directions.py`) turns the traced contours into hatch directions:
+
+1. Every contour segment (painter m mapped to target px) has a view angle a and a length L. On cells of
+   `direction_grid_step` px the field sums L exp(−d² / 2σ²) (cos 2a, sin 2a) over the segments, d the distance (mm)
+   from the cell centre to the segment, σ = `direction_sigma`, and the weight W the same sum without the vector;
+   doubled angles make a and a + 180° equal. Cell values are interpolated bilinearly to the pixel centres.
+2. Pixels with W below `direction_min_weight` (mm of contour) are background and take `background_deg`; the others
+   take half the angle of their summed vector, the local mean contour direction.
+3. Directions are binned by `direction_bin_deg`; zones are 4-connected pixels of one bin (background is its own bin).
+   Zones below `min_zone_area` join the neighbouring zone holding most of their one-pixel ring, smallest first,
+   until none is smaller.
+4. A zone's angle is half the angle of the sum of its pixels' vectors (background zones: `background_deg`).
+
 ### Hatching
 
 `Hatching.lines`:
 
 1. The target darkness is blurred with σ = `tone_sigma` (`BlurredTone.blur`, normalised, nothing assumed beyond the
    image) and level k is the region where the blurred darkness is at least `tone_thresholds[k]`.
-2. Layer lines: lines at the layer's angle through the points (s_k + `offset`) w from the box centre across the
-   lines, w = `spacing` × spacing scale. s_0 = 0 and each gap s_k − s_(k−1) is 1 + `hatch_gap_spread` u, u in [0, 1)
-   drawn by `numpy.random.default_rng((hatch_gap_seed, layer index, side))` (side 0 for k > 0, 1 for k < 0), so
+2. Layer lines, per direction zone z: lines at the zone's angle plus the layer's `turn_deg` through the points
+   (s_k + `offset`) w from the box centre across the lines, w = `spacing` × spacing scale, clipped to the zone's
+   bounding box. s_0 = 0 and each gap s_k − s_(k−1) is 1 + `hatch_gap_spread` u, u in [0, 1) drawn by
+   `numpy.random.default_rng((hatch_gap_seed, layer index, z, side))` (side 0 for k > 0, 1 for k < 0), so
    consecutive lines are w to (1 + `hatch_gap_spread`) w apart and never closer than w; the draws do not depend on
-   w, so the spacing scale moves every line in proportion. With spread 0 the layers are periodic (s_k = k), and eight
-   periodic layers at multiples of 22.5° superpose into a regular lattice of star-shaped crossings in the dark
-   regions; non-periodic gaps remove the lattice (Gap spread and 1,500 strokes). Each layer has its own offset so
-   that the layers' lines do not all cross at one point (with a common origin the 8 layers' central lines formed a
-   visible star at the box centre at wide spacings).
-3. Runs: each line is sampled every 0.1 mm; a sample is inside when the bilinear blurred darkness is at least the
-   layer level's threshold; maximal inside stretches are runs. Gaps up to `max_hatch_gap` are bridged, runs shorter
-   than `min_hatch_length` dropped, and each run is shortened by the pencil's `tip_radius` at both ends (the mark of
-   a line extends that far beyond its end points).
+   w, so the spacing scale moves every line in proportion. Within a zone, two layers cross at the difference of
+   their turns; lines of different zones do not overlap. With spread 0 a layer is periodic (s_k = k); with fixed
+   view angles at multiples of 22.5° for all zones (the planner before contour-tied zones) eight periodic layers
+   superposed into a regular lattice of star-shaped crossings in the dark regions (Gap spread and 1,500 strokes).
+3. Runs: each line is sampled every 0.1 mm; a sample is inside when the bilinear blurred darkness is at least the layer
+   level's threshold and the sample's pixel belongs to the zone; maximal inside stretches are runs. Gaps up to
+   `max_hatch_gap` are bridged, runs shorter than `min_hatch_length` dropped, and each run is shortened by the pencil's
+   `tip_radius` at both ends (the mark of a line extends that far beyond its end points).
 
 The runs are a deterministic function of the target and the settings (Measurements → Determinism).
 
@@ -213,17 +228,19 @@ z unused.
 | `contour_tolerance`, `min_contour_length` | 0.5 mm, 3 mm | 3–19 contour polylines per target; segments median 4.6 mm (p10 2.6, p90 14.1, max 99.8 mm), median 2 and at most 27 segments per polyline |
 | `tone_sigma` | 1 mm | |
 | `tone_thresholds` | 0.083, 0.231, 0.351, 0.448, 0.526, 0.588, 0.639, 0.680 | midpoints between the level darknesses below |
-| `layers` | 8 layers, level k = layer k, spacing 1.2 mm each, angles 45°, 135°, 0°, 90°, 22.5°, 112.5°, 67.5°, 157.5°, offsets 0.5, 0.882, 0.264, 0.646, 0.028, 0.41, 0.792, 0.174 | below |
+| `layers` | 8 layers, level k = layer k, spacing 1.2 mm each, turns 0°, 25°, −25°, 12.5°, −12.5°, 20°, −20°, 6°, offsets 0.5, 0.882, 0.264, 0.646, 0.028, 0.41, 0.792, 0.174 | crossings within a zone at most 50° (Contour-tied directions) |
+| `direction_sigma`, `direction_min_weight`, `background_deg` | 2 mm, 4 mm, 45° | contour influence and background (Contour-tied directions) |
+| `direction_bin_deg`, `min_zone_area`, `direction_grid_step` | 30°, 1 cm², 4 px | zone size (Contour-tied directions) |
 | `min_hatch_length`, `max_hatch_gap` | 2 mm, 1 mm | |
 | `hatch_gap_spread`, `hatch_gap_seed` | 0.5, 0 | line gaps 1–1.5 times the layer spacing (Gap spread and 1,500 strokes) |
-| `max_strokes` | 1,500 | the copy budget; every still life reaches the minimum gap below it |
+| `max_strokes` | 3,500 | every target of `still_life_v1` and `image_copy_v1` reaches the minimum gap below it |
 | `max_mark_diameter`, `min_spacing_factor` | 0.625 mm, 2 | minimum gap 1.2 mm |
 | `force` | 8 N | depth 4 mm, one force for all planned strokes |
 | `motion` | spacing 1 mm, travel 4 mm per row, lift 3 mm, approach from 1 mm at 1 mm per row, plunge and rise 1 mm per row, no dwell, depth lead 1 row | |
 
 Offsets are frac(0.5 + i (3 − √5) / 2) for layer i, rounded to 3 decimals.
 
-The layer design and the level table below were measured with periodic layers (gap spread 0). Layer design.
+The layer design and the level table below were measured with periodic layers at fixed view angles (gap spread 0). Layer design.
 Graphite of crossing layers adds per pixel and darkness saturates as 0.85 (1 − e^−g), so for layers
 at different angles the blurred darkness of layers with single-layer darknesses d_i is about
 0.85 (1 − Π (1 − d_i / 0.85)): the hatch calibration at 8 N gives 0.350 / 0.466 / 0.556 for 2 / 3 / 4 layers at
@@ -669,8 +686,9 @@ Stroke optimiser → Measurements (`runs/sketch/deterministic/phase5/final/recor
 One run is one planner setting and one pencil; its jobs are the targets of `--target-set` (`--targets` selects names)
 times the optimisation choices `--optimize off`, `on` or `off,on`. The planner setting is `SketchSettings.default()`
 with the first `--levels` thresholds and the layers of those levels, every layer spacing `--layer-spacing`, the budget
-`--max-strokes`, `--max-mark-diameter`, the hatch gap spread `--gap-spread` and the row spacing `--spacing`; the
-pencil is `configs/pencil.json` with
+`--max-strokes`, `--max-mark-diameter`, the hatch gap spread `--gap-spread`, the layers' turns `--turns`, the
+direction zones `--direction-sigma`, `--direction-min-weight`, `--direction-bin`, `--background-deg`,
+`--min-zone-area` and the row spacing `--spacing`; the pencil is `configs/pencil.json` with
 `--tip-radius`. The optimiser is `OptimizerSettings.default()` with `min_gap` set to the planner's minimum gap and
 `builder_force` to the planner's force. Without `--replay-only` the run checks that the GPU has 12,288 + 512 MiB
 free, builds the pencil `DrawingRig` and writes `data/generated/ur3/<run>/<name>.canonical.h5`; with it, no arm and no
@@ -818,8 +836,9 @@ means), 53–150 s per configuration of 24 targets; optimised 92–102 s per tar
 
 The defaults are `SketchSettings.default()` with rule-based strokes (`write_sketches.py --optimize off`). The grid
 and the arm measurements of this section and of Arm and Videos below were taken with the planner of commit `fab74ee`:
-450 strokes and periodic layers (gap spread 0). The budget is now 1,500 strokes and the gap spread 0.5 (Gap spread
-and 1,500 strokes); the other choices stand:
+450 strokes, fixed view angles and periodic layers (gap spread 0). The hatch directions now follow the contours,
+the gap spread is 0.5 and the budget 3,500 strokes (Gap spread and 1,500 strokes; Contour-tied directions); the other
+choices stand:
 
 - 8 levels: the higher correlation at every budget and mark (0.976 / 0.981 / 0.985 against 0.956 / 0.962 / 0.967 for
   6 levels at 450 strokes and 0.6 mm); 6 levels have the lower MAE with a darker drawing and a lower correlation.
@@ -992,6 +1011,88 @@ No IK non-convergence, contacts, speed violations or limit-band entries in the t
 `still_life_002.mp4` at `--every 20` (40×), `vermeer.mp4` at `--every 40` (80×) with `--original`; every rebuild
 equals the stored `paper_tone` (0 differing pixels) and the stored scores.
 
+## Contour-tied directions
+
+Measured on 2026-11-21 (`runs/sketch/hatchdir/`). The hatch directions come from the direction zones of the traced
+contours (Planner → Direction zones); the research basis is Research `topics/robot-painting-reproduction/survey.md`
+§2.5.
+
+Zone settings, replays at 1,500 strokes with turns 0, ±40, ±20, ±30, 10 (strokes / MAE / r at 2 mm; Vermeer also
+the drawn mean); columns σ, minimum weight, bin, minimum zone area:
+
+| Zone setting | `still_life_012` | `still_life_005` | Vermeer |
+|---|---|---|---|
+| 5 mm, 2 mm, 15°, 4 mm² | 1,438 / 0.139 / 0.988 | 1,438 / 0.276 / 0.965 | 1,496 / 0.413 / 0.906 / 0.302 |
+| 3 mm, 3 mm, 30°, 25 mm² | 1,423 / 0.118 / 0.991 | 1,458 / 0.232 / 0.982 | 1,437 / 0.359 / 0.936 / 0.356 |
+| 2 mm, 4 mm, 30°, 25 mm² | 1,404 / 0.119 / 0.992 | 1,452 / 0.241 / 0.982 | 1,474 / 0.333 / 0.943 / 0.382 |
+| 2 mm, 4 mm, 30°, 1 cm² | 1,252 / 0.118 / 0.992 | 1,467 / 0.211 / 0.984 | 1,478 / 0.306 / 0.946 / 0.409 |
+
+In the replays (`zone_settings.png`: σ 5 / 3 / 2 mm with 15 / 30 / 30° bins; `zone_area.png`: 25 mm² against 1 cm²), σ 5 mm with 15° bins draws rings of short
+lines around the objects across the flat table; σ 2 mm leaves the table as one background direction and keeps the
+contour direction within a few millimetres of the outlines. Larger zones cut fewer lines: on the Vermeer target the
+median hatch length is 11.8 mm with 25 mm² zones and 13.3 mm with 1 cm² zones.
+
+Layer turns at σ 2 mm, 4 mm, 30°, 25 mm² (`t_*`, `tv_*`; MAE / r; Vermeer also the drawn mean):
+
+| Turns (degrees) | `still_life_012` | Vermeer |
+|---|---|---|
+| 0, ±40, ±20, ±30, 10 | 0.119 / 0.992 | 0.333 / 0.943 / 0.382 |
+| 0, ±25, ±12.5, ±20, 6 | 0.119 / 0.992 | 0.331 / 0.940 / 0.384 |
+| 0, 90, 45, 135, 22.5, 112.5, 67.5, 157.5 | 0.128 / 0.993 | 0.347 / 0.943 / 0.369 |
+
+In `turns.png`, turns at right angles and multiples of 22.5° rebuild the star-shaped mesh inside each zone; the ±40° fan crosses at
+up to 80° and reads as a diamond mesh; the ±25° fan crosses at up to 50° and reads as elongated diamonds. The
+default is the ±25° fan with σ 2 mm, 4 mm, 30° and 1 cm² zones.
+
+Budget: at 1,500 strokes the shorter lines left 6 of the 24 still lifes and all 6 image files below the minimum gap
+(spacing scale above 1; Vermeer 1.63, drawn mean 0.409). Without a budget every target stops at the minimum gap with
+746–2,228 strokes (still lifes, at most 60,935 rows) and 1,777–3,327 (image files, at most 79,998 rows); the default
+budget is 3,500, so the minimum gap binds on all 30 targets and the plans equal the unbudgeted ones.
+
+Defaults, 24 still lifes (means; `final_still_a`, `_b` against `runs/sketch/image_copy/still_default_*`, the planner
+of `031b52b` at 1,500 strokes):
+
+| Planner | Strokes | Rows | MAE 2 mm | r 2 mm | Drawn mean | Hatch length p50 |
+|---|---|---|---|---|---|---|
+| fixed view angles | 752 | 34,540 | 0.069 | 0.972 | 0.364 | 22.9 mm |
+| contour-tied | 1,385 | 42,631 | 0.074 | 0.969 | 0.359 | 14.2 mm |
+
+Image files at the defaults (`final_images` against `runs/sketch/image_copy/replay_default`; strokes / MAE / r /
+drawn mean, and rows for the new planner):
+
+| Target | Fixed view angles | Contour-tied |
+|---|---|---|
+| `girl_with_a_pearl_earring` | 1,306 / 0.156 / 0.955 / 0.560 | 2,367 / 75,711 / 0.161 / 0.957 / 0.554 |
+| `chelsea` | 1,251 / 0.066 / 0.964 / 0.474 | 2,217 / 62,156 / 0.071 / 0.963 / 0.469 |
+| `coffee` | 1,303 / 0.105 / 0.946 / 0.517 | 3,071 / 79,998 / 0.114 / 0.941 / 0.506 |
+| `camera` | 820 / 0.104 / 0.976 / 0.391 | 1,820 / 51,746 / 0.111 / 0.976 / 0.383 |
+| `astronaut` | 1,478 / 0.153 / 0.954 / 0.394 | 3,327 / 76,741 / 0.112 / 0.952 / 0.435 |
+| `rocket` | 964 / 0.124 / 0.857 / 0.612 | 1,777 / 73,702 / 0.127 / 0.859 / 0.609 |
+
+Checks: two planning processes give bitwise-equal plans of the 24 still lifes at 150, 300, 450, 600 and 1,000,000
+strokes (69,370 arrays, `plans_new.npz`); the brush plans equal the baseline (156 arrays). Before/after crops:
+`before_after.png` (`scripts_before_after.py`); contact sheet of the image files: `contact_sheet_final.png`.
+
+Arm (`data/generated/ur3/sketch_hatchdir/`; `still_life_012` and `still_life_002` were run with a 1,500-stroke
+budget, under which their plans equal the default plans because both stop at the minimum gap first):
+
+| Target | Strokes | Rows | Replay MAE / r | Arm MAE / r | Arm drawn mean | Tip error mean / p95 | Run | Peak RSS | File |
+|---|---|---|---|---|---|---|---|---|---|
+| `still_life_012` | 1,252 | 36,962 | 0.118 / 0.992 | 0.128 / 0.991 | 0.270 | 1.41 / 2.08 mm | 162 s | 15.0 GiB | 1.75 GB |
+| `still_life_002` | 845 | 28,396 | 0.042 / 0.976 | 0.052 / 0.964 | 0.279 | 1.41 / 1.69 mm | 99 s | 11.8 GiB | 1.30 GB |
+| `girl_with_a_pearl_earring` | 2,367 | 75,711 | 0.161 / 0.957 | 0.178 / 0.948 | 0.536 | 1.41 / 1.88 mm | 296 s | 29.6 GiB | 3.54 GB |
+
+No IK non-convergence, contacts, speed violations or limit-band entries in the three runs. The Vermeer run went
+alone; the two still lifes ran one after the other beside a 1,500-stroke Vermeer run (`vermeer.canonical.h5`: 1,478
+strokes, 47,568 rows, arm MAE 0.320, r 0.939, kept for reference). Videos (`runs/sketch/hatchdir/video/`,
+`scripts/sketch_episode_video.py`): `still_life_012.mp4` and `still_life_002.mp4` at `--every 20` (40×),
+`vermeer.mp4` at `--every 40` (80×) with `--original`; every rebuild equals the stored `paper_tone` (0 differing
+pixels) and the stored scores.
+
+The arm − replay MAE gap is +0.010 (`still_life_012`), +0.009 (`still_life_002`) and +0.017 (Vermeer), against +0.006,
++0.004 and +0.009 with the longer lines of the fixed view angles (Gap spread and 1,500 strokes): the shorter lines add
+plunges and rises, where the arm presses shallower than planned (ISSUE-046).
+
 ## Image-file targets
 
 The planner takes any target of `TargetSet`; `image_copy_v1` (`docs/sketch_targets.md` → Set `image_copy_v1`) holds
@@ -1100,6 +1201,19 @@ $D/scripts/arm_runs.sh
 $D/scripts/video_runs.sh
 MUJOCO_GL=egl .venv/bin/python scripts/sketch_episode_video.py \
     data/generated/ur3/sketch_deterministic/still_life_012_rule.canonical.h5 ep_0 TITLE SUBTITLE OUT.mp4 --every 15
+```
+
+Contour-tied directions (scratch tools in `runs/sketch/hatchdir/`):
+
+```bash
+OMP_NUM_THREADS=2 .venv/bin/python scripts/write_sketches.py --target-set still_life_v1 --replay-only \
+    [--max-strokes 1500] [--direction-sigma 0.003 --direction-min-weight 3 --direction-bin 30 --min-zone-area 25e-6] \
+    [--turns 0,40,-40,20,-20,30,-30,10] --obs-dir runs/sketch/hatchdir/final_still_a
+.venv/bin/python runs/sketch/deterministic/scripts/plan_dump.py {save,compare} runs/sketch/hatchdir/plans_new.npz
+.venv/bin/python runs/sketch/phase4/scripts/brush_plan_dump.py compare runs/sketch/deterministic/baseline/brush_plans.npz
+.venv/bin/python runs/sketch/hatchdir/scripts_before_after.py
+.venv/bin/python runs/sketch/image_copy/scripts/contact_sheet.py runs/sketch/hatchdir/contact_sheet_final.png \
+    ../hatchdir/final_images:"排线随轮廓"
 ```
 
 Image-file targets (scratch tools in `runs/sketch/image_copy/`):

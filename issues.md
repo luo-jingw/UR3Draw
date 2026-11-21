@@ -1583,7 +1583,11 @@ gives MAE 0.487 / r 0.884 at 450 strokes and 0.288 / 0.947 at 900 (replay 0.482 
 runs used periodic layers. With the current defaults (1,500 strokes, non-periodic line gaps, spread 0.5) the six
 targets stop at the minimum gap with 820–1,478 strokes; the Vermeer copy draws 0.55 against 0.72 (arm MAE 0.164, r
 0.952), the rocket photograph reaches r 0.857, and isolated star-shaped crossings of the eight directions remain in
-the dark regions although the periodic lattice is gone.
+the dark regions although the periodic lattice is gone. With contour-tied directions (zones from the contours,
+layers turned by at most ±25° within a zone) the star-shaped mesh is gone as well, and with the budget at 3,500 every
+target reaches the minimum gap: the Vermeer replay draws 0.554 against 0.72 (MAE 0.161, r 0.957), the six image
+files 0.383–0.609 (`docs/sketch_planning.md` → Contour-tied directions). The remaining gap to the target darkness is
+the minimum gap itself.
 
 ## Impact
 

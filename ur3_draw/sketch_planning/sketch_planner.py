@@ -4,11 +4,15 @@ within a stroke budget.
 `SketchPlanner(settings, pencil).plan(target, placement)` -> `SketchStrokes`:
 1. Contours (`ContourLines`): the line map's skeleton (`settings.line_map`) traced into polylines, simplified with
    tolerance `contour_tolerance` to long straight segments; polylines shorter than `min_contour_length` dropped.
-2. Hatching (`Hatching`): the target darkness blurred with `tone_sigma`, split into the levels `tone_thresholds`;
-   every `HatchLayer` of `layers` is straight parallel lines at its angle, spacing and offset clipped to the region
-   of its level; gaps up to `max_hatch_gap` bridged, runs shorter than `min_hatch_length` dropped, run ends shortened
-   by the pencil's `tip_radius`.
-3. Stroke budget: a plan holds at most `max_strokes` strokes (each contour polyline and each hatch run is one pen-down
+2. Direction zones (`HatchDirections`): the traced contours give every target pixel a base direction (their
+   length- and distance-weighted mean orientation, distance scale `direction_sigma`), or `background_deg` where the
+   contour weight is below `direction_min_weight`; zones are the connected pixels whose base directions fall in the
+   same `direction_bin_deg` bin, zones below `min_zone_area` joined to a neighbour.
+3. Hatching (`Hatching`): the target darkness blurred with `tone_sigma`, split into the levels `tone_thresholds`;
+   in every zone, every `HatchLayer` of `layers` is straight parallel lines at the zone's base angle plus the layer's
+   `turn_deg`, at its spacing and offset, clipped to the zone and the region of its level; gaps up to `max_hatch_gap`
+   bridged, runs shorter than `min_hatch_length` dropped, run ends shortened by the pencil's `tip_radius`.
+4. Stroke budget: a plan holds at most `max_strokes` strokes (each contour polyline and each hatch run is one pen-down
    stroke). Contours have priority: when there are more than `max_strokes` of them, the longest `max_strokes` are
    kept (the shortest dropped first; equal lengths keep tracing order) and there is no hatching. Otherwise the
    hatching gets the rest of the budget, and every layer spacing is multiplied by the smallest
@@ -16,14 +20,14 @@ within a stroke budget.
    fits as set. A common factor thins every layer alike, so each layer's blurred darkness falls by about the same
    factor and the order of the tone levels is kept. When no s up to the one that spaces the narrowest layer's lines a
    box diagonal apart fits, `plan` raises `ValueError`.
-4. Order (`StrokeOrder`): the contours, then the layers in ascending level (layers of one level in `layers` order);
+5. Order (`StrokeOrder`): the contours, then the layers in ascending level (layers of one level in `layers` order);
    within each group nearest neighbour with reversal, continuing from the end of the previous group.
 The plan is a deterministic function of the target, the placement, the settings and the pencil.
 
 Mark limits, checked when the planner is made (`ValueError`): the pencil's mark diameter 2 `tip_radius` (the
 constant-radius contact disc of `GraphiteCanvas`) must not exceed `max_mark_diameter`, and every layer spacing must
 be at least the minimum gap `min_spacing_factor` times that mark diameter, so neighbouring lines of a layer stay
-apart; the spacing scale of step 3 is at least 1, so every gap stays at or above it.
+apart; the spacing scale of step 4 is at least 1, so every gap stays at or above it.
 
 A `SketchStroke` is a polyline drawn with the pencil down from its first to its last point: `kind` "contour" or
 "hatch", `layer` the index into `settings.layers` (-1 for a contour), `points` (N >= 2, 2) painter m, and `force`
@@ -45,6 +49,7 @@ from ur3_draw.brush_planning.glyph_placement import GlyphPlacement
 from ur3_draw.brush_planning.target_builder import MotionSettings
 from ur3_draw.config.pencil_config import PencilConfig
 from ur3_draw.sketch_planning.contour_lines import ContourLines
+from ur3_draw.sketch_planning.hatch_directions import DirectionZones, HatchDirections
 from ur3_draw.sketch_planning.hatching import HatchLayer, Hatching
 from ur3_draw.sketch_planning.stroke_order import StrokeOrder
 
@@ -62,6 +67,12 @@ class SketchSettings:
     tone_sigma: float  # m, blur of the target darkness before it is split into levels
     tone_thresholds: tuple[float, ...]  # ascending blurred darkness at which each level starts
     layers: tuple[HatchLayer, ...]  # hatch layers; `HatchLayer.level` indexes `tone_thresholds`
+    direction_sigma: float  # m, distance scale of the contour direction field (`HatchDirections`)
+    direction_min_weight: float  # mm of contour length; weaker field is background (`HatchDirections`)
+    background_deg: float  # view angle of the background zones (`HatchDirections`)
+    direction_bin_deg: float  # width of the direction bins that split zones (`HatchDirections`)
+    min_zone_area: float  # m^2, smaller zones join a neighbour (`HatchDirections`)
+    direction_grid_step: int  # target px per cell of the direction field (`HatchDirections`)
     min_hatch_length: float  # m, shorter hatch runs are dropped
     max_hatch_gap: float  # m, gaps along a hatch line up to this length are bridged
     hatch_gap_spread: float  # line gaps of a hatch layer are 1 to 1 + this times its spacing (`Hatching`)
@@ -77,15 +88,17 @@ class SketchSettings:
         return SketchSettings(
             line_map=LineMapSettings(), contour_tolerance=0.0005, min_contour_length=0.003,
             tone_sigma=0.001, tone_thresholds=(0.083, 0.231, 0.351, 0.448, 0.526, 0.588, 0.639, 0.680),
-            layers=(HatchLayer(level=0, angle_deg=45.0, spacing=0.0012, offset=0.5),
-                    HatchLayer(level=1, angle_deg=135.0, spacing=0.0012, offset=0.882),
-                    HatchLayer(level=2, angle_deg=0.0, spacing=0.0012, offset=0.264),
-                    HatchLayer(level=3, angle_deg=90.0, spacing=0.0012, offset=0.646),
-                    HatchLayer(level=4, angle_deg=22.5, spacing=0.0012, offset=0.028),
-                    HatchLayer(level=5, angle_deg=112.5, spacing=0.0012, offset=0.41),
-                    HatchLayer(level=6, angle_deg=67.5, spacing=0.0012, offset=0.792),
-                    HatchLayer(level=7, angle_deg=157.5, spacing=0.0012, offset=0.174)),
-            min_hatch_length=0.002, max_hatch_gap=0.001, hatch_gap_spread=0.5, hatch_gap_seed=0, max_strokes=1500, max_mark_diameter=0.000625,
+            layers=(HatchLayer(level=0, turn_deg=0.0, spacing=0.0012, offset=0.5),
+                    HatchLayer(level=1, turn_deg=25.0, spacing=0.0012, offset=0.882),
+                    HatchLayer(level=2, turn_deg=-25.0, spacing=0.0012, offset=0.264),
+                    HatchLayer(level=3, turn_deg=12.5, spacing=0.0012, offset=0.646),
+                    HatchLayer(level=4, turn_deg=-12.5, spacing=0.0012, offset=0.028),
+                    HatchLayer(level=5, turn_deg=20.0, spacing=0.0012, offset=0.41),
+                    HatchLayer(level=6, turn_deg=-20.0, spacing=0.0012, offset=0.792),
+                    HatchLayer(level=7, turn_deg=6.0, spacing=0.0012, offset=0.174)),
+            direction_sigma=0.002, direction_min_weight=4.0, background_deg=45.0, direction_bin_deg=30.0,
+            min_zone_area=1e-4, direction_grid_step=4,
+            min_hatch_length=0.002, max_hatch_gap=0.001, hatch_gap_spread=0.5, hatch_gap_seed=0, max_strokes=3500, max_mark_diameter=0.000625,
             min_spacing_factor=2.0, force=8.0,
             motion=MotionSettings(spacing=0.001, travel_step=0.004, lift_height=0.003, approach_height=0.001,
                                   approach_step=0.001, plunge_step=0.001, rise_step=0.001, dwell_steps=0,
@@ -128,6 +141,9 @@ class SketchPlanner:
         self.hatching = Hatching(settings.tone_sigma, settings.tone_thresholds, settings.layers,
                                  settings.min_hatch_length, settings.max_hatch_gap, pencil.tip_radius,
                                  settings.hatch_gap_spread, settings.hatch_gap_seed)
+        self.directions = HatchDirections(settings.direction_sigma, settings.direction_min_weight,
+                                          settings.background_deg, settings.direction_bin_deg,
+                                          settings.min_zone_area, settings.direction_grid_step)
 
     def plan(self, target: TargetImage, placement: GlyphPlacement) -> SketchStrokes:
         budget = self.settings.max_strokes
@@ -137,7 +153,8 @@ class SketchPlanner:
             lengths = [float(np.sum(np.linalg.norm(np.diff(c, axis=0), axis=1))) for c in contours]
             keep = sorted(sorted(range(len(contours)), key=lambda i: -lengths[i])[:budget])
             contours = tuple(contours[i] for i in keep)
-        scale, layer_runs = self._fit_hatching(target, placement, budget - len(contours))
+        zones = self.directions.zones(contours, target, placement)
+        scale, layer_runs = self._fit_hatching(target, placement, budget - len(contours), zones)
         strokes: list[SketchStroke] = []
         position: np.ndarray | None = None
         for points in StrokeOrder.order(contours, position):
@@ -150,10 +167,10 @@ class SketchPlanner:
         return SketchStrokes(strokes=tuple(strokes), max_strokes=budget, spacing_scale=scale,
                              dropped_contours=dropped)
 
-    def _fit_hatching(self, target: TargetImage, placement: GlyphPlacement,
-                      budget: int) -> tuple[float, tuple[tuple[np.ndarray, ...], ...]]:
+    def _fit_hatching(self, target: TargetImage, placement: GlyphPlacement, budget: int,
+                      zones: DirectionZones) -> tuple[float, tuple[tuple[np.ndarray, ...], ...]]:
         """The smallest spacing scale of the sequence whose hatch runs number at most `budget`, and those runs (module
-        docstring, step 3)."""
+        docstring, step 4)."""
         layers = self.settings.layers
         if not layers:
             return 1.0, ()
@@ -164,7 +181,7 @@ class SketchPlanner:
         j = 0
         while True:
             scale = SPACING_SCALE_STEP ** j
-            runs = self.hatching.lines(target, placement, scale)
+            runs = self.hatching.lines(target, placement, scale, zones)
             if sum(len(r) for r in runs) <= budget:
                 return scale, runs
             if scale >= limit:

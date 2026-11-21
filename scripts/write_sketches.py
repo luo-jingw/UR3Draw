@@ -4,7 +4,9 @@ episodes, one target each.
 Settings of a run:
 - planner: `SketchSettings.default()` with the first `--levels` tone thresholds and the hatch layers of those levels,
   every layer spacing `--layer-spacing` (m), the stroke budget `--max-strokes`, `--max-mark-diameter` (m), the
-  spread of the hatch line gaps `--gap-spread` (`Hatching`) and the row sample spacing along a stroke `--spacing`
+  spread of the hatch line gaps `--gap-spread` (`Hatching`), the layers' turns `--turns` (degrees, comma-separated),
+  the direction zones `--direction-sigma` (m), `--direction-min-weight` (mm), `--direction-bin` (degrees),
+  `--background-deg` and `--min-zone-area` (m^2) (`HatchDirections`), and the row sample spacing along a stroke `--spacing`
   (m, `MotionSettings.spacing`); the defaults are those of
   `SketchSettings.default()`. The planner refuses a pencil mark (2 `tip_radius`) above `--max-mark-diameter` and a
   layer spacing below `min_spacing_factor` (2) times the mark (`SketchPlanner`).
@@ -313,11 +315,17 @@ def sketch_settings(args: argparse.Namespace) -> SketchSettings:
     base = SketchSettings.default()
     if not 1 <= args.levels <= len(base.tone_thresholds):
         raise SystemExit(f"--levels {args.levels}, expected 1 ... {len(base.tone_thresholds)}")
-    layers = tuple(dataclasses.replace(layer, spacing=args.layer_spacing) for layer in base.layers
-                   if layer.level < args.levels)
+    turns = [float(v) for v in args.turns.split(",")] if args.turns else [layer.turn_deg for layer in base.layers]
+    if len(turns) != len(base.layers):
+        raise SystemExit(f"--turns needs {len(base.layers)} values, got {len(turns)}")
+    layers = tuple(dataclasses.replace(layer, spacing=args.layer_spacing, turn_deg=turn)
+                   for layer, turn in zip(base.layers, turns) if layer.level < args.levels)
     return dataclasses.replace(base, tone_thresholds=base.tone_thresholds[:args.levels], layers=layers,
                                max_strokes=args.max_strokes, max_mark_diameter=args.max_mark_diameter,
-                               hatch_gap_spread=args.gap_spread,
+                               hatch_gap_spread=args.gap_spread, direction_sigma=args.direction_sigma,
+                               direction_min_weight=args.direction_min_weight,
+                               direction_bin_deg=args.direction_bin, background_deg=args.background_deg,
+                               min_zone_area=args.min_zone_area,
                                motion=dataclasses.replace(base.motion, spacing=args.spacing))
 
 
@@ -364,6 +372,12 @@ def main() -> None:
     parser.add_argument("--spacing", type=float, default=defaults.motion.spacing, help="m, row sample spacing")
     parser.add_argument("--gap-spread", type=float, default=defaults.hatch_gap_spread,
                         help="hatch line gaps are 1 to 1 + this times the layer spacing")
+    parser.add_argument("--turns", default="", help="comma-separated turn_deg of the layers; defaults when empty")
+    parser.add_argument("--direction-sigma", type=float, default=defaults.direction_sigma, help="m")
+    parser.add_argument("--direction-min-weight", type=float, default=defaults.direction_min_weight, help="mm")
+    parser.add_argument("--direction-bin", type=float, default=defaults.direction_bin_deg, help="degrees")
+    parser.add_argument("--background-deg", type=float, default=defaults.background_deg)
+    parser.add_argument("--min-zone-area", type=float, default=defaults.min_zone_area, help="m^2")
     parser.add_argument("--tip-radius", type=float, help="m; configs/pencil.json when not given")
     parser.add_argument("--optimize", default="off", help="comma-separated choices of off, on")
     parser.add_argument("--replay-only", action="store_true")
