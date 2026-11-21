@@ -232,7 +232,7 @@ z unused.
 | `direction_sigma`, `direction_min_weight`, `background_deg` | 2 mm, 4 mm, 45° | contour influence and background (Contour-tied directions) |
 | `direction_bin_deg`, `min_zone_area`, `direction_grid_step` | 30°, 1 cm², 4 px | zone size (Contour-tied directions) |
 | `min_hatch_length`, `max_hatch_gap` | 2 mm, 1 mm | |
-| `hatch_gap_spread`, `hatch_gap_seed` | 0.5, 0 | line gaps 1–1.5 times the layer spacing (Gap spread and 1,500 strokes) |
+| `hatch_gap_spread`, `hatch_gap_seed` | 0, 0 | equal line gaps within a zone (Contour-tied directions → Gap spread with zones) |
 | `max_strokes` | 3,500 | every target of `still_life_v1` and `image_copy_v1` reaches the minimum gap below it |
 | `max_mark_diameter`, `min_spacing_factor` | 0.625 mm, 2 | minimum gap 1.2 mm |
 | `force` | 8 N | depth 4 mm, one force for all planned strokes |
@@ -1049,15 +1049,15 @@ Budget: at 1,500 strokes the shorter lines left 6 of the 24 still lifes and all 
 746–2,228 strokes (still lifes, at most 60,935 rows) and 1,777–3,327 (image files, at most 79,998 rows); the default
 budget is 3,500, so the minimum gap binds on all 30 targets and the plans equal the unbudgeted ones.
 
-Defaults, 24 still lifes (means; `final_still_a`, `_b` against `runs/sketch/image_copy/still_default_*`, the planner
-of `031b52b` at 1,500 strokes):
+At gap spread 0.5, 24 still lifes (means; `final_still_a`, `_b` against `runs/sketch/image_copy/still_default_*`, the
+planner of `031b52b` at 1,500 strokes):
 
 | Planner | Strokes | Rows | MAE 2 mm | r 2 mm | Drawn mean | Hatch length p50 |
 |---|---|---|---|---|---|---|
 | fixed view angles | 752 | 34,540 | 0.069 | 0.972 | 0.364 | 22.9 mm |
 | contour-tied | 1,385 | 42,631 | 0.074 | 0.969 | 0.359 | 14.2 mm |
 
-Image files at the defaults (`final_images` against `runs/sketch/image_copy/replay_default`; strokes / MAE / r /
+Image files at gap spread 0.5 (`final_images` against `runs/sketch/image_copy/replay_default`; strokes / MAE / r /
 drawn mean, and rows for the new planner):
 
 | Target | Fixed view angles | Contour-tied |
@@ -1073,8 +1073,8 @@ Checks: two planning processes give bitwise-equal plans of the 24 still lifes at
 strokes (69,370 arrays, `plans_new.npz`); the brush plans equal the baseline (156 arrays). Before/after crops:
 `before_after.png` (`scripts_before_after.py`); contact sheet of the image files: `contact_sheet_final.png`.
 
-Arm (`data/generated/ur3/sketch_hatchdir/`; `still_life_012` and `still_life_002` were run with a 1,500-stroke
-budget, under which their plans equal the default plans because both stop at the minimum gap first):
+Arm at gap spread 0.5 (`data/generated/ur3/sketch_hatchdir/`; `still_life_012` and `still_life_002` were run with a
+1,500-stroke budget, under which their plans equal the 3,500-stroke plans because both stop at the minimum gap first):
 
 | Target | Strokes | Rows | Replay MAE / r | Arm MAE / r | Arm drawn mean | Tip error mean / p95 | Run | Peak RSS | File |
 |---|---|---|---|---|---|---|---|---|---|
@@ -1092,6 +1092,63 @@ pixels) and the stored scores.
 The arm − replay MAE gap is +0.010 (`still_life_012`), +0.009 (`still_life_002`) and +0.017 (Vermeer), against +0.006,
 +0.004 and +0.009 with the longer lines of the fixed view angles (Gap spread and 1,500 strokes): the shorter lines add
 plunges and rises, where the arm presses shallower than planned (ISSUE-046).
+
+### Gap spread with zones
+
+At the size of the video panels (340 px for the 10 cm box) the gap spread 0.5 copies look grainy, and the zone borders
+show as thin white seams where the lines of both zones stop short (run ends are shortened by the tip radius). Replays
+of `still_life_012`, `still_life_002` and the Vermeer target with gap spread 0 or 0.5 and the hatch lines of each zone
+reaching 0, 0.5 or 1 mm past its border (a dilated zone mask, tried and not kept; MAE / r at 2 mm; Vermeer also the
+strokes; `runs/sketch/hatchdir/ov_*`, `ovv_*`):
+
+| Gap spread, overlap | `still_life_012` | `still_life_002` | Vermeer |
+|---|---|---|---|
+| 0, none | 0.073 / 0.994 | 0.041 / 0.970 | 2,951 / 0.103 / 0.955 |
+| 0, 0.5 mm | 0.066 / 0.991 | 0.047 / 0.964 | 3,055 / 0.102 / 0.946 |
+| 0, 1 mm | 0.065 / 0.989 | 0.052 / 0.952 | 3,120 / 0.103 / 0.934 |
+| 0.5, 0.5 mm | 0.109 / 0.991 | 0.038 / 0.969 | 2,469 / 0.149 / 0.943 |
+
+At panel size (`runs/sketch/hatchdir/overlap_panels.png`), gap spread 0 without overlap gives the cleanest tone; the overlaps draw dark bands along every zone
+border (1 mm: heavy outlines), and spread 0.5 stays grainy. The default is gap spread 0 without overlap. At full
+resolution two equally spaced layers a small angle apart beat into a wavy, woven pattern in the darkest regions
+(`runs/sketch/hatchdir2/spread0_crops.png`); at panel size it reads as an even dark tone.
+
+Defaults (gap spread 0), 24 still lifes, means (`runs/sketch/hatchdir2/final_still_a`, `_b`):
+
+| Planner | Strokes | Rows | MAE 2 mm | r 2 mm | Drawn mean |
+|---|---|---|---|---|---|
+| contour-tied, gap spread 0.5 | 1,385 | 42,631 | 0.074 | 0.969 | 0.359 |
+| contour-tied, gap spread 0 | 1,732 | 53,135 | 0.040 | 0.965 | 0.420 |
+
+Strokes 923–2,782, rows 31,653–75,805; every still life stops at the minimum gap (target mean 0.433).
+Image files (`final_images`; `coffee` and `astronaut` reach the 3,500-stroke budget first):
+
+| Target | Strokes | Spacing scale | Rows | MAE / r | Drawn mean |
+|---|---|---|---|---|---|
+| `girl_with_a_pearl_earring` | 2,951 | 1.000 | 94,360 | 0.103 / 0.955 | 0.622 |
+| `chelsea` | 2,736 | 1.000 | 76,789 | 0.017 / 0.963 | 0.539 |
+| `coffee` | 3,483 | 1.103 | 90,584 | 0.080 / 0.937 | 0.544 |
+| `camera` | 2,228 | 1.000 | 63,818 | 0.068 / 0.971 | 0.442 |
+| `astronaut` | 3,406 | 1.216 | 78,587 | 0.103 / 0.953 | 0.444 |
+| `rocket` | 2,191 | 1.000 | 91,444 | 0.065 / 0.857 | 0.677 |
+
+Checks: two planning processes give bitwise-equal plans of the 24 still lifes at 150, 300, 450, 600 and 1,000,000
+strokes (77,634 arrays, `runs/sketch/hatchdir2/plans.npz`). Figures: `runs/sketch/hatchdir2/before_after.png`,
+`contact_sheet_final.png`.
+
+Arm at the defaults (`data/generated/ur3/sketch_hatchdir2/`; the two still lifes in parallel, then the Vermeer
+target alone):
+
+| Target | Strokes | Rows | Replay MAE / r | Arm MAE / r | Arm drawn mean | Tip error mean / p95 | Run | Peak RSS | File |
+|---|---|---|---|---|---|---|---|---|---|
+| `still_life_012` | 1,576 | 46,265 | 0.073 / 0.994 | 0.084 / 0.992 | 0.314 | 1.39 / 2.07 mm | 195 s | 18.5 GiB | 2.18 GB |
+| `still_life_002` | 1,059 | 35,601 | 0.041 / 0.970 | 0.042 / 0.953 | 0.337 | 1.40 / 1.66 mm | 160 s | 14.5 GiB | 1.62 GB |
+| `girl_with_a_pearl_earring` | 2,951 | 94,360 | 0.103 / 0.955 | 0.115 / 0.945 | 0.603 | 1.39 / 1.66 mm | 342 s | 36.6 GiB | 4.40 GB |
+
+No IK non-convergence, contacts, speed violations or limit-band entries in the three runs. Videos
+(`runs/sketch/hatchdir2/video/`): `still_life_012.mp4` at `--every 25` (50×), `still_life_002.mp4` at `--every 20`
+(40×), `vermeer.mp4` at `--every 50` (100×) with `--original`; every rebuild equals the stored `paper_tone` (0 differing
+pixels) and the stored scores. Published copies carry the speed badge (`scripts/video_speed_badge.py`).
 
 ## Image-file targets
 

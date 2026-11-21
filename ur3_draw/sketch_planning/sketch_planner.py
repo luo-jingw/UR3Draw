@@ -98,7 +98,7 @@ class SketchSettings:
                     HatchLayer(level=7, turn_deg=6.0, spacing=0.0012, offset=0.174)),
             direction_sigma=0.002, direction_min_weight=4.0, background_deg=45.0, direction_bin_deg=30.0,
             min_zone_area=1e-4, direction_grid_step=4,
-            min_hatch_length=0.002, max_hatch_gap=0.001, hatch_gap_spread=0.5, hatch_gap_seed=0, max_strokes=3500, max_mark_diameter=0.000625,
+            min_hatch_length=0.002, max_hatch_gap=0.001, hatch_gap_spread=0.0, hatch_gap_seed=0, max_strokes=3500, max_mark_diameter=0.000625,
             min_spacing_factor=2.0, force=8.0,
             motion=MotionSettings(spacing=0.001, travel_step=0.004, lift_height=0.003, approach_height=0.001,
                                   approach_step=0.001, plunge_step=0.001, rise_step=0.001, dwell_steps=0,

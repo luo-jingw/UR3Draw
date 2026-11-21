@@ -309,8 +309,8 @@ What a new contributor must read or know before making the first change.
     generators with the fixed seed `hatch_gap_seed`), and so are the arm episodes written from them (two processes
     gave bitwise-equal files with the planner of `fab74ee`). Hatch directions follow the contours (direction zones,
     `hatch_directions.py`) and the default budget is 3,500 strokes, which every current target stops below at the
-    minimum gap; a whole copy of an image file can reach 80k rows, and an arm run holds about 0.4 GiB of RSS per 1,000
-    rows (24.5 GiB at 62k rows), so two large runs at once need most of the 60 GB of RAM. Plan, build and replay of one target take
+    minimum gap; a whole copy of an image file can reach 95k rows, and an arm run holds about 0.4 GiB of RSS per 1,000
+    rows (36.6 GiB at 94k rows), so a large image copy runs alone. Plan, build and replay of one target take
     about 3.1 s; the 24-target replay takes about 65 s with 6 processes on a loaded machine. Phase 4 scratch tools are
     in `runs/sketch/phase4/scripts/`; the crop of `paper_tone` to the drawing box and the resampling of the target are
     `SketchBox` (`ur3_draw/sketch_planning/sketch_episode.py`).
@@ -330,8 +330,8 @@ What a new contributor must read or know before making the first change.
     with periodic hatch layers (`docs/sketch_planning.md` → Image-file targets); `data/generated/ur3/sketch_1500/`
     (5.4 GB) the copies of still_life_012, still_life_002 and the Vermeer target with fixed view angles at 1,500
     strokes (Gap spread and 1,500 strokes); `data/generated/ur3/sketch_hatchdir/` (8.8 GB) the copies with
-    contour-tied directions (Contour-tied directions), the Vermeer one at the 3,500-stroke default in
-    `vermeer_3500.canonical.h5`.
+    contour-tied directions and gap spread 0.5 (Contour-tied directions); `data/generated/ur3/sketch_hatchdir2/`
+    (8.2 GB) the copies at the current defaults, gap spread 0 (Contour-tied directions → Gap spread with zones).
   - `StrokeOptimizer` (`OptimizerSettings.default()`): about 38 s per target at 450 strokes on one core
     (`OMP_NUM_THREADS=1`); 24 targets × 3 budgets take about 450 s with 12 workers. Its `builder_force` must equal the
     force given to `SketchTargetBuilder`. Phase 5 scratch tools: `runs/sketch/phase5/scripts/`.

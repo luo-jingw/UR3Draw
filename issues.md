@@ -1586,8 +1586,10 @@ targets stop at the minimum gap with 820–1,478 strokes; the Vermeer copy draws
 the dark regions although the periodic lattice is gone. With contour-tied directions (zones from the contours,
 layers turned by at most ±25° within a zone) the star-shaped mesh is gone as well, and with the budget at 3,500 every
 target reaches the minimum gap: the Vermeer replay draws 0.554 against 0.72 (MAE 0.161, r 0.957), the six image
-files 0.383–0.609 (`docs/sketch_planning.md` → Contour-tied directions). The remaining gap to the target darkness is
-the minimum gap itself.
+files 0.383–0.609 (`docs/sketch_planning.md` → Contour-tied directions). With equal gaps (gap spread 0, the current
+default) the Vermeer replay draws 0.622 (MAE 0.103, r 0.955) and the still lifes 0.420 on average against 0.433; in
+the darkest regions two equally spaced layers a small angle apart beat into a woven pattern visible at full
+resolution. The remaining gap to the target darkness is the minimum gap itself.
 
 ## Impact
 
