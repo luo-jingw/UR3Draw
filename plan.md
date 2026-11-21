@@ -161,7 +161,10 @@ Constraints checked against this goal:
   D = `max_darkness` (1 − exp(−G / `saturation_graphite`)) and G is the sum of the strokes' graphite (the
   `GraphiteCanvas` model, additive in graphite, with a soft line mask of the mark diameter so the loss is
   differentiable); iterations of gradient steps with the loss history recorded. `OptimizerSettings`: sigmas and
-  weights, iterations, step sizes, force range, minimum length, seed. Strokes stay straight and keep the mark diameter.
+  weights, iterations, step sizes, force range, minimum length, `min_gap` and `spacing_weight` (a penalty on overlap
+  between same-layer strokes). Strokes stay straight, keep the mark diameter and keep their planned direction (only the
+  along-line ends, the across-line offset and the force move); `OptimizedStrokes` also holds the per-scale loss, the
+  penalty and the timing, and `StrokeOptimizer.predict` gives the optimiser's rendered darkness.
 - `RowPlan` (Protocol in `plan_replay.py`): `targets_burger`, `depth`, `yaw`; `PlanInkReplay.replay(plan: RowPlan,
   ink)`.
 - `SketchEpisodeFactory(planner, builder, replay_ink, rig).make(job, target) -> SketchEpisode`.
@@ -397,7 +400,7 @@ Phases 1, 2, 3.
 
 ## Phase 5
 
-Phase Status: active
+Phase Status: completed
 
 Round: 3
 
@@ -436,7 +439,7 @@ Phase 4.
 
 ## Phase 6
 
-Phase Status: pending
+Phase Status: active
 
 Round: 4
 

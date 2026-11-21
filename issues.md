@@ -1469,3 +1469,48 @@ optimiser that moves strokes and sets per-stroke force against the blurred loss 
 Plan Phase 5: rule-based against optimised strokes at budgets 150, 300 and 450.
 
 ## Resolution
+
+At 450 strokes `StrokeOptimizer` (plan Phase 5) raises the drawn mean darkness from 0.243 to 0.405 against 0.433 and
+lowers the blurred MAE from 0.189 to 0.049 / 0.035 / 0.028 at 2 / 4 / 8 mm over the 24 targets; the remaining effect
+of the optimiser on line character is ISSUE-045. The eight-direction darkness cap and the knots in the darkest regions
+remain.
+
+# ISSUE-045
+
+Status: open
+
+Area: budgeted stroke optimisation (`ur3_draw/sketch_planning/stroke_optimizer.py`)
+
+## Observation
+
+The squared blurred loss trades line character for tone where the budget cannot reach the target's darkness. At 450
+strokes the correlation at 2 mm falls from 0.971 to 0.948 (per target −0.064 to +0.007) while the MAE falls 0.189 →
+0.049; at 300 and 150 strokes it falls to 0.872 and 0.649, and at 150 strokes the hatching becomes a web of long lines
+(median 76 mm) with the backdrop band lost. On the arm, still_life_012 (dark backdrop and black shadows) drew long
+lines across the lit table and radial knots in the shadows (MAE 0.212 → 0.073, r 0.990 → 0.972), while
+still_life_002 kept parallel layers (MAE 0.038 → 0.027). Forces saturate: 94–100 % of optimised strokes sit at the
+16 N maximum (8 mm depth); the arm tracked 8 mm with executed − planned depth p5 −0.50 mm, p95 +0.45 mm.
+
+## Impact
+
+Optimised plans match the tone better but can stop reading as a hatched sketch on dark-heavy targets and low budgets.
+
+## Evidence
+
+`docs/sketch_planning.md` → Stroke optimiser; `runs/sketch/phase5/final/` (tables, sheets);
+`data/generated/ur3/sketch_video/copies_v2_optimized.canonical.h5`, `runs/sketch/video/copy_opt_012.mp4`.
+
+## Hypotheses
+
+Hatch strokes are free to extend beyond the tone region of their layer, so the loss pulls them across lighter areas
+toward the dark masses; the knots are where several layers' lines cross at one point. A constraint that keeps each
+stroke inside its layer's region, a correlation or contrast term in the loss, or a higher force limit would each
+change the trade.
+
+## Next Experiment
+
+At 450 and 300 strokes: optimisation with each stroke's ends confined to its layer region, against the current
+optimiser; MAE, correlation and raw crops.
+
+## Resolution
+

@@ -692,3 +692,33 @@ Replay scores, strokes and rows with and without zigzags; arm depth error and sc
 ## Promotion Condition
 
 Episode length or the tone reachable within the budget limits the sketch task.
+
+# OPT-024
+
+Status: proposed
+
+Area: budgeted stroke optimisation (`ur3_draw/sketch_planning/stroke_optimizer.py`)
+
+## Observation
+
+One optimisation at 450 strokes takes about 39 s on one core, 41 % of it in Gaussian blurs; optimised plans keep the
+planner's stroke order and need about 11 % more air rows; free-direction strokes scored better in a 3-target trial
+(MAE 0.058, r 0.971 at 450) but turned by up to 62° into string art (`docs/sketch_planning.md` → Stroke optimiser).
+
+## Opportunity
+
+FFT-based blurs in the optimiser, re-ordering strokes after optimisation, and free directions as an alternative line
+style.
+
+## Expected Mechanism
+
+Hypothesis: FFT blurs cut the step time by a third; re-ordering removes the extra travel.
+
+## Required Evidence
+
+Step time and loss with FFT blurs; air rows after re-ordering; raw crops of free-direction plans.
+
+## Promotion Condition
+
+Batch generation of optimised sketches, or a request for a freer line style.
+

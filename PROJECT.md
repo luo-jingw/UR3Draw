@@ -305,3 +305,8 @@ What a new contributor must read or know before making the first change.
     about 0.9 GB per episode on disk and about 8.5 GB of RAM while the episode's images are held. Copy and video tools:
     `runs/sketch/video/` (`value_scale.py`, `pencil_video.py`, `copy_episode.py`, `copy_video.py`); episodes in
     `data/generated/ur3/sketch_video/`.
+  - `StrokeOptimizer` (`OptimizerSettings.default()`): about 39 s per target at 450 strokes on one core
+    (`OMP_NUM_THREADS=1`); the Phase 5 run of 24 targets × 3 budgets took 447 s with 12 workers. Its
+    `builder_force` must equal the force given to `SketchTargetBuilder`. Optimised whole copies on the arm take
+    23–26k rows and 76–88 s (`runs/sketch/video/copy_episode.py --optimize`). Phase 5 scratch tools and the
+    rule-based baseline dump: `runs/sketch/phase5/scripts/`, `runs/sketch/phase5/baseline/plans.npz`.
