@@ -1307,3 +1307,130 @@ Count planned rows deeper than 10 mm with a press level above 0.5 in the written
 and compare the probe rows and IoU.
 
 ## Resolution
+
+# ISSUE-040
+
+Status: open
+
+Area: UR3 generator CLI (`scripts/generate_ur3.py`)
+
+## Observation
+
+`generate_ur3.py --tool` takes its choices from `DrawingRig.TOOLS`, which now includes `pencil`, but the script builds
+its `Workcell` without a pencil config, so `--tool pencil` fails in the worker with "the pencil tool needs a
+Workcell built with a pencil config" (reported as "workers [0] failed").
+
+## Impact
+
+The CLI offers a tool it cannot run. Pen and brush runs are unaffected (bitwise equal to the baseline).
+
+## Evidence
+
+`docs/ur3_generator.md` (tool list); `ur3_draw/runtime/drawing_rig.py` (`DrawingRig._pencil`).
+
+## Hypotheses
+
+None needed: the script passes no pencil config.
+
+## Next Experiment
+
+Restrict `--tool` to pen and brush, or load `configs/pencil.json` when the tool is pencil, when pencil episodes from
+SVG waypoints are wanted.
+
+## Resolution
+
+# ISSUE-041
+
+Status: open
+
+Area: still-life target rendering (`sketch_targets/still_life.py`)
+
+## Observation
+
+Re-rendering a seed with shadows on is not always bit-identical: 2 of 480 renders (20 passes × 24 seeds) differed
+from the stored image in at most 10 pixels by at most 2/255, inside smooth shading on curved surfaces, never on
+outlines; seed 023 rendered 60 times gave 4 distinct images, and 60 identical ones with `castshadow` off. Four fresh
+processes all reproduced the stored 24 checksums on their first pass.
+
+## Impact
+
+Target content is fixed by the stored PNGs and their SHA-256 in `targets.json`, which `TargetSet.load` checks; a
+re-render of a set may differ in a few pixels, so sets are loaded, not re-rendered.
+
+## Evidence
+
+`docs/sketch_targets.md` → Determinism.
+
+## Hypotheses
+
+Shadow-map sampling or multisampling on the GPU is not deterministic across repeated renders in one context.
+
+## Next Experiment
+
+Repeat with `offsamples` 0, another shadow-map size, and one GL context reused for every render.
+
+## Resolution
+
+# ISSUE-042
+
+Status: open
+
+Area: blurred-tone comparison (`draw_metrics/blurred_tone.py`)
+
+## Observation
+
+On images blurred by σ = 16–64 px, SSIM with the default 7 × 7 window reduces to agreement of local mean darkness:
+two independent noise images score 0.999–1.0 at σ 2–8 mm, and a darkness scaled by k scores 2k / (1 + k²). Pearson
+correlation is 1.0 for any darkness scaling or offset. MAE is the only score that separates every shift and scaling
+from equal-mean hatching in the Phase 3 table.
+
+## Impact
+
+Sketch results ranked on correlation or SSIM alone would miss tone-level errors; MAE has to lead, with correlation as
+the measure of tonal relationships.
+
+## Evidence
+
+`docs/blurred_tone.md` (score table, noise control, scaled-gradient SSIM).
+
+## Hypotheses
+
+An SSIM window that scales with σ would measure structure at the blur scale.
+
+## Next Experiment
+
+If a structure score at the blur scale is needed, compare SSIM with a window of about 2σ against the Phase 3 table.
+
+## Resolution
+
+# ISSUE-043
+
+Status: open
+
+Area: target line maps (`sketch_targets/line_map.py`)
+
+## Observation
+
+Where an object's shade side meets its cast shadow both render at darkness 0.96–1 (only ambient light reaches them),
+so the line map has no contour there (e.g. still_life_003, 013; partial in 009). The coarse setting also misses the
+table–backdrop line in 7 of 24 targets; the fine default misses it only in still_life_000, whose step is 0.09.
+
+## Impact
+
+A planner that draws contours only from the skeleton leaves those outlines out; the hatching of the dark mass still
+carries the tone there.
+
+## Evidence
+
+`docs/sketch_targets.md` → Line maps; `runs/sketch/phase2/line_maps_fine.png`, `line_maps_coarse.png`.
+
+## Hypotheses
+
+The missing outlines need geometry (object silhouettes from the renderer) rather than image edges.
+
+## Next Experiment
+
+Count the outline length missing per target against a silhouette render, if contour completeness matters for the
+sketch scores.
+
+## Resolution

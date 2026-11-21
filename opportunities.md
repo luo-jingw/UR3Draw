@@ -632,3 +632,33 @@ sheets; videos with rebuilt ink equal to the stored paper mask.
 
 The batch generator's default brush is to be chosen, or OPT-020 is merged.
 
+
+# OPT-022
+
+Status: proposed
+
+Area: pencil runtime (`ur3_draw/runtime/pencil_ink.py`)
+
+## Observation
+
+The pencil scene's paper texture is 2048 × 2048 texels (raster 2376 × 1680 at 8000 px/m). One upload into both camera
+contexts takes 2.65 ms, and a pencil arm step takes 3.12–3.15 ms against the brush's 1.88 ms on the same rows
+(`docs/ur3_pencil.md`).
+
+## Opportunity
+
+Upload only the changed texel rectangle (`mjr_uploadTexture` has no sub-rectangle form, so through the GL context
+directly), or render the paper texture at the cameras' resolution while the graphite canvas keeps 8000 px/m.
+
+## Expected Mechanism
+
+Hypothesis: the cameras (320 px wide) cannot resolve 0.125 mm, so a smaller texture leaves the images unchanged at
+camera resolution and removes most of the upload time.
+
+## Required Evidence
+
+Step time and camera images (pixel differences) with the full and the reduced texture on one hatch episode.
+
+## Promotion Condition
+
+Pencil batch generation becomes throughput-bound.

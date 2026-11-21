@@ -22,7 +22,7 @@ dependencies = [
 ]
 
 [tool.setuptools.packages.find]
-include = ["burger_repro*", "ur3_draw*", "draw_metrics*", "glyph_sources*"]
+include = ["burger_repro*", "ur3_draw*", "draw_metrics*", "glyph_sources*", "sketch_targets*"]
 
 [tool.uv]
 # compat: the editable install puts the repository root on sys.path, so packages added after installation import

@@ -111,7 +111,8 @@ Constraints checked against this goal:
 - `GraphiteCanvas(centre_xy, size_xy, px_per_m, config)`: `reset()`; `deposit(centre_xy, force, slide) -> (rows
   slice, cols slice)`: every pixel whose centre is within `tip_radius` of `centre_xy` gains `wear_coefficient` · force
   · max(slide, `min_slide`) / (pixels in the disc); `tone()` (H, W) float32 darkness `max_darkness` (1 − exp(−g /
-  `saturation_graphite`)); `tone_uint8()`; `world_to_px(xy)` as `PaperRaster`.
+  `saturation_graphite`)), optionally over a (rows, cols) window; `tone_uint8(rows, cols)`; `shape`; `world_to_px(xy)` as
+  `PaperRaster`.
 - `PencilInk(model, texture_id, pencil_geom_id, canvas, frame, config)` implements `InkModel`. `update` sub-steps the
   tip path as `BrushInk` does (`INK_SUBSTEPS`; xy and depth interpolated while pressed at both ends), deposits at each
   pressed sub-step with F = `force(depth)` and slide = the sub-step's xy length, writes the touched texels as paper_rgb
@@ -123,10 +124,12 @@ Constraints checked against this goal:
   `{"tool": "pencil", "pencil": <PencilConfig fields>}`.
 - `TargetImage` (frozen dataclass): `name`, `darkness` (H, W) float32 in [0, 1] (0 paper, 1 black), `source` record.
 - `StillLifeRenderer(settings).render(seed) -> TargetImage`; `ImageFileTarget.load(path, size_px) -> TargetImage`;
-  `TargetSet.save(name, targets)`, `TargetSet.load(name)` under `data/sketch_targets/<name>/`.
+  `TargetSet(root).save(name, targets)`, `TargetSet(root).load(name)` (stored PNGs checked against their SHA-256)
+  under `data/sketch_targets/<name>/`.
 - `LineMap(settings).compute(target) -> LineMapResult` (`mask`, `skeleton`, (H, W) bool).
-- `BlurredTone(sigmas_m).compare(drawn, target, px_per_m) -> BlurredScores`: per sigma, `mae`, `correlation`, `ssim`
-  of the Gaussian-blurred images; `drawn` and `target` are darkness arrays on the same grid.
+- `BlurredTone(sigmas_m).compare(drawn, target, px_per_m) -> BlurredScores`: per sigma (`ScaleScores`), `mae`,
+  `correlation`, `ssim` of the Gaussian-blurred images (edge-normalised blur); `drawn` and `target` are darkness
+  arrays on the same grid; `BlurredTone.blur(darkness, sigma_m, px_per_m)` gives one blurred image.
 - `SketchSettings` (frozen dataclass): line-map settings, contour simplification tolerance and minimum line length,
   tone levels (thresholds on the blurred target darkness and the blur sigma), hatch layers (`HatchLayer`: level,
   angle, spacing), minimum hatch length, force, motion.
@@ -217,7 +220,7 @@ Constraints checked against this goal:
 
 ## Phase 1
 
-Phase Status: active
+Phase Status: completed
 
 Round: 1
 
@@ -259,7 +262,7 @@ None.
 
 ## Phase 2
 
-Phase Status: active
+Phase Status: completed
 
 Round: 1
 
@@ -294,7 +297,7 @@ None.
 
 ## Phase 3
 
-Phase Status: active
+Phase Status: completed
 
 Round: 1
 
@@ -328,7 +331,7 @@ None.
 
 ## Phase 4
 
-Phase Status: pending
+Phase Status: active
 
 Round: 2
 

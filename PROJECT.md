@@ -282,3 +282,18 @@ What a new contributor must read or know before making the first change.
 - In `nvidia-smi`, EGL rendering processes appear with type "G".
 - The workcell frame is the `ur3_cloth_sim` sim world: x across the table away from the robot bases, y towards the
   left arm, z up, table top at z = 0.75 m (`assets/workcell/real_20261103.json`).
+- Pencil sketching (`docs/ur3_pencil.md`, `docs/sketch_targets.md`, `docs/blurred_tone.md`):
+  - `Workcell(root, brush, pencil=None)`; the pencil tool needs `PencilConfig.load(root / PENCIL)`
+    (`configs/pencil.json`). Pencil arm runs take about 320 steps/s and 432 MiB of GPU memory per process; rows take
+    41.7 KB plus 4 MB of uncompressed `paper_tone` per episode.
+  - `scripts/probe_pencil.py --out-dir runs/sketch/phase1/probe` rebuilds the hatch calibration
+    (`hatch_calibration.json`, gitignored) in about 10 s on the CPU. The kept example arm episode is
+    `data/generated/ur3/sketch_phase1/pencil_hatch.canonical.h5` (71.4 MB); scratch tools are in
+    `runs/sketch/phase1/scripts/`.
+  - `scripts/render_targets.py` needs `MUJOCO_GL=egl`; 24 targets take 3.8 s, 182 MiB of GPU memory per 512² renderer.
+    Target sets live in `data/sketch_targets/<name>/` (gitignored) and are loaded from the stored PNGs, not
+    re-rendered (ISSUE-041).
+  - MuJoCo removes a shadow-casting light's ambient term inside its shadows; the still lifes take their ambient fill
+    from the headlight.
+  - `BlurredTone.compare` takes about 0.46 s per 800 × 800 pair at σ 2 / 4 / 8 mm, almost all of it Gaussian blurs;
+    `scripts/check_blurred_tone.py` writes `runs/sketch/phase3/` in about 33 s.
