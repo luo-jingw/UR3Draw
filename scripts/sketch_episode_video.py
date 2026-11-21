@@ -1,0 +1,225 @@
+"""Video of one stored pencil sketch episode: cam_high and the wrist camera on the left; on the right a 2 x 2 grid of
+the drawing box: the drawing (rebuilt row by row from the stored tips) | the target, and both Gaussian-blurred, with
+the live blurred MAE and correlation of drawing against target.
+
+Usage (repository root):
+  MUJOCO_GL=egl .venv/bin/python scripts/sketch_episode_video.py <canonical.h5> <episode> <title> <subtitle> \
+      <out.mp4> [--every 10] [--sigma 0.002]
+
+`<episode>` is a group under `episodes` (e.g. `ep_0`) written by `scripts/write_sketches.py`: it needs
+`arrays/target_image` (uint8 darkness) and the attribute `placement` (`top_left_xy`, `size`: the drawing box in the
+painter frame). The pencil is the one of the file's `generation` attribute.
+
+Frame k shows observation row t = k * `--every` (and the last row): `obs/agentview_rgb` (cam_high) and
+`obs/eye_in_hand_rgb` (wrist), the state before step t (`EpisodeRunner`). The drawing is the episode's own ink
+model, `PencilInk` of the pencil scene (`DrawingRig.tool_ink`), reset before row 0 and at row t >= 1 updated with
+`obs/pen_tip_world[t]`, the tip after step t - 1, so frame t shows the graphite of steps 0 ... t - 1 as the cameras
+do; a circle marks the tip (red below the paper top, blue above). Drawing box and target as in
+`SketchEpisodeFactory` (`SketchBox`: the box window of the paper raster, the target bilinear at its pixel centres);
+blur and scores are `BlurredTone` at `--sigma`. Panels show paper (`PAPER_RGB`) mixed with the pencil's
+`graphite_rgb` by the darkness.
+
+The tip after the last step is not stored, so the last step's update is not rebuilt (a sketch ends lifted). After the
+last frame the rebuilt `paper_tone` is compared with the stored `arrays/paper_tone` (differing pixels printed), and
+the rebuilt box's scores at `SIGMAS` with the stored `blurred_scores` attribute (largest difference printed). The
+last frame is held `HOLD_S` and saved as `<out>.last.png`. Frames are encoded as H.264 yuv420p with `+faststart` by
+the ffmpeg binary of the BURGER LeRobot export environment (`FFMPEG`).
+"""
+
+import argparse
+import json
+import subprocess
+from dataclasses import dataclass
+from pathlib import Path
+
+import h5py
+import numpy as np
+from PIL import Image, ImageDraw, ImageFont
+
+from draw_metrics.blurred_tone import BlurredTone
+from ur3_draw.brush_planning.glyph_placement import GlyphPlacement
+from ur3_draw.config.brush_config import BrushConfig
+from ur3_draw.config.pencil_config import PencilConfig
+from ur3_draw.pencil.graphite_canvas import GraphiteCanvas
+from ur3_draw.runtime.drawing_rig import BRUSH, DrawingRig, Workcell
+from ur3_draw.runtime.pencil_ink import PencilInk
+from ur3_draw.sketch_planning.sketch_episode import SIGMAS, TONE_SCALE, SketchBox
+
+REPOSITORY_ROOT: Path = Path(__file__).resolve().parents[1]
+FFMPEG: Path = REPOSITORY_ROOT / ("third_party/BURGER/.venv-lerobot-export/lib/python3.10/site-packages/imageio_ffmpeg/"
+                                  "binaries/ffmpeg-linux-x86_64-v9.0.2")
+LABEL_FONT: Path = Path("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc")
+LABEL_FONT_INDEX: int = 2  # Simplified Chinese face of the collection
+HEADER: int = 60  # px
+LEFT_W: int = 640  # px, width of the camera column
+CAM_HIGH_PX: tuple[int, int] = (640, 360)  # width, height on the frame
+WRIST_PX: tuple[int, int] = (480, 360)
+PANEL: int = 340  # px, side of a drawing-box panel
+PANEL_GAP: int = 16  # px between panels
+LABEL_H: int = 36  # px above a panel row
+FRAME_PX: tuple[int, int] = (LEFT_W + 2 * PANEL + 50, HEADER + 2 * PANEL + 130)
+FPS: float = 40.0
+HOLD_S: float = 4.0
+CRF: int = 22
+TIP_MARK: float = 5.0  # px, radius of the tip circle
+PAPER_RGB: np.ndarray = np.array([246, 243, 236], dtype=np.float32)
+BACKGROUND_RGB: tuple[int, int, int] = (255, 255, 255)
+PRESSED_RGB: tuple[int, int, int] = (220, 40, 40)
+LIFTED_RGB: tuple[int, int, int] = (60, 110, 220)
+TEXT_RGB: tuple[int, int, int] = (30, 30, 30)
+LABEL_RGB: tuple[int, int, int] = (60, 60, 60)
+SUBTITLE_RGB: tuple[int, int, int] = (90, 90, 90)
+SCORE_RGB: tuple[int, int, int] = (165, 30, 42)
+CAMERA_LABEL_RGB: tuple[int, int, int] = (255, 255, 255)
+
+
+@dataclass(frozen=True)
+class StoredSketch:
+    tip_world: np.ndarray  # (T, 3) world m, tool tip of each observation row
+    cam_high: h5py.Dataset  # (T, H, W, 3) uint8, read frame by frame
+    wrist: h5py.Dataset  # (T, H, W, 3) uint8
+    paper_tone: np.ndarray  # (rows, cols) uint8, the tone after the episode
+    target_image: np.ndarray  # (H, W) uint8 darkness
+    placement: GlyphPlacement
+    blurred_scores: list[dict[str, float]]  # stored scores of the episode tone, per sigma of SIGMAS
+    pencil: PencilConfig
+    control_freq: float  # Hz
+
+    @staticmethod
+    def read(f: h5py.File, episode: str) -> "StoredSketch":
+        g = f["episodes"][episode]
+        record = json.loads(f.attrs["generation"])["pencil"]
+        pencil = PencilConfig(**{**record, "rgba": tuple(record["rgba"]),
+                                 "graphite_rgb": tuple(record["graphite_rgb"])})
+        placement = json.loads(g.attrs["placement"])
+        return StoredSketch(tip_world=g["obs/pen_tip_world"][()], cam_high=g["obs/agentview_rgb"],
+                            wrist=g["obs/eye_in_hand_rgb"], paper_tone=g["arrays/paper_tone"][()],
+                            target_image=g["arrays/target_image"][()],
+                            placement=GlyphPlacement(top_left_xy=np.asarray(placement["top_left_xy"], dtype=float),
+                                                     size=float(placement["size"])),
+                            blurred_scores=json.loads(g.attrs["blurred_scores"]), pencil=pencil,
+                            control_freq=float(f.attrs["control_freq"]))
+
+
+class PanelPainter:
+    """Darkness images of the drawing box as panel images."""
+
+    def __init__(self, pencil: PencilConfig) -> None:
+        self.graphite = np.array(pencil.graphite_rgb, dtype=np.float32) * np.float32(TONE_SCALE)
+
+    def image(self, darkness: np.ndarray) -> Image.Image:
+        d = darkness[..., None].astype(np.float32)
+        rgb = (PAPER_RGB * (1.0 - d) + self.graphite * d).clip(0, 255).astype(np.uint8)
+        return Image.fromarray(rgb).resize((PANEL, PANEL), Image.LANCZOS)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("canonical", type=Path)
+    parser.add_argument("episode")
+    parser.add_argument("title")
+    parser.add_argument("subtitle")
+    parser.add_argument("out", type=Path)
+    parser.add_argument("--every", type=int, default=10, help="observation rows per video frame")
+    parser.add_argument("--sigma", type=float, default=SIGMAS[0], help="m, blur of the lower panels and the score")
+    args = parser.parse_args()
+    f = h5py.File(args.canonical, "r")
+    stored = StoredSketch.read(f, args.episode)
+    pencil = stored.pencil
+    steps = len(stored.tip_world)
+    cell = Workcell(REPOSITORY_ROOT, BrushConfig.load(REPOSITORY_ROOT / BRUSH), pencil)
+    ink = DrawingRig.tool_ink(cell, DrawingRig.tool_scene(cell, 1, "pencil"), "pencil")
+    if not isinstance(ink, PencilInk):
+        raise TypeError("the pencil scene has no PencilInk")
+    raster = GraphiteCanvas(cell.paper_centre, np.asarray(cell.canvas.paper.size_xy), pencil.paper_px_per_m, pencil)
+    box = SketchBox(cell, pencil, stored.placement)
+    n = box.rows.stop - box.rows.start
+    target = box.resample(stored.target_image.astype(np.float32) / np.float32(TONE_SCALE))
+    painter = PanelPainter(pencil)
+    target_panel = painter.image(target)
+    target_blur_panel = painter.image(BlurredTone.blur(target, args.sigma, pencil.paper_px_per_m))
+    live = BlurredTone((args.sigma,))
+    font = ImageFont.truetype(str(LABEL_FONT), 22, index=LABEL_FONT_INDEX)
+    small = ImageFont.truetype(str(LABEL_FONT), 16, index=LABEL_FONT_INDEX)
+    speed = args.every * FPS / stored.control_freq
+    frame_size = (FRAME_PX[0] + FRAME_PX[0] % 2, FRAME_PX[1] + FRAME_PX[1] % 2)
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    encoder = subprocess.Popen([str(FFMPEG), "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s",
+                                f"{frame_size[0]}x{frame_size[1]}", "-r", f"{FPS:g}", "-i", "-", "-c:v", "libx264",
+                                "-pix_fmt", "yuv420p", "-crf", str(CRF), "-movflags", "+faststart", str(args.out)],
+                               stdin=subprocess.PIPE)
+    if encoder.stdin is None:
+        raise RuntimeError("ffmpeg has no stdin")
+    paper_top = cell.paper_top
+    ink.reset()
+    frame = b""
+    image = Image.new("RGB", frame_size, BACKGROUND_RGB)
+    score_text = ""
+    frames = 0
+    x0, y0 = LEFT_W + PANEL_GAP, HEADER + 30
+    for t in range(steps):
+        if t > 0:
+            ink.update(stored.tip_world[t], float(cell.canvas.pen_yaw))
+        if t % args.every and t != steps - 1:
+            continue
+        tone = ink.record().paper_tone
+        if tone is None:
+            raise TypeError("PencilInk records no paper tone")
+        drawn = box.crop(tone).astype(np.float64) / TONE_SCALE
+        score = live.compare(drawn, target, pencil.paper_px_per_m).scales[0]
+        drawn_panel = painter.image(drawn)
+        mark = ImageDraw.Draw(drawn_panel)
+        tip = raster.world_to_px(stored.tip_world[t][:2]) - np.array([box.rows.start, box.cols.start])
+        x, y = tip[1] * PANEL / n, tip[0] * PANEL / n
+        if 0 <= x < PANEL and 0 <= y < PANEL:
+            colour = PRESSED_RGB if stored.tip_world[t][2] < paper_top else LIFTED_RGB
+            mark.ellipse([x - TIP_MARK, y - TIP_MARK, x + TIP_MARK, y + TIP_MARK], outline=colour, width=3)
+        image = Image.new("RGB", frame_size, BACKGROUND_RGB)
+        image.paste(Image.fromarray(stored.cam_high[t]).resize(CAM_HIGH_PX, Image.BILINEAR), (0, HEADER))
+        image.paste(Image.fromarray(stored.wrist[t]).resize(WRIST_PX, Image.BILINEAR),
+                    ((LEFT_W - WRIST_PX[0]) // 2, HEADER + CAM_HIGH_PX[1]))
+        image.paste(drawn_panel, (x0, y0))
+        image.paste(target_panel, (x0 + PANEL + PANEL_GAP, y0))
+        image.paste(painter.image(BlurredTone.blur(drawn, args.sigma, pencil.paper_px_per_m)),
+                    (x0, y0 + PANEL + LABEL_H))
+        image.paste(target_blur_panel, (x0 + PANEL + PANEL_GAP, y0 + PANEL + LABEL_H))
+        draw = ImageDraw.Draw(image)
+        draw.text((x0, y0 - 24), "机械臂画出的（红圈落笔，蓝圈抬笔）", fill=LABEL_RGB, font=small)
+        draw.text((x0 + PANEL + PANEL_GAP, y0 - 24), "目标图", fill=LABEL_RGB, font=small)
+        draw.text((x0, y0 + PANEL + 12), f"模糊后（σ = {args.sigma * 1e3:g} mm）", fill=LABEL_RGB, font=small)
+        draw.text((x0 + PANEL + PANEL_GAP, y0 + PANEL + 12), "目标图模糊后", fill=LABEL_RGB, font=small)
+        score_text = f"模糊后平均误差 {score.mae:.3f}　相关系数 {score.correlation:.3f}"
+        draw.text((x0, y0 + 2 * PANEL + LABEL_H + 10), score_text, fill=SCORE_RGB, font=font)
+        draw.text((12, 6), args.title, fill=TEXT_RGB, font=font)
+        draw.text((12, 36), f"{args.subtitle}   step {t + 1}/{steps}   {stored.control_freq:.0f} Hz 录制，{speed:g} 倍速",
+                  fill=SUBTITLE_RGB, font=small)
+        draw.text((10, HEADER + 6), "cam_high", fill=CAMERA_LABEL_RGB, font=small)
+        draw.text(((LEFT_W - WRIST_PX[0]) // 2 + 8, HEADER + CAM_HIGH_PX[1] + 6), "右腕相机", fill=CAMERA_LABEL_RGB,
+                  font=small)
+        frame = np.asarray(image).tobytes()
+        encoder.stdin.write(frame)
+        frames += 1
+    for _ in range(int(HOLD_S * FPS)):
+        encoder.stdin.write(frame)
+        frames += 1
+    encoder.stdin.close()
+    if encoder.wait() != 0:
+        raise RuntimeError("ffmpeg failed")
+    image.save(args.out.with_suffix(".last.png"))
+    rebuilt = ink.record().paper_tone
+    if rebuilt is None:
+        raise TypeError("PencilInk records no paper tone")
+    differing = int(np.count_nonzero(rebuilt != stored.paper_tone))
+    scores = BlurredTone(SIGMAS).compare(box.crop(rebuilt).astype(np.float64) / TONE_SCALE, target,
+                                         pencil.paper_px_per_m).scales
+    score_gap = max(max(abs(s.mae - r["mae"]), abs(s.correlation - r["correlation"]))
+                    for s, r in zip(scores, stored.blurred_scores))
+    f.close()
+    print(json.dumps(dict(video=str(args.out), rows=steps, megabytes=args.out.stat().st_size / 1e6, speed=speed,
+                          frames=frames,
+                          rebuilt_vs_stored_differing_px=differing, graphite_px=int(np.count_nonzero(rebuilt)),
+                          score_gap_to_stored=score_gap, last=score_text), ensure_ascii=False))
+
+
+if __name__ == "__main__":
+    main()

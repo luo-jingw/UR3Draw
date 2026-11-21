@@ -1,0 +1,492 @@
+"""Pencil sketches of target images: targets x optimisation choices at one planner setting -> pencil canonical
+episodes, one target each.
+
+Settings of a run:
+- planner: `SketchSettings.default()` with the first `--levels` tone thresholds and the hatch layers of those levels,
+  every layer spacing `--layer-spacing` (m), the stroke budget `--max-strokes`, `--max-mark-diameter` (m) and the
+  row sample spacing along a stroke `--spacing` (m, `MotionSettings.spacing`); the defaults are those of
+  `SketchSettings.default()`. The planner refuses a pencil mark (2 `tip_radius`) above `--max-mark-diameter` and a
+  layer spacing below `min_spacing_factor` (2) times the mark (`SketchPlanner`).
+- pencil: `configs/pencil.json` with `--tip-radius` (m) when given; the canonical file's `generation` attribute
+  records the pencil used.
+- optimisation, per job: `--optimize off` (the default: rule-based strokes, `docs/sketch_planning.md` → Chosen
+  defaults), `on` or `off,on`. `on` draws the strokes of `StrokeOptimizer` with
+  `OptimizerSettings.default()`, its `min_gap` set to the planner's minimum gap (`min_spacing_factor` x mark
+  diameter) and its `builder_force` to the planner's force.
+Jobs: the targets of `--target-set` (`TargetSet`, `data/sketch_targets/<set>/`; `--targets` selects names) in set
+order, each with every optimisation choice in the order given; the episode index is the job's position. The drawing
+box is `--size` (m) at the canvas centre.
+
+Per job, in one process: `SketchEpisodeFactory.make` (`ur3_draw/sketch_planning/sketch_episode.py`): plan, optional
+optimisation, rows, ideal-tracking replay on the pencil's `PencilInk`, and without `--replay-only` the arm episode on
+the pencil `DrawingRig` with `arrays/paper_tone`, `press_depth`, `press_depth_planned`, `stroke_index`,
+`target_image` and the attributes `target`, `placement`, `sketch_settings`, `optimizer_settings`, `blurred_scores`
+and `replay_scores`. With `--replay-only` the arm is not run and no canonical file is written.
+
+Measures, one `episodes.jsonl` line per job (`SketchLog`):
+- strokes: count, contours, hatch strokes, spacing scale, dropped contours, drawn lengths, hatch stroke length
+  percentiles, mean hatch force (rule-based strokes: the planner's force), largest planned depth;
+- rows: all, in the air (planned depth 0);
+- tone of the replay and of the arm on the drawing box (`ToneSummary`): `BlurredTone` scores at `SIGMAS` against the
+  target resampled to the box, drawn mean darkness, coverage (share of box pixels darker than `COVERED`) and the
+  light-ink share: the share of the drawn darkness (sum over pixels) on pixels where the target blurred at
+  `LIGHT_SIGMA` is below `LIGHT_TARGET`; the target's own mean and light-ink share (`TargetSummary`) for reference;
+- line character (`LineSummary`): near-coincident hatch pairs, i.e. pairs of hatch strokes whose directions differ
+  by at most `PAIR_ANGLE_DEG` (as lines) and of which at least `PAIR_SHARE` of the `PAIR_SAMPLES` samples of the
+  shorter one lie within one mark diameter, or within the minimum gap, of the other, and the strokes in such pairs;
+  and the outside share: the share of the hatch length (cells of `OUTSIDE_STEP`, at their centres) where the
+  target blurred as the planner blurs it (`Hatching.tone`, bilinear) is below the threshold of the stroke's layer
+  level, i.e. drawn outside the tone region the layer was planned for;
+- the optimiser's loss before the first and after the last step and its wall time;
+- with the arm: `DepthSummary` (|executed - planned| press depth), the signed executed - planned depth percentiles
+  over the pressed rows (`SignedDepth`), `EpisodeMetrics` (tip error, IK, contacts, limits);
+- wall times: plan, optimise, replay, run, measure, write.
+`summary.json`: jobs, settings, pencil, optimiser settings, setup and wall time, peak GPU memory of the process
+(`GpuSampler`), peak RSS, the canonical file's validation, size and stored bytes per episode. `png/`: per target
+`<target>_target.png` (the target on the box's raster pixels) and per job `<index>_<target>_replay.png` and
+`_arm.png`, 8-bit grey of 255 - round(255 D), paper white.
+
+GPU: without `--replay-only`, the run stops before building the rig when the device has less than `MIN_FREE_MIB` +
+`PROCESS_MIB` free (`PROJECT.md`).
+
+Outputs: `data/generated/ur3/<run>/<name>.canonical.h5`; under `--obs-dir`: `episodes.jsonl`, `summary.json`,
+`png/`.
+
+Usage (repository root):
+  MUJOCO_GL=egl .venv/bin/python scripts/write_sketches.py --targets still_life_003,still_life_012 \
+      --optimize off,on --run sketch_demo --name demo --obs-dir runs/sketch/demo
+  OMP_NUM_THREADS=1 .venv/bin/python scripts/write_sketches.py --replay-only --max-strokes 300 \
+      --obs-dir runs/sketch/replay_b300
+"""
+
+import argparse
+import dataclasses
+import json
+import os
+import resource
+import time
+from dataclasses import asdict, dataclass
+from pathlib import Path
+
+import h5py
+import numpy as np
+from PIL import Image
+
+from draw_metrics.blurred_tone import BlurredTone, ScaleScores
+from draw_metrics.brush_episode_measures import DepthSummary
+from scipy.ndimage import map_coordinates
+
+from sketch_targets.target_image import TargetImage
+from sketch_targets.target_set import TargetSet
+from ur3_draw.brush_planning.glyph_placement import GlyphPlacement
+from ur3_draw.config.brush_config import BrushConfig
+from ur3_draw.config.pencil_config import PencilConfig
+from ur3_draw.runtime.canonical_output import UR3CanonicalOutput
+from ur3_draw.runtime.drawing_rig import BRUSH, PENCIL, DrawingRig, Workcell
+from ur3_draw.runtime.episode_runner import EpisodeMetrics
+from ur3_draw.runtime.gpu_sampler import GpuSampler
+from ur3_draw.runtime.pencil_ink import PencilInk
+from ur3_draw.sketch_planning.sketch_episode import (LANGUAGE, SIGMAS, TONE_SCALE, SketchEpisode,
+                                                     SketchEpisodeFactory, SketchJob)
+from ur3_draw.sketch_planning.sketch_planner import HATCH, SketchPlanner, SketchSettings, SketchStrokes
+from ur3_draw.sketch_planning.sketch_target_builder import SketchTargetBuilder
+from ur3_draw.sketch_planning.stroke_optimizer import OptimizerSettings, StrokeOptimizer
+
+REPOSITORY_ROOT: Path = Path(__file__).resolve().parents[1]
+TARGET_ROOT: Path = REPOSITORY_ROOT / "data/sketch_targets"
+OUTPUT_ROOT: Path = REPOSITORY_ROOT / "data/generated/ur3"
+CAM_HIGH_SIZE: tuple[int, int] = (180, 320)  # as scripts/generate_ur3.py
+WRIST_SIZE: tuple[int, int] = (240, 320)
+MIN_FREE_MIB: int = 12288  # device memory that stays free (PROJECT.md)
+PROCESS_MIB: int = 512  # GPU memory of one pencil rendering process, rounded up
+OPTIMIZE_CHOICES: dict[str, bool] = {"off": False, "on": True}
+COVERED: float = 0.05  # darkness above which a box pixel counts as covered
+LIGHT_SIGMA: float = 0.002  # m, blur of the target that defines the light areas
+LIGHT_TARGET: float = 0.15  # blurred target darkness below which a pixel is a light area
+PAIR_ANGLE_DEG: float = 15.0  # hatch pairs of nearly parallel strokes only
+PAIR_SAMPLES: int = 21  # samples along the shorter stroke of a pair
+PAIR_SHARE: float = 0.5  # share of the shorter stroke's samples within the distance of the other
+OUTSIDE_STEP: float = 0.00025  # m, cell length along a hatch stroke for the outside share
+PIXEL_CENTRE: float = 0.5  # px, offset of a target pixel centre from its corner
+PERCENTILES: tuple[float, float, float] = (10.0, 50.0, 90.0)
+
+
+@dataclass(frozen=True)
+class StrokeSummary:
+    strokes: int
+    contours: int
+    hatch: int
+    spacing_scale: float
+    dropped_contours: int
+    contour_length_m: float
+    hatch_length_m: float
+    hatch_length_mm: tuple[float, float, float]  # p10, p50, p90 of the hatch stroke lengths
+    hatch_force_mean: float  # N, the stroke's own force or the planner's
+    max_depth_mm: float  # largest planned press depth
+
+
+@dataclass(frozen=True)
+class ToneSummary:
+    scores: tuple[ScaleScores, ...]  # per sigma of SIGMAS
+    drawn_mean: float  # mean darkness over the drawing box
+    coverage: float  # share of box pixels darker than COVERED
+    light_ink_share: float  # share of the drawn darkness on the light areas of the target
+
+
+@dataclass(frozen=True)
+class TargetSummary:
+    mean: float  # mean target darkness over the drawing box
+    light_area_share: float  # share of box pixels in the light areas
+    light_ink_share: float  # share of the target darkness on its light areas
+
+
+@dataclass(frozen=True)
+class LineSummary:
+    pairs_within_mark: int  # near-coincident hatch pairs within one mark diameter
+    strokes_within_mark: int
+    pairs_within_gap: int  # within the planner's minimum gap
+    strokes_within_gap: int
+    outside_share: float  # share of the hatch length outside the tone region of its layer
+
+
+@dataclass(frozen=True)
+class OptimizerSummary:
+    loss_start: float
+    loss_end: float
+    penalty_end: float
+    seconds: float
+
+
+@dataclass(frozen=True)
+class SignedDepth:
+    mean_mm: float  # executed - planned press depth over the pressed rows
+    p5_mm: float
+    p50_mm: float
+    p95_mm: float
+
+
+@dataclass(frozen=True)
+class SketchLog:
+    job: SketchJob
+    rows: int
+    air_rows: int
+    strokes: StrokeSummary
+    target: TargetSummary
+    replay: ToneSummary
+    arm: ToneSummary | None
+    lines: LineSummary
+    optimizer: OptimizerSummary | None
+    depth: DepthSummary | None
+    signed_depth: SignedDepth | None
+    metrics: EpisodeMetrics | None
+    plan_s: float
+    optimize_s: float
+    replay_s: float
+    run_s: float
+    measure_s: float
+    write_s: float
+
+
+class SketchMeasures:
+    """The `episodes.jsonl` measures of one sketch episode (module docstring)."""
+
+    def __init__(self, planner: SketchPlanner, px_per_m: float) -> None:
+        self.planner = planner
+        self.mark_diameter = planner.mark_diameter
+        self.min_gap = planner.min_gap
+        self.force = planner.settings.force
+        self.px_per_m = px_per_m
+
+    def light_mask(self, target_box: np.ndarray) -> np.ndarray:
+        return BlurredTone.blur(target_box, LIGHT_SIGMA, self.px_per_m) < LIGHT_TARGET
+
+    def target(self, target_box: np.ndarray, light: np.ndarray) -> TargetSummary:
+        return TargetSummary(mean=float(target_box.mean()), light_area_share=float(light.mean()),
+                             light_ink_share=SketchMeasures._share(target_box, light))
+
+    def tone(self, tone: np.ndarray, scores: tuple[ScaleScores, ...], light: np.ndarray) -> ToneSummary:
+        drawn = tone.astype(np.float64) / TONE_SCALE
+        return ToneSummary(scores=scores, drawn_mean=float(drawn.mean()), coverage=float(np.mean(drawn > COVERED)),
+                           light_ink_share=SketchMeasures._share(drawn, light))
+
+    def strokes(self, strokes: SketchStrokes, max_depth: float) -> StrokeSummary:
+        contours = [s for s in strokes.strokes if s.kind != HATCH]
+        hatch = [s for s in strokes.strokes if s.kind == HATCH]
+        hatch_lengths = np.array([SketchMeasures._length(s.points) for s in hatch])
+        forces = np.array([self.force if s.force is None else s.force for s in hatch])
+        pct = np.percentile(hatch_lengths * 1e3, PERCENTILES) if len(hatch) else np.full(3, np.nan)
+        return StrokeSummary(strokes=len(strokes.strokes), contours=len(contours), hatch=len(hatch),
+                             spacing_scale=strokes.spacing_scale, dropped_contours=strokes.dropped_contours,
+                             contour_length_m=float(sum(SketchMeasures._length(s.points) for s in contours)),
+                             hatch_length_m=float(hatch_lengths.sum()),
+                             hatch_length_mm=(float(pct[0]), float(pct[1]), float(pct[2])),
+                             hatch_force_mean=float(forces.mean()) if len(hatch) else float("nan"),
+                             max_depth_mm=1e3 * max_depth)
+
+    def lines(self, strokes: SketchStrokes, target: TargetImage, placement: GlyphPlacement) -> LineSummary:
+        segments = np.array([s.points[[0, -1]] for s in strokes.strokes if s.kind == HATCH]).reshape(-1, 2, 2)
+        pairs_mark, strokes_mark = SketchMeasures._coincident(segments, self.mark_diameter)
+        pairs_gap, strokes_gap = SketchMeasures._coincident(segments, self.min_gap)
+        return LineSummary(pairs_within_mark=pairs_mark, strokes_within_mark=strokes_mark,
+                           pairs_within_gap=pairs_gap, strokes_within_gap=strokes_gap,
+                           outside_share=self._outside_share(strokes, target, placement))
+
+    def _outside_share(self, strokes: SketchStrokes, target: TargetImage, placement: GlyphPlacement) -> float:
+        tone = self.planner.hatching.tone(target, placement)
+        side = float(max(target.shape))
+        settings = self.planner.settings
+        outside = total = 0.0
+        for stroke in strokes.strokes:
+            if stroke.kind != HATCH:
+                continue
+            threshold = settings.tone_thresholds[settings.layers[stroke.layer].level]
+            for a, b in zip(stroke.points[:-1], stroke.points[1:]):
+                length = float(np.linalg.norm(b - a))
+                cells = int(np.ceil(length / OUTSIDE_STEP))
+                if cells == 0:
+                    continue
+                t = (np.arange(cells) + 0.5) / cells
+                painter = a[None, :] + t[:, None] * (b - a)[None, :]
+                # painter x -> image row, painter y -> image column (GlyphPlacement)
+                rows = (painter[:, 0] - placement.top_left_xy[0]) / placement.size * side - PIXEL_CENTRE
+                cols = (painter[:, 1] - placement.top_left_xy[1]) / placement.size * side - PIXEL_CENTRE
+                inside = map_coordinates(tone, np.vstack([rows, cols]), order=1, mode="nearest") >= threshold
+                outside += length * float(np.mean(~inside))
+                total += length
+        return outside / total if total > 0.0 else float("nan")
+
+    @staticmethod
+    def signed_depth(planned: np.ndarray, executed: np.ndarray) -> SignedDepth:
+        error = 1e3 * (executed - planned)[planned > 0.0]
+        p5, p50, p95 = (float(v) for v in np.percentile(error, (5.0, 50.0, 95.0)))
+        return SignedDepth(mean_mm=float(error.mean()), p5_mm=p5, p50_mm=p50, p95_mm=p95)
+
+    @staticmethod
+    def _share(darkness: np.ndarray, mask: np.ndarray) -> float:
+        total = float(darkness.sum())
+        return float(darkness[mask].sum()) / total if total > 0.0 else float("nan")
+
+    @staticmethod
+    def _length(points: np.ndarray) -> float:
+        return float(np.sum(np.linalg.norm(np.diff(points, axis=0), axis=1)))
+
+    @staticmethod
+    def _coincident(segments: np.ndarray, distance: float) -> tuple[int, int]:
+        """Near-coincident pairs among (K, 2, 2) segments and the number of segments in them."""
+        k = len(segments)
+        d = segments[:, 1] - segments[:, 0]
+        lengths = np.linalg.norm(d, axis=1)
+        unit = d / np.maximum(lengths, 1e-30)[:, None]
+        s = np.linspace(0.0, 1.0, PAIR_SAMPLES)
+        samples = segments[:, 0][:, None, :] + s[None, :, None] * d[:, None, :]
+        cos_limit = np.cos(np.radians(PAIR_ANGLE_DEG))
+        pairs = 0
+        involved = np.zeros(k, dtype=bool)
+        for i in range(k - 1):
+            j = np.arange(i + 1, k)
+            j = j[np.abs(unit[j] @ unit[i]) >= cos_limit]
+            if len(j) == 0:
+                continue
+            short_is_i = lengths[i] <= lengths[j]
+            points = np.where(short_is_i[:, None, None], samples[i][None, :, :], samples[j])
+            a = np.where(short_is_i[:, None], segments[j, 0], segments[i, 0][None, :])
+            b = np.where(short_is_i[:, None], segments[j, 1], segments[i, 1][None, :])
+            within = np.mean(SketchMeasures._segment_distance(points, a[:, None, :], b[:, None, :]) <= distance,
+                             axis=1)
+            hit = within >= PAIR_SHARE
+            pairs += int(np.count_nonzero(hit))
+            if np.any(hit):
+                involved[i] = True
+                involved[j[hit]] = True
+        return pairs, int(np.count_nonzero(involved))
+
+    @staticmethod
+    def _segment_distance(p: np.ndarray, a: np.ndarray, b: np.ndarray) -> np.ndarray:
+        """Distance of points p (..., 2) to segments a-b (..., 2)."""
+        d = b - a
+        t = np.clip(np.sum((p - a) * d, axis=-1) / np.maximum(np.sum(d * d, axis=-1), 1e-30), 0.0, 1.0)
+        return np.linalg.norm(p - (a + t[..., None] * d), axis=-1)
+
+
+def sketch_settings(args: argparse.Namespace) -> SketchSettings:
+    base = SketchSettings.default()
+    if not 1 <= args.levels <= len(base.tone_thresholds):
+        raise SystemExit(f"--levels {args.levels}, expected 1 ... {len(base.tone_thresholds)}")
+    layers = tuple(dataclasses.replace(layer, spacing=args.layer_spacing) for layer in base.layers
+                   if layer.level < args.levels)
+    return dataclasses.replace(base, tone_thresholds=base.tone_thresholds[:args.levels], layers=layers,
+                               max_strokes=args.max_strokes, max_mark_diameter=args.max_mark_diameter,
+                               motion=dataclasses.replace(base.motion, spacing=args.spacing))
+
+
+def jobs_of(targets: list[TargetImage], optimize: list[bool], size: float) -> list[SketchJob]:
+    jobs = []
+    for target in targets:
+        for choice in optimize:
+            jobs.append(SketchJob(index=len(jobs), target=target.name, size=size, optimize=choice))
+    return jobs
+
+
+def episode_bytes(path: Path) -> dict[str, int]:
+    """Stored bytes of the datasets of each episode group."""
+    sizes: dict[str, int] = {}
+    with h5py.File(path, "r") as f:
+        for name, group in f["episodes"].items():
+            total = 0
+
+            def add(_: str, item: object) -> None:
+                nonlocal total
+                if isinstance(item, h5py.Dataset):
+                    total += item.id.get_storage_size()
+
+            group.visititems(add)
+            sizes[name] = total
+    return sizes
+
+
+def save_png(path: Path, tone: np.ndarray) -> None:
+    """uint8 darkness -> 8-bit grey 255 - tone (paper white)."""
+    Image.fromarray((255 - tone).astype(np.uint8), mode="L").save(path)
+
+
+def main() -> None:
+    defaults = SketchSettings.default()
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--target-set", default="still_life_v1")
+    parser.add_argument("--targets", default="", help="comma-separated target names; all of the set when empty")
+    parser.add_argument("--size", type=float, default=0.1, help="m, side of the drawing box")
+    parser.add_argument("--levels", type=int, default=len(defaults.tone_thresholds))
+    parser.add_argument("--max-strokes", type=int, default=defaults.max_strokes)
+    parser.add_argument("--layer-spacing", type=float, default=defaults.layers[0].spacing, help="m")
+    parser.add_argument("--max-mark-diameter", type=float, default=defaults.max_mark_diameter, help="m")
+    parser.add_argument("--spacing", type=float, default=defaults.motion.spacing, help="m, row sample spacing")
+    parser.add_argument("--tip-radius", type=float, help="m; configs/pencil.json when not given")
+    parser.add_argument("--optimize", default="off", help="comma-separated choices of off, on")
+    parser.add_argument("--replay-only", action="store_true")
+    parser.add_argument("--run", help="output run directory (not with --replay-only)")
+    parser.add_argument("--name", help="canonical file name (not with --replay-only)")
+    parser.add_argument("--obs-dir", type=Path, required=True)
+    args = parser.parse_args()
+    if not args.replay_only and (args.run is None or args.name is None or os.environ.get("MUJOCO_GL") != "egl"):
+        raise SystemExit("episodes need --run, --name and MUJOCO_GL=egl")
+    choices = [c for c in args.optimize.split(",") if c]
+    if not choices or any(c not in OPTIMIZE_CHOICES for c in choices):
+        raise SystemExit(f"--optimize {args.optimize!r}, expected choices of {sorted(OPTIMIZE_CHOICES)}")
+    optimize = [OPTIMIZE_CHOICES[c] for c in choices]
+    obs_dir = args.obs_dir.resolve()
+    (obs_dir / "png").mkdir(parents=True, exist_ok=True)
+    t_start = time.perf_counter()
+
+    targets = TargetSet(TARGET_ROOT).load(args.target_set)
+    if args.targets:
+        names = [n for n in args.targets.split(",") if n]
+        by_name = {t.name: t for t in targets}
+        missing = [n for n in names if n not in by_name]
+        if missing:
+            raise SystemExit(f"targets not in {args.target_set}: {missing}")
+        targets = [t for t in targets if t.name in set(names)]
+    jobs = jobs_of(targets, optimize, args.size)
+    by_target = {t.name: t for t in targets}
+
+    pencil = PencilConfig.load(REPOSITORY_ROOT / PENCIL)
+    if args.tip_radius is not None:
+        pencil = dataclasses.replace(pencil, tip_radius=args.tip_radius)
+    settings = sketch_settings(args)
+    planner = SketchPlanner(settings, pencil)
+    cell = Workcell(REPOSITORY_ROOT, BrushConfig.load(REPOSITORY_ROOT / BRUSH), pencil)
+    builder = SketchTargetBuilder(cell.canvas, pencil, settings.motion, settings.force)
+    optimizer = None
+    if any(optimize):
+        optimizer = StrokeOptimizer(dataclasses.replace(OptimizerSettings.default(), min_gap=planner.min_gap,
+                                                        builder_force=settings.force), pencil)
+    if args.replay_only:
+        replay_ink = DrawingRig.tool_ink(cell, DrawingRig.tool_scene(cell, 1, "pencil"), "pencil")
+        rig = None
+        output = None
+        canonical = None
+    else:
+        used, total, _ = GpuSampler.sample(set())
+        if total - used < MIN_FREE_MIB + PROCESS_MIB:
+            raise SystemExit(f"GPU: {total - used} MiB free, {MIN_FREE_MIB} + {PROCESS_MIB} MiB needed")
+        backend = cell.backend_config(CAM_HIGH_SIZE, WRIST_SIZE)
+        rig = DrawingRig.build(cell, 1, backend, "pencil")
+        replay_ink = rig.ink
+        run_dir = OUTPUT_ROOT / args.run
+        run_dir.mkdir(parents=True, exist_ok=True)
+        canonical = run_dir / f"{args.name}.canonical.h5"
+        output = UR3CanonicalOutput(canonical, LANGUAGE, backend, None, pencil=pencil)
+    if not isinstance(replay_ink, PencilInk):
+        raise TypeError("the pencil rig has no PencilInk")
+    factory = SketchEpisodeFactory(cell, planner, builder, replay_ink, rig, optimizer)
+    measures = SketchMeasures(planner, pencil.paper_px_per_m)
+    setup_s = time.perf_counter() - t_start
+
+    gpu_mib = 0
+    written_targets: set[str] = set()
+    with open(obs_dir / "episodes.jsonl", "w") as log:
+        for job in jobs:
+            result: SketchEpisode = factory.make(job, by_target[job.target])
+            t0 = time.perf_counter()
+            light = measures.light_mask(result.target_box)
+            drawn = result.plan.strokes
+            arm = None
+            if result.tone is not None and result.scores is not None:
+                arm = measures.tone(result.tone, result.scores.scales, light)
+            signed = None
+            if result.episode is not None:
+                signed = SketchMeasures.signed_depth(result.plan.depth, result.episode.arrays["press_depth"])
+            opt = None
+            if result.optimized is not None:
+                o = result.optimized
+                opt = OptimizerSummary(loss_start=float(o.loss[0]), loss_end=float(o.loss[-1]),
+                                       penalty_end=float(o.penalty[-1]), seconds=o.seconds)
+            stroke_summary = measures.strokes(drawn, float(result.plan.depth.max()))
+            target_summary = measures.target(result.target_box, light)
+            replay = measures.tone(result.replay_tone, result.replay_scores.scales, light)
+            lines = measures.lines(drawn, by_target[job.target], result.placement)
+            if job.target not in written_targets:
+                save_png(obs_dir / "png" / f"{job.target}_target.png",
+                         np.rint(result.target_box * TONE_SCALE).astype(np.uint8))
+                written_targets.add(job.target)
+            save_png(obs_dir / "png" / f"{job.index:03d}_{job.target}_replay.png", result.replay_tone)
+            if result.tone is not None:
+                save_png(obs_dir / "png" / f"{job.index:03d}_{job.target}_arm.png", result.tone)
+            t1 = time.perf_counter()
+            if result.episode is not None and output is not None:
+                output.add(result.episode)
+                gpu_mib = max(gpu_mib, sum(GpuSampler.sample({os.getpid()})[2].values()))
+            t2 = time.perf_counter()
+            entry = SketchLog(job=job, rows=len(result.plan.depth),
+                              air_rows=int(np.count_nonzero(result.plan.depth <= 0.0)), strokes=stroke_summary,
+                              target=target_summary, replay=replay, arm=arm, lines=lines, optimizer=opt,
+                              depth=result.depth, signed_depth=signed, metrics=result.metrics, plan_s=result.plan_s,
+                              optimize_s=result.optimize_s, replay_s=result.replay_s, run_s=result.run_s,
+                              measure_s=result.measure_s + (t1 - t0), write_s=t2 - t1)
+            log.write(json.dumps(asdict(entry)) + "\n")
+            log.flush()
+            print(json.dumps(dict(job=asdict(job), rows=entry.rows, strokes=entry.strokes.strokes,
+                                  replay=[(round(s.mae, 4), round(s.correlation, 4)) for s in entry.replay.scores],
+                                  arm=None if arm is None else [(round(s.mae, 4), round(s.correlation, 4))
+                                                                for s in arm.scores],
+                                  optimize_s=round(result.optimize_s, 1), run_s=round(result.run_s, 1))),
+                  flush=True)
+            del result
+    validation = output.close() if output is not None else None
+    if rig is not None:
+        rig.close()
+    sizes = episode_bytes(canonical) if canonical is not None else None
+    summary = dict(jobs=len(jobs), setup_s=setup_s, wall_s=time.perf_counter() - t_start, gpu_mib=gpu_mib,
+                   max_rss_mib=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024.0, validation=validation,
+                   canonical=None if canonical is None else str(canonical.relative_to(REPOSITORY_ROOT)),
+                   file_bytes=None if canonical is None else canonical.stat().st_size, episode_bytes=sizes,
+                   sketch_settings=asdict(settings), pencil=asdict(pencil),
+                   optimizer_settings=None if optimizer is None else asdict(optimizer.settings),
+                   mark_diameter=planner.mark_diameter, min_gap=planner.min_gap, sigmas=list(SIGMAS),
+                   args={k: str(v) for k, v in vars(args).items()})
+    (obs_dir / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
+    print(json.dumps({k: summary[k] for k in ("jobs", "setup_s", "wall_s", "gpu_mib", "max_rss_mib", "validation",
+                                              "file_bytes")}, indent=2))
+
+
+if __name__ == "__main__":
+    main()

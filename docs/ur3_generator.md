@@ -146,6 +146,40 @@ File attributes (`DatasetInfo`): backend `ur3_mujoco`, robot `ur3_ag105145_pen`,
 sizes, IK settings), generation `{}`, one language per file. The UR3 joints use `obs/ur3_joint_state` because the
 canonical contract requires `obs/joint_pos` to be (T, 7).
 
+### Pencil sketch episodes
+
+`scripts/write_sketches.py` writes pencil canonical files through `SketchEpisodeFactory`
+(`ur3_draw/sketch_planning/sketch_episode.py`, `docs/sketch_planning.md` → Episodes): robot `ur3_ag105145_pencil`,
+generation `{"tool": "pencil", "pencil": <PencilConfig fields>}` (the pencil of the run, `docs/ur3_pencil.md`),
+language "copy the picture with a pencil", `source` `{"kind": "svg", "path": "sketch:<target name>", "episode_index":
+-1, "trimmed_rows": 0}`. An episode holds the pen episode keys without `arrays/ink_dots_xyz`, plus:
+
+| Key | Shape, dtype | Content |
+|---|---|---|
+| `arrays/paper_tone` | (2376, 1680) uint8 | darkness round(255 D) of the whole paper raster after the episode (0.125 mm, rows along world +x) |
+| `arrays/press_depth` | (T,) float64 | m, press depth after each step, 0 in the air |
+| `arrays/press_depth_planned` | (T,) float64 | m, the plan's press depth of row t (`SketchPlan.depth`), 0 in the air |
+| `arrays/stroke_index` | (T,) int64 | index of the stroke being drawn (into the drawn strokes) while the planned depth is positive, −1 in the air |
+| `arrays/target_image` | (H, W) uint8 | the target as stored, `TargetImage.darkness_uint8()`: 0 paper, 255 black, row 0 at the top (512 × 512 for `still_life_v1`) |
+
+Episode attributes, besides those of every episode (objects and lists stored as JSON text):
+
+| Attribute | Content |
+|---|---|
+| `target` | target name |
+| `placement` | `top_left_xy` (UR3 painter m, the box corner shown at the top left of the view) and `size` (m) of the drawing box; image x → painter +y, image y → painter +x |
+| `sketch_settings` | the planner's `SketchSettings` (nested `line_map`, `layers`, `motion`) |
+| `optimizer_settings` | the `OptimizerSettings` of an optimised episode; the JSON text `null` for rule-based strokes |
+| `blurred_scores` | `BlurredTone` scores of `arrays/paper_tone` on the drawing box against the target resampled to it: per sigma 2 / 4 / 8 mm `sigma_m`, `sigma_px`, `mae`, `correlation`, `ssim` |
+| `replay_scores` | the same for the ideal-tracking replay of the plan (`PlanInkReplay`) |
+
+A whole copy in a 10 cm box at the default settings has 17,650–23,761 rows (the 24 targets of `still_life_v1`); the 8
+measured on the arm took 0.86–1.07 GB, about 47 KB per row, of which the two camera streams are 98.6 %
+(`still_life_012`), and the writing process peaked at 7.9–9.8 GiB RSS while it held the episode
+(`docs/sketch_planning.md` → Arm). `scripts/sketch_episode_video.py` rebuilds `arrays/paper_tone` from
+`obs/pen_tip_world` with the file's pencil and renders cam_high, the wrist camera, the drawing box and the target
+(`docs/sketch_planning.md` → Videos).
+
 ### LeRobot export
 
 BURGER's exporter (convention `painter-absolute-target-v1`) reads only `obs/pen_tip_painter`, `obs/pen_tip_world`,

@@ -9,12 +9,15 @@ builder turns the strokes into one tool-tip target per control step for the penc
 and target are compared after Gaussian blurring each (`BlurredTone`, `docs/blurred_tone.md`). Under a stroke budget
 the stroke optimiser (section Stroke optimiser) moves the planned hatch strokes along and across their lines and gives
 each its own force so that the multi-scale blurred error against the target falls, with the number of strokes fixed.
+The episode factory (section Episodes) runs plan, optional optimisation, rows, replay and the arm episode of one
+target and stores the target and the scores with the episode.
 
 Files: `ur3_draw/sketch_planning/contour_lines.py` (`ContourLines`), `hatching.py` (`Hatching`, `HatchLayer`,
 `HatchJitter`), `stroke_order.py` (`StrokeOrder`), `sketch_planner.py` (`SketchSettings`, `SketchStroke`,
 `SketchStrokes`, `SketchPlanner`), `sketch_target_builder.py` (`SketchTargetBuilder`, `SketchPlan`),
-`stroke_optimizer.py` (`OptimizerSettings`, `StrokeOptimizer`, `OptimizedStrokes`), `__init__.py` (exports);
-`ur3_draw/brush_planning/plan_replay.py` (`RowPlan`, `PlanInkReplay`).
+`stroke_optimizer.py` (`OptimizerSettings`, `StrokeOptimizer`, `OptimizedStrokes`), `sketch_episode.py` (`SketchJob`,
+`SketchEpisode`, `SketchBox`, `SketchEpisodeFactory`), `__init__.py` (exports); `ur3_draw/brush_planning/plan_replay.py`
+(`RowPlan`, `PlanInkReplay`); `scripts/write_sketches.py`, `scripts/sketch_episode_video.py`.
 
 ## Interfaces
 
@@ -66,16 +69,40 @@ StrokeOrder.order(strokes: tuple[np.ndarray, ...], start: np.ndarray | None) -> 
 class RowPlan(Protocol):                   # targets_burger (T, 3), depth (T,), yaw (T,): BrushPlan and SketchPlan
 class PlanInkReplay:
     def replay(self, plan: RowPlan, ink: InkModel) -> InkRecord: ...
+
+# ur3_draw/sketch_planning/sketch_episode.py
+LANGUAGE: str = "copy the picture with a pencil"
+SIGMAS: tuple[float, float, float] = (0.002, 0.004, 0.008)   # m, blur sigmas of the stored scores
+SketchJob(index, target, size, optimize)   # episode index, target name, m drawing box side, draw optimised strokes
+SketchEpisode(placement, planned, optimized, plan, target_box, replay_tone, replay_scores, tone, scores, depth,
+              metrics, episode, plan_s, optimize_s, replay_s, run_s, measure_s)   # tone .. episode None without a rig
+class SketchBox:                           # rows, cols: the drawing box window of the paper raster
+    def __init__(self, cell: Workcell, pencil: PencilConfig, placement: GlyphPlacement) -> None: ...
+    def crop(self, tone: np.ndarray) -> np.ndarray: ...
+    def resample(self, darkness: np.ndarray) -> np.ndarray: ...   # (n, n) float64 at the window's pixel centres
+class SketchEpisodeFactory:
+    def __init__(self, cell: Workcell, planner: SketchPlanner, builder: SketchTargetBuilder, replay_ink: PencilInk,
+                 rig: DrawingRig | None, optimizer: StrokeOptimizer | None = None) -> None: ...
+    def placement(self, size: float) -> GlyphPlacement: ...
+    def make(self, job: SketchJob, target: TargetImage) -> SketchEpisode: ...
 ```
 
 `ur3_draw/sketch_planning/__init__.py` exports `ContourLines`, `HatchJitter`, `HatchLayer`, `Hatching`,
-`OptimizedStrokes`, `OptimizerSettings`, `SketchPlan`, `SketchPlanner`, `SketchSettings`, `SketchStroke`,
-`SketchStrokes`, `SketchTargetBuilder`, `StrokeOptimizer` and `StrokeOrder`. Importing the package first, or after `draw_metrics`, `ur3_draw.runtime`,
-`ur3_draw.brush_planning`, `ur3_draw.runtime.drawing_rig` or `ur3_draw.brush_planning.glyph_episode`, succeeds;
-nothing in the cycle runtime → `draw_metrics` → `brush_planning` → runtime imports `sketch_planning`.
+`OptimizedStrokes`, `OptimizerSettings`, `SketchBox`, `SketchEpisode`, `SketchEpisodeFactory`, `SketchJob`,
+`SketchPlan`, `SketchPlanner`, `SketchSettings`, `SketchStroke`, `SketchStrokes`, `SketchTargetBuilder`,
+`StrokeOptimizer` and `StrokeOrder`. `sketch_episode.py` imports `ur3_draw.runtime.drawing_rig` and
+`draw_metrics.brush_episode_measures`; nothing in the cycle runtime → `draw_metrics` → `brush_planning` → runtime
+imports `sketch_planning`, so the package can export the episode classes (unlike `glyph_episode`). Importing the
+package and then `ur3_draw.runtime`, `draw_metrics` and `ur3_draw.brush_planning` succeeds when the first import is
+the package itself or any of `draw_metrics`, `draw_metrics.blurred_tone`, `draw_metrics.brush_episode_measures`,
+`ur3_draw.runtime`, `ur3_draw.runtime.drawing_rig`, `ur3_draw.runtime.canonical_output`, `ur3_draw.runtime.pencil_ink`,
+`ur3_draw.brush_planning`, `ur3_draw.brush_planning.plan_replay`, `ur3_draw.brush_planning.glyph_episode`,
+`sketch_targets`, `ur3_draw.pencil`, `ur3_draw.config.pencil_config`, `burger_repro.target_sequence` or one of the
+package's modules.
 
 State ownership: `SketchStrokes` holds the planned strokes, `SketchPlan` the rows; the planner, the builder and the
 optimiser hold only their settings (the optimiser returns new strokes). The target darkness stays with `TargetImage`.
+`SketchEpisodeFactory` holds only its parts; `SketchEpisode` holds the results of one `make`.
 
 Calling sequence (a whole still life in a 10 cm box at the canvas centre, ideal-tracking replay):
 
@@ -183,7 +210,7 @@ z unused.
 
 ## Defaults
 
-`SketchSettings.default()`:
+`SketchSettings.default()` (kept after the settings grid of the episodes, Episode measurements → Chosen defaults):
 
 | Setting | Value | Choice |
 |---|---|---|
@@ -619,6 +646,290 @@ the strokes and the `SketchPlan` arrays (`targets_burger`, `depth`, `stroke_inde
 budgets 150, 300 and 450 (998,796 rows) are bitwise equal before (`d52d871`) and after the change. With per-stroke
 forces each stroke's largest planned depth equals `depth_for` of its force (largest difference 3.5e−18 m).
 
+## Episodes
+
+`SketchEpisodeFactory(cell, planner, builder, replay_ink, rig, optimizer=None).make(job, target)`
+(`sketch_episode.py`) makes the episode of one target:
+
+1. placement: the drawing box of side `job.size` centred on the canvas centre (`GlyphPlacement.centred` at
+   `CanvasMap.ur3_centre_xy`);
+2. `SketchPlanner.plan`; with `job.optimize`, `StrokeOptimizer.optimize` from the planned strokes, whose result is
+   drawn (a job with `optimize` set needs a factory with an optimiser, `ValueError` otherwise);
+3. `SketchTargetBuilder.build` of the drawn strokes;
+4. ideal-tracking replay: `PlanInkReplay` on `replay_ink`, a `PencilInk` (the rig's own ink may be passed: the episode
+   run resets it);
+5. with a rig: `EpisodeRunner.run` of the rows (language "copy the picture with a pencil", source
+   `sketch:<target name>`, yaw offsets zero);
+6. scores: the replay tone and the episode's `arrays/paper_tone` cropped to the drawing box (`SketchBox`) and compared
+   with the target resampled to the box (`BlurredTone` at `SIGMAS` 2 / 4 / 8 mm); with a rig, the press-depth summary
+   (`BrushEpisodeMeasures.depth_summary`: |executed − planned| over the rows with a planned depth, split at a planned
+   depth rate of 0.5 mm per row);
+7. with a rig, the arrays `press_depth_planned`, `stroke_index`, `target_image` and the attributes `target`,
+   `placement`, `sketch_settings`, `optimizer_settings`, `blurred_scores`, `replay_scores` are added to the episode
+   (`docs/ur3_generator.md` → Pencil sketch episodes).
+
+`SketchBox(cell, pencil, placement)`: the window of the paper raster (the `GraphiteCanvas` grid over the paper, the grid
+of `arrays/paper_tone`) between the rounded raster coordinates of the box corners, raster rows 788–1588 and columns
+440–1240 for the 10 cm box at the canvas centre; `resample(darkness)` is the target bilinear at the window's pixel
+centres (nearest beyond the outer target pixel centres), clipped to [0, 1]. These are the crop and the resampling of the
+planner and optimiser measurements above: the replay scores (MAE, r, SSIM at 2 / 4 / 8 mm) and rows of the 24 targets at
+the defaults equal the records of the planner measurements (`runs/sketch/phase4/default/records.jsonl`) exactly, 216 of
+216 values, and those of the optimised strokes at 300 and 450 strokes the records of Stroke optimiser → Measurements
+(`runs/sketch/phase5/final/records.jsonl`), 432 of 432.
+
+### `scripts/write_sketches.py`
+
+One run is one planner setting and one pencil; its jobs are the targets of `--target-set` (`--targets` selects names)
+times the optimisation choices `--optimize off`, `on` or `off,on`. The planner setting is `SketchSettings.default()`
+with the first `--levels` thresholds and the layers of those levels, every layer spacing `--layer-spacing`, the budget
+`--max-strokes`, `--max-mark-diameter` and the row spacing `--spacing`; the pencil is `configs/pencil.json` with
+`--tip-radius`. The optimiser is `OptimizerSettings.default()` with `min_gap` set to the planner's minimum gap and
+`builder_force` to the planner's force. Without `--replay-only` the run checks that the GPU has 12,288 + 512 MiB
+free, builds the pencil `DrawingRig` and writes `data/generated/ur3/<run>/<name>.canonical.h5`; with it, no arm and no
+canonical file. Observation files under `--obs-dir`:
+
+- `episodes.jsonl`, one line per job: strokes (count, contours, hatch, spacing scale, dropped contours, drawn
+  lengths, hatch length p10 / p50 / p90, mean hatch force, largest planned depth), rows and air rows, the target's
+  mean and light areas, replay and arm tone summaries (blurred scores, drawn mean, coverage = share of box pixels
+  darker than 0.05, light-ink share), line character (below), the optimiser's loss before and after and its time,
+  with the arm `DepthSummary`, signed executed − planned depth percentiles and `EpisodeMetrics`, and the wall times
+  of plan, optimise, replay, run, measure and write;
+- `summary.json`: settings, pencil, optimiser settings, wall time, the process's GPU memory and peak RSS, the canonical
+  file's validation, size and stored bytes per episode;
+- `png/`: the target on the box's raster pixels and the replay and arm tone of each job (8-bit grey, paper white).
+
+Line character measures:
+
+- light-ink share: the share of the drawn darkness (summed over the box pixels) on the pixels where the target blurred
+  at 2 mm is below 0.15 (the highlights: 0.1–5.8 % of the box pixels of a still life; the target's own darkness
+  there is 0–0.49 % of its total, mean 0.17 % over the 24 targets);
+- outside share: the share of the hatch length (0.25 mm cells, at their centres) where the target blurred as the
+  planner blurs it (`Hatching.tone`, 1 mm, bilinear) is below the threshold of the stroke's layer level, i.e. drawn
+  outside the tone region its layer was planned for;
+- near-coincident pairs: hatch stroke pairs within 15° of each other with at least half of the shorter one within one
+  mark diameter (0.6 mm), or within the minimum gap (1.2 mm), of the other (the pairs of Stroke optimiser → Design
+  trials).
+
+### `scripts/sketch_episode_video.py`
+
+`sketch_episode_video.py <canonical.h5> <episode> <title> <subtitle> <out.mp4> [--every 10] [--sigma 0.002]`: cam_high
+(640 × 360) and the wrist camera (480 × 360) on the left; on the right a 2 × 2 grid of 340 px panels of the drawing
+box: the drawing rebuilt row by row with the episode's own `PencilInk` (the file's pencil) from `obs/pen_tip_world`
+(row t ≥ 1 updates with the tip after step t − 1, so frame t shows what the cameras show), the target, and both
+blurred at `--sigma`, with the live blurred MAE and correlation; a circle marks the tip (red below the paper top,
+blue above). One frame per `--every` rows at 40 fps (20× at `--every 10`), the last frame held 4 s and saved as
+`<out>.last.png`. At the end it prints the pixels where the rebuilt `paper_tone` differs from `arrays/paper_tone` and
+the largest difference between the rebuilt box scores and the stored `blurred_scores`.
+
+## Episode measurements
+
+### Settings grid
+
+Code at the commit of this section, `.venv`, CPU only. The 24 targets `still_life_v1` in a 10 cm box at the canvas
+centre, `write_sketches.py --replay-only` (ideal-tracking replay), one process per configuration, 16 processes at a
+time with `OMP_NUM_THREADS=1` (32 threads; load average up to 25 with these processes and one arm episode); the 48
+processes (36 rule-based configurations, 3 optimised configurations in 4 chunks of 6 targets) took 699 s. Raw output:
+`runs/sketch/phase6/grid/<configuration>/` (gitignored), tables `runs/sketch/phase6/grid_tables.md`.
+
+Dimensions: tone levels 6 (the first six thresholds and layers of the defaults: 45°, 135°, 0°, 90°, 22.5°, 112.5°,
+darkest design level 0.616) or 8 (the defaults); stroke budget 300, 450, 600; mark diameter 2 `tip_radius` = 0.5, 0.6
+or 0.8 mm (`tip_radius` 0.25 / 0.30 / 0.40 mm; on the 0.125 mm raster a straight line is 4–5, 4–5 and 6–7 px wide;
+every layer spacing and the minimum gap 2 × mark = 1.0, 1.2, 1.6 mm; `max_mark_diameter` 0.625, 0.625, 0.8 mm); row
+sample spacing 1 or 2 mm; and the optimiser at 8 levels, 0.6 mm, 1 mm for the three budgets. Everything else is
+`SketchSettings.default()` and `OptimizerSettings.default()`. Means over the 24 targets; target mean darkness 0.433.
+
+Rule-based, 1 mm sample spacing:
+
+| Levels | Budget | Mark (mm) | Strokes | Spacing scale | Rows | Coverage | Drawn mean | MAE 2 / 4 / 8 | r 2 / 4 / 8 | SSIM 2 | Light-ink share | Outside share |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 6 | 300 | 0.5 | 293.0 | 3.25 | 14,709 | 0.406 | 0.180 | 0.252 / 0.252 / 0.252 | 0.946 / 0.963 / 0.972 | 0.690 | 0.0029 | 0.0087 |
+| 6 | 300 | 0.6 | 291.2 | 2.72 | 14,620 | 0.465 | 0.188 | 0.245 / 0.245 / 0.245 | 0.946 / 0.962 / 0.971 | 0.710 | 0.0030 | 0.0080 |
+| 6 | 300 | 0.8 | 293.5 | 2.03 | 14,669 | 0.570 | 0.199 | 0.233 / 0.233 / 0.233 | 0.947 / 0.963 / 0.971 | 0.738 | 0.0029 | 0.0066 |
+| 6 | 450 | 0.5 | 439.7 | 2.14 | 21,831 | 0.545 | 0.256 | 0.177 / 0.177 / 0.177 | 0.953 / 0.962 / 0.968 | 0.852 | 0.0026 | 0.0082 |
+| 6 | 450 | 0.6 | 435.2 | 1.79 | 21,595 | 0.610 | 0.265 | 0.168 / 0.167 / 0.167 | 0.952 / 0.962 / 0.968 | 0.867 | 0.0026 | 0.0074 |
+| 6 | 450 | 0.8 | 421.7 | 1.38 | 20,805 | 0.704 | 0.270 | 0.162 / 0.162 / 0.162 | 0.953 / 0.962 / 0.968 | 0.879 | 0.0025 | 0.0061 |
+| 6 | 600 | 0.5 | 577.5 | 1.61 | 28,554 | 0.647 | 0.319 | 0.115 / 0.114 / 0.114 | 0.952 / 0.960 / 0.965 | 0.931 | 0.0026 | 0.0077 |
+| 6 | 600 | 0.6 | 560.5 | 1.38 | 27,643 | 0.703 | 0.323 | 0.110 / 0.109 / 0.109 | 0.952 / 0.959 / 0.965 | 0.937 | 0.0025 | 0.0071 |
+| 6 | 600 | 0.8 | 479.5 | 1.22 | 23,520 | 0.747 | 0.298 | 0.134 / 0.134 / 0.134 | 0.952 / 0.960 / 0.966 | 0.915 | 0.0026 | 0.0059 |
+| 8 | 300 | 0.5 | 293.4 | 3.92 | 13,897 | 0.371 | 0.164 | 0.268 / 0.268 / 0.268 | 0.960 / 0.975 / 0.982 | 0.637 | 0.0028 | 0.0102 |
+| 8 | 300 | 0.6 | 293.4 | 3.26 | 13,872 | 0.426 | 0.171 | 0.261 / 0.261 / 0.261 | 0.961 / 0.975 / 0.982 | 0.658 | 0.0026 | 0.0095 |
+| 8 | 300 | 0.8 | 294.2 | 2.44 | 13,873 | 0.523 | 0.181 | 0.251 / 0.251 / 0.251 | 0.962 / 0.976 / 0.983 | 0.686 | 0.0026 | 0.0081 |
+| 8 | 450 | 0.5 | 440.4 | 2.59 | 20,510 | 0.498 | 0.232 | 0.200 / 0.200 / 0.200 | 0.972 / 0.980 / 0.985 | 0.805 | 0.0025 | 0.0100 |
+| **8** | **450** | **0.6** | 441.1 | 2.14 | 20,548 | 0.564 | 0.243 | 0.189 / 0.189 / 0.189 | 0.971 / 0.979 / 0.985 | 0.825 | 0.0024 | 0.0094 |
+| 8 | 450 | 0.8 | 431.2 | 1.64 | 19,953 | 0.657 | 0.250 | 0.183 / 0.182 / 0.182 | 0.972 / 0.979 / 0.985 | 0.842 | 0.0025 | 0.0080 |
+| 8 | 600 | 0.5 | 584.0 | 1.93 | 27,045 | 0.598 | 0.293 | 0.141 / 0.141 / 0.140 | 0.973 / 0.979 / 0.985 | 0.902 | 0.0025 | 0.0096 |
+| 8 | 600 | 0.6 | 573.8 | 1.63 | 26,515 | 0.656 | 0.300 | 0.133 / 0.132 / 0.132 | 0.973 / 0.979 / 0.984 | 0.914 | 0.0025 | 0.0089 |
+| 8 | 600 | 0.8 | 538.0 | 1.31 | 24,711 | 0.731 | 0.297 | 0.135 / 0.135 / 0.135 | 0.973 / 0.979 / 0.984 | 0.913 | 0.0024 | 0.0072 |
+
+- No rule-based configuration has a near-coincident pair within the minimum gap; the hatch stroke length median is
+  22.4–24.4 mm (p90 75.8–83.0 mm) in every configuration.
+- Levels: at equal budget and mark, 6 levels give a darker drawing and a lower MAE (by 0.001–0.026 at 2 mm, means)
+  but a lower correlation (r at 2 mm 0.946–0.953 against 0.960–0.973; at 450 strokes and 0.6 mm, 8 levels are higher
+  on 19 of the 24 targets, by −0.006 to +0.053). With fewer layers the same budget is spread over fewer directions, so
+  the spacing scale is smaller (1.79 against 2.14 at 450 / 0.6 mm); the darkest design level is 0.616 instead of
+  0.698.
+- Mark diameter: at 300 and 450 strokes a wider mark lowers the MAE by about 0.01 per step (0.200 / 0.189 / 0.183 at
+  8 levels and 450) and raises coverage (0.498 / 0.564 / 0.657); the correlation changes by at most 0.002. At 600
+  strokes the 0.8 mm mark's minimum gap (1.6 mm) binds: 15 of 24 targets at 8 levels (22 of 24 at 6 levels) stay at
+  the smallest spacing scale (1.2155) below the budget (538 strokes used of 600), and the drawing is no darker than at
+  0.6 mm.
+- Budget: MAE falls almost linearly with the budget (0.261 / 0.189 / 0.133 at 8 levels, 0.6 mm), the correlation stays
+  0.961–0.973 at 2 mm, rows grow 13,872 / 20,548 / 26,515.
+
+Sample spacing 2 mm against 1 mm (rule-based, the same 18 configurations; the strokes are the same, only the rows
+along them change):
+
+- Rows fall by 31.1–38.1 % per target (8 levels, 450, 0.6 mm: 20,548 → 13,437; air rows unchanged at 2,998).
+- The tone is unchanged to within 0.003: the drawn mean is lower at 2 mm by 0.0004–0.0024 (configuration means;
+  largest per target 0.0028), the MAE at 2 / 4 / 8 mm higher by +0.0004 to +0.0021, the correlation within ±0.0002.
+  The difference is largest for the 0.5 mm mark (+0.0013 to +0.0021 MAE) and smallest for the 0.8 mm mark
+  (+0.0004 to +0.0007). At 2 mm per row the 8 ink sub-steps of `PencilInk` are 0.25 mm apart (two raster pixels)
+  instead of 0.125 mm; the graphite per sliding length is the same.
+
+Rule-based against optimised (8 levels, 0.6 mm mark, 1 mm sample spacing):
+
+| Budget | Kind | Mean hatch force (N) | Drawn length (m) | Rows | Coverage | Drawn mean | MAE 2 / 4 / 8 | r 2 / 4 / 8 | SSIM 2 | Light-ink share | Outside share | Pairs ≤ 0.6 / ≤ 1.2 mm | Hatch median / p90 (mm) | Optimise (s) |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 300 | rule-based | 8.00 | 9.46 | 13,872 | 0.426 | 0.171 | 0.261 / 0.261 / 0.261 | 0.961 / 0.975 / 0.982 | 0.658 | 0.0026 | 0.0095 | 0 / 0 | 22.7 / 75.9 | |
+| 300 | optimised | 15.97 | 15.04 | 22,022 | 0.607 | 0.371 | 0.084 / 0.068 / 0.061 | 0.872 / 0.918 / 0.927 | 0.929 | 0.0050 | 0.2710 | 0 / 0 | 47.5 / 88.7 | 96 |
+| 450 | rule-based | 8.00 | 14.22 | 20,548 | 0.564 | 0.243 | 0.189 / 0.189 / 0.189 | 0.971 / 0.979 / 0.985 | 0.825 | 0.0024 | 0.0094 | 0 / 0 | 22.6 / 76.3 | |
+| 450 | optimised | 15.76 | 17.33 | 27,345 | 0.647 | 0.405 | 0.049 / 0.035 / 0.028 | 0.948 / 0.977 / 0.987 | 0.964 | 0.0025 | 0.1670 | 0 / 0.5 | 31.6 / 77.7 | 107 |
+| 600 | rule-based | 8.00 | 18.44 | 26,515 | 0.656 | 0.300 | 0.133 / 0.132 / 0.132 | 0.973 / 0.979 / 0.984 | 0.914 | 0.0025 | 0.0089 | 0 / 0 | 22.6 / 76.5 | |
+| 600 | optimised | 15.43 | 18.66 | 31,474 | 0.664 | 0.418 | 0.034 / 0.023 / 0.016 | 0.964 / 0.985 / 0.994 | 0.974 | 0.0023 | 0.1045 | 0.1 / 1.4 | 23.1 / 71.7 | 107 |
+
+- The rule-based and optimised rows at 300 and 450 strokes equal Stroke optimiser → Measurements.
+- Optimised minus rule-based, per target: r at 2 mm −0.167 to −0.004 (mean −0.089) at 300 strokes, −0.064 to +0.007
+  (−0.023) at 450, −0.037 to +0.007 (−0.009) at 600; r at 8 mm −0.141 to +0.010 (−0.055), −0.028 to +0.027 (+0.003),
+  −0.004 to +0.027 (+0.010).
+- Outside share: rule-based 0.006–0.015 per target at 8 levels and 0.6 mm (0.004–0.016 over all 36 rule-based
+  configurations: the jittered run ends and the bridged gaps); optimised 0.068–0.345 at 300 strokes, 0.071–0.256 at
+  450 and 0.064–0.200 at 600. The highlights (blurred target below 0.15) do not gain ink: light-ink share
+  0.0023–0.0025 at 450 and 600 strokes for both kinds. At 450 strokes the largest outside shares are
+  `still_life_015` (0.256), `005` (0.241) and `006` (0.222); `still_life_012` has 0.216.
+- In the replay images (`runs/sketch/phase6/grid/*/png/`) of `still_life_005` and `012` the optimised drawings at 450
+  and 600 strokes cover the lit table with long lines in all eight directions converging on the shadows, and the
+  shadows and the box faces become one cross-hatched mass with radial knots; the rule-based drawings at 450 and 600
+  keep one parallel layer on the table, the backdrop and shadows as layered cross-hatching and the object outlines
+  readable.
+
+Timing (16 processes on 32 threads): rule-based 2.2–4.4 s per target for plan, replay and measures (configuration
+means), 55–107 s per configuration of 24 targets; optimised 101–112 s per target, of which the optimiser takes
+96–107 s (configuration means; 39 s for one process alone, Stroke optimiser → Measurements).
+
+### Chosen defaults
+
+The defaults stay `SketchSettings.default()` with rule-based strokes (`write_sketches.py --optimize off`):
+
+- 8 levels: the higher correlation at every budget and mark (0.971 / 0.979 / 0.985 against 0.952 / 0.962 / 0.968 for
+  6 levels at 450 strokes and 0.6 mm); 6 levels have the lower MAE with a darker drawing and a lower correlation.
+- 450 strokes: the budget trades tone for row count at a constant correlation and line character (outside share 0.009 at
+  every budget); 600 strokes lower the MAE to 0.133 at 29 % more rows (26,515) and fill the darkest regions to a dense
+  mesh with small holes, 450 keeps lines with paper between them in the darkest regions (Measurements → Stroke budget).
+- 0.6 mm mark (`tip_radius` 0.3 mm, `configs/pencil.json`): the mark moves the MAE by about 0.01 and the correlation by
+  at most 0.002; the 0.8 mm mark covers more of the paper (0.657) and at 600 strokes its 1.6 mm minimum gap stops the
+  hatching below the budget.
+- 1 mm sample spacing: 2 mm gives the same replay tone (within 0.003) with 31–38 % fewer rows, but on the arm it
+  doubles the arm − replay MAE gap (+0.0089 against +0.0049 at 2 mm) and raises the mean tip error from 1.50 to
+  2.27 mm (Arm below).
+- Rule-based rather than optimised: the optimiser lowers the MAE from 0.189 to 0.049 at 450 strokes (0.034 at 600) by
+  darkening the drawing to the target's mean, but it moves 10–27 % of the hatch length (by budget) out of the tone
+  region its layer was planned for, lowers the correlation at 2 mm at every budget, and on dark-heavy targets turns the
+  lit table into long lines converging on the shadows (ISSUE-045); it also adds 33 % rows at 450 strokes and about 100 s
+  of optimisation per target with 16 processes in parallel. The rule-based drawing keeps 99 % of the hatch length in
+  its layer's region (outside share 0.009) at the cost of tone (drawn mean 0.243 against 0.433, ISSUE-044).
+
+### Arm
+
+`write_sketches.py` on the pencil rig, one canonical file per episode (`runs/sketch/phase6/scripts/arm_runs.sh`): 8
+targets (every third: `still_life_000`, `003`, …, `021`) at the chosen defaults (rule-based), the same targets optimised
+at 450 strokes, and the rule-based defaults at 2 mm sample spacing. Two processes at a time (one rule-based, one
+optimised; the two videos below rendered beside them for about 15 minutes), load average 4.7–6.5 on 32 threads when
+sampled; 486 MiB of GPU memory per process; 1,635 s for the 24 episodes. Every file passes `validate_file`. Raw output:
+`runs/sketch/phase6/arm/` (`episodes.jsonl`, `summary.json`, PNGs), tables `runs/sketch/phase6/arm_tables.md`.
+
+Means over the 8 targets (depth error = executed press depth after the step − planned depth of the row, over the rows
+with a planned depth; steady rows have a planned depth rate of at most 0.5 mm per row):
+
+| Run | Rows | Replay MAE 2 / 4 / 8 | Arm MAE 2 / 4 / 8 | Arm − replay MAE 2 / 4 / 8 | Replay r 2 / 4 / 8 | Arm r 2 / 4 / 8 | Arm − replay r 2 / 4 / 8 | Drawn mean replay / arm | |Depth error| mean / p95, steady p95 (mm) | Depth error p5 / p95 (mm) | Tip error mean / p95 / max (mm) |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| rule-based (defaults) | 20,938 | 0.215 / 0.215 / 0.215 | 0.220 / 0.220 / 0.220 | +0.0049 / +0.0047 / +0.0046 | 0.970 / 0.979 / 0.986 | 0.967 / 0.977 / 0.984 | −0.0035 / −0.0025 / −0.0020 | 0.247 / 0.242 | 0.106 / 0.477, 0.368 | −0.477 / +0.059 | 1.50 / 1.97 / 6.28 |
+| optimised | 28,709 | 0.055 / 0.041 / 0.034 | 0.055 / 0.042 / 0.036 | +0.0000 / +0.0005 / +0.0022 | 0.943 / 0.972 / 0.984 | 0.944 / 0.973 / 0.984 | +0.0015 / +0.0004 / +0.0001 | 0.429 / 0.426 | 0.141 / 0.500, 0.313 | −0.500 / +0.431 | 1.54 / 2.01 / 6.28 |
+| rule-based, 2 mm spacing | 13,655 | 0.217 / 0.217 / 0.217 | 0.226 / 0.225 / 0.225 | +0.0089 / +0.0086 / +0.0084 | 0.970 / 0.979 / 0.986 | 0.961 / 0.973 / 0.982 | −0.0087 / −0.0060 / −0.0043 | 0.246 / 0.236 | 0.179 / 0.522, 0.483 | −0.522 / +0.214 | 2.27 / 3.03 / 6.28 |
+
+| Run | Arm run (s) | Steps/s | Episode wall time (s) | File (GB) | Bytes per row | Peak RSS (GiB) |
+|---|---|---|---|---|---|---|
+| rule-based (defaults) | 90–120 | 178–223 | 102–133 | 0.86–1.07 | 46,923 | 7.9–9.8 |
+| optimised | 112–163 | 184–272 | 176–232 (optimiser 39–52 s) | 1.24–1.46 | 47,503 | 11.4–13.5 |
+| rule-based, 2 mm spacing | 49–73 | 189–250 | 57–82 | 0.58–0.68 | 47,058 | 5.7–6.7 |
+
+Per target (MAE and r at 2 / 8 mm; depth error p5 / p95; tip error mean / p95):
+
+| Target | Run | Rows | Replay MAE | Arm MAE | Replay r | Arm r | Depth error (mm) | Tip error (mm) | Arm run (s) | File (GB) |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 000 | optimised | 28,296 | 0.031 / 0.016 | 0.031 / 0.018 | 0.933 / 0.985 | 0.937 / 0.986 | -0.50 / +0.44 | 1.52 / 1.77 | 141 | 1.31 |
+| 000 | rule-based | 23,106 | 0.163 / 0.164 | 0.168 / 0.168 | 0.976 / 0.986 | 0.970 / 0.982 | -0.45 / +0.00 | 1.47 / 1.63 | 111 | 1.06 |
+| 000 | rule-based, 2 mm | 14,629 | 0.165 / 0.165 | 0.174 / 0.174 | 0.976 / 0.986 | 0.961 / 0.977 | -0.49 / +0.21 | 2.30 / 3.03 | 66 | 0.67 |
+| 003 | optimised | 26,885 | 0.025 / 0.011 | 0.025 / 0.013 | 0.960 / 0.996 | 0.962 / 0.996 | -0.50 / +0.45 | 1.51 / 1.85 | 141 | 1.26 |
+| 003 | rule-based | 21,365 | 0.155 / 0.155 | 0.160 / 0.160 | 0.975 / 0.981 | 0.967 / 0.973 | -0.48 / +0.01 | 1.49 / 1.89 | 96 | 0.99 |
+| 003 | rule-based, 2 mm | 13,854 | 0.157 / 0.157 | 0.166 / 0.166 | 0.975 / 0.981 | 0.958 / 0.966 | -0.50 / +0.21 | 2.26 / 3.03 | 60 | 0.64 |
+| 006 | optimised | 29,618 | 0.047 / 0.027 | 0.047 / 0.029 | 0.943 / 0.991 | 0.943 / 0.990 | -0.50 / +0.41 | 1.55 / 2.13 | 146 | 1.41 |
+| 006 | rule-based | 20,598 | 0.233 / 0.232 | 0.237 / 0.237 | 0.956 / 0.984 | 0.950 / 0.982 | -0.48 / +0.01 | 1.51 / 2.08 | 109 | 0.97 |
+| 006 | rule-based, 2 mm | 13,465 | 0.234 / 0.234 | 0.243 / 0.242 | 0.956 / 0.984 | 0.944 / 0.981 | -0.50 / +0.21 | 2.27 / 3.03 | 60 | 0.64 |
+| 009 | optimised | 29,979 | 0.104 / 0.073 | 0.104 / 0.075 | 0.922 / 0.972 | 0.923 / 0.972 | -0.50 / +0.42 | 1.55 / 2.14 | 163 | 1.43 |
+| 009 | rule-based | 21,028 | 0.273 / 0.273 | 0.278 / 0.278 | 0.987 / 0.998 | 0.984 / 0.996 | -0.48 / +0.01 | 1.53 / 2.09 | 95 | 0.99 |
+| 009 | rule-based, 2 mm | 13,788 | 0.275 / 0.275 | 0.284 / 0.284 | 0.987 / 0.998 | 0.980 / 0.995 | -0.50 / +0.21 | 2.29 / 3.03 | 73 | 0.65 |
+| 012 | optimised | 25,666 | 0.074 / 0.047 | 0.073 / 0.049 | 0.970 / 0.993 | 0.972 / 0.994 | -0.50 / +0.45 | 1.56 / 2.14 | 125 | 1.24 |
+| 012 | rule-based | 18,042 | 0.207 / 0.207 | 0.212 / 0.212 | 0.990 / 0.995 | 0.990 / 0.996 | -0.49 / +0.21 | 1.51 / 2.09 | 91 | 0.86 |
+| 012 | rule-based, 2 mm | 12,235 | 0.209 / 0.208 | 0.217 / 0.216 | 0.990 / 0.995 | 0.989 / 0.996 | -0.66 / +0.23 | 2.18 / 3.03 | 49 | 0.58 |
+| 015 | optimised | 30,135 | 0.083 / 0.057 | 0.083 / 0.060 | 0.905 / 0.952 | 0.905 / 0.953 | -0.50 / +0.42 | 1.59 / 2.14 | 155 | 1.44 |
+| 015 | rule-based | 19,310 | 0.287 / 0.286 | 0.292 / 0.291 | 0.960 / 0.981 | 0.958 / 0.980 | -0.49 / +0.21 | 1.52 / 2.09 | 90 | 0.91 |
+| 015 | rule-based, 2 mm | 12,946 | 0.288 / 0.288 | 0.298 / 0.297 | 0.959 / 0.980 | 0.953 / 0.979 | -0.54 / +0.22 | 2.23 / 3.03 | 56 | 0.61 |
+| 018 | optimised | 28,631 | 0.033 / 0.016 | 0.033 / 0.018 | 0.974 / 0.998 | 0.976 / 0.998 | -0.50 / +0.45 | 1.54 / 2.13 | 141 | 1.37 |
+| 018 | rule-based | 21,424 | 0.186 / 0.185 | 0.190 / 0.190 | 0.974 / 0.995 | 0.973 / 0.994 | -0.48 / +0.01 | 1.50 / 2.00 | 120 | 1.01 |
+| 018 | rule-based, 2 mm | 13,928 | 0.187 / 0.187 | 0.195 / 0.195 | 0.974 / 0.995 | 0.970 / 0.994 | -0.50 / +0.21 | 2.27 / 3.03 | 65 | 0.66 |
+| 021 | optimised | 30,461 | 0.043 / 0.027 | 0.044 / 0.029 | 0.936 / 0.983 | 0.937 / 0.983 | -0.50 / +0.41 | 1.52 / 1.77 | 112 | 1.46 |
+| 021 | rule-based | 22,635 | 0.218 / 0.218 | 0.223 / 0.223 | 0.944 / 0.972 | 0.942 / 0.971 | -0.46 / +0.00 | 1.50 / 1.86 | 103 | 1.07 |
+| 021 | rule-based, 2 mm | 14,398 | 0.220 / 0.220 | 0.229 / 0.228 | 0.944 / 0.972 | 0.937 / 0.970 | -0.49 / +0.21 | 2.32 / 3.03 | 60 | 0.68 |
+
+- No episode has IK non-convergence, arm contacts, joint- or tip-speed violations, or elbow or wrist-axis band entries;
+  the largest joint speed is 0.531 rad/s, the largest tip speed 0.089 m/s, the smallest elbow bend 92.6° and the
+  smallest wrist axis distance 0.174 m.
+- Rule-based: the arm drawing is lighter than the replay by 0.005 on average (drawn mean 0.242 against 0.247), its MAE
+  higher by +0.0046 to +0.0051 at 2 mm on every target, its correlation at 2 mm −0.0080 to +0.0004. The arm presses
+  shallower than planned in the plunge and rise rows (transition p95 of |error| 0.846 mm, signed p5 −0.477 mm at a
+  planned 4 mm); the median over the pressed rows is −0.005 mm.
+- Optimised: the arm tone equals the replay tone to within 0.0005 MAE at 2 mm (+0.0017 to +0.0028 at 8 mm) and
+  −0.0002 to +0.0039 in correlation at 2 mm; the arm presses deeper than planned on part of the rows (signed p95
+  +0.41 to +0.45 mm at the planned 8 mm of the 16 N strokes) and shallower in the plunges (p5 −0.50 mm). The strokes
+  are those of the replay runs (outside share 0.181, mean of the 8 targets; `still_life_012`: video below).
+- 2 mm sample spacing on the arm: 35 % fewer rows and bytes and 40 % less arm time, but the arm − replay gap doubles
+  (MAE +0.0089 against +0.0049, r at 2 mm −0.0087 against −0.0035), the tip error grows (mean 2.27 against 1.50 mm,
+  p95 3.03 against 1.97 mm), the steady-row depth error p95 grows from 0.368 to 0.483 mm, and the share of pen-down
+  targets on graphite (`EpisodeMetrics.ink_coverage`) falls from 0.986 to 0.889 (smallest of the 8 targets). The
+  default stays at 1 mm.
+- Bytes: about 47 KB per row; in `still_life_012` (rule-based) the two camera streams are 98.6 % of the episode's
+  858 MB (`obs/agentview_rgb` 459 MB, `obs/eye_in_hand_rgb` 387 MB, `arrays/paper_tone` 4.0 MB). The two camera
+  images of a row are 0.40 MB uncompressed (180 × 320 and 240 × 320 RGB), held for the whole episode.
+
+Kept: `data/generated/ur3/sketch_phase6/still_life_012_rule.canonical.h5` (0.86 GB) and
+`still_life_012_opt.canonical.h5` (1.24 GB), the episodes of the videos; the other 22 files were deleted after the
+measurements.
+
+### Videos
+
+`scripts/sketch_episode_video.py` at `--every 10` (20× speed, 40 fps), `--sigma 0.002`, in `runs/sketch/phase6/video/`:
+
+| Video | Episode | Rows | Frames | Size (MB) | Render (s) | Rebuilt vs stored `paper_tone` | Rebuilt vs stored scores | Last frame: MAE / r at 2 mm |
+|---|---|---|---|---|---|---|---|---|
+| `still_life_012_rule.mp4` | rule-based defaults | 18,042 | 1,966 | 2.40 | 378 | 0 differing px (275,413 px with graphite) | 0.0 | 0.212 / 0.990 |
+| `still_life_012_opt.mp4` | optimised, 450 strokes | 25,666 | 2,728 | 3.68 | 491 | 0 differing px (363,318 px with graphite) | 0.0 | 0.073 / 0.972 |
+
+The render processes peak at 1.0 GB RSS and ran beside the arm runs. In the last frames (`.last.png`) the rule-based
+drawing shows the backdrop band as cross-hatching, the lit table as one parallel layer, the box faces and the cast
+shadows as layered hatching lighter than the target; the optimised drawing has the target's darkness in the backdrop and
+the shadows, while long lines of every direction cross the lit table and converge on the two cast shadows as radial
+knots.
+
 ## Reproduction
 
 From the repository root (scratch tools, gitignored):
@@ -651,4 +962,20 @@ runs/sketch/phase5/scripts/final_runs.sh
 .venv/bin/python runs/sketch/phase5/scripts/plots.py runs/sketch/phase5/final OUT_DIR
 .venv/bin/python runs/sketch/phase5/scripts/call_sequence.py
 .venv/bin/python runs/sketch/phase5/scripts/profile_iteration.py still_life_003 450 '{}'
+```
+
+Episodes (`scripts/`), and the Phase 6 grid and arm runs (scratch tools in `runs/sketch/phase6/scripts/`):
+
+```bash
+MUJOCO_GL=egl .venv/bin/python scripts/write_sketches.py --targets still_life_003 --optimize off \
+    --run sketch_demo --name demo --obs-dir runs/sketch/demo
+OMP_NUM_THREADS=1 .venv/bin/python scripts/write_sketches.py --replay-only --max-strokes 600 \
+    --obs-dir runs/sketch/replay_b600
+.venv/bin/python runs/sketch/phase6/scripts/grid_commands.py > runs/sketch/phase6/grid.cmds
+xargs -P 16 -I{} sh -c "{}" < runs/sketch/phase6/grid.cmds
+.venv/bin/python runs/sketch/phase6/scripts/grid_tables.py runs/sketch/phase6/grid
+runs/sketch/phase6/scripts/arm_runs.sh
+.venv/bin/python runs/sketch/phase6/scripts/arm_tables.py runs/sketch/phase6/arm
+MUJOCO_GL=egl .venv/bin/python scripts/sketch_episode_video.py \
+    data/generated/ur3/sketch_phase6/still_life_012_rule.canonical.h5 ep_0 TITLE SUBTITLE OUT.mp4
 ```
