@@ -36,7 +36,8 @@ The arm and gripper ids (`ArmIndex`) and `gripper_pen_ctrl` are those of the arm
   (`kinematics`: geom poses changed; `texture_id`: a texture changed), `count()`, `coverage(pressed_targets_xy)`,
   `record()` → `InkRecord`. `tip_yaw` is the tool's yaw about world z (rad): the angle of the tip site's y axis in
   world xy, the convention of `PenIK.pen_down_quat` and `CanvasConfig.pen_yaw`. Implementations: `InkPool` (pen,
-  ignores the yaw) and `BrushInk` (brush, `docs/ur3_brush.md`).
+  ignores the yaw), `BrushInk` (brush, `docs/ur3_brush.md`) and `PencilInk` (pencil, ignores the yaw,
+  `docs/ur3_pencil.md`).
 - `InkPool(model, geom_ids, canvas, frame)`: owns the ink count, the dot positions and the pool geoms' `geom_pos` and
   alpha. `update(tip_world, tip_yaw)` places one dot when the tip lies below paper top + s × 15 mm (world z
   0.758 m; BURGER: dot thickness 3 mm + touch tolerance 12 mm above the canvas top): geom `ink_<count>` moves to (tip
@@ -63,25 +64,28 @@ The arm and gripper ids (`ArmIndex`) and `gripper_pen_ctrl` are those of the arm
   `EpisodeMetrics`), `yaw_offset` (T,) rad the tool yaw of each step relative to `pen_yaw` (zeros in
   `scripts/generate_ur3.py` and `scripts/check_brush.py`; `BrushPlan.yaw` in the glyph episodes). It owns the IK warm
   start.
-- `Workcell(root, brush)` (`drawing_rig.py`): the layout (`assets/workcell/real_20261103.json`), `configs/pen.json`,
-  `configs/canvas.json`, the painter frame and the `SceneFactory` of the repository at `root`, with the brush config
-  of the brush tool; `paper_top` (world z) and `paper_centre` (world xy); `backend_config(cam_high, wrist)`.
+- `Workcell(root, brush, pencil=None)` (`drawing_rig.py`): the layout (`assets/workcell/real_20261103.json`),
+  `configs/pen.json`, `configs/canvas.json`, the painter frame and the `SceneFactory` of the repository at `root`,
+  with the brush config of the brush tool and the pencil config of the pencil tool (None: no pencil);
+  `paper_top` (world z) and `paper_centre` (world xy); `backend_config(cam_high, wrist)`.
 - `DrawingRig(cell, scene, renderer, ink)` (`drawing_rig.py`): `UR3DrawingEnv`, `PenIK` and `LimitMonitor` with the
   generator settings (30 substeps, IK 200 iterations, tolerances 1e−4 m and 1e−3 rad, damping 1e−4, step 0.2 rad) and
   the `EpisodeRunner`. `DrawingRig.build(cell, capacity, backend, tool)` makes the tool's scene (`tool_scene`), a
   `CameraRenderer` of `cam_high` and the wrist camera at the backend's sizes and the tool's ink (`tool_ink`), in that
-  order. `scripts/generate_ur3.py`, `scripts/check_brush.py`, `scripts/write_glyphs.py` and
+  order. Tools (`TOOLS`): `pen`, `brush` and `pencil`; the pencil needs a workcell with a pencil config. `scripts/generate_ur3.py`, `scripts/check_brush.py`, `scripts/write_glyphs.py` and
   `scripts/generate_glyph_batch.py` build their rigs with it.
 - `GpuSampler(csv_path, min_free_mib, run_max_mib, period_s)` (`gpu_sampler.py`): `nvidia-smi` in a thread every
   `period_s`, device memory and the memory of the watched processes (one CSV row per sample); it terminates the
   watched processes when free device memory falls below `min_free_mib` or they together exceed `run_max_mib`.
   `scripts/generate_ur3.py` (12,288 / 4,096 MiB) and `scripts/generate_glyph_batch.py` use it.
-- `UR3CanonicalOutput(path, language, backend_config, brush)`: wraps BURGER's `CanonicalWriter`; `add(episode)` stores
-  the episode as `ep_<svg_index>`; `close()` completes the file and returns `num_episodes` and `total_steps` of
-  `validate_file(require_painter=True)`. `brush` is None for the pen tool; for the brush tool the file's robot is
-  `ur3_ag105145_brush` and its generation record `{"tool": "brush", "brush": <brush record>}`. The brush record
-  (`UR3CanonicalOutput.brush_record(brush)`) holds the `BrushConfig` fields and the `dragged` object only when
-  `BrushConfig.dragged` is set (`docs/ur3_brush.md`).
+- `UR3CanonicalOutput(path, language, backend_config, brush, pencil=None)`: wraps BURGER's `CanonicalWriter`;
+  `add(episode)` stores the episode as `ep_<svg_index>`; `close()` completes the file and returns `num_episodes` and
+  `total_steps` of `validate_file(require_painter=True)`. `brush` and `pencil` are None for the pen tool; for the
+  brush tool the file's robot is `ur3_ag105145_brush` and its generation record `{"tool": "brush", "brush": <brush
+  record>}`. The brush record (`UR3CanonicalOutput.brush_record(brush)`) holds the `BrushConfig` fields and the
+  `dragged` object only when `BrushConfig.dragged` is set (`docs/ur3_brush.md`). For the pencil tool the robot is
+  `ur3_ag105145_pencil` and the generation record `{"tool": "pencil", "pencil": <PencilConfig fields>}`
+  (`docs/ur3_pencil.md`); a brush and a pencil together raise `ValueError`.
 
 14-D layout (real dataset): left arm joints shoulder_pan … wrist_3 (6), left gripper closure, right arm joints (6),
 right gripper closure. A closure is a finger-lookup command c (0 = open, 1 = closed), the `fingers_actuator` control
@@ -109,7 +113,8 @@ offsets:
 5. Coverage: `InkModel.coverage` of the pen-down targets (BURGER z < 0.035 m) in world xy; for the pen
    `InkMetrics.coverage` against the dots, radius 2 × 4 mm × s = 4 mm. The pen-down mean tracking error uses the same
    targets; both are 0 without pen-down targets, as in BURGER. The non-None fields of `InkModel.record()` become the
-   arrays `ink_dots_xyz` (pen), `press_depth`, `bristle_dir`, `footprint_radius`, `paper_mask` and `yaw` (brush).
+   arrays `ink_dots_xyz` (pen), `press_depth` (brush and pencil), `bristle_dir`, `footprint_radius`, `paper_mask`
+   and `yaw` (brush), and `paper_tone` (pencil).
 
 Control runs at 20 Hz (`CONTROL_FREQ`): 30 substeps of 1/600 s per step; `scripts/generate_ur3.py` checks the
 product.
@@ -168,10 +173,12 @@ class SheetSpecBuilder:
 
 # ur3_draw/scene/scene_factory.py
 DrawingScene(arm_scene: ArmScene, ink_geom_ids: np.ndarray, canvas: CanvasConfig, paper_texture_id: int,
-             tuft_geom_id: int)  # ids -1 in the pen scene; ink_geom_ids empty in the brush scene
+             tuft_geom_id: int, pencil_geom_id: int)  # ids -1 where the tool has none; ink_geom_ids empty for
+                                                     # the brush and the pencil
 class SceneFactory:
     def drawing_scene(self, canvas: CanvasConfig, ink_capacity: int) -> DrawingScene: ...  # pen
     def brush_scene(self, canvas: CanvasConfig, brush: BrushConfig) -> DrawingScene: ...
+    def pencil_scene(self, canvas: CanvasConfig, pencil: PencilConfig) -> DrawingScene: ...
 
 # ur3_draw/runtime/camera_renderer.py
 CameraView(gl, context, scene, option, camera, rect, height, width)
@@ -183,7 +190,8 @@ class CameraRenderer:
 
 # ur3_draw/runtime/ink_model.py
 InkChange(kinematics: bool, texture_id: int | None)
-InkRecord(dots_xyz, press_depth, bristle_dir, footprint_radius, paper_mask, yaw)  # None where the tool has no such data
+InkRecord(dots_xyz, press_depth, bristle_dir, footprint_radius, paper_mask, yaw,
+          paper_tone)  # None where the tool has no such data
 class InkModel(Protocol):
     def reset(self) -> InkChange: ...
     def update(self, tip_world: np.ndarray, tip_yaw: float) -> InkChange: ...  # post-step tip (3,) m, yaw rad
@@ -221,7 +229,8 @@ class EpisodeRunner:
 UR3BackendConfig(layout_path, layout_sha256, pen, canvas, mujoco_version, substeps, cam_high_size, wrist_size,
                  ik_iterations, ik_tol_pos, ik_tol_rot, ik_damping, ik_max_step)
 class UR3CanonicalOutput:
-    def __init__(self, path: Path, language: str, backend_config: UR3BackendConfig, brush: BrushConfig | None) -> None: ...
+    def __init__(self, path: Path, language: str, backend_config: UR3BackendConfig, brush: BrushConfig | None,
+                 pencil: PencilConfig | None = None) -> None: ...
     @staticmethod
     def brush_record(brush: BrushConfig) -> dict[str, object]: ...  # asdict without `dragged` when it is None
     def add(self, episode: canonical.Episode) -> None: ...
@@ -229,8 +238,9 @@ class UR3CanonicalOutput:
 
 # ur3_draw/runtime/drawing_rig.py
 class Workcell:
-    def __init__(self, root: Path, brush: BrushConfig) -> None: ...  # layout, pen, brush, canvas, frame, factory,
-                                                                      # paper_top, paper_centre
+    def __init__(self, root: Path, brush: BrushConfig,
+                 pencil: PencilConfig | None = None) -> None: ...  # layout, pen, brush, pencil, canvas, frame,
+                                                                   # factory, paper_top, paper_centre
     def backend_config(self, cam_high: tuple[int, int], wrist: tuple[int, int]) -> UR3BackendConfig: ...
 class DrawingRig:  # scene, renderer, ink, env, ik, monitor, runner
     def __init__(self, cell: Workcell, scene: DrawingScene, renderer: CameraRenderer, ink: InkModel) -> None: ...
@@ -268,7 +278,9 @@ Sources, one language per canonical file:
   task is the language.
 
 Tool, one per canonical file (`--tool`): `pen` (default; `drawing_scene`, `InkPool`) or `brush` (`brush_scene`,
-`BrushInk`, `configs/brush.json`; `docs/ur3_brush.md`).
+`BrushInk`, `configs/brush.json`; `docs/ur3_brush.md`). The choices are `TOOLS` of `drawing_rig.py`, which also holds
+`pencil`; the script builds its `Workcell` without a pencil config, so `--tool pencil` stops in the worker with
+`ValueError` ("workers [0] failed").
 
 Steps: ink capacity = the longest sequence of the run; optional hold check (`--hold-check`); `--workers` spawned
 processes take sequence positions from one queue, longest first, and write disjoint part files; `nvidia-smi` sampled
