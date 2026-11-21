@@ -1,4 +1,5 @@
-"""Ink interface of the drawing scene: one implementation per tool, `InkPool` (pen) and `BrushInk` (brush).
+"""Ink interface of the drawing scene: one implementation per tool, `InkPool` (pen), `BrushInk` (brush) and
+`PencilInk` (pencil).
 
 `UR3DrawingEnv` calls `reset` after it resets the `MjData` (an `mj_forward` follows) and `update` with the post-step
 tip-site position and yaw after each control step. The tip yaw is the rotation of the tool about world z (rad): the
@@ -24,11 +25,12 @@ class InkRecord:
     """Per-episode ink arrays; None where the tool has no such data."""
 
     dots_xyz: np.ndarray | None  # (N, 3) world m, pen dots in placement order
-    press_depth: np.ndarray | None  # (T,) m, brush, after each step; 0 in the air
+    press_depth: np.ndarray | None  # (T,) m, brush and pencil, after each step; 0 in the air
     bristle_dir: np.ndarray | None  # (T, 2) brush, unit while pressed, (0, 0) in the air
     footprint_radius: np.ndarray | None  # (T,) m, brush belly radius; 0 in the air
     paper_mask: np.ndarray | None  # (H, W) uint8, brush, final paper raster (rows along world +x)
     yaw: np.ndarray | None  # (T,) rad, brush, the tip yaw of each update
+    paper_tone: np.ndarray | None  # (H, W) uint8, pencil, final darkness round(255 * D) (rows along world +x)
 
 
 class InkModel(Protocol):

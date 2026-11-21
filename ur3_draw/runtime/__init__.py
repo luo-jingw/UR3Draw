@@ -7,6 +7,7 @@ from ur3_draw.runtime.episode_runner import EpisodeMetrics, EpisodeRunner
 from ur3_draw.runtime.gpu_sampler import GpuSampler
 from ur3_draw.runtime.ink_model import InkChange, InkModel, InkRecord
 from ur3_draw.runtime.ink_pool import InkPool
+from ur3_draw.runtime.pencil_ink import PencilInk
 
 __all__ = [
     "BrushInk",
@@ -20,6 +21,7 @@ __all__ = [
     "InkModel",
     "InkPool",
     "InkRecord",
+    "PencilInk",
     "StepObservation",
     "UR3BackendConfig",
     "UR3CanonicalOutput",

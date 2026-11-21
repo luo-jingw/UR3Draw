@@ -67,4 +67,4 @@ class InkPool:
 
     def record(self) -> InkRecord:
         return InkRecord(dots_xyz=self._positions[:self._count].copy(), press_depth=None, bristle_dir=None,
-                         footprint_radius=None, paper_mask=None, yaw=None)
+                         footprint_radius=None, paper_mask=None, yaw=None, paper_tone=None)
