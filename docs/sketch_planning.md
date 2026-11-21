@@ -789,10 +789,11 @@ Rule-based against optimised (8 levels, 0.6 mm mark, 1 mm sample spacing):
   450 strokes the largest outside shares are `still_life_015` (0.267), `005` (0.238) and `006` (0.214);
   `still_life_012` has 0.208.
 - In the replay images (`runs/sketch/deterministic/grid/*/png/`) of `still_life_005` and `012` the optimised drawings
-  at 450 and 600 strokes cover the lit table with long lines in all eight directions converging on the shadows, and the
-  shadows and the box faces become one cross-hatched mass with radial knots; the rule-based drawings at 450 and 600
-  keep one or two parallel layers on the table, the backdrop and shadows as layered cross-hatching and the object
-  outlines readable.
+  at 450 strokes cover the lit table with long lines in all eight directions converging on the shadows, and the
+  shadows and the box faces become one cross-hatched mass with radial knots; at 600 strokes `still_life_005` keeps
+  this web, while on `012` the table keeps its parallel layer, crossed by a few long lines of other directions. The
+  rule-based drawings at 450 and 600 keep one or two parallel layers on the table, the backdrop and shadows as layered
+  cross-hatching and the object outlines readable.
 
 Timing (16 processes on 32 threads): rule-based 2.2–6.2 s per target for plan, replay and measures (configuration
 means), 53–150 s per configuration of 24 targets; optimised 92–102 s per target, of which the optimiser takes 87–98 s
