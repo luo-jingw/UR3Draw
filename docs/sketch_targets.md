@@ -322,3 +322,21 @@ Measured with still life 005 (scratch files, Pillow):
 - an RGBA PNG with a transparent border and an opaque black square: darkness 0 in the border, 1 in the square;
 - `TargetSet` save and load of these three image-file targets and of a still-life target: every source record and
   checksum is equal after loading; a second `save` to the same name raises `FileExistsError`.
+
+## Set `image_copy_v1`
+
+Six image files loaded with `ImageFileTarget.load(path, 512)` and saved with `TargetSet` by
+`runs/sketch/image_copy/make_targets.py`; every stored checksum equals the loaded one. Files and licences are in
+`PROJECT.md` → Licences. Darkness bands are the shares of pixels in [0, 0.2), [0.2, 0.4), …, [0.8, 1].
+
+| Target | File (W × H px) | Crop box | Mean darkness | Bands |
+|---|---|---|---|---|
+| `girl_with_a_pearl_earring` | Vermeer, Girl with a Pearl Earring (1280 × 1516) | (0, 118, 1280, 1398) | 0.716 | 0.032, 0.107, 0.115, 0.171, 0.575 |
+| `chelsea` | scikit-image `chelsea.png` (451 × 300) | (75, 0, 375, 300) | 0.540 | 0.000, 0.096, 0.641, 0.220, 0.043 |
+| `coffee` | scikit-image `coffee.png` (600 × 400) | (100, 0, 500, 400) | 0.620 | 0.071, 0.110, 0.240, 0.315, 0.264 |
+| `camera` | scikit-image `camera.png` (512 × 512) | (0, 0, 512, 512) | 0.494 | 0.162, 0.324, 0.193, 0.037, 0.284 |
+| `astronaut` | scikit-image `astronaut.png` (512 × 512) | (0, 0, 512, 512) | 0.547 | 0.110, 0.266, 0.227, 0.118, 0.279 |
+| `rocket` | scikit-image `rocket.jpg` (640 × 427) | (106, 0, 533, 427) | 0.736 | 0.009, 0.018, 0.057, 0.600, 0.316 |
+
+All six are darker on average than `still_life_v1` (0.31–0.52). The Vermeer crop drops 7.8 % of the painting at the
+top and at the bottom.

@@ -144,10 +144,15 @@ centre within `contour_tolerance` of the result) and dropped when its simplified
 
 1. The target darkness is blurred with σ = `tone_sigma` (`BlurredTone.blur`, normalised, nothing assumed beyond the
    image) and level k is the region where the blurred darkness is at least `tone_thresholds[k]`.
-2. Layer lines: lines at the layer's angle through the points (k + `offset`) w from the box centre across the lines,
-   w = `spacing` × spacing scale, so consecutive lines are w apart. Each layer has its own offset so that the layers'
-   lines do not all cross at one point (with a common origin the 8 layers' central lines formed a visible star at the
-   box centre at wide spacings).
+2. Layer lines: lines at the layer's angle through the points (s_k + `offset`) w from the box centre across the
+   lines, w = `spacing` × spacing scale. s_0 = 0 and each gap s_k − s_(k−1) is 1 + `hatch_gap_spread` u, u in [0, 1)
+   drawn by `numpy.random.default_rng((hatch_gap_seed, layer index, side))` (side 0 for k > 0, 1 for k < 0), so
+   consecutive lines are w to (1 + `hatch_gap_spread`) w apart and never closer than w; the draws do not depend on
+   w, so the spacing scale moves every line in proportion. With spread 0 the layers are periodic (s_k = k), and eight
+   periodic layers at multiples of 22.5° superpose into a regular lattice of star-shaped crossings in the dark
+   regions; non-periodic gaps remove the lattice (Gap spread and 1,500 strokes). Each layer has its own offset so
+   that the layers' lines do not all cross at one point (with a common origin the 8 layers' central lines formed a
+   visible star at the box centre at wide spacings).
 3. Runs: each line is sampled every 0.1 mm; a sample is inside when the bilinear blurred darkness is at least the
    layer level's threshold; maximal inside stretches are runs. Gaps up to `max_hatch_gap` are bridged, runs shorter
    than `min_hatch_length` dropped, and each run is shortened by the pencil's `tip_radius` at both ends (the mark of
@@ -200,7 +205,7 @@ z unused.
 
 ## Defaults
 
-`SketchSettings.default()` (kept after the settings grid of the episodes, Episode measurements → Chosen defaults):
+`SketchSettings.default()` (Episode measurements → Chosen defaults):
 
 | Setting | Value | Choice |
 |---|---|---|
@@ -210,14 +215,16 @@ z unused.
 | `tone_thresholds` | 0.083, 0.231, 0.351, 0.448, 0.526, 0.588, 0.639, 0.680 | midpoints between the level darknesses below |
 | `layers` | 8 layers, level k = layer k, spacing 1.2 mm each, angles 45°, 135°, 0°, 90°, 22.5°, 112.5°, 67.5°, 157.5°, offsets 0.5, 0.882, 0.264, 0.646, 0.028, 0.41, 0.792, 0.174 | below |
 | `min_hatch_length`, `max_hatch_gap` | 2 mm, 1 mm | |
-| `max_strokes` | 450 | Measurements → Stroke budget |
+| `hatch_gap_spread`, `hatch_gap_seed` | 0.5, 0 | line gaps 1–1.5 times the layer spacing (Gap spread and 1,500 strokes) |
+| `max_strokes` | 1,500 | the copy budget; every still life reaches the minimum gap below it |
 | `max_mark_diameter`, `min_spacing_factor` | 0.625 mm, 2 | minimum gap 1.2 mm |
 | `force` | 8 N | depth 4 mm, one force for all planned strokes |
 | `motion` | spacing 1 mm, travel 4 mm per row, lift 3 mm, approach from 1 mm at 1 mm per row, plunge and rise 1 mm per row, no dwell, depth lead 1 row | |
 
 Offsets are frac(0.5 + i (3 − √5) / 2) for layer i, rounded to 3 decimals.
 
-Layer design. Graphite of crossing layers adds per pixel and darkness saturates as 0.85 (1 − e^−g), so for layers
+The layer design and the level table below were measured with periodic layers (gap spread 0). Layer design.
+Graphite of crossing layers adds per pixel and darkness saturates as 0.85 (1 − e^−g), so for layers
 at different angles the blurred darkness of layers with single-layer darknesses d_i is about
 0.85 (1 − Π (1 − d_i / 0.85)): the hatch calibration at 8 N gives 0.350 / 0.466 / 0.556 for 2 / 3 / 4 layers at
 1 mm from d = 0.198, against the measured 0.350 / 0.469 / 0.560 (`docs/ur3_pencil.md`). A single layer at spacing s
@@ -330,9 +337,11 @@ Rows range 17,638–23,829; about 14.3 rows per stroke beyond the drawn length (
 
 ### Determinism
 
-The hatching is a deterministic function of the target and the settings, and so is the whole plan: two planning
-processes of the 24 targets at budgets 150, 300, 450, 600 and unlimited give bitwise equal strokes (kind, layer, force,
-points), `SketchStrokes` records and `SketchPlan` arrays (`runs/sketch/deterministic/scripts/plan_dump.py`).
+The hatching is a deterministic function of the target and the settings (the line gaps are draws of generators
+with the fixed `hatch_gap_seed`), and so is the whole plan: two planning processes of the 24 targets at budgets 150,
+300, 450, 600 and unlimited give bitwise equal strokes (kind, layer, force, points), `SketchStrokes` records and
+`SketchPlan` arrays (`runs/sketch/deterministic/scripts/plan_dump.py`), with gap spread 0 (planner of `fab74ee`) and
+with gap spread 0.5 (53,832 arrays, `runs/sketch/image_copy/gap_spread_plans.npz`).
 
 At the default budget (means over the 24 targets), a seeded perturbation of the hatching (gaps between consecutive
 lines varied by up to ±15 %, runs turned by up to 2.5°, run ends moved by up to 1.5 mm) lowered the correlation on
@@ -660,7 +669,8 @@ Stroke optimiser → Measurements (`runs/sketch/deterministic/phase5/final/recor
 One run is one planner setting and one pencil; its jobs are the targets of `--target-set` (`--targets` selects names)
 times the optimisation choices `--optimize off`, `on` or `off,on`. The planner setting is `SketchSettings.default()`
 with the first `--levels` thresholds and the layers of those levels, every layer spacing `--layer-spacing`, the budget
-`--max-strokes`, `--max-mark-diameter` and the row spacing `--spacing`; the pencil is `configs/pencil.json` with
+`--max-strokes`, `--max-mark-diameter`, the hatch gap spread `--gap-spread` and the row spacing `--spacing`; the
+pencil is `configs/pencil.json` with
 `--tip-radius`. The optimiser is `OptimizerSettings.default()` with `min_gap` set to the planner's minimum gap and
 `builder_force` to the planner's force. Without `--replay-only` the run checks that the GPU has 12,288 + 512 MiB
 free, builds the pencil `DrawingRig` and writes `data/generated/ur3/<run>/<name>.canonical.h5`; with it, no arm and no
@@ -698,6 +708,11 @@ blurred at `--sigma`, with the live blurred MAE and correlation; a circle marks 
 blue above). One frame per `--every` rows at 40 fps (20× at `--every 10`), the last frame held 4 s and saved as
 `<out>.last.png`. At the end it prints the pixels where the rebuilt `paper_tone` differs from `arrays/paper_tone` and
 the largest difference between the rebuilt box scores and the stored `blurred_scores`.
+
+`--original <image file>` (targets loaded with `ImageFileTarget`): the script loads the file again at the stored
+target's side and requires its `darkness_uint8()` to equal `arrays/target_image` (`ValueError` otherwise); the upper
+right panel then shows the file's colour pixels in the same centred square crop, labelled 原图, and the lower right
+panel the blurred target, labelled 原图转灰度后模糊.
 
 ## Episode measurements
 
@@ -801,14 +816,17 @@ means), 53–150 s per configuration of 24 targets; optimised 92–102 s per tar
 
 ### Chosen defaults
 
-The defaults stay `SketchSettings.default()` with rule-based strokes (`write_sketches.py --optimize off`):
+The defaults are `SketchSettings.default()` with rule-based strokes (`write_sketches.py --optimize off`). The grid
+and the arm measurements of this section and of Arm and Videos below were taken with the planner of commit `fab74ee`:
+450 strokes and periodic layers (gap spread 0). The budget is now 1,500 strokes and the gap spread 0.5 (Gap spread
+and 1,500 strokes); the other choices stand:
 
 - 8 levels: the higher correlation at every budget and mark (0.976 / 0.981 / 0.985 against 0.956 / 0.962 / 0.967 for
   6 levels at 450 strokes and 0.6 mm); 6 levels have the lower MAE with a darker drawing and a lower correlation.
-- 450 strokes: the budget trades tone for row count at a constant correlation and line character (outside share at
-  most 0.0001 at every budget, means); 600 strokes lower the MAE to 0.130 at 32 % more rows (27,119) and fill the
-  darkest regions to a dense mesh with small holes, 450 keeps lines with paper between them in the darkest regions
-  (Measurements → Stroke budget).
+- Budget: at 450 strokes the budget trades tone for row count at a constant correlation and line character
+  (outside share at most 0.0001 at every budget, means); 600 strokes lower the MAE to 0.130 at 32 % more rows
+  (27,119) (Measurements → Stroke budget). The copy budget is 1,500 strokes, at which the hatching of every still life
+  stops at the minimum gap first.
 - 0.6 mm mark (`tip_radius` 0.3 mm, `configs/pencil.json`): the mark moves the MAE by about 0.01 and the correlation by
   at most 0.001; the 0.8 mm mark covers more of the paper (0.669) and at 600 strokes its 1.6 mm minimum gap stops the
   hatching below the budget on 4 of the 24 targets.
@@ -926,6 +944,107 @@ direction cross the lit table and converge on the two cast shadows as radial kno
 optimised `still_life_002` keeps the parallel layers on table and backdrop, darkens the cast shadows into dense knots
 and draws a few lines across the lit cylinder.
 
+## Gap spread and 1,500 strokes
+
+Measured on 2026-11-21 with the current planner (`runs/sketch/image_copy/`).
+
+Regression: with `hatch_gap_spread` 0 the plans of the 24 still lifes at 150, 300, 450, 600 and 1,000,000 strokes
+equal `runs/sketch/deterministic/baseline/zero_amplitude_plans.npz` bitwise (0 of 58,541 arrays differ;
+`runs/sketch/deterministic/scripts/plan_dump.py compare`).
+
+Replays at 1,500 strokes, σ 2 mm, means over the 24 still lifes (`still_1500_aligned`: spread 0; `still_default_a`,
+`_b`: spread 0.5):
+
+| Gap spread | Strokes | Rows | MAE | r | Drawn mean | Outside share |
+|---|---|---|---|---|---|---|
+| 0 | 934 (533–1,292) | 42,821 | 0.039 | 0.968 | 0.424 | 0.0001 |
+| 0.5 | 752 (428–1,033) | 34,540 | 0.069 | 0.972 | 0.365 | 0.0001 |
+
+The target mean is 0.433. At both spreads every target stops at the minimum gap (spacing scale 1.0) below the budget.
+On `still_life_012` and the Vermeer target, spread 1.0 gives drawn means 0.253 and 0.506 against 0.286 / 0.560 at 0.5
+and 0.329 / 0.598 at 0 (`trial_spread_*`). In crops of the dark regions (`gap_spread_crops.png`,
+`scripts/gap_crops.py`) spread 0 shows a periodic lattice of star-shaped crossings with ring patterns repeating every
+few millimetres; at 0.5 and 1.0 the periodic pattern is gone and isolated star crossings of the eight directions
+remain.
+
+`image_copy_v1` at the defaults (`replay_default`, `contact_sheet_default.png`):
+
+| Target | Strokes | Spacing scale | Rows | MAE / r | Drawn mean |
+|---|---|---|---|---|---|
+| `girl_with_a_pearl_earring` | 1,306 | 1.0 | 62,229 | 0.156 / 0.955 | 0.560 |
+| `chelsea` | 1,251 | 1.0 | 49,710 | 0.066 / 0.964 | 0.474 |
+| `coffee` | 1,303 | 1.0 | 57,396 | 0.105 / 0.946 | 0.517 |
+| `camera` | 820 | 1.0 | 39,024 | 0.104 / 0.976 | 0.391 |
+| `astronaut` | 1,478 | 1.216 | 47,529 | 0.153 / 0.954 | 0.394 |
+| `rocket` | 964 | 1.0 | 63,108 | 0.124 / 0.857 | 0.612 |
+
+Arm at the defaults (`scripts/write_sketches.py`, `data/generated/ur3/sketch_1500/`, `runs/sketch/image_copy/arm1500_*`;
+the Vermeer run beside `still_life_012`, then `still_life_002`):
+
+| Target | Strokes | Rows | Replay MAE / r | Arm MAE / r | Arm drawn mean | Tip error mean / p95 | Run | Peak RSS | File |
+|---|---|---|---|---|---|---|---|---|---|
+| `still_life_012` | 772 | 30,799 | 0.112 / 0.993 | 0.118 / 0.994 | 0.279 | 1.44 / 1.64 mm | 138 s | 12.7 GiB | 1.47 GB |
+| `still_life_002` | 428 | 23,069 | 0.041 / 0.977 | 0.045 / 0.972 | 0.288 | 1.47 / 1.59 mm | 114 s | 9.8 GiB | 1.04 GB |
+| `girl_with_a_pearl_earring` | 1,306 | 62,229 | 0.156 / 0.955 | 0.164 / 0.952 | 0.550 | 1.46 / 1.62 mm | 285 s | 24.5 GiB | 2.90 GB |
+
+No IK non-convergence, contacts, speed violations or limit-band entries in the three runs. Videos
+(`runs/sketch/image_copy/video1500/`, `scripts/sketch_episode_video.py`): `still_life_012.mp4` and
+`still_life_002.mp4` at `--every 20` (40×), `vermeer.mp4` at `--every 40` (80×) with `--original`; every rebuild
+equals the stored `paper_tone` (0 differing pixels) and the stored scores.
+
+## Image-file targets
+
+The planner takes any target of `TargetSet`; `image_copy_v1` (`docs/sketch_targets.md` → Set `image_copy_v1`) holds
+Vermeer's Girl with a Pearl Earring and five scikit-image photographs, all darker on average (0.49–0.74) than the
+still lifes. The runs of this section used the planner of commit `fab74ee` (periodic layers, gap spread 0) with 8
+levels, 0.6 mm mark, 1 mm row spacing, 10 cm box and the stroke budget 450 or 900; Gap spread and 1,500 strokes has
+the runs at the current defaults.
+
+### Replay
+
+`scripts/write_sketches.py --target-set image_copy_v1 --replay-only` (`runs/sketch/image_copy/replay_450`,
+`replay_900`, `replay_450_opt`); blurred MAE and correlation at σ 2 mm, drawn mean darkness of the box:
+
+| Target | Target mean | Rule-based 450: rows, MAE / r, drawn mean | Rule-based 900: rows, MAE / r, drawn mean | Optimised 450: MAE / r, outside share |
+|---|---|---|---|---|
+| `girl_with_a_pearl_earring` | 0.716 | 19,886, 0.482 / 0.880, 0.233 | 42,020, 0.280 / 0.952, 0.435 | 0.241 / 0.264, 0.151 |
+| `chelsea` | 0.540 | 16,453, 0.359 / 0.887, 0.180 | 33,912, 0.188 / 0.964, 0.352 | 0.083 / 0.612, 0.359 |
+| `coffee` | 0.620 | 18,241, 0.412 / 0.888, 0.208 | 38,868, 0.222 / 0.944, 0.398 | 0.174 / 0.792, 0.173 |
+| `camera` | 0.494 | 19,861, 0.267 / 0.976, 0.227 | 41,634, 0.087 / 0.974, 0.408 | 0.091 / 0.934, 0.208 |
+| `astronaut` | 0.547 | 13,047, 0.429 / 0.738, 0.118 | 27,194, 0.299 / 0.939, 0.248 | 0.175 / 0.685, 0.358 |
+| `rocket` | 0.736 | 27,987, 0.387 / 0.818, 0.349 | 58,896, 0.147 / 0.865, 0.588 | 0.179 / 0.054, 0.054 |
+
+The outside share of the rule-based plans is at most 0.001 on every target. On the Vermeer target, 900 strokes with 4
+or 6 levels instead of 8 give MAE 0.243 / 0.238 and r 0.758 / 0.911 (`replay_vermeer_900_l4`, `_l6`).
+
+In the replays (`runs/sketch/image_copy/contact_sheet_450_900.png`, `scripts/contact_sheet.py`): at 450 strokes the dark
+areas of every target are covered by hatching of all eight directions at wide spacing, which crosses in regular
+star-shaped knots, and the light areas carry the contours and a few layers; the faces and the cup read from their
+contours. At 900 strokes the Vermeer figure, the cat, the cup and the cameraman read clearly; the astronaut's face
+and suit (mid tones) carry sparse hatching and a few contour lines; the rocket photograph (92 % of pixels at
+darkness 0.6 or more) is an even mesh with the rocket as a light band.
+
+### Arm
+
+`scripts/write_sketches.py --target-set image_copy_v1 --targets girl_with_a_pearl_earring` at 450 and at 900
+strokes, one process each, two processes at once (`runs/sketch/image_copy/arm_vermeer_{450,900}/`,
+`data/generated/ur3/sketch_image_copy/vermeer_{450,900}.canonical.h5`):
+
+| Strokes | Rows | Replay MAE / r | Arm MAE / r | Arm drawn mean | Tip error mean / p95 | Run | File |
+|---|---|---|---|---|---|---|---|
+| 439 | 19,886 | 0.482 / 0.880 | 0.487 / 0.884 | 0.227 | 1.58 / 2.41 mm | 80 s | 0.92 GB |
+| 892 | 42,020 | 0.280 / 0.952 | 0.288 / 0.947 | 0.426 | 1.48 / 1.80 mm | 162 s | 1.95 GB |
+
+Both runs: no IK non-convergence, contacts, speed violations or limit-band entries; GPU 486 MiB; peak RSS 8.6 GiB at
+450 strokes and 16.9 GiB at 900.
+
+### Videos
+
+`scripts/sketch_episode_video.py ... --original data/sketch_sources/vermeer/girl_with_a_pearl_earring.jpg` in
+`runs/sketch/image_copy/video/`: `vermeer_450.mp4` at `--every 15` (30×, 1,487 frames, 2.3 MB) and
+`vermeer_900.mp4` at `--every 30` (60×, 1,562 frames, 2.7 MB). Both rebuilds equal the stored `paper_tone` (0
+differing pixels; 358,302 and 535,888 pixels with graphite) and the stored scores (difference 0.0).
+
 ## Reproduction
 
 From the repository root (scratch tools, gitignored; `D=runs/sketch/deterministic`):
@@ -981,4 +1100,21 @@ $D/scripts/arm_runs.sh
 $D/scripts/video_runs.sh
 MUJOCO_GL=egl .venv/bin/python scripts/sketch_episode_video.py \
     data/generated/ur3/sketch_deterministic/still_life_012_rule.canonical.h5 ep_0 TITLE SUBTITLE OUT.mp4 --every 15
+```
+
+Image-file targets (scratch tools in `runs/sketch/image_copy/`):
+
+```bash
+.venv/bin/python runs/sketch/image_copy/make_targets.py
+OMP_NUM_THREADS=2 .venv/bin/python scripts/write_sketches.py --target-set image_copy_v1 --replay-only \
+    [--max-strokes 900] [--gap-spread 0] [--optimize on] --obs-dir runs/sketch/image_copy/replay_default
+.venv/bin/python runs/sketch/image_copy/scripts/contact_sheet.py runs/sketch/image_copy/contact_sheet_default.png \
+    replay_default:"1500 笔"
+.venv/bin/python runs/sketch/image_copy/scripts/gap_crops.py
+MUJOCO_GL=egl .venv/bin/python scripts/write_sketches.py --target-set image_copy_v1 \
+    --targets girl_with_a_pearl_earring --max-strokes 900 --run sketch_image_copy --name vermeer_900 \
+    --obs-dir runs/sketch/image_copy/arm_vermeer_900
+MUJOCO_GL=egl .venv/bin/python scripts/sketch_episode_video.py \
+    data/generated/ur3/sketch_image_copy/vermeer_900.canonical.h5 ep_0 TITLE SUBTITLE OUT.mp4 --every 30 \
+    --original data/sketch_sources/vermeer/girl_with_a_pearl_earring.jpg
 ```

@@ -3,8 +3,9 @@ episodes, one target each.
 
 Settings of a run:
 - planner: `SketchSettings.default()` with the first `--levels` tone thresholds and the hatch layers of those levels,
-  every layer spacing `--layer-spacing` (m), the stroke budget `--max-strokes`, `--max-mark-diameter` (m) and the
-  row sample spacing along a stroke `--spacing` (m, `MotionSettings.spacing`); the defaults are those of
+  every layer spacing `--layer-spacing` (m), the stroke budget `--max-strokes`, `--max-mark-diameter` (m), the
+  spread of the hatch line gaps `--gap-spread` (`Hatching`) and the row sample spacing along a stroke `--spacing`
+  (m, `MotionSettings.spacing`); the defaults are those of
   `SketchSettings.default()`. The planner refuses a pencil mark (2 `tip_radius`) above `--max-mark-diameter` and a
   layer spacing below `min_spacing_factor` (2) times the mark (`SketchPlanner`).
 - pencil: `configs/pencil.json` with `--tip-radius` (m) when given; the canonical file's `generation` attribute
@@ -316,6 +317,7 @@ def sketch_settings(args: argparse.Namespace) -> SketchSettings:
                    if layer.level < args.levels)
     return dataclasses.replace(base, tone_thresholds=base.tone_thresholds[:args.levels], layers=layers,
                                max_strokes=args.max_strokes, max_mark_diameter=args.max_mark_diameter,
+                               hatch_gap_spread=args.gap_spread,
                                motion=dataclasses.replace(base.motion, spacing=args.spacing))
 
 
@@ -360,6 +362,8 @@ def main() -> None:
     parser.add_argument("--layer-spacing", type=float, default=defaults.layers[0].spacing, help="m")
     parser.add_argument("--max-mark-diameter", type=float, default=defaults.max_mark_diameter, help="m")
     parser.add_argument("--spacing", type=float, default=defaults.motion.spacing, help="m, row sample spacing")
+    parser.add_argument("--gap-spread", type=float, default=defaults.hatch_gap_spread,
+                        help="hatch line gaps are 1 to 1 + this times the layer spacing")
     parser.add_argument("--tip-radius", type=float, help="m; configs/pencil.json when not given")
     parser.add_argument("--optimize", default="off", help="comma-separated choices of off, on")
     parser.add_argument("--replay-only", action="store_true")

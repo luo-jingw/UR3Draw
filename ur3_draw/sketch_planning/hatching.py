@@ -1,17 +1,23 @@
 """Hatching of a target's tone: layers of straight parallel lines, each clipped to the region at or above a tone level
 of the blurred target darkness. The runs are a deterministic function of the target and the settings.
 
-`Hatching(sigma, thresholds, layers, min_length, max_gap, inset).lines(target, placement, spacing_scale)` -> one tuple
-of runs per layer, each run a (2, 2) array [start, end] in painter m:
+`Hatching(sigma, thresholds, layers, min_length, max_gap, inset, gap_spread, gap_seed).lines(target, placement,
+spacing_scale)` -> one tuple of runs per layer, each run a (2, 2) array [start, end] in painter m:
 1. Tone: the target darkness blurred with sigma `sigma` (m on the paper), `BlurredTone.blur` (normalised Gaussian,
    nothing assumed beyond the image edge).
 2. Levels: level k (0-based) is the region where the blurred darkness is at or above `thresholds[k]`; the thresholds
    ascend, so the regions are nested. `levels` gives, per pixel, the number of thresholds at or below its blurred
    darkness (0: paper).
 3. Layer lines: a `HatchLayer` is the lines at the view angle `angle_deg` (counter-clockwise from view right; view
-   right is image +x = painter +y, view up is image -y = painter -x) through the points at (k + `offset`) w (integer
-   k, w = `spacing` * `spacing_scale`) from the box centre across the lines, clipped to the box: consecutive lines
-   are w apart. Distinct offsets keep the layers' lines from all crossing at one point.
+   right is image +x = painter +y, view up is image -y = painter -x) through the points at (s_k + `offset`) w
+   (w = `spacing` * `spacing_scale`) from the box centre across the lines, clipped to the box. s_0 = 0 and the gaps
+   s_k - s_(k-1) = 1 + `gap_spread` u are at least 1, so consecutive lines are w to (1 + `gap_spread`) w apart; u in
+   [0, 1) are the draws of `numpy.random.default_rng((gap_seed, i, 0))` for k = 1, 2, ... (gap k is draw k - 1) and
+   of `default_rng((gap_seed, i, 1))` for k = -1, -2, ... (gap from s_(k+1) down to s_k), i the layer's index in
+   `layers`. The draws do not depend on w, so the spacing scale moves every line in proportion. With `gap_spread` 0
+   every gap is 1 (s_k = k) and the layers are periodic; superposed, eight periodic layers at multiples of 22.5
+   degrees form a regular lattice of star-shaped crossings, which non-periodic gaps remove. Distinct offsets keep the
+   layers' lines from all crossing at one point.
 4. Runs: each line is sampled every `SAMPLE_STEP` (m) at the centres of equal cells; a sample is inside when the
    blurred darkness there (bilinear between pixel centres, nearest beyond the outer centres) is at or above the layer
    level's threshold. A run is a maximal stretch of inside cells, from the first cell's start to the last cell's end.
@@ -48,10 +54,11 @@ class HatchLayer:
 
 class Hatching:
     def __init__(self, sigma: float, thresholds: tuple[float, ...], layers: tuple[HatchLayer, ...],
-                 min_length: float, max_gap: float, inset: float) -> None:
-        """`sigma`, `min_length`, `max_gap`, `inset`: m on the paper; `thresholds`: ascending darkness."""
-        if sigma <= 0.0 or min_length < 0.0 or max_gap < 0.0 or inset < 0.0:
-            raise ValueError("sigma must be positive and min_length, max_gap, inset non-negative")
+                 min_length: float, max_gap: float, inset: float, gap_spread: float, gap_seed: int) -> None:
+        """`sigma`, `min_length`, `max_gap`, `inset`: m on the paper; `thresholds`: ascending darkness;
+        `gap_spread` (>= 0) and `gap_seed`: the line gaps of step 3."""
+        if sigma <= 0.0 or min_length < 0.0 or max_gap < 0.0 or inset < 0.0 or gap_spread < 0.0:
+            raise ValueError("sigma must be positive and min_length, max_gap, inset, gap_spread non-negative")
         if len(thresholds) == 0 or any(b <= a for a, b in zip(thresholds, thresholds[1:])):
             raise ValueError(f"thresholds {thresholds} must be non-empty and ascending")
         for layer in layers:
@@ -64,6 +71,8 @@ class Hatching:
         self.min_length = min_length
         self.max_gap = max_gap
         self.inset = inset
+        self.gap_spread = gap_spread
+        self.gap_seed = gap_seed
 
     def tone(self, target: TargetImage, placement: GlyphPlacement) -> np.ndarray:
         """(H, W) float64 blurred target darkness."""
@@ -85,31 +94,36 @@ class Hatching:
         m_per_px = placement.size / side
         height, width = target.shape
         out = []
-        for layer in self.layers:
+        for index, layer in enumerate(self.layers):
             w = layer.spacing * spacing_scale  # m
             runs = []
-            for a, b in self._layer_lines(layer.angle_deg, w, layer.offset, width, height, m_per_px):
+            for a, b in self._layer_lines(layer.angle_deg, w, layer.offset, index, width, height, m_per_px):
                 for start, end in self._runs(tone, self.thresholds[layer.level], a, b, m_per_px):
                     runs.append(placement.to_painter(np.array([start, end]) / side))
             out.append(tuple(runs))
         return tuple(out)
 
-    @staticmethod
-    def _layer_lines(angle_deg: float, spacing_m: float, offset: float, width: int, height: int,
+    def steps(self, index: int, count: int) -> np.ndarray:
+        """(2 count + 1,) s_k for k = -count ... count of the layer at `index` (module docstring, step 3)."""
+        up = np.cumsum(1.0 + self.gap_spread * np.random.default_rng((self.gap_seed, index, 0)).random(count))
+        down = np.cumsum(1.0 + self.gap_spread * np.random.default_rng((self.gap_seed, index, 1)).random(count))
+        return np.concatenate([-down[::-1], [0.0], up])
+
+    def _layer_lines(self, angle_deg: float, spacing_m: float, offset: float, index: int, width: int, height: int,
                      m_per_px: float) -> list[tuple[np.ndarray, np.ndarray]]:
-        """Lines at `angle_deg`, `spacing_m` apart, offset by `offset` spacings from the centre, clipped to the image
-        box [0, width] x [0, height] px: (start, end) image px, in ascending k, each in the line direction (module
-        docstring, step 3)."""
+        """Lines at `angle_deg`, spacing_m (s_k + `offset`) from the centre (`steps` of the layer at `index`),
+        clipped to the image box [0, width] x [0, height] px: (start, end) image px, in ascending k, each in the line
+        direction (module docstring, step 3)."""
         angle = np.radians(angle_deg)
         direction = np.array([np.cos(angle), -np.sin(angle)])  # image (x, y); view up is image -y
         normal = np.array([np.sin(angle), np.cos(angle)])
         centre = np.array([width / 2.0, height / 2.0])
         spacing = spacing_m / m_per_px
         reach = 0.5 * float(np.hypot(width, height))
-        count = int(np.floor(reach / spacing)) + 1
+        count = int(np.floor(reach / spacing)) + 1  # every gap is at least one spacing, so s_count >= count
         lines = []
-        for k in range(-count, count + 1):
-            base = centre + (k + offset) * spacing * normal
+        for s in self.steps(index, count):
+            base = centre + (s + offset) * spacing * normal
             clipped = Hatching._clip(base, direction, -np.inf, np.inf, width, height)
             if clipped is not None:
                 lines.append((base + clipped[0] * direction, base + clipped[1] * direction))

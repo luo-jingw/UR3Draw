@@ -64,6 +64,8 @@ class SketchSettings:
     layers: tuple[HatchLayer, ...]  # hatch layers; `HatchLayer.level` indexes `tone_thresholds`
     min_hatch_length: float  # m, shorter hatch runs are dropped
     max_hatch_gap: float  # m, gaps along a hatch line up to this length are bridged
+    hatch_gap_spread: float  # line gaps of a hatch layer are 1 to 1 + this times its spacing (`Hatching`)
+    hatch_gap_seed: int  # seed of the gap draws (`Hatching`)
     max_strokes: int  # largest number of strokes (contours + hatch runs) of a plan
     max_mark_diameter: float  # m, largest pencil mark diameter the settings accept
     min_spacing_factor: float  # smallest layer spacing as a multiple of the pencil's mark diameter
@@ -83,7 +85,7 @@ class SketchSettings:
                     HatchLayer(level=5, angle_deg=112.5, spacing=0.0012, offset=0.41),
                     HatchLayer(level=6, angle_deg=67.5, spacing=0.0012, offset=0.792),
                     HatchLayer(level=7, angle_deg=157.5, spacing=0.0012, offset=0.174)),
-            min_hatch_length=0.002, max_hatch_gap=0.001, max_strokes=450, max_mark_diameter=0.000625,
+            min_hatch_length=0.002, max_hatch_gap=0.001, hatch_gap_spread=0.5, hatch_gap_seed=0, max_strokes=1500, max_mark_diameter=0.000625,
             min_spacing_factor=2.0, force=8.0,
             motion=MotionSettings(spacing=0.001, travel_step=0.004, lift_height=0.003, approach_height=0.001,
                                   approach_step=0.001, plunge_step=0.001, rise_step=0.001, dwell_steps=0,
@@ -124,7 +126,8 @@ class SketchPlanner:
         self.contours = ContourLines(settings.line_map, settings.contour_tolerance, settings.min_contour_length)
         self.min_gap = settings.min_spacing_factor * mark
         self.hatching = Hatching(settings.tone_sigma, settings.tone_thresholds, settings.layers,
-                                 settings.min_hatch_length, settings.max_hatch_gap, pencil.tip_radius)
+                                 settings.min_hatch_length, settings.max_hatch_gap, pencil.tip_radius,
+                                 settings.hatch_gap_spread, settings.hatch_gap_seed)
 
     def plan(self, target: TargetImage, placement: GlyphPlacement) -> SketchStrokes:
         budget = self.settings.max_strokes

@@ -1495,7 +1495,10 @@ most 0.0001 for the rule-based plans, and the optimiser lowers the correlation a
 target on average; at 600 strokes the web of long lines across the lit table remains on still_life_005. The highlights
 stay almost empty (share of drawn darkness where the target blurred at 2 mm is below 0.15: 0.0045 / 0.0024 / 0.0025
 against 0.0021–0.0023), so the lines cross mid-tones such as the lit table (0.20–0.25), not highlights. On the arm
-(8 targets at 450) the optimised tone equals its replay tone (|ΔMAE| ≤ 0.0004 at 2 mm).
+(8 targets at 450) the optimised tone equals its replay tone (|ΔMAE| ≤ 0.0004 at 2 mm). On the six darker image
+files of `image_copy_v1` at 450 strokes the trade is larger: MAE falls from 0.267–0.482 to 0.083–0.241, but r at 2 mm
+falls from 0.738–0.976 to 0.054–0.934 (Vermeer 0.880 → 0.264, rocket 0.818 → 0.054) and the outside share is
+0.054–0.359.
 
 ## Impact
 
@@ -1506,7 +1509,8 @@ Optimised plans match the tone better but can stop reading as a hatched sketch o
 `docs/sketch_planning.md` → Stroke optimiser, Settings grid; `runs/sketch/deterministic/phase5/final/`,
 `runs/sketch/deterministic/grid_tables.md` (outside share);
 `data/generated/ur3/sketch_deterministic/still_life_{012,002}_opt.canonical.h5`,
-`runs/sketch/deterministic/video/still_life_012_opt.mp4`.
+`runs/sketch/deterministic/video/still_life_012_opt.mp4`; `runs/sketch/image_copy/replay_450_opt/`
+(`docs/sketch_planning.md` → Image-file targets).
 
 ## Hypotheses
 
@@ -1556,5 +1560,54 @@ The one-row depth lead is shorter than the controller's lag in z at plunges and 
 
 Executed − planned depth against row offset from each plunge and rise, at depth leads of 1, 2 and 3 rows; arm − replay
 MAE of a few rule-based copies.
+
+## Resolution
+
+# ISSUE-047
+
+Status: open
+
+Area: rule-based hatching of dark targets under the stroke budget (`ur3_draw/sketch_planning/hatching.py`,
+`sketch_planner.py`)
+
+## Observation
+
+On image files darker than the still lifes (`image_copy_v1`, mean darkness 0.49–0.74) the 450-stroke default draws
+far too light: drawn mean darkness 0.12–0.35, blurred MAE 0.267–0.482 and r 0.738–0.976 at 2 mm. Dark areas get the
+hatching of all eight levels at the spacing scale that fits the budget, i.e. eight directions at wide spacing that
+cross in regular star-shaped knots; the result reads as a mechanical mesh rather than hatching. At 900 strokes the
+drawn mean is 0.25–0.59, MAE 0.087–0.299 and r 0.865–0.974; the Vermeer figure, the cat, the cup and the cameraman
+read clearly, while the rocket photograph (92 % of pixels at darkness ≥ 0.6) stays an even mesh (r 0.865). With 900
+strokes on the Vermeer target, 4 or 6 levels give r 0.758 / 0.911 against 0.952 for 8. On the arm the Vermeer copy
+gives MAE 0.487 / r 0.884 at 450 strokes and 0.288 / 0.947 at 900 (replay 0.482 / 0.880 and 0.280 / 0.952). These
+runs used periodic layers. With the current defaults (1,500 strokes, non-periodic line gaps, spread 0.5) the six
+targets stop at the minimum gap with 820–1,478 strokes; the Vermeer copy draws 0.55 against 0.72 (arm MAE 0.164, r
+0.952), the rocket photograph reaches r 0.857, and isolated star-shaped crossings of the eight directions remain in
+the dark regions although the periodic lattice is gone.
+
+## Impact
+
+A copy of an arbitrary picture with large dark areas stays lighter than the picture at the minimum gap, and its dark
+areas look unlike hand hatching at every budget tested.
+
+## Evidence
+
+`docs/sketch_planning.md` → Image-file targets, Gap spread and 1,500 strokes; `runs/sketch/image_copy/replay_450/`,
+`replay_900/`, `replay_vermeer_900_l4/`, `replay_vermeer_900_l6/`, `replay_default/`, `contact_sheet_450_900.png`,
+`contact_sheet_default.png`, `gap_spread_crops.png`, `video/vermeer_{450,900}.mp4`, `video1500/`;
+`data/generated/ur3/sketch_image_copy/`, `data/generated/ur3/sketch_1500/`.
+
+## Hypotheses
+
+One spacing scale for every layer spreads the budget over eight directions in the dark areas; each straight stroke
+adds one line, so the drawable darkness per stroke is fixed by the line length and mark width. Fewer directions at
+closer spacing in the darkest levels, or strokes that fold back and forth inside a region (OPT-023), would put more
+graphite into the dark areas per stroke.
+
+## Next Experiment
+
+On `image_copy_v1` at 450 and 900 strokes: (a) zigzag hatch strokes within one layer region, (b) the darkest levels
+drawn as closer spacing of the first four directions instead of new directions; drawn mean, MAE and r at 2 mm, and
+raw crops of the dark areas.
 
 ## Resolution

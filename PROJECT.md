@@ -134,6 +134,11 @@ Rules that apply only to this project, in addition to `AGENTS.md`.
   - UR3 MJCF and meshes: BSD-3-Clause (`assets/ur3/LICENSE`, UR ROS2 description). RealSense D435i model: Apache 2.0
     (MuJoCo Menagerie).
   - DH AG-105-145 meshes: no licence stated by the manufacturer download or by the converting package.
+  - Sketch image files (`data/sketch_targets/image_copy_v1`, `runs/sketch/image_copy/make_targets.py`): Vermeer's
+    Girl with a Pearl Earring, 1280 × 1516 px from Wikimedia Commons, public domain, kept in
+    `data/sketch_sources/vermeer/` with its download URL and SHA-256 in `SOURCE.json`; the scikit-image 0.26.0 sample
+    photographs are read where the package installs them: chelsea, coffee and camera CC0, astronaut and rocket public
+    domain.
 
 ## Onboarding
 
@@ -297,8 +302,11 @@ What a new contributor must read or know before making the first change.
     from the headlight.
   - `BlurredTone.compare` takes about 0.46 s per 800 × 800 pair at σ 2 / 4 / 8 mm, almost all of it Gaussian blurs;
     `scripts/check_blurred_tone.py` writes `runs/sketch/phase3/` in about 33 s.
-  - Sketch planning (`docs/sketch_planning.md`): plans are deterministic (no random draws), and so are the arm
-    episodes written from them (two processes give bitwise-equal files). Plan, build and replay of one target take
+  - Sketch planning (`docs/sketch_planning.md`): plans are deterministic (the hatch line gaps come from numpy
+    generators with the fixed seed `hatch_gap_seed`), and so are the arm episodes written from them (two processes
+    gave bitwise-equal files with the planner of `fab74ee`). The default budget is 1,500 strokes; at it a whole copy of
+    an image file can reach 62k rows, 285 s on the arm, 24.5 GiB peak RSS and 2.9 GB on disk, so two such runs at once
+    need most of the 60 GB of RAM. Plan, build and replay of one target take
     about 3.1 s; the 24-target replay takes about 65 s with 6 processes on a loaded machine. Phase 4 scratch tools are
     in `runs/sketch/phase4/scripts/`; the crop of `paper_tone` to the drawing box and the resampling of the target are
     `SketchBox` (`ur3_draw/sketch_planning/sketch_episode.py`).
@@ -314,6 +322,10 @@ What a new contributor must read or know before making the first change.
     `data/generated/ur3/sketch_phase6/`, `data/generated/ur3/sketch_video/` and `runs/sketch/phase5/baseline/plans.npz`
     hold plans and episodes of the earlier jittered hatching; the scratch tools in `runs/sketch/video/` resample the
     target with PIL bilinear, so their stored scores differ slightly from `SketchBox` scores.
+    `data/generated/ur3/sketch_image_copy/` (2.9 GB) holds the arm copies of the Vermeer target at 450 and 900 strokes
+    with periodic hatch layers (`docs/sketch_planning.md` → Image-file targets); `data/generated/ur3/sketch_1500/`
+    (5.4 GB) the copies of still_life_012, still_life_002 and the Vermeer target at the current defaults (Gap spread
+    and 1,500 strokes).
   - `StrokeOptimizer` (`OptimizerSettings.default()`): about 38 s per target at 450 strokes on one core
     (`OMP_NUM_THREADS=1`); 24 targets × 3 budgets take about 450 s with 12 workers. Its `builder_force` must equal the
     force given to `SketchTargetBuilder`. Phase 5 scratch tools: `runs/sketch/phase5/scripts/`.
