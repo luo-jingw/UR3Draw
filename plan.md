@@ -217,7 +217,7 @@ Constraints checked against this goal:
 
 ## Phase 1
 
-Phase Status: pending
+Phase Status: active
 
 Round: 1
 
@@ -259,7 +259,7 @@ None.
 
 ## Phase 2
 
-Phase Status: pending
+Phase Status: active
 
 Round: 1
 
@@ -294,7 +294,7 @@ None.
 
 ## Phase 3
 
-Phase Status: pending
+Phase Status: active
 
 Round: 1
 
