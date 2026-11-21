@@ -211,6 +211,9 @@ What a new contributor must read or know before making the first change.
     `grid_table.py`, `compare_tables.py`, `arm_tables.py`, `glyph_images.py`, `plan_arrays.py`; `CODE_ROOT` points
     `plan_arrays.py` at a worktree for baselines). Per configuration and box (50 characters × 4 sources): glyph shapes
     85–308 s, `ends` 59–253 s, `contact` 60–301 s; replays 10–36 s per 50-character process.
+  - Small-text tools (gitignored scratch): `runs/brush_model_eval/poem/` (`write_poem.py`: several characters in
+    one episode; `poem_video.py`). The 25 mm poem episode `data/generated/ur3/poem/jingyesi_25mm_1cms.canonical.h5`
+    (466 MB) is kept as the source of the report video.
   - Arm runs of 20 characters at 7 cm take 66 s per process with 8 at once on an idle machine; the canonical files
     take 41.6 KB per row (5.09 GB for 122,452 rows).
   - `BrushInk` and `GlyphPlanner` build their models with `build_footprint_model(config, INK_SUBSTEP_DT)`

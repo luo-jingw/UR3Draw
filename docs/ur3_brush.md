@@ -2310,6 +2310,36 @@ episodes with 16 workers. Canonical files: 11.0 GB for the 262,339 zero-twist ro
 pen and brush files; all were removed after measuring, their measures are in `zero/`, `twist/`, `small/`, `regress/`
 and `bitwise/`.
 
+#### Small text: a poem at a 25 mm box
+
+Measured on 2026-11-20, MuJoCo 3.17.0, EGL on the RTX 5090, code at `aef5f8e`. Tools (gitignored scratch):
+`runs/brush_model_eval/poem/write_poem.py` builds one `BrushPlan` for every character
+(`GlyphPlanner(...).builder.build` with a list of (glyph, placement)) with the dragged brush, the naive planner,
+technique `ends` and the contact path, and runs it as one episode; `poem_video.py` renders it. Text:
+床前明月光疑是地上霜举头望明月低头思故乡 in LXGW WenKai, 4 columns of 5 written right to left, em box 25 mm,
+column pitch 34 mm, row pitch 29 mm, the block centred on the canvas centre. Lift height 15 mm: 45 mm adds 2,448
+travel rows and leaves the replay ink unchanged.
+
+Ideal tracking at the adopted motion (`write_glyphs.py --replay-only`, the 16 distinct characters), mean glyph IoU:
+0.799 at 20 mm, 0.846 at 25 mm, 0.871 at 30 mm, 0.895 at 40 mm.
+
+Arm, whole text as one episode; whole-text IoU of `arrays/paper_mask` against the glyph raster (ideal-tracking
+replay of the same plan in parentheses):
+
+| Sample spacing (speed) | Depth lead 0 | Depth lead 1 | Depth lead 2 | Rows |
+|---|---|---|---|---|
+| 2 mm (4 cm/s) | 0.596 (0.845) | 0.640 | — | 7,073 |
+| 1 mm (2 cm/s) | 0.754 (0.875) | 0.790 | 0.797 | 8,274 |
+| 0.5 mm (1 cm/s) | — | 0.841 (0.886) | 0.834 | 10,667 |
+
+- At 2 mm spacing and no lead, the planned depth on pressed rows has mean 1.06 mm (median 1.00, p95 1.66); executed
+  minus planned depth has mean −0.18 mm (p5 −0.83, p95 +0.32); the pen-down tip error has mean 1.38 mm. Strokes come
+  out thin, and dots and short strokes break.
+- At 0.5 mm spacing and lead 1: pen-down tip error mean 0.89 mm (max 6.5 mm); per-character IoU 0.794 (疑) to
+  0.889 (上), mean 0.844; 153 strokes; no IK non-convergence, contacts or limit violations.
+- Runtime: 20–24 s per arm process with 7 at once; the canonical file takes 43.7 KB per row (466 MB). The video's
+  ink rebuilt from the stored tip path and yaw matches `arrays/paper_mask` (0 differing px).
+
 ## Reproduction
 
 From the repository root (worktree: add `PYTHONPATH=<worktree>`):

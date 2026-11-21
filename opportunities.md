@@ -521,3 +521,34 @@ The report's yaw difference on twist and zero-twist episodes.
 
 A planner that emits twist (plan Phases 7–8) is merged.
 
+# OPT-019
+
+Status: proposed
+
+Area: brush planning motion (`ur3_draw/brush_planning/glyph_planner.py`)
+
+## Observation
+
+`ADOPTED_MOTION` (2 mm sample spacing, 4 cm/s, no depth lead) was chosen on 6–15 cm boxes. At a 25 mm box the
+planned press depth is about 1 mm and the arm's depth error (p5 −0.83 mm) thins and breaks strokes: whole-text IoU
+0.596 against 0.845 ideal. With 0.5 mm spacing and a depth lead of 1 row the arm reaches 0.841 against 0.886
+(`docs/ur3_brush.md` → Small text).
+
+## Opportunity
+
+Choose the sample spacing and the depth lead from the em box size or the planned depth, and let
+`scripts/write_glyphs.py` lay out several characters in one episode as `write_poem.py` does.
+
+## Expected Mechanism
+
+Hypothesis: the arm's depth and tip errors are roughly constant in millimetres, so the motion must slow down as the
+strokes get thinner; a size-dependent motion keeps the arm-to-ideal IoU gap near the 7 cm value at every size.
+
+## Required Evidence
+
+Arm-to-ideal IoU gap over em sizes 25, 40, 70 and 150 mm at two or three spacings and depth leads.
+
+## Promotion Condition
+
+Small or multi-character text becomes a target of the plan.
+
