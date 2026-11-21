@@ -672,22 +672,26 @@ Area: sketch planning motion (`ur3_draw/sketch_planning/`)
 ## Observation
 
 A default whole copy draws about 14 m of line in 441 strokes over about 20.5k rows (rows every 1 mm, travel share
-0.15); graphite is deposited per sliding length, so the tone does not depend on the row spacing
-(`docs/sketch_planning.md`, `docs/ur3_pencil.md`).
+0.15); graphite is deposited per sliding length, so the replay tone does not depend on the row spacing
+(`docs/sketch_planning.md`, `docs/ur3_pencil.md`). At 2 mm per row the replay tone is unchanged (MAE +0.0004 to
++0.0021) with 31–38 % fewer rows and about 40 % less arm time, but on the arm (8 targets) the arm − replay MAE gap
+doubles (+0.0089 against +0.0049), the mean tip error rises from 1.50 to 2.27 mm and pen-down coverage falls from
+0.986 to 0.889 (`docs/sketch_planning.md` → Arm).
 
 ## Opportunity
 
-Join neighbouring hatch runs into zigzag strokes (more drawn length per stroke at the same budget), draw at 2 mm per
-row, and choose the spacing per target.
+Join neighbouring hatch runs into zigzag strokes (more drawn length per stroke at the same budget), and draw at 2 mm
+per row once the arm's xy tracking keeps up with it.
 
 ## Expected Mechanism
 
-Hypothesis: zigzags raise the darkness reachable within a budget, and 2 mm rows halve episode length without changing
-the tone, as long as the arm's depth tracking holds at the higher speed.
+Hypothesis: zigzags raise the darkness reachable within a budget; the 2 mm loss comes from the arm cutting between
+sparser targets, so a tighter tracking setting keeps the arm tone at half the rows.
 
 ## Required Evidence
 
-Replay scores, strokes and rows with and without zigzags; arm depth error and scores at 1 and 2 mm per row.
+Replay scores, strokes and rows with and without zigzags; tip error, coverage and arm − replay MAE at 1.5 and 2 mm per
+row with the tracking change.
 
 ## Promotion Condition
 
@@ -722,3 +726,32 @@ Step time and loss with FFT blurs; air rows after re-ordering; raw crops of free
 
 Batch generation of optimised sketches, or a request for a freer line style.
 
+# OPT-025
+
+Status: proposed
+
+Area: pencil sketch episodes (`scripts/write_sketches.py`)
+
+## Observation
+
+A whole-copy episode at the defaults is about 21k rows, 0.86–1.07 GB and 90–120 s on the arm; camera images are
+98.6 % of the bytes (about 47 KB per row) and the episode holds them in memory (7.9–9.8 GiB peak RSS).
+
+## Opportunity
+
+Smaller camera streams for sketch episodes: compressed storage, lower resolution or a lower camera rate than the
+control rate.
+
+## Expected Mechanism
+
+Hypothesis: camera streams set the disk and memory cost of batch generation, so shrinking them cuts both by about the
+same factor without changing the arm or the tone.
+
+## Required Evidence
+
+File size, peak RSS and write time with each storage choice on one whole copy; the images a policy would read
+(pixel differences at the policy's input resolution).
+
+## Promotion Condition
+
+Batch generation of sketch episodes for training data.

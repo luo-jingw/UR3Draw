@@ -298,15 +298,21 @@ What a new contributor must read or know before making the first change.
   - `BlurredTone.compare` takes about 0.46 s per 800 × 800 pair at σ 2 / 4 / 8 mm, almost all of it Gaussian blurs;
     `scripts/check_blurred_tone.py` writes `runs/sketch/phase3/` in about 33 s.
   - Sketch planning (`docs/sketch_planning.md`): plan, build and replay of one target take about 3 s; the 24-target
-    replay takes about 40 s with 6 processes. Phase 4 scratch tools are in `runs/sketch/phase4/scripts/` (the crop of
-    `paper_tone` to the drawing box and the bilinear resampling of the target live there and in
-    `runs/sketch/video/copy_episode.py`).
-  - Whole-copy arm episodes at the default settings take 18–24k rows, 61–84 s each on the arm at about 290 steps/s,
-    about 0.9 GB per episode on disk and about 8.5 GB of RAM while the episode's images are held. Copy and video tools:
-    `runs/sketch/video/` (`value_scale.py`, `pencil_video.py`, `copy_episode.py`, `copy_video.py`); episodes in
-    `data/generated/ur3/sketch_video/`.
+    replay takes about 40 s with 6 processes. Phase 4 scratch tools are in `runs/sketch/phase4/scripts/`; the crop of
+    `paper_tone` to the drawing box and the resampling of the target are `SketchBox`
+    (`ur3_draw/sketch_planning/sketch_episode.py`).
+  - Sketch episodes: `scripts/write_sketches.py` (`docs/sketch_planning.md` → Episodes) and
+    `scripts/sketch_episode_video.py`. `--replay-only` takes about 0.9 GB RSS per process; 24 targets at the defaults
+    take 55–107 s per process with 16 in parallel. On the arm, a rule-based whole copy is 18–23k rows, 90–120 s,
+    0.86–1.07 GB on disk and 7.9–9.8 GiB peak RSS; an optimised one 26–30k rows, 112–163 s plus 39–52 s of
+    optimisation, 1.24–1.46 GB and 11.4–13.5 GiB. Both take 486 MiB of GPU memory and about 47 KB per row (98.6 %
+    camera images); two arm processes run at 178–272 steps/s each. The video script takes 6–8 min and about 1.0 GB RSS
+    per whole copy at `--every 10`. Phase 6 scratch tools: `runs/sketch/phase6/scripts/`; kept episodes:
+    `data/generated/ur3/sketch_phase6/` (2.1 GB). The earlier scratch tools in `runs/sketch/video/`
+    (`value_scale.py`, `pencil_video.py`, `copy_episode.py`, `copy_video.py`; episodes in
+    `data/generated/ur3/sketch_video/`) resample the target with PIL bilinear, so their stored scores differ slightly
+    from `SketchBox` scores.
   - `StrokeOptimizer` (`OptimizerSettings.default()`): about 39 s per target at 450 strokes on one core
     (`OMP_NUM_THREADS=1`); the Phase 5 run of 24 targets × 3 budgets took 447 s with 12 workers. Its
-    `builder_force` must equal the force given to `SketchTargetBuilder`. Optimised whole copies on the arm take
-    23–26k rows and 76–88 s (`runs/sketch/video/copy_episode.py --optimize`). Phase 5 scratch tools and the
+    `builder_force` must equal the force given to `SketchTargetBuilder`. Phase 5 scratch tools and the
     rule-based baseline dump: `runs/sketch/phase5/scripts/`, `runs/sketch/phase5/baseline/plans.npz`.

@@ -1,6 +1,6 @@
 # Plan
 
-Plan Status: approved
+Plan Status: completed
 
 # Problem
 
@@ -167,7 +167,10 @@ Constraints checked against this goal:
   penalty and the timing, and `StrokeOptimizer.predict` gives the optimiser's rendered darkness.
 - `RowPlan` (Protocol in `plan_replay.py`): `targets_burger`, `depth`, `yaw`; `PlanInkReplay.replay(plan: RowPlan,
   ink)`.
-- `SketchEpisodeFactory(planner, builder, replay_ink, rig).make(job, target) -> SketchEpisode`.
+- `SketchJob(index, target, size, optimize)`: the target name, the drawing box side and whether the strokes are
+  optimised. `SketchEpisodeFactory(cell, planner, builder, replay_ink, rig, optimizer=None).make(job, target) ->
+  SketchEpisode`: the `Workcell` gives the painter frame and paper geometry for the drawing box; `SketchBox` crops the
+  box from the paper raster and resamples the target to it for the stored scores.
 
 ## Inputs
 
@@ -439,7 +442,7 @@ Phase 4.
 
 ## Phase 6
 
-Phase Status: active
+Phase Status: completed
 
 Round: 4
 
@@ -454,7 +457,7 @@ Sketch episodes on the arm with the target and the scores stored, a small settin
 
 ### Structures
 
-`SketchJob`, `SketchEpisode`, `SketchEpisodeFactory`.
+`SketchJob`, `SketchEpisode`, `SketchBox`, `SketchEpisodeFactory`.
 
 ### Affected Modules
 
