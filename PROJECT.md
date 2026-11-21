@@ -145,6 +145,9 @@ Rules that apply only to this project, in addition to `AGENTS.md`.
 What a new contributor must read or know before making the first change.
 
 - `plan.md` holds the current plan; measured results go to `docs/`.
+- Project skills (`.claude/skills/`): `sketch-copy` (image → pencil copy on the arm → video) and `brush-write`
+  (characters or a text → brush writing on the arm → video). `scripts/video_speed_badge.py` burns the playback speed
+  into the top-right corner of a video; every published video carries it.
 - The project `.venv` is an editable install of the main checkout. Code run from a git worktree needs
   `PYTHONPATH=<worktree root>` to import the worktree's packages. `.venv` has no matplotlib; figures are drawn with
   Pillow.
