@@ -734,8 +734,8 @@ Area: pencil sketch episodes (`scripts/write_sketches.py`)
 
 ## Observation
 
-A whole-copy episode at the defaults is about 21k rows, 0.86–1.07 GB and 90–120 s on the arm; camera images are
-98.6 % of the bytes (about 47 KB per row) and the episode holds them in memory (7.9–9.8 GiB peak RSS).
+A whole-copy episode at the defaults is about 21k rows, 0.86–1.07 GB and 90–120 s on the arm; the two camera
+streams are 98.6 % of the bytes of still_life_012 (about 47 KB per row) and the episode holds them in memory (7.9–9.8 GiB peak RSS).
 
 ## Opportunity
 

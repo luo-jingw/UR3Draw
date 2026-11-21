@@ -305,8 +305,8 @@ What a new contributor must read or know before making the first change.
     `scripts/sketch_episode_video.py`. `--replay-only` takes about 0.9 GB RSS per process; 24 targets at the defaults
     take 55–107 s per process with 16 in parallel. On the arm, a rule-based whole copy is 18–23k rows, 90–120 s,
     0.86–1.07 GB on disk and 7.9–9.8 GiB peak RSS; an optimised one 26–30k rows, 112–163 s plus 39–52 s of
-    optimisation, 1.24–1.46 GB and 11.4–13.5 GiB. Both take 486 MiB of GPU memory and about 47 KB per row (98.6 %
-    camera images); two arm processes run at 178–272 steps/s each. The video script takes 6–8 min and about 1.0 GB RSS
+    optimisation, 1.24–1.46 GB and 11.4–13.5 GiB. Both take 486 MiB of GPU memory and about 47 KB per row (camera
+    images are 98.6 % of still_life_012); two arm processes run at 178–272 steps/s each. The video script takes 6–8 min and about 1.0 GB RSS
     per whole copy at `--every 10`. Phase 6 scratch tools: `runs/sketch/phase6/scripts/`; kept episodes:
     `data/generated/ur3/sketch_phase6/` (2.1 GB). The earlier scratch tools in `runs/sketch/video/`
     (`value_scale.py`, `pencil_video.py`, `copy_episode.py`, `copy_video.py`; episodes in
