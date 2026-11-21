@@ -24,8 +24,10 @@ the direction zones of the target (`DirectionZones`, `hatch_directions.py`):
    level's threshold and the pixel holding the cell centre belongs to the zone. A run is a maximal stretch of inside
    cells, from the first cell's start to the last cell's end.
    Gaps between two runs no longer than `max_gap` are bridged (the runs join); runs shorter than `min_length` are
-   then dropped; each kept run is shortened by `inset` at both ends (the pencil's tip radius: the mark of a line
-   extends that far beyond its end points), and runs of `2 inset` or less vanish.
+   then dropped; each kept run is shortened by `inset` (the pencil's tip radius: the mark of a line extends that far
+   beyond its end points) at each end where it leaves its tone region or meets the image box, and kept at full
+   length where it meets its zone's border, so that the lines of neighbouring zones meet there instead of both
+   stopping short; runs no longer than their two shortenings vanish.
 Runs are listed zone by zone (ascending label), line by line in ascending k, along each line in the line direction.
 
 Placement: the target's longer side spans the placement's box, one pixel = `placement.size` / max(H, W) m; image
@@ -46,6 +48,7 @@ from ur3_draw.sketch_planning.hatch_directions import DirectionZones
 
 SAMPLE_STEP: float = 0.0001  # m, sample cell length along a hatch line
 PIXEL_CENTRE: float = 0.5  # px, offset of a pixel centre from its corner
+BOX_EDGE_PX: float = 1e-6  # px, a line end this close to the image box edge lies on it
 
 
 @dataclass(frozen=True)
@@ -161,11 +164,12 @@ class Hatching:
         t = (np.arange(cells) + 0.5) * cell
         points = a[None, :] + t[:, None] * u[None, :]
         coords = np.vstack([points[:, 1] - PIXEL_CENTRE, points[:, 0] - PIXEL_CENTRE])  # (row, column)
-        inside = map_coordinates(tone, coords, order=1, mode="nearest") >= threshold
+        in_tone = map_coordinates(tone, coords, order=1, mode="nearest") >= threshold
         height, width = labels.shape
         rows = np.clip(np.floor(points[:, 1]).astype(np.int64), 0, height - 1)
         cols = np.clip(np.floor(points[:, 0]).astype(np.int64), 0, width - 1)
-        inside &= labels[rows, cols] == zone
+        in_zone = labels[rows, cols] == zone
+        inside = in_tone & in_zone
         if not inside.any():
             return []
         edges = np.flatnonzero(np.diff(np.r_[0, inside.astype(np.int8), 0]))
@@ -176,9 +180,23 @@ class Hatching:
                 bridged[-1][1] = e
             else:
                 bridged.append([s, e])
-        kept = [(s + self.inset, e - self.inset) for s, e in bridged
-                if e - s >= self.min_length and e - s > 2.0 * self.inset]
+        kept = []
+        for s, e in bridged:
+            first, after = int(round(s / cell)), int(round(e / cell))  # first cell of the run, first cell after it
+            head = self.inset if self._tone_end(in_zone, first - 1, a, width, height) else 0.0
+            tail = self.inset if self._tone_end(in_zone, after, b, width, height) else 0.0
+            if e - s >= self.min_length and e - s > head + tail:
+                kept.append((s + head, e - tail))
         return [(a + s * u, a + e * u) for s, e in kept]
+
+    @staticmethod
+    def _tone_end(in_zone: np.ndarray, cell: int, line_end: np.ndarray, width: int, height: int) -> bool:
+        """Whether a run bounded by `cell` (the cell just outside it, -1 or len(in_zone) past the line's ends) ends
+        at its tone region or the image box rather than at its zone's border (module docstring, step 4)."""
+        if 0 <= cell < in_zone.shape[0]:
+            return bool(in_zone[cell])
+        x, y = float(line_end[0]), float(line_end[1])
+        return x <= BOX_EDGE_PX or y <= BOX_EDGE_PX or x >= width - BOX_EDGE_PX or y >= height - BOX_EDGE_PX
 
     @staticmethod
     def _clip(base: np.ndarray, direction: np.ndarray, t0: float, t1: float, width: float,

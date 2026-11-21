@@ -170,8 +170,9 @@ centre within `contour_tolerance` of the result) and dropped when its simplified
    superposed into a regular lattice of star-shaped crossings in the dark regions (Gap spread and 1,500 strokes).
 3. Runs: each line is sampled every 0.1 mm; a sample is inside when the bilinear blurred darkness is at least the layer
    level's threshold and the sample's pixel belongs to the zone; maximal inside stretches are runs. Gaps up to
-   `max_hatch_gap` are bridged, runs shorter than `min_hatch_length` dropped, and each run is shortened by the pencil's
-   `tip_radius` at both ends (the mark of a line extends that far beyond its end points).
+   `max_hatch_gap` are bridged, runs shorter than `min_hatch_length` dropped, and a run is shortened by the pencil's
+   `tip_radius` (the mark of a line extends that far beyond its end points) at each end where it leaves its tone
+   region or meets the image box; at its zone's border it keeps its full length, so neighbouring zones' lines meet.
 
 The runs are a deterministic function of the target and the settings (Measurements → Determinism).
 
@@ -1195,6 +1196,42 @@ alone, beside another user's processes):
 No IK non-convergence, contacts, speed violations or limit-band entries. Videos (`runs/sketch/hatchdir3/video/`):
 `still_life_012.mp4` at `--every 25` (50×), `still_life_002.mp4` at `--every 20` (40×), `vermeer.mp4` at `--every 30`
 (60×) with `--original`; every rebuild equals the stored `paper_tone` and scores.
+
+### Seams at zone borders
+
+A hatch line that crosses a zone border is two runs, one per zone, and both were shortened by the tip radius at the
+border, leaving a 0.6 mm gap; with the shallow presses at plunges and rises on the arm the gaps line up into white
+seams along every zone border (`runs/sketch/hatchdir2/white_seams_replay_vs_arm.png`). Runs are now shortened only
+where they leave their tone region or meet the image box, and kept at full length at their zone's border
+(Planner → Hatching, step 3), so the marks of the two sides meet. Crops before and after:
+`runs/sketch/hatchdir4/seam_replay_before_after.png` (replay) and `seam_arm_before_after.png` (arm); the seam in the
+backdrop band and the dashed breaks across the table hatching of `still_life_012` are closed in both.
+
+Defaults with this rule, 24 still lifes (`runs/sketch/hatchdir4/final_still_a`, `_b`): strokes 1,257
+(791–1,496), rows 45,170, MAE 0.050, r 0.969, drawn mean 0.406; two planning processes
+give bitwise-equal plans (69,111 arrays, `runs/sketch/hatchdir4/plans.npz`). Image files (`final_images`):
+
+| Target | Strokes | Spacing scale | Rows | MAE / r | Drawn mean |
+|---|---|---|---|---|---|
+| `girl_with_a_pearl_earring` | 1,486 | 1.886 | 49,992 | 0.279 / 0.947 | 0.436 |
+| `chelsea` | 1,493 | 1.407 | 49,366 | 0.104 / 0.965 | 0.436 |
+| `coffee` | 1,473 | 1.796 | 48,244 | 0.207 / 0.942 | 0.413 |
+| `camera` | 1,494 | 1.158 | 50,137 | 0.087 / 0.973 | 0.409 |
+| `astronaut` | 1,469 | 2.407 | 38,156 | 0.259 / 0.946 | 0.288 |
+| `rocket` | 1,444 | 1.407 | 64,184 | 0.161 / 0.830 | 0.574 |
+
+Arm (`data/generated/ur3/sketch_hatchdir4/`; the two still lifes in parallel, then the Vermeer target, beside another
+user's processes):
+
+| Target | Strokes | Rows | Replay MAE / r | Arm MAE / r | Arm drawn mean | Tip error mean / p95 | Run | Peak RSS | File |
+|---|---|---|---|---|---|---|---|---|---|
+| `still_life_012` | 1,491 | 44,294 | 0.079 / 0.994 | 0.088 / 0.994 | 0.310 | 1.38 / 1.66 mm | 247 s | 17.8 GiB | 2.08 GB |
+| `still_life_002` | 791 | 32,264 | 0.042 / 0.971 | 0.041 / 0.965 | 0.343 | 1.43 / 1.62 mm | 208 s | 13.3 GiB | 1.48 GB |
+| `girl_with_a_pearl_earring` | 1,486 | 49,992 | 0.279 / 0.947 | 0.292 / 0.946 | 0.422 | 1.43 / 2.06 mm | 300 s | 19.9 GiB | 2.32 GB |
+
+No IK non-convergence, contacts, speed violations or limit-band entries. Videos (`runs/sketch/hatchdir4/video/`):
+`still_life_012.mp4` (50×), `still_life_002.mp4` (40×), `vermeer.mp4` (60×, `--original`); every rebuild equals the
+stored `paper_tone` and scores.
 
 ## Image-file targets
 

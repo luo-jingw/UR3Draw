@@ -331,8 +331,9 @@ What a new contributor must read or know before making the first change.
     strokes (Gap spread and 1,500 strokes); `data/generated/ur3/sketch_hatchdir/` (8.8 GB) the copies with
     contour-tied directions and gap spread 0.5 (Contour-tied directions); `data/generated/ur3/sketch_hatchdir2/`
     (8.2 GB) the copies at gap spread 0 with a 3,500-stroke budget (Contour-tied directions → Gap spread with zones);
-    `data/generated/ur3/sketch_hatchdir3/` (5.8 GB) the copies at the current defaults (→ Budget 1,500 and larger
-    zones).
+    `data/generated/ur3/sketch_hatchdir3/` (5.8 GB) the copies before the zone-border rule (→ Budget 1,500 and
+    larger zones); `data/generated/ur3/sketch_hatchdir4/` (5.9 GB) the copies at the current defaults (→ Seams at
+    zone borders).
   - `StrokeOptimizer` (`OptimizerSettings.default()`): about 38 s per target at 450 strokes on one core
     (`OMP_NUM_THREADS=1`); 24 targets × 3 budgets take about 450 s with 12 workers. Its `builder_force` must equal the
     force given to `SketchTargetBuilder`. Phase 5 scratch tools: `runs/sketch/phase5/scripts/`.
