@@ -2,7 +2,8 @@
 
 `SketchTargetBuilder(canvas, pencil, motion, force).build(strokes)` lays out the strokes in order, each stroke as (UR3
 painter frame, z = paper top - press depth, one row per control step), with the press depth d = `pencil.depth_for
-(force)` (the holder's depth of the force, constant along every stroke):
+(F)` (the holder's depth of the force, constant along the stroke), F the stroke's own force `SketchStroke.force` when
+it has one and the builder's `force` when it is None:
 1. travel at `lift_height` above the paper to above the stroke's first point, `travel_step` per row (the plan starts
    there);
 2. descend to `approach_height`, `travel_step` per row; then to the paper top, `approach_step` per row;
@@ -52,7 +53,7 @@ class SketchTargetBuilder:
         self.pencil = pencil
         self.motion = motion
         self.force = force
-        self.press_depth = pencil.depth_for(force)
+        self.press_depth = pencil.depth_for(force)  # m, of strokes without their own force
 
     def build(self, strokes: SketchStrokes) -> SketchPlan:
         if not strokes.strokes:
@@ -65,15 +66,16 @@ class SketchTargetBuilder:
         for n, stroke in enumerate(strokes.strokes):
             xy = np.asarray(stroke.points, dtype=float)
             start, end = xy[0], xy[-1]
+            press = self.press_depth if stroke.force is None else self.pencil.depth_for(stroke.force)
             self._go(rows, owner, n, np.array([start[0], start[1], top + m.lift_height]), m.travel_step)
             self._go(rows, owner, n, np.array([start[0], start[1], top + m.approach_height]), m.travel_step)
             self._go(rows, owner, n, np.array([start[0], start[1], top]), m.approach_step)
-            self._go(rows, owner, n, np.array([start[0], start[1], top - self.press_depth]), m.plunge_step)
+            self._go(rows, owner, n, np.array([start[0], start[1], top - press]), m.plunge_step)
             for _ in range(m.dwell_steps):
                 rows.append(rows[-1].copy())
                 owner.append(n)
             for point in xy[1:]:
-                self._go(rows, owner, n, np.array([point[0], point[1], top - self.press_depth]), m.spacing)
+                self._go(rows, owner, n, np.array([point[0], point[1], top - press]), m.spacing)
             self._go(rows, owner, n, np.array([end[0], end[1], top + m.approach_height]), m.rise_step)
             self._go(rows, owner, n, np.array([end[0], end[1], top + m.lift_height]), m.travel_step)
         painter = np.array(rows)

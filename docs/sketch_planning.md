@@ -6,12 +6,15 @@ light and shade, each tone level adding one layer at its own direction, clipped 
 at or above that level. The number of strokes is capped by a stroke budget, hatch lines of a layer never come closer
 than twice the pencil's mark diameter, and a seeded jitter perturbs line positions, run angles and run ends. The row
 builder turns the strokes into one tool-tip target per control step for the pencil (`docs/ur3_pencil.md`). Drawing
-and target are compared after Gaussian blurring each (`BlurredTone`, `docs/blurred_tone.md`).
+and target are compared after Gaussian blurring each (`BlurredTone`, `docs/blurred_tone.md`). Under a stroke budget
+the stroke optimiser (section Stroke optimiser) moves the planned hatch strokes along and across their lines and gives
+each its own force so that the multi-scale blurred error against the target falls, with the number of strokes fixed.
 
 Files: `ur3_draw/sketch_planning/contour_lines.py` (`ContourLines`), `hatching.py` (`Hatching`, `HatchLayer`,
 `HatchJitter`), `stroke_order.py` (`StrokeOrder`), `sketch_planner.py` (`SketchSettings`, `SketchStroke`,
-`SketchStrokes`, `SketchPlanner`), `sketch_target_builder.py` (`SketchTargetBuilder`, `SketchPlan`), `__init__.py`
-(exports); `ur3_draw/brush_planning/plan_replay.py` (`RowPlan`, `PlanInkReplay`).
+`SketchStrokes`, `SketchPlanner`), `sketch_target_builder.py` (`SketchTargetBuilder`, `SketchPlan`),
+`stroke_optimizer.py` (`OptimizerSettings`, `StrokeOptimizer`, `OptimizedStrokes`), `__init__.py` (exports);
+`ur3_draw/brush_planning/plan_replay.py` (`RowPlan`, `PlanInkReplay`).
 
 ## Interfaces
 
@@ -20,7 +23,8 @@ Files: `ur3_draw/sketch_planning/contour_lines.py` (`ContourLines`), `hatching.p
 SketchSettings(line_map, contour_tolerance, min_contour_length, tone_sigma, tone_thresholds, layers,
                min_hatch_length, max_hatch_gap, hatch_jitter_seed, angle_jitter_deg, spacing_jitter, length_jitter_m,
                max_strokes, max_mark_diameter, min_spacing_factor, force, motion)   # frozen; default() below
-SketchStroke(kind, layer, points)          # "contour" | "hatch"; index into layers (-1: contour); (N >= 2, 2) painter m
+SketchStroke(kind, layer, points, force=None)  # "contour" | "hatch"; index into layers (-1: contour);
+                                               # (N >= 2, 2) painter m; N, the stroke's own force (None: builder's)
 SketchStrokes(strokes, max_strokes, spacing_scale, dropped_contours)
 class SketchPlanner:
     def __init__(self, settings: SketchSettings, pencil: PencilConfig) -> None: ...
@@ -31,6 +35,15 @@ SketchPlan(targets_burger, depth, stroke_index, yaw, strokes)   # (T, 3), (T,) m
 class SketchTargetBuilder:
     def __init__(self, canvas: CanvasConfig, pencil: PencilConfig, motion: MotionSettings, force: float) -> None: ...
     def build(self, strokes: SketchStrokes) -> SketchPlan: ...
+
+# ur3_draw/sketch_planning/stroke_optimizer.py
+OptimizerSettings(sigmas, weights, iterations, position_step, force_step, final_step_fraction, min_force, max_force,
+                  min_length, min_gap, spacing_weight, builder_force, grid_px_per_m)   # frozen; default() below
+OptimizedStrokes(strokes, loss, scale_loss, penalty, darkness, grid_px_per_m, seconds)
+class StrokeOptimizer:
+    def __init__(self, settings: OptimizerSettings, pencil: PencilConfig) -> None: ...
+    def optimize(self, strokes: SketchStrokes, target: TargetImage, placement: GlyphPlacement) -> OptimizedStrokes: ...
+    def predict(self, strokes: SketchStrokes, placement: GlyphPlacement) -> np.ndarray: ...  # (n, n) working grid
 
 # ur3_draw/sketch_planning/hatching.py
 HatchLayer(level, angle_deg, spacing, offset)
@@ -56,13 +69,13 @@ class PlanInkReplay:
 ```
 
 `ur3_draw/sketch_planning/__init__.py` exports `ContourLines`, `HatchJitter`, `HatchLayer`, `Hatching`,
-`SketchPlan`, `SketchPlanner`, `SketchSettings`, `SketchStroke`, `SketchStrokes`, `SketchTargetBuilder` and
-`StrokeOrder`. Importing the package first, or after `draw_metrics`, `ur3_draw.runtime`,
+`OptimizedStrokes`, `OptimizerSettings`, `SketchPlan`, `SketchPlanner`, `SketchSettings`, `SketchStroke`,
+`SketchStrokes`, `SketchTargetBuilder`, `StrokeOptimizer` and `StrokeOrder`. Importing the package first, or after `draw_metrics`, `ur3_draw.runtime`,
 `ur3_draw.brush_planning`, `ur3_draw.runtime.drawing_rig` or `ur3_draw.brush_planning.glyph_episode`, succeeds;
 nothing in the cycle runtime → `draw_metrics` → `brush_planning` → runtime imports `sketch_planning`.
 
-State ownership: `SketchStrokes` holds the planned strokes, `SketchPlan` the rows; the planner and the builder hold
-only their settings. The target darkness stays with `TargetImage`.
+State ownership: `SketchStrokes` holds the planned strokes, `SketchPlan` the rows; the planner, the builder and the
+optimiser hold only their settings (the optimiser returns new strokes). The target darkness stays with `TargetImage`.
 
 Calling sequence (a whole still life in a 10 cm box at the canvas centre, ideal-tracking replay):
 
@@ -149,8 +162,9 @@ stroke as given). At the defaults, 91.8 % of consecutive hatch strokes of one la
 
 ## Row builder
 
-`SketchTargetBuilder(canvas, pencil, motion, force).build(strokes)`, press depth d = `pencil.depth_for(force)`
-(4 mm at 8 N), per stroke in the UR3 painter frame:
+`SketchTargetBuilder(canvas, pencil, motion, force).build(strokes)`, per stroke in the UR3 painter frame with the
+press depth d = `pencil.depth_for(F)`, F the stroke's own force `SketchStroke.force` or, when it is None, the
+builder's `force` (4 mm at 8 N):
 
 1. travel at `lift_height` to above the first point, `travel_step` per row;
 2. descend to `approach_height` (`travel_step`), then to the paper top (`approach_step`);
@@ -182,7 +196,7 @@ z unused.
 | `hatch_jitter_seed`, `angle_jitter_deg`, `spacing_jitter`, `length_jitter_m` | 0, 2.5°, 0.15, 1.5 mm | Measurements → Jitter |
 | `max_strokes` | 450 | Measurements → Stroke budget |
 | `max_mark_diameter`, `min_spacing_factor` | 0.625 mm, 2 | minimum gap 1.2 mm |
-| `force` | 8 N | depth 4 mm, one force for all strokes |
+| `force` | 8 N | depth 4 mm, one force for all planned strokes |
 | `motion` | spacing 1 mm, travel 4 mm per row, lift 3 mm, approach from 1 mm at 1 mm per row, plunge and rise 1 mm per row, no dwell, depth lead 1 row | |
 
 Offsets are frac(0.5 + i (3 − √5) / 2) for layer i, rounded to 3 decimals.
@@ -359,6 +373,252 @@ from wall times. The plans of the same 6 glyphs and their `PlanInkReplay` record
 `depth`, `stroke_index`, `yaw`, tips and yaws, per-stroke samples, rows and depths, replay `press_depth`,
 `bristle_dir`, `footprint_radius`, `paper_mask`, `yaw`) are bitwise equal.
 
+## Stroke optimiser
+
+`StrokeOptimizer(settings, pencil).optimize(strokes, target, placement)` (`stroke_optimizer.py`) starts from the
+planner's strokes at a budget and changes only the hatch strokes. Each hatch stroke stays one straight segment with
+its planned direction; its two ends slide along its line, the line moves across, and the stroke gets its own force.
+The number of strokes, their order, kinds and layers and the contours stay as planned. The result goes to
+`SketchTargetBuilder` unchanged: a stroke with its own force is pressed to `pencil.depth_for(force)`.
+
+### Method
+
+- Parameters: per hatch stroke, in the frame of its planned midpoint m, unit direction e (start to end) and normal n,
+  the start m + c n + a0 e, the end m + c n + a1 e and the force F; at the start a0 = −l/2, a1 = l/2, c = 0 and F the
+  stroke's force or `builder_force`.
+- Constraints, applied as a projection after every step: F in [`min_force`, `max_force`]; when the line at offset c
+  crosses the box along less than `min_length`, c moves towards the offset of the box centre until it does
+  (bisection); a0 and a1 clipped to the line's stretch inside the box; a stroke shorter than `min_length` extended
+  about its midpoint within that stretch. The direction never changes.
+- Objective J = L + R on a working grid of `grid_px_per_m` over the drawing box (pixel centres at painter top-left +
+  ((i + 0.5) h, (j + 0.5) h), h = box / n):
+  - L = Σ_σ w_σ · mean((B_σ D − B_σ T)²), B_σ the edge-normalised Gaussian blur of `BlurredTone` (the same
+    `gaussian_filter` kernel, truncated at 4 σ, divided by the blur of ones), T the target bilinear at the pixel
+    centres (nearest beyond the outer target pixel centres), D = `max_darkness` (1 − exp(−G / `saturation_graphite`))
+    and G the graphite of contours and hatch strokes added per pixel, in units per pencil raster pixel.
+  - Soft line: the disc deposit of `GraphiteCanvas` is replaced by an isotropic Gaussian with the disc's per-axis
+    standard deviation s = `tip_radius` / 2 = 0.15 mm swept along the segment: g(x) = wear · F / `paper_px_per_m`² ·
+    N(u; s) · (Φ(t / s) − Φ((t − l) / s)), t and u along and across the segment from its start. g integrates to the
+    deposit wear · F · l of the disc model. Graphite is rendered within 4 s of a segment; contours are rendered once
+    at `builder_force`, segment by segment. The stationary deposits of the plunge and the rise are not modelled.
+  - Spacing penalty R = `spacing_weight` · h / (2 √π r) · Σ_layers Σ_x ((Σ_strokes m)² − Σ m²), the pairwise overlap
+    of soft masks m = exp(−u² / 2r²) (Φ(t / r) − Φ((t − l) / r)) of hatch strokes of the same `layer`,
+    r = `min_gap` / (2 √3) = 0.35 mm. Two parallel strokes of one layer overlapping along O metres add
+    `spacing_weight` · O · exp(−d² / 4r²) at distance d: `spacing_weight` · O when they coincide, e^−3 of it at
+    d = `min_gap`.
+- Gradient: dL/dD = Σ_σ w_σ (2 / n²) K_σ((B_σ D − B_σ T) / K_σ 1) (K_σ the unnormalised blur, symmetric and therefore
+  its own adjoint); dL/dG = dL/dD · (`max_darkness` / `saturation_graphite`) exp(−G / `saturation_graphite`);
+  dR/dm = `spacing_weight` · h / (√π r) · (Σ layer masks − m). Each stroke's gradient with respect to a0, a1, c and F
+  is the sum over the pixels of its band of these fields times the analytic derivatives of its g and m.
+- Steps: Adam (β 0.9 / 0.999, ε 1e−8) on J divided by its start value, step sizes `position_step` for a0, a1, c and
+  `force_step` for F, decayed by a cosine from 1 to `final_step_fraction`.
+- `OptimizedStrokes`: the strokes, L per sigma and weighted and R before every step and after the last, the
+  predicted darkness D of the result on the working grid, the wall time. `predict(strokes, placement)` is the same
+  renderer for any strokes (force None at `builder_force`).
+
+`OptimizerSettings.default()`:
+
+| Setting | Value | Choice |
+|---|---|---|
+| `sigmas`, `weights` | 2, 4, 8 mm; 1, 1, 1 | the scales of the blurred scores |
+| `iterations` | 300 | L(250) / L(300) is at most 1.021 over the 72 runs below, L(200) / L(300) at most 1.090 |
+| `position_step`, `force_step`, `final_step_fraction` | 0.5 mm, 0.3 N, 0.05 | Design trials |
+| `min_force`, `max_force` | 2 N, 16 N | the pencil's four levels between 2 and 16 N (`docs/ur3_pencil.md`); 16 N is 8 mm of depth |
+| `min_length` | 3 mm | |
+| `min_gap`, `spacing_weight` | 1.2 mm, 0.3 per m | the planner's minimum gap; Design trials |
+| `builder_force` | 8 N | `SketchSettings.default().force`, the force the builder gives the contours |
+| `grid_px_per_m` | 4000 (0.25 mm) | Renderer checks |
+
+### Renderer checks
+
+- Cross integral of darkness of one straight line (mm), continuous disc model against the soft line with
+  s = `tip_radius` / 2 (the probe's raster values in `docs/ur3_pencil.md` are 0.032, 0.062, 0.117, 0.205, 0.274,
+  0.326 at 1, 2, 4, 8, 12, 16 N):
+
+| Force (N) | 1 | 2 | 4 | 8 | 12 | 16 | 32 (16 N, 2 passes) |
+|---|---|---|---|---|---|---|---|
+| Disc | 0.0321 | 0.0620 | 0.1158 | 0.2035 | 0.2702 | 0.3210 | 0.4313 |
+| Soft line | 0.0320 | 0.0618 | 0.1153 | 0.2025 | 0.2693 | 0.3214 | 0.4461 |
+
+  The best single s for 2–16 N with 1 and 2 passes is 0.146 mm; the peak-matched s = 0.188 mm overestimates 16 N by
+  9 %.
+- Sampling: the cross sum of the soft line's darkness on a grid of pitch 0.25 mm varies with the line's sub-pixel
+  position by ±0.2 % (2 N) to ±0.7–0.8 % (8–32 N); at 0.5 mm by −31 % to +30 % (2 N).
+- Gradient against central differences (12 strokes of two layers, 2 × 2 cm box, spacing penalty on): largest
+  deviation 2.7e−9 of the largest gradient component per parameter.
+- Penalty of two parallel 30 mm strokes of one layer (`spacing_weight` 1): 0.0296 / 0.0140 / 0.00147 at 0 / 0.6 /
+  1.2 mm apart against 0.0300 / 0.0142 / 0.00149 from the formula above (the soft ends shorten the overlap).
+- Predicted against replayed: `predict` of each stroke set blurred on the working grid against the `PencilInk` replay
+  blurred on the raster and averaged 2 × 2 onto the working grid, means over the 24 targets:
+
+| Budget | Strokes | Mean signed (predicted − replay) 2 / 4 / 8 mm | Mean absolute 2 / 4 / 8 | Largest absolute 2 / 4 / 8 |
+|---|---|---|---|---|
+| 150 | rule-based | −0.0008 / −0.0008 / −0.0008 | 0.0008 / 0.0008 / 0.0008 | 0.0084 / 0.0041 / 0.0023 |
+| 150 | optimised | +0.0007 / +0.0007 / +0.0007 | 0.0014 / 0.0010 / 0.0008 | 0.0108 / 0.0045 / 0.0019 |
+| 300 | rule-based | −0.0014 / −0.0014 / −0.0014 | 0.0014 / 0.0014 / 0.0014 | 0.0122 / 0.0070 / 0.0040 |
+| 300 | optimised | 0.0000 / 0.0000 / 0.0000 | 0.0019 / 0.0014 / 0.0009 | 0.0155 / 0.0072 / 0.0036 |
+| 450 | rule-based | −0.0019 / −0.0019 / −0.0019 | 0.0020 / 0.0019 / 0.0019 | 0.0154 / 0.0089 / 0.0051 |
+| 450 | optimised | −0.0008 / −0.0008 / −0.0008 | 0.0024 / 0.0018 / 0.0013 | 0.0200 / 0.0103 / 0.0057 |
+
+  One 30 mm stroke replayed alone is darker than predicted: total darkness (sum × pixel area) 6.215 against
+  6.117 mm² at 8 N and 9.974 against 9.720 mm² at 16 N, over its middle 20 mm 4.098 against 4.072 mm² and 6.529
+  against 6.461 mm². At 8 N the middle difference scaled to the 30 mm line is 0.039 mm² and the remaining 0.058 mm²
+  lies at the two ends, where the plunge and the rise deposit (`runs/sketch/phase5/scripts/cap_check.py`).
+
+### Design trials
+
+`still_life_003`, `005` and `012` at budgets 450 and 150, replayed as below; means over the three targets (pairs:
+nearly parallel hatch strokes, directions within 15°, with at least half of the shorter one within the distance of
+the other; per target):
+
+| Variant | Budget | MAE 2 / 8 | r 2 / 8 | L end / start | Pairs ≤ 0.6 mm | Pairs ≤ 1.2 mm | Turn median / max | Optimise (s) |
+|---|---|---|---|---|---|---|---|---|
+| ends free in painter x, y (direction free), step 0.2 mm, no penalty | 450 | 0.058 / 0.036 | 0.971 / 0.992 | 0.074 | 17.3 | 124.7 | 7.1° / 62.3° | 25 |
+| same | 150 | 0.208 / 0.198 | 0.765 / 0.831 | 0.359 | 0.0 | 15.0 | 12.2° / 61.8° | 21 |
+| direction fixed, step 0.2 mm, no penalty | 450 | 0.074 / 0.048 | 0.946 / 0.976 | 0.121 | 7.7 | 74.0 | 0 | 26 |
+| same | 150 | 0.226 / 0.212 | 0.635 / 0.647 | 0.445 | 0.0 | 6.0 | 0 | 21 |
+| direction fixed, step 0.5 mm, no penalty | 450 | 0.060 / 0.035 | 0.960 / 0.984 | 0.094 | 20.7 | 125.0 | 0 | 26 |
+| same | 150 | 0.179 / 0.156 | 0.660 / 0.703 | 0.304 | 0.0 | 9.3 | 0 | 23 |
+| direction fixed, step 0.2 mm, `spacing_weight` 0.3 | 450 | 0.080 / 0.055 | 0.937 / 0.976 | 0.144 | 0.0 | 0.0 | 0 | 67 |
+| same | 150 | 0.229 / 0.215 | 0.627 / 0.650 | 0.454 | 0.0 | 0.0 | 0 | 45 |
+| **direction fixed, step 0.5 mm, `spacing_weight` 0.3 (default)** | 450 | 0.070 / 0.043 | 0.949 / 0.987 | 0.123 | 0.0 | 0.0 | 0 | 65 |
+| same | 150 | 0.183 / 0.161 | 0.661 / 0.710 | 0.317 | 0.0 | 0.0 | 0 | 50 |
+| direction fixed, step 0.2 mm, `spacing_weight` 3 | 450 | 0.084 / 0.058 | 0.933 / 0.976 | 0.158 | 0.0 | 0.0 | 0 | 64 |
+| same | 150 | 0.231 / 0.216 | 0.626 / 0.644 | 0.459 | 0.0 | 0.0 | 0 | 43 |
+| direction fixed, step 0.5 mm, `spacing_weight` 3 | 450 | 0.078 / 0.050 | 0.937 / 0.983 | 0.151 | 0.0 | 0.0 | 0 | 63 |
+| same | 150 | 0.188 / 0.168 | 0.643 / 0.690 | 0.335 | 0.0 | 0.0 | 0 | 48 |
+
+Times are with 6–12 runs in parallel on 32 threads. The rule-based plans have no such pairs at any budget.
+
+- Free directions score best, but in the native-resolution crops the strokes turn by up to 62° and radiate from the
+  dark regions at arbitrary angles: the parallel layers are gone. The optimiser therefore keeps every stroke's
+  planned direction.
+- With fixed directions and no penalty, strokes of one layer slide onto each other in the dark regions: bundles of
+  parallel lines within one mark diameter (20.7 pairs per target at 450 strokes and step 0.5 mm). `spacing_weight`
+  0.3 removes them and keeps the lines of a layer apart; 3 does the same at a higher loss. The crops at 0.3 and 3 look
+  alike: the dark regions become dense cross-hatching of the eight directions.
+- The larger step lowers L at both budgets. With 0.2 mm a coordinate moves at most 31.5 mm over the 300 decayed
+  steps; at 150 strokes the default run moves the ends by 34.8 mm (median, p90 57.1 mm).
+
+### Measurements
+
+Code at the commit of this document. The 24 targets `still_life_v1` in a 10 cm box at the canvas centre;
+`SketchPlanner` with `SketchSettings.default()` at `max_strokes` 150, 300 and 450 (rule-based), then
+`StrokeOptimizer(OptimizerSettings.default(), pencil).optimize` (optimised); both built with
+`SketchTargetBuilder(..., settings.force)` and replayed with `PlanInkReplay` on `PencilInk`, scored as in the planner
+measurements above (box crop, target bilinear on the raster, `BlurredTone` at 2 / 4 / 8 mm, coverage = share of box
+pixels darker than 0.05). Target mean darkness 0.433. Raw output: `runs/sketch/phase5/` (scratch tools in
+`scripts/`, gitignored).
+
+Means over the 24 targets:
+
+| Budget | Strokes | Kind | Mean force (N) | Hatch length (m) | Rows | Air rows | Coverage | Drawn mean | MAE 2 / 4 / 8 | r 2 / 4 / 8 | SSIM 2 / 4 / 8 |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 150 | 146.9 | rule-based | 8.00 | 4.38 | 7,197 | 1,311 | 0.246 | 0.092 | 0.341 / 0.341 / 0.341 | 0.863 / 0.949 / 0.962 | 0.384 / 0.396 / 0.403 |
+| 150 | 146.9 | optimised | 16.00 | 10.35 | 14,683 | 1,738 | 0.487 | 0.285 | 0.162 / 0.151 / 0.146 | 0.649 / 0.711 / 0.707 | 0.827 / 0.892 / 0.913 |
+| 300 | 293.4 | rule-based | 8.00 | 9.08 | 13,872 | 2,193 | 0.426 | 0.171 | 0.261 / 0.261 / 0.261 | 0.961 / 0.975 / 0.982 | 0.658 / 0.669 / 0.676 |
+| 300 | 293.4 | optimised | 15.97 | 14.65 | 22,022 | 2,510 | 0.607 | 0.371 | 0.084 / 0.068 / 0.061 | 0.872 / 0.918 / 0.927 | 0.929 / 0.972 / 0.984 |
+| 450 | 441.1 | rule-based | 8.00 | 13.84 | 20,548 | 2,998 | 0.564 | 0.243 | 0.189 / 0.189 / 0.189 | 0.971 / 0.979 / 0.985 | 0.825 / 0.835 / 0.840 |
+| 450 | 441.1 | optimised | 15.76 | 16.95 | 27,345 | 3,322 | 0.647 | 0.405 | 0.049 / 0.035 / 0.028 | 0.948 / 0.977 / 0.987 | 0.964 / 0.990 / 0.996 |
+
+- MAE falls at every budget and on every target (at 2 mm by 0.007–0.204 at 450 strokes, 0.097–0.226 at 300,
+  0.141–0.207 at 150), mostly by darkening: the drawn mean rises to 0.405 of the target's 0.433 at 450 strokes.
+- Correlation falls as the budget falls. At 450 strokes r at 2 mm changes by −0.064 to +0.007 (mean −0.023) and r at
+  8 mm by −0.028 to +0.027 (mean +0.003); at 300 by −0.167 to −0.004 at 2 mm and −0.141 to +0.010 at 8 mm; at 150 by
+  −0.346 to −0.090 at 2 mm and −0.444 to −0.092 at 8 mm (lower on all 24 targets).
+- Rows grow with the drawn length: 33 % more at 450 strokes, 59 % at 300 and 104 % at 150. Strokes get longer
+  (hatch length p10 / median 5.9 / 22.6 mm rule-based, 14.5 / 31.6 mm optimised at 450; 44.3 / 76.3 mm at 150); 160
+  of the 10,325 optimised strokes at 450 end at `min_length`, none at 150.
+- Forces go to the top of the range: share of the optimised hatch strokes at 16 N 1.000 / 0.987 / 0.936 at
+  150 / 300 / 450 strokes, mean 16.00 / 15.97 / 15.76 N; at 450, 3.6 % lie between 2 and 14 N. Every optimised plan
+  presses to 8 mm.
+- L end / start, means: 0.262 / 0.123 / 0.087 at 150 / 300 / 450. The end points move by 34.8 / 13.5 / 4.9 mm
+  (median; p90 57.1 / 34.9 / 19.6 mm). The loss falls monotonically except for `still_life_002` at 450 (start
+  0.0100, 0.0074 at step 5, 0.0098 at step 15, end 0.0033).
+- Near-coincident pairs as in Design trials, per target: with the default penalty 0 at 150 and 300 strokes and
+  0.5 pairs within 1.2 mm at 450 (none within 0.6 mm). Without it (`spacing_weight` 0, otherwise the defaults): 0.1 /
+  5.0 / 31.0 pairs within 0.6 mm over half the shorter stroke (0.0 / 1.0 / 15.1 over 90 %), involving 0.2 / 9.4 /
+  54.6 strokes, and 9.2 / 52.3 / 136.2 pairs within 1.2 mm (17.1 / 86.6 / 202.3 strokes) at 150 / 300 / 450. The
+  penalty costs score: without it MAE 0.038 / 0.025 / 0.019 and r 0.966 / 0.985 / 0.991 at 450 strokes, drawn mean
+  0.414.
+
+Per target at 450 strokes (rule-based → optimised):
+
+| Target | Target mean | Drawn mean | MAE 2 / 8 | r 2 / 8 | Coverage | Rows | Optimise (s) |
+|---|---|---|---|---|---|---|---|
+| 000 | 0.454 | 0.290 → 0.439 | 0.163 / 0.164 → 0.031 / 0.016 | 0.976 / 0.986 → 0.933 / 0.985 | 0.668 → 0.698 | 23,106 → 28,296 | 64 |
+| 001 | 0.445 | 0.261 → 0.425 | 0.183 / 0.182 → 0.039 / 0.020 | 0.963 / 0.974 → 0.932 / 0.982 | 0.614 → 0.681 | 21,289 → 27,757 | 90 |
+| 002 | 0.332 | 0.299 → 0.322 | 0.034 / 0.032 → 0.027 / 0.011 | 0.975 / 0.993 → 0.957 / 0.993 | 0.692 → 0.555 | 23,761 → 22,870 | 77 |
+| 003 | 0.417 | 0.260 → 0.407 | 0.155 / 0.155 → 0.025 / 0.011 | 0.975 / 0.981 → 0.960 / 0.996 | 0.608 → 0.654 | 21,365 → 26,885 | 85 |
+| 004 | 0.495 | 0.258 → 0.446 | 0.237 / 0.237 → 0.075 / 0.050 | 0.978 / 0.991 → 0.942 / 0.987 | 0.589 → 0.697 | 21,389 → 29,331 | 105 |
+| 005 | 0.508 | 0.212 → 0.435 | 0.296 / 0.295 → 0.112 / 0.072 | 0.978 / 0.991 → 0.917 / 0.971 | 0.491 → 0.680 | 19,034 → 29,798 | 98 |
+| 006 | 0.478 | 0.245 → 0.451 | 0.233 / 0.232 → 0.047 / 0.027 | 0.956 / 0.984 → 0.943 / 0.991 | 0.570 → 0.708 | 20,598 → 29,618 | 109 |
+| 007 | 0.384 | 0.247 → 0.373 | 0.137 / 0.136 → 0.024 / 0.011 | 0.977 / 0.990 → 0.979 / 0.998 | 0.565 → 0.598 | 20,795 → 25,588 | 96 |
+| 008 | 0.509 | 0.242 → 0.452 | 0.266 / 0.266 → 0.085 / 0.056 | 0.975 / 0.988 → 0.924 / 0.984 | 0.559 → 0.708 | 20,744 → 30,131 | 101 |
+| 009 | 0.520 | 0.246 → 0.447 | 0.273 / 0.273 → 0.104 / 0.073 | 0.987 / 0.998 → 0.922 / 0.972 | 0.562 → 0.698 | 21,028 → 29,979 | 82 |
+| 010 | 0.484 | 0.253 → 0.455 | 0.230 / 0.230 → 0.053 / 0.029 | 0.949 / 0.966 → 0.919 / 0.981 | 0.589 → 0.716 | 21,130 → 29,842 | 88 |
+| 011 | 0.393 | 0.250 → 0.375 | 0.143 / 0.143 → 0.039 / 0.020 | 0.981 / 0.988 → 0.974 / 0.997 | 0.565 → 0.595 | 21,440 → 26,544 | 88 |
+| 012 | 0.398 | 0.190 → 0.352 | 0.207 / 0.207 → 0.074 / 0.047 | 0.990 / 0.995 → 0.970 / 0.993 | 0.426 → 0.559 | 18,042 → 25,666 | 73 |
+| 013 | 0.470 | 0.242 → 0.439 | 0.227 / 0.227 → 0.053 / 0.031 | 0.972 / 0.983 → 0.920 / 0.978 | 0.573 → 0.696 | 20,065 → 28,509 | 86 |
+| 014 | 0.311 | 0.207 → 0.308 | 0.103 / 0.103 → 0.015 / 0.004 | 0.978 / 0.993 → 0.985 / 0.999 | 0.486 → 0.519 | 18,300 → 22,272 | 65 |
+| 015 | 0.509 | 0.221 → 0.451 | 0.287 / 0.286 → 0.083 / 0.057 | 0.960 / 0.981 → 0.905 / 0.952 | 0.521 → 0.709 | 19,310 → 30,135 | 90 |
+| 016 | 0.456 | 0.259 → 0.436 | 0.197 / 0.196 → 0.039 / 0.020 | 0.962 / 0.973 → 0.944 / 0.992 | 0.600 → 0.690 | 21,245 → 28,513 | 88 |
+| 017 | 0.376 | 0.216 → 0.360 | 0.160 / 0.159 → 0.038 / 0.017 | 0.987 / 0.996 → 0.967 / 0.995 | 0.517 → 0.582 | 18,685 → 24,901 | 78 |
+| 018 | 0.434 | 0.247 → 0.418 | 0.186 / 0.185 → 0.033 / 0.016 | 0.974 / 0.995 → 0.974 / 0.998 | 0.557 → 0.657 | 21,424 → 28,631 | 72 |
+| 019 | 0.355 | 0.191 → 0.339 | 0.163 / 0.163 → 0.036 / 0.016 | 0.977 / 0.988 → 0.980 / 0.997 | 0.442 → 0.547 | 17,650 → 24,481 | 71 |
+| 020 | 0.419 | 0.222 → 0.400 | 0.197 / 0.197 → 0.041 / 0.020 | 0.956 / 0.967 → 0.953 / 0.994 | 0.521 → 0.640 | 19,030 → 26,595 | 62 |
+| 021 | 0.495 | 0.275 → 0.468 | 0.218 / 0.218 → 0.043 / 0.027 | 0.944 / 0.972 → 0.936 / 0.983 | 0.622 → 0.728 | 22,635 → 30,461 | 72 |
+| 022 | 0.407 | 0.223 → 0.389 | 0.183 / 0.183 → 0.037 / 0.018 | 0.969 / 0.977 → 0.950 / 0.978 | 0.537 → 0.632 | 19,012 → 26,106 | 69 |
+| 023 | 0.340 | 0.277 → 0.338 | 0.063 / 0.062 → 0.016 / 0.004 | 0.969 / 0.983 → 0.973 / 0.997 | 0.651 → 0.585 | 22,066 → 23,365 | 65 |
+
+Timing: one process (`OMP_NUM_THREADS=1`, load average 8–12 on 32 threads) optimises `still_life_003` at 450
+strokes in 39.2 s, 131 ms per step: 54 ms the six blurs, 50 ms the spacing penalty (24.2 s without it), the rest the
+soft lines and their gradient; planning takes 0.4 s, building and replaying the optimised plan 2.5 s. With 12 runs in
+parallel the optimisation takes 36–52 s per target at 150 strokes, 44–82 s at 300 and 62–109 s at 450 (447 s wall
+time for the 72 runs, including the replays).
+
+Sheets (`runs/sketch/phase5/final/sheets/`: `raw_b<budget>.png`, 320 × 320 raster pixels at native resolution
+centred on the box, and `blur_b<budget>.png`, the whole box blurred at 2 mm; target | rule-based | optimised for
+`still_life_003`, `005`, `012`, `014`); loss curves `plots/loss_b<budget>.png`; force histogram
+`plots/force_hist.png`:
+
+- 450 strokes, blurred: the optimised drawings carry the target's masses at the target's darkness: the dark
+  backdrop bands, cast shadows and shade sides dark, the lit faces of the spheres and boxes white. In `still_life_005`
+  the box, its shadow and the neighbouring shadows merge into one dark mass, and faint streaks of long lines cross the
+  lit table of `012` and `014` towards the shadows.
+- 450 strokes, raw: the lines of each layer stay parallel and apart; the dark regions are dense cross-hatching of the
+  eight directions with star-like knots where they cross; light regions keep open hatching of one or two layers.
+- 300 strokes: the masses are readable; long lines run across the table and the highlights towards the shadows, and
+  the darkest shadows hold dense radial knots.
+- 150 strokes: the strokes become long lines (median 76 mm) crossing the whole box; in the blurred images the
+  backdrop bands of `012` and `014` are gone and the drawing is a web of streaks converging on the shadows, while the
+  rule-based drawing keeps the layout at a much lighter tone.
+
+Calling sequence (one target, optimised strokes, ideal-tracking replay; for the arm the same `plan` goes to
+`EpisodeRunner.run` as in `runs/sketch/video/copy_episode.py`):
+
+```python
+pencil = PencilConfig.load(root / PENCIL)
+cell = Workcell(root, BrushConfig.load(root / BRUSH), pencil)
+placement = GlyphPlacement.centred(np.asarray(cell.canvas.canvas_map.ur3_centre_xy), 0.1)
+settings = SketchSettings.default()
+strokes = SketchPlanner(settings, pencil).plan(target, placement)
+optimized = StrokeOptimizer(OptimizerSettings.default(), pencil).optimize(strokes, target, placement)
+plan = SketchTargetBuilder(cell.canvas, pencil, settings.motion, settings.force).build(optimized.strokes)
+scene = DrawingRig.tool_scene(cell, 1, "pencil")
+tone = PlanInkReplay(cell.canvas, cell.frame).replay(plan, DrawingRig.tool_ink(cell, scene, "pencil")).paper_tone
+```
+
+For `still_life_003` this gives 449 strokes, 26,885 rows, planned depth up to 8 mm, L 0.0814 → 0.0029, replay MAE
+0.025 / 0.016 / 0.011 and r 0.960 / 0.987 / 0.996 at 2 / 4 / 8 mm.
+
+### Rule-based plans
+
+`SketchStroke.force` defaults to None and the builder presses such strokes to the depth of its own force as before:
+the strokes and the `SketchPlan` arrays (`targets_burger`, `depth`, `stroke_index`, `yaw`) of the 24 targets at
+budgets 150, 300 and 450 (998,796 rows) are bitwise equal before (`d52d871`) and after the change. With per-stroke
+forces each stroke's largest planned depth equals `depth_for` of its force (largest difference 3.5e−18 m).
+
 ## Reproduction
 
 From the repository root (scratch tools, gitignored):
@@ -373,4 +633,22 @@ From the repository root (scratch tools, gitignored):
 .venv/bin/python runs/sketch/phase4/scripts/budget_sheets.py OUT_DIR RUN [RUN ...]
 .venv/bin/python runs/sketch/phase4/scripts/min_gap.py RUN [RUN ...]
 .venv/bin/python runs/sketch/phase4/scripts/brush_plan_dump.py {save,compare} NPZ
+```
+
+Stroke optimiser (scratch tools in `runs/sketch/phase5/scripts/`, `OMP_NUM_THREADS=1`):
+
+```bash
+.venv/bin/python runs/sketch/phase5/scripts/plan_dump.py {save,compare} runs/sketch/phase5/baseline/plans.npz
+.venv/bin/python runs/sketch/phase5/scripts/line_calibration.py
+.venv/bin/python runs/sketch/phase5/scripts/grid_aliasing.py
+.venv/bin/python runs/sketch/phase5/scripts/grad_check.py
+.venv/bin/python runs/sketch/phase5/scripts/cap_check.py
+runs/sketch/phase5/scripts/trial_grid.sh
+.venv/bin/python runs/sketch/phase5/scripts/trial_table.py RUN [RUN ...]
+runs/sketch/phase5/scripts/final_runs.sh
+.venv/bin/python runs/sketch/phase5/scripts/tables.py runs/sketch/phase5/final [RUN ...] --per-target 450
+.venv/bin/python runs/sketch/phase5/scripts/sheets.py runs/sketch/phase5/final OUT_DIR BUDGET TARGET [TARGET ...]
+.venv/bin/python runs/sketch/phase5/scripts/plots.py runs/sketch/phase5/final OUT_DIR
+.venv/bin/python runs/sketch/phase5/scripts/call_sequence.py
+.venv/bin/python runs/sketch/phase5/scripts/profile_iteration.py still_life_003 450 '{}'
 ```

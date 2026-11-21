@@ -28,9 +28,11 @@ be at least the minimum gap `min_spacing_factor` times that mark diameter, so ne
 apart; the spacing scale of step 3 keeps every jittered gap at or above it.
 
 A `SketchStroke` is a polyline drawn with the pencil down from its first to its last point: `kind` "contour" or
-"hatch", `layer` the index into `settings.layers` (-1 for a contour), `points` (N >= 2, 2) painter m. Every stroke is
-drawn with the one force `settings.force` (N, `SketchTargetBuilder`); `settings.motion` is the row motion.
-`SketchStrokes` records the budget, the spacing scale used and the contours dropped.
+"hatch", `layer` the index into `settings.layers` (-1 for a contour), `points` (N >= 2, 2) painter m, and `force`
+(N) the stroke's own pencil force, or None to draw it with the row builder's force. The planner sets no stroke force:
+every planned stroke is drawn with the one force `settings.force` (`SketchTargetBuilder`); `StrokeOptimizer` gives
+hatch strokes their own forces. `settings.motion` is the row motion. `SketchStrokes` records the budget, the spacing
+scale used and the contours dropped.
 
 `SketchSettings.default()` holds the defaults chosen in `docs/sketch_planning.md`.
 """
@@ -72,7 +74,7 @@ class SketchSettings:
     max_strokes: int  # largest number of strokes (contours + hatch runs) of a plan
     max_mark_diameter: float  # m, largest pencil mark diameter the settings accept
     min_spacing_factor: float  # smallest layer spacing as a multiple of the pencil's mark diameter
-    force: float  # N, pencil force of every stroke
+    force: float  # N, pencil force of every planned stroke (`SketchTargetBuilder`)
     motion: MotionSettings  # rows of the strokes (`SketchTargetBuilder`)
 
     @staticmethod
@@ -101,6 +103,7 @@ class SketchStroke:
     kind: str  # CONTOUR or HATCH
     layer: int  # index into `SketchSettings.layers`; CONTOUR_LAYER for a contour
     points: np.ndarray  # (N >= 2, 2) painter m, in drawing order
+    force: float | None = None  # N, the stroke's own pencil force; None: the row builder's force
 
 
 @dataclass(frozen=True)
