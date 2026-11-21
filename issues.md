@@ -1052,7 +1052,7 @@ Canonical-motion probe of the calibrated `configs/brush_dragged.json` (`scripts/
 
 ## Impact
 
-Entry ink starts behind the handle; 藏锋 entries and hook back-moves (plan Phases 7 and 8) paint a sideways sliver
+Entry ink starts behind the handle; 藏锋 entries and hook back-moves (OPT-020) paint a sideways sliver
 when they return beside the contact.
 
 ## Evidence
@@ -1069,7 +1069,7 @@ when they return beside the contact.
 ## Next Experiment
 
 A touch-down lag below `lag_touch + k_lag d` that grows to it over the first millimetres of travel: static front
-position and entry head shapes. The one-sided part of each Phase 7 back-move template on the probe.
+position and entry head shapes. The one-sided part of each OPT-020 back-move template on the probe.
 
 ## Resolution
 
@@ -1178,7 +1178,7 @@ The planner holds the handle at touch-down; the dragged contact grows while held
 
 ## Next Experiment
 
-Entry and exit templates for the dragged model (plan Phase 7): head-disc precision and recall per entry kind.
+Entry and exit templates for the dragged model (OPT-020): head-disc precision and recall per entry kind.
 
 ## Resolution
 
@@ -1253,7 +1253,7 @@ Synthetic twists in written glyphs (永口心我 × 2 sources, contact path, no 
 
 ## Impact
 
-A corner template that twists the handle by the turn angle (plan Phase 8 goal) paints lobes or leaves the path with
+A corner template that twists the handle by the turn angle (an OPT-020 option) paints lobes or leaves the path with
 the current rule; the contact-path orbit alone already keeps the contact planted. Any twist in a template moves the band
 sideways unless the handle path compensates for the rotated contact.
 
@@ -1272,7 +1272,7 @@ twist from the plan to the ink; `docs/brush_reference_evidence.md` → Trail dir
 
 ## Next Experiment
 
-Phase 8 corner templates with and without a twist by the turn: 折 outer-corner ratios, contact off the path, overlays.
+OPT-020 corner templates with and without a twist by the turn: 折 outer-corner ratios, contact off the path, overlays.
 
 ## Resolution
 

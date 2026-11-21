@@ -1,6 +1,6 @@
 # Plan
 
-Plan Status: approved
+Plan Status: completed
 
 # Problem
 
@@ -39,14 +39,13 @@ Plan Status: approved
 - The dragged model revised and calibrated after the contact-path planner exists: pressed footprints stay teardrops,
   compression shortens the tip, settling depends on depth, the trail direction follows the evidence on its deviation
   from the motion direction, and the parameters are fitted to the stroke-shape statistics and the glyph targets.
-- A planner for that model that places the handle so that the contact follows the median, and applies entry, exit,
-  corner (折 / 转) and hook technique per stroke type, with templates taken from the human-writing evidence.
-- A measured comparison of the current model and planner against the new model and planner: whole-glyph and
-  stroke-end overlap, and stroke-shape ratios (ends, 折 outer corners, hook bends) against the font targets and the
-  brush-written shape statistics, under ideal tracking and on the arm, with videos.
+- A planner for that model that places the handle so that the contact follows the median, with a handle twist
+  carried from the plan to the arm and the ink.
 - With the current configuration (`configs/brush.json`), every plan, episode and report stays bitwise as before.
 
 Scope boundaries:
+- Entry, exit, corner and hook technique for the dragged model and the full comparison with videos are not part
+  of this plan (OPT-020, OPT-021); the Structure, Interface and Flow sections keep their design.
 - Parameters of the new model come from literature ranges and the shape statistics, not from paired real data
   (none is available); their sensitivity is measured.
 - The handle stays vertical (no tilt); it may turn about its own axis (twist by the forearm / wrist, Phase 6). Ink
@@ -475,116 +474,3 @@ Phase 5.
 - A synthetic twist plan (yaw steps and ramps during strokes, 7 and 15 cm): planned vs executed yaw (error mean / p95,
   lag in rows), tip error, IK and limit counts on the arm; the ink of the dragged model under ideal tracking and on the
   arm, with the replayed ink equal to the stored mask.
-
-## Phase 7
-
-Phase Status: pending
-
-Round: 6
-
-### Goal
-
-Entry and exit templates for the dragged model from the human-writing evidence, with a twist where the evidence
-uses one (调锋 after the entry press).
-
-### Files
-
-- `ur3_draw/brush_planning/stroke_technique.py`, `ur3_draw/brush_planning/target_builder.py`,
-  `ur3_draw/brush_planning/glyph_planner.py`, `scripts/write_glyphs.py`
-- `docs/ur3_brush.md`
-
-### Structures
-
-`DraggedTechniqueSettings`, `StrokeTechniquePlanner.plan_dragged`.
-
-### Affected Modules
-
-Stroke-end technique; target building; glyph planning.
-
-### Dependencies
-
-Phase 6, Phase 2.
-
-### Observation
-
-- Per-stroke plots of handle xy, contact xy and depth against row for each entry and exit kind.
-- Ideal tracking, 50 characters × 4 sources at 15 cm, a small grid over `entry_press_s`, `exit_press_s`,
-  `return_length` and `taper_length`: end-disc overlap per end kind and the end shape ratios (Phase 2) against the
-  glyph targets and the brush-written statistics; the chosen defaults stated with the grid.
-- On the arm, 20 characters × 4 sources at 7 cm for the chosen defaults and one neighbour per setting.
-
-## Phase 8
-
-Phase Status: pending
-
-Round: 7
-
-### Goal
-
-折, 转 and hook technique at the limb boundaries of typed strokes, with the handle twisted by the turn at 折 and
-along 转 where it keeps the tip in the stroke.
-
-### Files
-
-- `ur3_draw/brush_planning/corner_technique.py` (new), `ur3_draw/brush_planning/target_builder.py`,
-  `ur3_draw/brush_planning/glyph_planner.py`, `ur3_draw/brush_planning/__init__.py`, `scripts/write_glyphs.py`
-- `docs/ur3_brush.md`
-
-### Structures
-
-`CornerTechniqueSettings`, `CornerTechniquePlanner`, `CornerRows`.
-
-### Affected Modules
-
-Corner technique; target building; glyph planning.
-
-### Dependencies
-
-Phase 7.
-
-### Observation
-
-- The share of strokes that get a corner or hook template per source, and the strokes left out (untyped
-  characters, segmentations out of range, ISSUE-029 cases).
-- Ideal tracking, 50 characters rich in 折 and 钩 × 4 sources at 15 cm, with and without corner technique, a small
-  grid over `fold_press_s`, `hook_press_s` and `hook_back`: 折 outer-corner and hook-bend ratios of each stroke's ink
-  against its own target, the hook direction measured on the ink, and the brush-written statistics; whole-glyph
-  overlap; overlays inspected.
-
-## Phase 9
-
-Phase Status: pending
-
-Round: 8
-
-### Goal
-
-Measured comparison of the current model and planner against the dragged model and the new planner, with videos.
-
-### Files
-
-- `scripts/report_planning.py` (corner records and shape tables if needed)
-- `docs/ur3_brush.md` (results)
-
-### Structures
-
-None new.
-
-### Affected Modules
-
-Reports; documentation.
-
-### Dependencies
-
-Phase 8.
-
-### Observation
-
-- Ideal tracking: 300 GB2312 level-1 characters (`runs/technique_eval/phase5/chars300_seed0.txt`) × 4 sources × 7
-  and 15 cm. Arm: 60 characters (`chars60_arm.txt`) × 4 sources × both boxes. Configurations: kinematic with `none`
-  and `ends`; dragged with the existing planner and with the new planner. Per source and box: whole-glyph and
-  end-disc overlap, the shape ratios against the glyph targets and the brush-written statistics, steps per
-  character, tracking errors; the sensitivity of the dragged results to `k_lag` and `press_ratio` on a subset.
-- Contact sheets of the same characters across configurations, inspected.
-- Arm videos (LXGW WenKai, 15 cm) of 永, 口 (横折), 心 (卧钩) and 我 (斜钩) for the kinematic `ends` and the dragged
-  new planner; rebuilt ink equal to the stored paper mask.

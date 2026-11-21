@@ -459,7 +459,7 @@ the brush-written statistics.
 
 ## Promotion Condition
 
-The twist-only technique (plan Phases 6–8) leaves the entry trail deviation or 侧锋 shapes outside the evidence.
+The twist-only technique (handle twist and OPT-020) leaves the entry trail deviation or 侧锋 shapes outside the evidence.
 
 # OPT-017
 
@@ -519,7 +519,7 @@ The report's yaw difference on twist and zero-twist episodes.
 
 ## Promotion Condition
 
-A planner that emits twist (plan Phases 7–8) is merged.
+A planner that emits twist (OPT-020) is merged.
 
 # OPT-019
 
@@ -551,4 +551,82 @@ Arm-to-ideal IoU gap over em sizes 25, 40, 70 and 150 mm at two or three spacing
 ## Promotion Condition
 
 Small or multi-character text becomes a target of the plan.
+
+# OPT-020
+
+Status: proposed
+
+Area: brush technique on the dragged model (`ur3_draw/brush_planning/`)
+
+## Observation
+
+The calibrated dragged model, the contact path and the handle twist are in place (`docs/ur3_brush.md` → Contact path,
+Revised and calibrated dragged model, Handle twist). Entries still start behind the handle and give pointed heads
+(ISSUE-033, ISSUE-036); 折 corners keep a shoulder bump (ISSUE-037); a twist by the turn angle paints lobes or leaves
+the path (ISSUE-038). The planner has no corner or hook technique; stroke types and limb segmentation
+(`glyph_sources/stroke_types.py`, `limb_segmentation.py`) do not feed it.
+
+## Opportunity
+
+Technique templates for the dragged model, taken from the human-writing evidence
+(`docs/brush_reference_evidence.md`):
+- entry and exit: `DraggedTechniqueSettings` and `StrokeTechniquePlanner.plan_dragged` in `stroke_technique.py`
+  (逆锋 approach, entry press, 调锋 twist ramped at most 7.2° per row, horizontal stop-press-return, 出锋 taper,
+  捺 build-up);
+- 折, 转 and hooks at the limb boundaries of typed strokes: `CornerTechniquePlanner` in a new
+  `corner_technique.py` (fold press, orbit of the handle about the planted tip, twist only where it keeps the tip in
+  the stroke; 转 without a stop; hook press, back-move and flick).
+
+## Expected Mechanism
+
+Hypothesis: templates taken from the written evidence, applied per stroke type on a footprint model that responds to
+pressing in place, back-moves and twist, bring end, corner and hook shapes to the brush-written statistics without
+lowering whole-glyph IoU.
+
+## Required Evidence
+
+- Per-stroke plots of handle xy, contact xy, depth and yaw against row per entry, exit, corner and hook kind.
+- Ideal tracking, 50 characters × 4 sources at 15 cm, a grid over the template timings and lengths: end-disc overlap
+  per end kind, 折 outer-corner and hook-bend ratios against the glyph targets and the brush-written statistics,
+  whole-glyph overlap; corner templates with and without twist.
+- Arm, 20 characters × 4 sources at 7 cm for the chosen defaults.
+
+## Promotion Condition
+
+Brush technique becomes a target again. OPT-015 (towed tip) and OPT-017 (recalibration) precede or accompany the
+corner templates.
+
+# OPT-021
+
+Status: proposed
+
+Area: brush model and planner comparison (`scripts/report_planning.py`, `docs/ur3_brush.md`)
+
+## Observation
+
+The kinematic and dragged models have been compared on 50 characters × 4 sources under ideal tracking (7 and 15 cm)
+and 20 characters × 4 sources on the arm (7 cm) (`docs/ur3_brush.md` → Revised and calibrated dragged model). There
+is no comparison on the 300-character and 60-character sets, at 15 cm on the arm, or with the full technique.
+
+## Opportunity
+
+A measured comparison of the kinematic model (`none`, `ends`) against the dragged model with the existing and the
+contact-path planner: 300 GB2312 level-1 characters (`runs/technique_eval/phase5/chars300_seed0.txt`) × 4 sources ×
+7 and 15 cm under ideal tracking, 60 characters (`chars60_arm.txt`) on the arm at both sizes; arm videos of 永, 口,
+心 and 我.
+
+## Expected Mechanism
+
+Hypothesis: the dragged model with the contact path keeps its whole-glyph IoU lead over the kinematic model (0.002–0.038
+on the smaller sets) on the larger sets and on the arm at 15 cm.
+
+## Required Evidence
+
+Per source and box: whole-glyph and end-disc overlap, shape ratios against the glyph targets and the brush-written
+statistics, steps per character, tracking errors; sensitivity to `k_lag` and `press_ratio` on a subset; contact
+sheets; videos with rebuilt ink equal to the stored paper mask.
+
+## Promotion Condition
+
+The batch generator's default brush is to be chosen, or OPT-020 is merged.
 
