@@ -1,0 +1,376 @@
+# Sketch Planning
+
+The sketch planner turns a target image (`sketch_targets`, `docs/sketch_targets.md`) into pencil strokes in the way a
+pencil sketch is built: long straight lines block in the contours, then layers of straight parallel hatch lines build
+light and shade, each tone level adding one layer at its own direction, clipped to the region of the blurred target
+at or above that level. The number of strokes is capped by a stroke budget, hatch lines of a layer never come closer
+than twice the pencil's mark diameter, and a seeded jitter perturbs line positions, run angles and run ends. The row
+builder turns the strokes into one tool-tip target per control step for the pencil (`docs/ur3_pencil.md`). Drawing
+and target are compared after Gaussian blurring each (`BlurredTone`, `docs/blurred_tone.md`).
+
+Files: `ur3_draw/sketch_planning/contour_lines.py` (`ContourLines`), `hatching.py` (`Hatching`, `HatchLayer`,
+`HatchJitter`), `stroke_order.py` (`StrokeOrder`), `sketch_planner.py` (`SketchSettings`, `SketchStroke`,
+`SketchStrokes`, `SketchPlanner`), `sketch_target_builder.py` (`SketchTargetBuilder`, `SketchPlan`), `__init__.py`
+(exports); `ur3_draw/brush_planning/plan_replay.py` (`RowPlan`, `PlanInkReplay`).
+
+## Interfaces
+
+```python
+# ur3_draw/sketch_planning/sketch_planner.py
+SketchSettings(line_map, contour_tolerance, min_contour_length, tone_sigma, tone_thresholds, layers,
+               min_hatch_length, max_hatch_gap, hatch_jitter_seed, angle_jitter_deg, spacing_jitter, length_jitter_m,
+               max_strokes, max_mark_diameter, min_spacing_factor, force, motion)   # frozen; default() below
+SketchStroke(kind, layer, points)          # "contour" | "hatch"; index into layers (-1: contour); (N >= 2, 2) painter m
+SketchStrokes(strokes, max_strokes, spacing_scale, dropped_contours)
+class SketchPlanner:
+    def __init__(self, settings: SketchSettings, pencil: PencilConfig) -> None: ...
+    def plan(self, target: TargetImage, placement: GlyphPlacement) -> SketchStrokes: ...
+
+# ur3_draw/sketch_planning/sketch_target_builder.py
+SketchPlan(targets_burger, depth, stroke_index, yaw, strokes)   # (T, 3), (T,) m, (T,) int, (T,) zeros, SketchStrokes
+class SketchTargetBuilder:
+    def __init__(self, canvas: CanvasConfig, pencil: PencilConfig, motion: MotionSettings, force: float) -> None: ...
+    def build(self, strokes: SketchStrokes) -> SketchPlan: ...
+
+# ur3_draw/sketch_planning/hatching.py
+HatchLayer(level, angle_deg, spacing, offset)
+HatchJitter(seed, angle_deg, spacing, length)
+class Hatching:
+    def __init__(self, sigma, thresholds, layers, min_length, max_gap, inset, min_gap, jitter) -> None: ...
+    def tone(self, target, placement) -> np.ndarray: ...       # (H, W) blurred darkness
+    def levels(self, target, placement) -> np.ndarray: ...     # (H, W) int, thresholds at or below the tone
+    def lines(self, target, placement, spacing_scale) -> tuple[tuple[np.ndarray, ...], ...]: ...  # runs per layer
+
+# ur3_draw/sketch_planning/contour_lines.py
+class ContourLines:
+    def __init__(self, line_map: LineMapSettings, tolerance: float, min_length: float) -> None: ...
+    def trace(self, target, placement) -> tuple[np.ndarray, ...]: ...   # polylines, painter m
+
+# ur3_draw/sketch_planning/stroke_order.py
+StrokeOrder.order(strokes: tuple[np.ndarray, ...], start: np.ndarray | None) -> list[np.ndarray]
+
+# ur3_draw/brush_planning/plan_replay.py
+class RowPlan(Protocol):                   # targets_burger (T, 3), depth (T,), yaw (T,): BrushPlan and SketchPlan
+class PlanInkReplay:
+    def replay(self, plan: RowPlan, ink: InkModel) -> InkRecord: ...
+```
+
+`ur3_draw/sketch_planning/__init__.py` exports `ContourLines`, `HatchJitter`, `HatchLayer`, `Hatching`,
+`SketchPlan`, `SketchPlanner`, `SketchSettings`, `SketchStroke`, `SketchStrokes`, `SketchTargetBuilder` and
+`StrokeOrder`. Importing the package first, or after `draw_metrics`, `ur3_draw.runtime`,
+`ur3_draw.brush_planning`, `ur3_draw.runtime.drawing_rig` or `ur3_draw.brush_planning.glyph_episode`, succeeds;
+nothing in the cycle runtime → `draw_metrics` → `brush_planning` → runtime imports `sketch_planning`.
+
+State ownership: `SketchStrokes` holds the planned strokes, `SketchPlan` the rows; the planner and the builder hold
+only their settings. The target darkness stays with `TargetImage`.
+
+Calling sequence (a whole still life in a 10 cm box at the canvas centre, ideal-tracking replay):
+
+```python
+pencil = PencilConfig.load(root / PENCIL)
+cell = Workcell(root, BrushConfig.load(root / BRUSH), pencil)
+placement = GlyphPlacement.centred(np.asarray(cell.canvas.canvas_map.ur3_centre_xy), 0.1)
+settings = SketchSettings.default()
+strokes = SketchPlanner(settings, pencil).plan(target, placement)
+plan = SketchTargetBuilder(cell.canvas, pencil, settings.motion, settings.force).build(strokes)
+scene = DrawingRig.tool_scene(cell, 1, "pencil")
+tone = PlanInkReplay(cell.canvas, cell.frame).replay(plan, DrawingRig.tool_ink(cell, scene, "pencil")).paper_tone
+```
+
+For `still_life_003` this gives 449 strokes (budget 450, spacing scale 1.98), 21,365 rows, planned depth 4 mm,
+18,388 pressed rows; the process takes 3.0 s wall time from start to the replayed tone.
+
+## Planner
+
+### Geometry
+
+The target's longer side spans the placement's box; one target pixel is `placement.size` / max(H, W) m and image
+point (x, y) px is the em point (x, y) / max(H, W) of `GlyphPlacement.to_painter` (image x → painter +y, image y →
+painter +x), so the drawing appears upright in the top-down view. Pixel (r, c) is centred at image (c + 0.5,
+r + 0.5). Hatch angles are view angles, counter-clockwise from view right (painter +y; view up is painter −x), the
+convention of the hatch calibration (`docs/ur3_pencil.md`). At a 10 cm box a 512 px target pixel is 0.195 mm.
+
+### Contours
+
+`ContourLines.trace`: the fine `LineMap` skeleton is split into pixel paths. Two skeleton pixels are adjacent when
+they are 4-neighbours, or diagonal neighbours neither of whose shared 4-neighbours is a skeleton pixel (m-adjacency,
+so a staircase step is one path); pixels with other than two adjacent pixels are nodes (ends, junctions), and each
+path runs from a node to the next node through pixels with two adjacent pixels; closed loops of such pixels are
+closed paths. Each path through the pixel centres is simplified with Ramer–Douglas–Peucker (every traced pixel
+centre within `contour_tolerance` of the result) and dropped when its simplified length is below
+`min_contour_length`. Each remaining polyline is one stroke, drawn with the pencil down through its corners.
+
+### Hatching
+
+`Hatching.lines`:
+
+1. The target darkness is blurred with σ = `tone_sigma` (`BlurredTone.blur`, normalised, nothing assumed beyond the
+   image) and level k is the region where the blurred darkness is at least `tone_thresholds[k]`.
+2. Layer lines: lines at the layer's angle through the points ((k + `offset`) + `spacing_jitter` u_k / 2) w from the
+   box centre across the lines, w = `spacing` × spacing scale, u_k uniform in [−1, 1]; each gap between consecutive
+   lines is w (1 + e) with |e| ≤ `spacing_jitter`, and the mean gap stays w. Each layer has its own offset so that
+   the layers' lines do not all cross at one point (with a common origin the 8 layers' central lines formed a visible
+   star at the box centre at wide spacings).
+3. Runs: each line is sampled every 0.1 mm; a sample is inside when the bilinear blurred darkness is at least the
+   layer level's threshold; maximal inside stretches are runs. Gaps up to `max_hatch_gap` are bridged, runs shorter
+   than `min_hatch_length` dropped, and each run is shortened by the pencil's `tip_radius` at both ends (the mark of
+   a line extends that far beyond its end points).
+4. Jitter per run, three draws v uniform in [−1, 1]: the ends move along the line by `length_jitter_m` v_1 and v_2
+   (extending or shortening; each end at most to the midpoint of the gap to the neighbouring run on its line or to
+   the line's end; a run that would become shorter than min(its length, `min_hatch_length`) keeps its ends); the run
+   turns about its midpoint by `angle_jitter_deg` v_3, limited to |sin a| ≤ (w (1 − `spacing_jitter`) − g_min) / L
+   for a run of length L (g_min the minimum gap), so neighbouring runs stay at least g_min apart; a turned run is cut
+   at the box edge.
+5. The draws come from one `numpy.random.Generator` per call seeded with (`hatch_jitter_seed`, CRC-32 of the target
+   name), drawn per layer in settings order, per line in ascending k (u_k), then per run of the line (v_1, v_2,
+   v_3). Zero amplitudes give the plan without jitter bit for bit (Measurements → Jitter).
+
+### Mark limits and stroke budget
+
+- The pencil's mark diameter is 2 `tip_radius` = 0.6 mm (the contact disc of `GraphiteCanvas`; on the 0.125 mm
+  raster a line is 5 px = 0.625 mm wide). `SketchPlanner` raises `ValueError` when it exceeds `max_mark_diameter`, or
+  when a layer spacing is below the minimum gap g_min = `min_spacing_factor` × mark diameter = 1.2 mm.
+- Budget: a plan holds at most `max_strokes` strokes, each contour polyline and each hatch run counting once.
+  Contours have priority: with more contour polylines than the budget, the longest are kept and there is no
+  hatching. Otherwise the hatching gets the remaining strokes, and every layer spacing is multiplied by the smallest
+  s = 1.05^j (j = 0, 1, …) with s × narrowest spacing × (1 − `spacing_jitter`) ≥ g_min for which the jittered runs
+  fit. One common factor thins all layers alike: each layer's blurred darkness falls by about 1 / s and the order of
+  the tone levels is kept. `plan` raises `ValueError` when no s up to the one spacing the narrowest layer's lines a
+  box diagonal apart fits.
+- `SketchStrokes` records `max_strokes`, the `spacing_scale` used and `dropped_contours`.
+
+### Order
+
+`StrokeOrder.order` per group: the contours, then the layers in ascending level; within a group greedy nearest
+neighbour with reversal, continuing from the last point of the previous group (the first group starts with its first
+stroke as given). At the defaults, 91.8 % of consecutive hatch strokes of one layer are drawn in opposite directions
+(10,133 pairs over the 24 targets), the pen-up move between them has a median of 3.3 mm, p90 8.0 mm, maximum
+109 mm.
+
+## Row builder
+
+`SketchTargetBuilder(canvas, pencil, motion, force).build(strokes)`, press depth d = `pencil.depth_for(force)`
+(4 mm at 8 N), per stroke in the UR3 painter frame:
+
+1. travel at `lift_height` to above the first point, `travel_step` per row;
+2. descend to `approach_height` (`travel_step`), then to the paper top (`approach_step`);
+3. plunge to depth d (`plunge_step`); hold `dwell_steps` rows;
+4. along each polyline segment ceil(length / `spacing`) equal rows, the last on the segment end;
+5. rise to `approach_height` (`rise_step`), then to `lift_height` (`travel_step`).
+
+Each move is split into the fewest equal rows of at most its step. Planned depth = max(0, paper top − z); the stroke
+index is the stroke's index in `strokes.strokes` while pressed, −1 in the air. With `depth_lead_steps` the commanded z
+of row t is the planned z of row t + lead (the last row's beyond the end), as `BrushTargetBuilder`; `depth` stays the
+planned depth. `yaw` is zero. Rows are converted with `CanvasMap.to_burger`.
+
+`PlanInkReplay` reads only `targets_burger`, `depth` and `yaw` (`RowPlan`), so it replays a `SketchPlan` with
+`PencilInk` as it replays a `BrushPlan` with `BrushInk`: tips at the paper top minus the planned depth, the commanded
+z unused.
+
+## Defaults
+
+`SketchSettings.default()`:
+
+| Setting | Value | Choice |
+|---|---|---|
+| `line_map` | `LineMapSettings()` (fine) | outer contours, box edges, cast-shadow outlines and the table–backdrop line (`docs/sketch_targets.md`) |
+| `contour_tolerance`, `min_contour_length` | 0.5 mm, 3 mm | 3–19 contour polylines per target; segments median 4.6 mm (p10 2.6, p90 14.1, max 99.8 mm), median 2 and at most 27 segments per polyline |
+| `tone_sigma` | 1 mm | |
+| `tone_thresholds` | 0.083, 0.231, 0.351, 0.448, 0.526, 0.588, 0.639, 0.680 | midpoints between the level darknesses below |
+| `layers` | 8 layers, level k = layer k, spacing 1.2 mm each, angles 45°, 135°, 0°, 90°, 22.5°, 112.5°, 67.5°, 157.5°, offsets 0.5, 0.882, 0.264, 0.646, 0.028, 0.41, 0.792, 0.174 | below |
+| `min_hatch_length`, `max_hatch_gap` | 2 mm, 1 mm | |
+| `hatch_jitter_seed`, `angle_jitter_deg`, `spacing_jitter`, `length_jitter_m` | 0, 2.5°, 0.15, 1.5 mm | Measurements → Jitter |
+| `max_strokes` | 450 | Measurements → Stroke budget |
+| `max_mark_diameter`, `min_spacing_factor` | 0.625 mm, 2 | minimum gap 1.2 mm |
+| `force` | 8 N | depth 4 mm, one force for all strokes |
+| `motion` | spacing 1 mm, travel 4 mm per row, lift 3 mm, approach from 1 mm at 1 mm per row, plunge and rise 1 mm per row, no dwell, depth lead 1 row | |
+
+Offsets are frac(0.5 + i (3 − √5) / 2) for layer i, rounded to 3 decimals.
+
+Layer design. Graphite of crossing layers adds per pixel and darkness saturates as 0.85 (1 − e^−g), so for layers
+at different angles the blurred darkness of layers with single-layer darknesses d_i is about
+0.85 (1 − Π (1 − d_i / 0.85)): the hatch calibration at 8 N gives 0.350 / 0.466 / 0.556 for 2 / 3 / 4 layers at
+1 mm from d = 0.198, against the measured 0.350 / 0.469 / 0.560 (`docs/ur3_pencil.md`). A single layer at spacing s
+(1–4 mm) gives d = 0.1975 mm / s. With every spacing at least the minimum gap of 1.2 mm a layer gives at most
+d = 0.165, and 8 directions reach 0.698. Over a random sample of 400,000 of the pooled pixels of the 24 targets
+blurred at 1 mm, the L1 quantisation error of the level darknesses (paper below the first threshold, thresholds at
+midpoints) is:
+
+| Design | Level darknesses | Quantisation MAE |
+|---|---|---|
+| 8 layers at 1.2 mm, level k adds layer k (default) | 0.165, 0.297, 0.404, 0.491, 0.560, 0.616, 0.662, 0.698 | 0.0411 |
+| 8 levels of one layer each, spacings ≥ 1.2 mm optimised (L1 Lloyd iteration, 40 starts) | 0.165, 0.294, 0.392, 0.455, 0.531, 0.588, 0.639, 0.680 | 0.0413 |
+| 8 layers at 1.4 mm / 1.6 mm | up to 0.651 / 0.608 | 0.0443 / 0.0475 |
+| 6 layers at 1.2 mm | up to 0.616 | 0.0536 |
+
+With the budget unlimited and the jitter off, the blurred (2 mm) replay darkness in the interior of each level
+region (pixels at least 3 mm from another level) follows these values (pooled over the 24 targets):
+
+| Level | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
+|---|---|---|---|---|---|---|---|---|---|
+| Design darkness | 0 | 0.165 | 0.297 | 0.404 | 0.491 | 0.560 | 0.616 | 0.662 | 0.698 |
+| Replay, interior mean | 0.010 | 0.169 | 0.304 | 0.412 | 0.496 | 0.566 | 0.621 | 0.666 | 0.702 |
+| Target, interior mean | 0.010 | 0.217 | 0.293 | 0.389 | 0.495 | 0.558 | 0.603 | 0.659 | 0.801 |
+| Share of the pixels | 2.7 % | 9.9 % | 24.2 % | 31.0 % | 4.7 % | 5.7 % | 4.4 % | 2.6 % | 14.9 % |
+
+The replay's MAE at 2 mm (0.0388) is within 0.0006 of the MAE of the level darknesses themselves (each level region
+painted with its replay mean, then blurred: 0.0382); 0.017 of it comes from level 8 (shadows and the darkest
+backdrops, target 0.80, drawn 0.70).
+
+## Measurements
+
+Code at the commit of this document, `.venv` (MuJoCo 3.17.0), CPU only. Targets `still_life_v1` (24, 512 px) in a
+10 cm box centred on the canvas centre. Replay: `PlanInkReplay` on the episodes' own `PencilInk` (pencil scene of
+`DrawingRig.tool_scene`, `configs/pencil.json`), the paper tone cropped to the box (raster rows 788–1588, columns
+440–1240, 800 × 800 px at 0.125 mm), the target resampled bilinearly to the raster pixel centres, and
+`BlurredTone((0.002, 0.004, 0.008)).compare(drawn, target, 8000)`. Coverage is the share of box pixels with
+darkness > 0.05. Rows in the air are rows with planned depth 0; travel share is their share of all rows. Raw output:
+`runs/sketch/phase4/` (scratch tools in `scripts/`, gitignored).
+
+### Stroke budget
+
+Means over the 24 targets (MAE / r at σ 2, 4, 8 mm of contours and hatching together; target mean darkness 0.433;
+"unlimited" is `max_strokes` 1,000,000):
+
+| Budget | Jitter | Strokes used | Spacing scale | Coverage | Drawn length (m) | Rows | Air rows | Travel share | Drawn mean | MAE 2 / 4 / 8 | r 2 / 4 / 8 | SSIM 2 |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| unlimited | off | 933.9 | 1.00 | 0.816 | 29.94 | 42,821 | 5,868 | 0.137 | 0.424 | 0.039 / 0.035 / 0.031 | 0.968 / 0.972 / 0.974 | 0.984 |
+| 600 | off | 584.1 | 1.61 | 0.666 | 18.93 | 27,119 | 3,803 | 0.141 | 0.306 | 0.131 / 0.130 / 0.130 | 0.975 / 0.979 / 0.983 | 0.917 |
+| 450 | off | 441.1 | 2.15 | 0.566 | 14.31 | 20,593 | 2,970 | 0.145 | 0.244 | 0.188 / 0.188 / 0.188 | 0.976 / 0.981 / 0.985 | 0.828 |
+| 300 | off | 294.2 | 3.25 | 0.430 | 9.58 | 13,994 | 2,191 | 0.158 | 0.173 | 0.259 / 0.259 / 0.259 | 0.972 / 0.979 / 0.984 | 0.664 |
+| 150 | off | 146.0 | 6.86 | 0.246 | 4.77 | 7,179 | 1,299 | 0.183 | 0.092 | 0.341 / 0.341 / 0.341 | 0.867 / 0.956 / 0.967 | 0.383 |
+| unlimited | on | 770.4 | 1.22 | 0.749 | 24.57 | 35,284 | 4,914 | 0.139 | 0.369 | 0.065 / 0.064 / 0.063 | 0.972 / 0.978 / 0.982 | 0.971 |
+| 600 | on | 573.8 | 1.63 | 0.656 | 18.44 | 26,515 | 3,754 | 0.142 | 0.300 | 0.133 / 0.132 / 0.132 | 0.973 / 0.979 / 0.984 | 0.914 |
+| **450 (default)** | on | 441.1 | 2.14 | 0.564 | 14.22 | 20,548 | 2,998 | 0.147 | 0.243 | 0.189 / 0.189 / 0.189 | 0.971 / 0.979 / 0.985 | 0.826 |
+| 300 | on | 293.4 | 3.26 | 0.426 | 9.46 | 13,872 | 2,193 | 0.159 | 0.171 | 0.261 / 0.261 / 0.261 | 0.961 / 0.975 / 0.982 | 0.658 |
+| 150 | on | 146.9 | 6.79 | 0.246 | 4.77 | 7,197 | 1,311 | 0.183 | 0.092 | 0.341 / 0.341 / 0.341 | 0.863 / 0.949 / 0.962 | 0.384 |
+
+- Every run kept all contours (10.9 per target, 0.38 m); the budget is spent on hatch runs. Contours alone (567 rows,
+  air share 0.144): drawn mean 0.008, MAE 0.425, r 0.181 / 0.155 / 0.138, SSIM 0.041 at 2 / 4 / 8 mm, the same in
+  every run. Hatching alone has an MAE 0.0005–0.007 higher than contours and hatching together (the contours add
+  darkness); its correlation at 2 mm differs from theirs by at most 0.005 down to 300 strokes and is 0.013 higher at
+  150 strokes (0.020 at 4 mm).
+- MAE grows almost linearly as the budget falls, because the drawing gets lighter as a whole (drawn mean 0.42 →
+  0.09); the correlation stays at 0.961–0.976 at 2 mm from the unlimited budget down to 300 strokes and drops to
+  0.86–0.87 at 150, where the lines are 8 mm apart and σ = 2 mm no longer smooths them (σ / spacing 0.24).
+- With jitter on and the budget unlimited, the minimum-gap rule sets the spacing scale to 1.22 (1.2 mm /
+  (1.2 mm × 0.85), rounded up in the 1.05 sequence): 770 strokes instead of 934 and MAE 0.065 instead of 0.039.
+- In the native-resolution crops (`final_budget_sheets/raw_sheet_*.png`, 320 × 320 raster px = 40 mm at 1 px per
+  raster pixel), the unlimited budget fills the darkest regions: 8 directions at 1.2 mm leave almost no paper
+  (coverage 0.82). At 600 strokes the dark regions are a dense mesh with small holes, at 450 a mesh of lines with
+  visible paper between them, at 300 and 150 single lines with large gaps; table and backdrop are open
+  cross-hatching from 600 strokes down.
+
+Default budget 450: of the budgets measured, the largest at which the darkest regions remain distinguishable lines
+in the native-resolution crops; it keeps the correlation of 600 strokes (0.971–0.985 at 2–8 mm with jitter, against
+0.973–0.984) and the lines it leaves are 2.6 mm apart on average (σ / spacing 0.78 at 2 mm, so the blurred image
+shows no line pattern), with 20,548 rows (23 % fewer than 600 strokes). Its cost is tone: MAE 0.189 against 0.133 at
+600 strokes, drawn mean 0.243 against the target's 0.433.
+
+### Default plans, per target
+
+Default settings (budget 450, jitter on). Hatch lines per layer L0–L7; strokes = pen lifts; drawn length of contours
+and hatching:
+
+| Target | Contours | Hatch lines L0–L7 | Strokes | Scale | Drawn (m) | Rows | Travel share | Coverage | MAE 2 / 4 / 8 | r 2 / 4 / 8 | SSIM 2 |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 000 | 7 | 74 / 89 / 75 / 79 / 24 / 32 / 27 / 32 | 439 | 1.89 | 16.95 | 23,106 | 0.123 | 0.633 | 0.163 / 0.163 / 0.164 | 0.976 / 0.985 / 0.986 | 0.900 |
+| 001 | 13 | 58 / 82 / 71 / 75 / 59 / 30 / 33 / 21 | 442 | 2.18 | 15.03 | 21,289 | 0.138 | 0.580 | 0.183 / 0.183 / 0.183 | 0.963 / 0.972 / 0.974 | 0.861 |
+| 002 | 8 | 111 / 114 / 57 / 29 / 40 / 26 / 30 / 26 | 441 | 1.22 | 17.60 | 23,761 | 0.119 | 0.692 | 0.034 / 0.032 / 0.032 | 0.975 / 0.985 / 0.993 | 0.981 |
+| 003 | 13 | 75 / 82 / 78 / 73 / 54 / 25 / 28 / 21 | 449 | 1.98 | 15.00 | 21,365 | 0.139 | 0.585 | 0.155 / 0.155 / 0.155 | 0.975 / 0.981 / 0.981 | 0.890 |
+| 004 | 9 | 49 / 62 / 53 / 57 / 44 / 58 / 58 / 37 | 427 | 2.53 | 15.23 | 21,389 | 0.138 | 0.539 | 0.237 / 0.237 / 0.237 | 0.978 / 0.986 / 0.991 | 0.808 |
+| 005 | 15 | 56 / 61 / 38 / 64 / 47 / 63 / 62 / 41 | 447 | 2.93 | 12.36 | 19,034 | 0.172 | 0.468 | 0.296 / 0.296 / 0.296 | 0.978 / 0.985 / 0.991 | 0.673 |
+| 006 | 11 | 56 / 62 / 53 / 61 / 39 / 59 / 52 / 43 | 436 | 2.53 | 14.29 | 20,598 | 0.147 | 0.522 | 0.233 / 0.232 / 0.232 | 0.956 / 0.971 / 0.984 | 0.788 |
+| 007 | 5 | 75 / 78 / 29 / 66 / 42 / 62 / 63 / 13 | 433 | 2.18 | 14.67 | 20,795 | 0.138 | 0.562 | 0.137 / 0.136 / 0.137 | 0.977 / 0.984 / 0.990 | 0.892 |
+| 008 | 18 | 47 / 65 / 60 / 58 / 49 / 55 / 57 / 38 | 447 | 2.53 | 14.19 | 20,744 | 0.153 | 0.517 | 0.266 / 0.266 / 0.266 | 0.975 / 0.984 / 0.988 | 0.754 |
+| 009 | 10 | 57 / 58 / 54 / 62 / 46 / 60 / 57 / 41 | 445 | 2.53 | 14.49 | 21,028 | 0.151 | 0.522 | 0.273 / 0.273 / 0.273 | 0.987 / 0.995 / 0.998 | 0.762 |
+| 010 | 13 | 56 / 77 / 60 / 73 / 40 / 74 / 28 / 29 | 450 | 2.29 | 14.63 | 21,130 | 0.147 | 0.556 | 0.230 / 0.230 / 0.230 | 0.949 / 0.958 / 0.966 | 0.800 |
+| 011 | 4 | 71 / 76 / 35 / 68 / 45 / 67 / 63 / 21 | 450 | 2.29 | 15.02 | 21,440 | 0.141 | 0.565 | 0.143 / 0.143 / 0.143 | 0.981 / 0.986 / 0.988 | 0.899 |
+| 012 | 18 | 68 / 70 / 33 / 61 / 44 / 59 / 55 / 39 | 447 | 2.93 | 11.60 | 18,042 | 0.171 | 0.469 | 0.208 / 0.207 / 0.207 | 0.990 / 0.994 / 0.995 | 0.715 |
+| 013 | 12 | 64 / 74 / 64 / 70 / 52 / 34 / 27 / 33 | 430 | 2.29 | 13.88 | 20,065 | 0.147 | 0.540 | 0.227 / 0.227 / 0.227 | 0.972 / 0.982 / 0.983 | 0.800 |
+| 014 | 6 | 96 / 87 / 37 / 86 / 53 / 25 / 25 / 16 | 431 | 1.62 | 12.21 | 18,300 | 0.156 | 0.590 | 0.103 / 0.103 / 0.103 | 0.979 / 0.985 / 0.993 | 0.876 |
+| 015 | 16 | 54 / 61 / 55 / 52 / 51 / 57 / 61 / 42 | 449 | 2.79 | 12.72 | 19,310 | 0.166 | 0.484 | 0.287 / 0.287 / 0.286 | 0.960 / 0.971 / 0.981 | 0.701 |
+| 016 | 9 | 65 / 73 / 59 / 71 / 48 / 69 / 21 / 22 | 437 | 2.18 | 14.98 | 21,245 | 0.140 | 0.574 | 0.197 / 0.196 / 0.196 | 0.962 / 0.968 / 0.973 | 0.844 |
+| 017 | 12 | 73 / 81 / 48 / 75 / 52 / 38 / 28 / 35 | 442 | 2.18 | 12.33 | 18,685 | 0.161 | 0.537 | 0.160 / 0.159 / 0.159 | 0.987 / 0.993 / 0.996 | 0.851 |
+| 018 | 6 | 71 / 72 / 34 / 63 / 44 / 60 / 57 / 42 | 449 | 2.18 | 15.00 | 21,424 | 0.142 | 0.567 | 0.186 / 0.185 / 0.185 | 0.974 / 0.984 / 0.995 | 0.825 |
+| 019 | 19 | 78 / 79 / 41 / 71 / 50 / 65 / 29 / 17 | 449 | 2.29 | 11.25 | 17,650 | 0.172 | 0.506 | 0.163 / 0.163 / 0.163 | 0.977 / 0.984 / 0.988 | 0.772 |
+| 020 | 13 | 68 / 79 / 40 / 68 / 46 / 69 / 20 / 27 | 430 | 2.29 | 12.83 | 19,030 | 0.155 | 0.527 | 0.197 / 0.197 / 0.197 | 0.956 / 0.962 / 0.967 | 0.797 |
+| 021 | 3 | 68 / 64 / 55 / 60 / 40 / 50 / 57 / 35 | 432 | 2.29 | 16.47 | 22,635 | 0.129 | 0.575 | 0.218 / 0.218 / 0.218 | 0.944 / 0.955 / 0.972 | 0.829 |
+| 022 | 17 | 74 / 81 / 50 / 78 / 45 / 34 / 41 / 26 | 446 | 2.18 | 12.66 | 19,012 | 0.157 | 0.545 | 0.183 / 0.183 / 0.183 | 0.969 / 0.975 / 0.977 | 0.821 |
+| 023 | 5 | 103 / 107 / 47 / 90 / 22 / 24 / 20 / 21 | 439 | 1.34 | 15.95 | 22,066 | 0.128 | 0.651 | 0.063 / 0.062 / 0.062 | 0.969 / 0.975 / 0.983 | 0.973 |
+| mean | 10.9 | 69.5 / 76.4 / 51.1 / 67.1 / 44.8 / 49.8 / 41.6 / 29.9 | 441.1 | 2.14 | 14.22 | 20,548 | 0.147 | 0.564 | 0.189 / 0.189 / 0.189 | 0.971 / 0.979 / 0.985 | 0.825 |
+
+Rows range 17,650–23,761; about 14.3 rows per stroke beyond the drawn length (1 mm per row), of which 6.8 in the air.
+
+### Jitter
+
+Default budget, jitter off (`spacing_jitter` = `angle_jitter_deg` = `length_jitter_m` = 0) against on (defaults):
+
+| Jitter | Strokes | Spacing scale | Coverage | Rows | MAE 2 / 4 / 8 | r 2 / 4 / 8 | SSIM 2 / 4 / 8 |
+|---|---|---|---|---|---|---|---|
+| off | 441.1 | 2.15 | 0.566 | 20,593 | 0.1883 / 0.1883 / 0.1883 | 0.9759 / 0.9806 / 0.9851 | 0.828 / 0.836 / 0.841 |
+| on | 441.1 | 2.14 | 0.564 | 20,548 | 0.1892 / 0.1890 / 0.1889 | 0.9712 / 0.9791 / 0.9847 | 0.826 / 0.835 / 0.841 |
+| milder: 1.5°, 0.10, 1 mm | 442.1 | 2.14 | 0.565 | 20,627 | 0.1883 / 0.1882 / 0.1882 | 0.9734 / 0.9799 / 0.9851 | 0.828 / 0.836 / 0.842 |
+
+- Per target, jitter on minus off: MAE −0.0068 to +0.0117 at 2 mm (mean +0.0009), r −0.0119 to −0.0002 (mean
+  −0.0047).
+- Zero amplitudes reproduce the plan without jitter: the strokes of all 24 targets planned with zero amplitudes are
+  bitwise equal to those of the planner before the jitter existed (budget 450); planning the defaults twice gives
+  bitwise equal strokes.
+- Smallest distance between runs on neighbouring lines of one layer (exact segment distance, all targets): jitter
+  off 1.459 mm at budget 450 and 1.200 mm unlimited; jitter on 1.221 mm at budget 450 and 1.207 mm unlimited; the
+  minimum gap is 1.2 mm.
+- At the mean spacing scale of the default budget (2.14, w = 2.57 mm) the gap reserve w (1 − 0.15) − 1.2 mm is
+  0.99 mm, so a 100 mm run turns by at most 0.57° and runs of up to 20 mm by the full 2.5°; at the smallest scale of
+  the default plans (1.22, `still_life_002`) the reserve is 0.04 mm and runs hardly turn. In the crop pairs at native resolution
+  (`final_jitter_sheets/pair_still_life_003.png`, `pair_still_life_012.png`: off left, on right) the gaps between
+  parallel lines vary visibly and the run ends at region boundaries are ragged instead of lying on the blurred
+  contour; the turn of long table lines is not visible.
+
+### Observations from the sheets
+
+`default/sheet_*.png` (target | replay | both blurred at 2 mm | contours only | hatching only), `default/overlays/`
+(target | contours over the faded target | hatch runs coloured by layer), `default/crops/` (target and replay at
+800 px):
+
+- The blurred replays show each target's masses in the target's order: backdrop darker than the table, cast shadows
+  and shade sides darkest, lit faces of spheres, cylinders and box tops white; the whole drawing is lighter than the
+  target (drawn mean 0.24 against 0.43), most of all in the shadows and the dark backdrops of 005, 009 and 012.
+- Smooth shading on spheres and cylinders is split into level bands whose borders show as steps after the blur.
+- Contours: object outlines, box edges, cast-shadow outlines and the table–backdrop line as polylines of straight
+  segments. Where the line map misses the outline between an object's shade side and its cast shadow (ISSUE-043), one
+  contour runs around the object and its shadow together (the capsule and its shadow in `still_life_001`), and only
+  the hatching separates the shade side from the lit side.
+
+### Timing
+
+Default plans, 24 targets, 6 processes while 24 other replay processes ran (32 threads): planning 0.15–1.37 s per
+target (mean 0.89 s, of which the budget's scale search is most: 0.14 s without a budget), row building 0.06 s,
+replay 1.5–3.7 s (20,548 rows on average), `BlurredTone.compare` 0.69 s; 41 s wall time for the 24 targets × 3
+replays. A single process plans, builds and replays `still_life_003` in 3.0 s including imports and the scene build.
+
+### Brush plans after the `RowPlan` change
+
+`PlanInkReplay` takes a `RowPlan`; it no longer imports `BrushPlan`. `write_glyphs.py --replay-only --chars 永我口
+--fonts lxgw_wenkai --sizes 0.07 --planner naive --technique ends --cache-dir data/generated/ur3/phase5_glyph_cache`
+with `configs/brush_dragged.json --contact-path` and with `configs/brush.json`, before (clean tree at `810ec27`) and
+after: `samples.npz`, `ends.npz` and `failures.json` byte-identical, `episodes.jsonl` and `summary.json` equal apart
+from wall times. The plans of the same 6 glyphs and their `PlanInkReplay` records (156 arrays: `targets_burger`,
+`depth`, `stroke_index`, `yaw`, tips and yaws, per-stroke samples, rows and depths, replay `press_depth`,
+`bristle_dir`, `footprint_radius`, `paper_mask`, `yaw`) are bitwise equal.
+
+## Reproduction
+
+From the repository root (scratch tools, gitignored):
+
+```bash
+.venv/bin/python runs/sketch/phase4/scripts/sketch_replay.py --out runs/sketch/phase4/default --workers 6
+.venv/bin/python runs/sketch/phase4/scripts/sketch_replay.py --out runs/sketch/phase4/budget_450 \
+    --override '{"max_strokes": 450, "angle_jitter_deg": 0.0, "spacing_jitter": 0.0, "length_jitter_m": 0.0}'
+.venv/bin/python runs/sketch/phase4/scripts/sketch_tables.py runs/sketch/phase4/default
+.venv/bin/python runs/sketch/phase4/scripts/sketch_sheets.py runs/sketch/phase4/default
+.venv/bin/python runs/sketch/phase4/scripts/budget_tables.py OUT.md RUN [RUN ...]
+.venv/bin/python runs/sketch/phase4/scripts/budget_sheets.py OUT_DIR RUN [RUN ...]
+.venv/bin/python runs/sketch/phase4/scripts/min_gap.py RUN [RUN ...]
+.venv/bin/python runs/sketch/phase4/scripts/brush_plan_dump.py {save,compare} NPZ
+```
