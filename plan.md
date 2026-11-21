@@ -40,13 +40,20 @@ Plan Status: approved
   compared: mean absolute darkness error, Pearson correlation and SSIM of the blurred images.
 - A sketch planner: contours as long straight segments; tone as hatch layers of straight parallel lines, each level
   adding a layer with its own direction and spacing, the spacings set from the hatch calibration; strokes ordered
-  contours first, then layers light to dark; rows for the arm.
+  contours first, then layers light to dark; rows for the arm. The plan stays line work and does not degenerate into
+  flat fill: it holds at most a set number of strokes (stroke budget), the mark the tip leaves on the paper is at most
+  a set diameter, and hatch spacing is at least a set multiple of that diameter.
+- Under a stroke budget the drawing keeps the whole picture: a stroke optimiser, started from the planner's strokes,
+  moves each stroke's end points and sets its force so that the multi-scale blurred error against the target is as
+  small as the budget allows, like training a model against a loss. Measured against the rule-based planner at the
+  same budgets.
 - Episodes on the arm that store the target image and the pencil tone, with the blurred metrics of the replay and of
   the arm reported over the target set, and videos.
 - Pen and brush plans, episodes and reports stay bitwise as before.
 
 Scope boundaries:
-- The pencil stays vertical; one force for all lines in the default plans. Paper grain, side shading with a tilted
+- The pencil stays vertical; one force for all lines in the rule-based plans, a force per stroke within the pencil's
+  range in optimised plans. Paper grain, side shading with a tilted
   pencil, erasers, blenders and smudging are not modelled; charcoal is not a separate tool.
 - Targets are rendered still lifes and image files supplied locally; photographs and portraits are not part of the
   target set.
@@ -74,8 +81,8 @@ Constraints checked against this goal:
   and the pencil generation record.
 - Targets (`sketch_targets/`): target image type, still-life renderer, image-file loader, target sets, line map.
 - Blurred metrics (`draw_metrics/blurred_tone.py`).
-- Sketch planning (`ur3_draw/sketch_planning/`): contour lines, hatching, stroke order, planner, row builder, episode
-  factory.
+- Sketch planning (`ur3_draw/sketch_planning/`): contour lines, hatching, stroke order, planner, stroke optimiser,
+  row builder, episode factory.
 - Plan replay (`ur3_draw/brush_planning/plan_replay.py`): ideal-tracking replay of any row plan.
 - Scripts: `probe_pencil.py`, `render_targets.py`, `check_blurred_tone.py`, `write_sketches.py`,
   `sketch_episode_video.py`.
@@ -90,6 +97,8 @@ Constraints checked against this goal:
 - `BlurredTone` compares two darkness images on the same grid; it does not plan or render.
 - `SketchPlanner` decides strokes; `SketchTargetBuilder` turns strokes into rows and decides nothing about what to
   draw.
+- `StrokeOptimizer` moves and re-weights the planner's hatch strokes under the budget by minimising the blurred
+  loss; it neither adds nor removes strokes and leaves contours unchanged.
 
 ## State Ownership
 
@@ -132,11 +141,27 @@ Constraints checked against this goal:
   arrays on the same grid; `BlurredTone.blur(darkness, sigma_m, px_per_m)` gives one blurred image.
 - `SketchSettings` (frozen dataclass): line-map settings, contour simplification tolerance and minimum line length,
   tone levels (thresholds on the blurred target darkness and the blur sigma), hatch layers (`HatchLayer`: level,
-  angle, spacing), minimum hatch length, force, motion.
+  angle, spacing), minimum hatch length, force, motion; `max_strokes` (stroke budget: contour and hatch strokes, each
+  pen-down stroke counted once; over budget the planner lowers hatch density, lightest layers and shortest runs first,
+  contours kept), hatch jitter (`hatch_jitter_seed`; per-line angle, per-gap spacing with the layer's mean spacing
+  kept, and per-end length perturbations, zero amplitudes giving the un-jittered plan), `max_mark_diameter` (m, the
+  largest mark diameter on the paper; the pencil's 2 × `tip_radius` above
+  it is refused), `min_spacing_factor` (hatch spacing ≥ factor × mark diameter).
+  Implemented as well: `max_hatch_gap` (gaps bridged inside a run), `HatchLayer.offset` (per-layer line offset),
+  `HatchJitter`, `Hatching(sigma, thresholds, layers, min_length, max_gap, inset, min_gap, jitter).lines(target,
+  placement, spacing_scale)`, and `SketchStrokes.max_strokes`, `spacing_scale`, `dropped_contours`.
 - `SketchPlanner(settings, pencil).plan(target, placement) -> SketchStrokes`: tuple of `SketchStroke` (`kind`
   contour | hatch, `layer`, `points` (N, 2) painter m).
 - `SketchTargetBuilder(canvas, pencil, motion, force).build(strokes) -> SketchPlan`: `targets_burger` (T, 3), `depth`
-  (T,), `stroke_index` (T,), `yaw` (T,) zeros, `strokes`.
+  (T,), `stroke_index` (T,), `yaw` (T,) zeros, `strokes`. A stroke with its own force (`SketchStroke.force`, set by
+  the optimiser) is pressed to `depth_for` of that force; otherwise to the builder's force.
+- `StrokeOptimizer(settings, pencil).optimize(strokes, target, placement) -> OptimizedStrokes`: the same number of
+  strokes (contours fixed, hatch strokes free), each a straight segment with end points and force (within the
+  pencil's force range), chosen to minimise Σ_σ w_σ · mean((blur_σ(D) − blur_σ(T))²) over the drawing box, where
+  D = `max_darkness` (1 − exp(−G / `saturation_graphite`)) and G is the sum of the strokes' graphite (the
+  `GraphiteCanvas` model, additive in graphite, with a soft line mask of the mark diameter so the loss is
+  differentiable); iterations of gradient steps with the loss history recorded. `OptimizerSettings`: sigmas and
+  weights, iterations, step sizes, force range, minimum length, seed. Strokes stay straight and keep the mark diameter.
 - `RowPlan` (Protocol in `plan_replay.py`): `targets_burger`, `depth`, `yaw`; `PlanInkReplay.replay(plan: RowPlan,
   ink)`.
 - `SketchEpisodeFactory(planner, builder, replay_ink, rig).make(job, target) -> SketchEpisode`.
@@ -190,7 +215,7 @@ Constraints checked against this goal:
   `line_map.py`.
 - Blurred metrics → `draw_metrics/blurred_tone.py`, export in `draw_metrics/__init__.py`.
 - Sketch planning → `ur3_draw/sketch_planning/__init__.py`, `contour_lines.py`, `hatching.py`, `stroke_order.py`,
-  `sketch_planner.py`, `sketch_target_builder.py`, `sketch_episode.py`.
+  `sketch_planner.py`, `sketch_target_builder.py`, `stroke_optimizer.py`, `sketch_episode.py`.
 - Plan replay → `ur3_draw/brush_planning/plan_replay.py`.
 - Scripts → `scripts/probe_pencil.py`, `scripts/render_targets.py`, `scripts/check_blurred_tone.py`,
   `scripts/write_sketches.py`, `scripts/sketch_episode_video.py`.
@@ -331,7 +356,7 @@ None.
 
 ## Phase 4
 
-Phase Status: active
+Phase Status: completed
 
 Round: 2
 
@@ -364,13 +389,56 @@ Phases 1, 2, 3.
   on the target.
 - Replay tone beside the target and both blurred; `BlurredScores` per target and their means, for contours only,
   hatching only, and both.
+- Stroke budgets 150, 300 and 600 and an unlimited reference at the default mark diameter: strokes used, ink coverage
+  share of the drawing box, blurred scores; the default budget chosen from them; raw replay crops at native raster
+  resolution where single lines are visible.
+- Hatch jitter off against on at the default budget: blurred scores, strokes, raw crops.
 - Brush plans and their replays bitwise unchanged after the `RowPlan` change.
 
 ## Phase 5
 
-Phase Status: pending
+Phase Status: active
 
 Round: 3
+
+### Goal
+
+Budgeted stroke optimisation: at a fixed stroke budget, move the hatch strokes' end points and set their forces so the
+multi-scale blurred error against the target is minimised, starting from the rule-based plan.
+
+### Files
+
+- New: `ur3_draw/sketch_planning/stroke_optimizer.py`.
+- Changed: `ur3_draw/sketch_planning/sketch_planner.py` (`SketchStroke.force`), `sketch_target_builder.py`
+  (per-stroke force), `ur3_draw/sketch_planning/__init__.py`, `docs/sketch_planning.md`.
+
+### Structures
+
+`OptimizerSettings`, `StrokeOptimizer`, `OptimizedStrokes` (strokes and loss history).
+
+### Affected Modules
+
+Sketch planning.
+
+### Dependencies
+
+Phase 4.
+
+### Observation
+
+- Loss against iteration per target; time per target.
+- At budgets 150, 300 and 450 on the 24 targets: rule-based against optimised strokes under ideal tracking
+  (`PencilInk` replay, not the optimiser's own renderer): blurred MAE and correlation at σ 2 / 4 / 8 mm, drawn mean
+  darkness against the target's, ink coverage, rows; the gap between the optimiser's predicted and the replayed
+  blurred tone.
+- Raw and blurred sheets of a few targets, rule-based beside optimised; force histogram of the optimised strokes.
+- Rule-based plans unchanged when no stroke carries its own force.
+
+## Phase 6
+
+Phase Status: pending
+
+Round: 4
 
 ### Goal
 
@@ -391,12 +459,12 @@ Sketch planning; scripts.
 
 ### Dependencies
 
-Phase 4.
+Phase 5.
 
 ### Observation
 
-- Replay grid over the 24 targets: number of levels, spacing scale, sample spacing; scores against rows; defaults
-  chosen from it.
+- Replay grid over the 24 targets: number of levels, stroke budget, mark diameter, sample spacing, rule-based or
+  optimised strokes; scores, strokes and ink coverage against rows; defaults chosen from it.
 - 8 targets at the defaults on the arm: blurred scores of the arm tone and of the replay tone, their gap; press-depth
   tracking error; tip error, IK, contact and limit counts; rows, wall time and file size per episode.
 - Two videos with the rebuilt tone equal to `arrays/paper_tone`.

@@ -662,3 +662,33 @@ Step time and camera images (pixel differences) with the full and the reduced te
 ## Promotion Condition
 
 Pencil batch generation becomes throughput-bound.
+
+# OPT-023
+
+Status: proposed
+
+Area: sketch planning motion (`ur3_draw/sketch_planning/`)
+
+## Observation
+
+A default whole copy draws about 14 m of line in 441 strokes over about 20.5k rows (rows every 1 mm, travel share
+0.15); graphite is deposited per sliding length, so the tone does not depend on the row spacing
+(`docs/sketch_planning.md`, `docs/ur3_pencil.md`).
+
+## Opportunity
+
+Join neighbouring hatch runs into zigzag strokes (more drawn length per stroke at the same budget), draw at 2 mm per
+row, and choose the spacing per target.
+
+## Expected Mechanism
+
+Hypothesis: zigzags raise the darkness reachable within a budget, and 2 mm rows halve episode length without changing
+the tone, as long as the arm's depth tracking holds at the higher speed.
+
+## Required Evidence
+
+Replay scores, strokes and rows with and without zigzags; arm depth error and scores at 1 and 2 mm per row.
+
+## Promotion Condition
+
+Episode length or the tone reachable within the budget limits the sketch task.

@@ -297,3 +297,11 @@ What a new contributor must read or know before making the first change.
     from the headlight.
   - `BlurredTone.compare` takes about 0.46 s per 800 × 800 pair at σ 2 / 4 / 8 mm, almost all of it Gaussian blurs;
     `scripts/check_blurred_tone.py` writes `runs/sketch/phase3/` in about 33 s.
+  - Sketch planning (`docs/sketch_planning.md`): plan, build and replay of one target take about 3 s; the 24-target
+    replay takes about 40 s with 6 processes. Phase 4 scratch tools are in `runs/sketch/phase4/scripts/` (the crop of
+    `paper_tone` to the drawing box and the bilinear resampling of the target live there and in
+    `runs/sketch/video/copy_episode.py`).
+  - Whole-copy arm episodes at the default settings take 18–24k rows, 61–84 s each on the arm at about 290 steps/s,
+    about 0.9 GB per episode on disk and about 8.5 GB of RAM while the episode's images are held. Copy and video tools:
+    `runs/sketch/video/` (`value_scale.py`, `pencil_video.py`, `copy_episode.py`, `copy_video.py`); episodes in
+    `data/generated/ur3/sketch_video/`.

@@ -1434,3 +1434,38 @@ Count the outline length missing per target against a silhouette render, if cont
 sketch scores.
 
 ## Resolution
+
+# ISSUE-044
+
+Status: open
+
+Area: sketch planning tone (`ur3_draw/sketch_planning/hatching.py`)
+
+## Observation
+
+Under the default stroke budget (450) the drawings are lighter than the targets: mean darkness 0.24 against 0.43 over
+the 24 targets, blurred MAE 0.189 at every sigma while the correlation stays 0.971 / 0.979 / 0.985 at 2 / 4 / 8 mm.
+The common spacing factor that fits the budget is 2.14 on average. Even without a budget, eight hatch directions at
+the 1.2 mm minimum gap cap darkness at about 0.70 against target shadows of 0.80–1.0. At budgets of 300 and below,
+star-like knots remain where eight directions cross at wide spacing. On the arm the two whole copies match the
+replay (still_life_012 MAE 0.212 vs 0.208, r 0.990; still_life_002 0.038 vs 0.034, r 0.968 vs 0.975).
+
+## Impact
+
+MAE under a budget is dominated by the overall lightness, not by the tonal relationships.
+
+## Evidence
+
+`docs/sketch_planning.md` (budget table); `runs/sketch/phase4/final_budget_tables.md`; arm runs
+`data/generated/ur3/sketch_video/copies_v1.canonical.h5`.
+
+## Hypotheses
+
+A single spacing factor and a single force cannot place a limited number of strokes where the tone needs them; an
+optimiser that moves strokes and sets per-stroke force against the blurred loss can (plan Phase 5).
+
+## Next Experiment
+
+Plan Phase 5: rule-based against optimised strokes at budgets 150, 300 and 450.
+
+## Resolution
