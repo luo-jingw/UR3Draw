@@ -3,8 +3,8 @@
 The sketch planner turns a target image (`sketch_targets`, `docs/sketch_targets.md`) into pencil strokes in the way a
 pencil sketch is built: long straight lines block in the contours, then layers of straight parallel hatch lines build
 light and shade, each tone level adding one layer at its own direction, clipped to the region of the blurred target
-at or above that level. The number of strokes is capped by a stroke budget, hatch lines of a layer never come closer
-than twice the pencil's mark diameter, and a seeded jitter perturbs line positions, run angles and run ends. The row
+at or above that level. The number of strokes is capped by a stroke budget and hatch lines of a layer never come closer
+than twice the pencil's mark diameter; the strokes are a deterministic function of the target and the settings. The row
 builder turns the strokes into one tool-tip target per control step for the pencil (`docs/ur3_pencil.md`). Drawing
 and target are compared after Gaussian blurring each (`BlurredTone`, `docs/blurred_tone.md`). Under a stroke budget
 the stroke optimiser (section Stroke optimiser) moves the planned hatch strokes along and across their lines and gives
@@ -12,9 +12,9 @@ each its own force so that the multi-scale blurred error against the target fall
 The episode factory (section Episodes) runs plan, optional optimisation, rows, replay and the arm episode of one
 target and stores the target and the scores with the episode.
 
-Files: `ur3_draw/sketch_planning/contour_lines.py` (`ContourLines`), `hatching.py` (`Hatching`, `HatchLayer`,
-`HatchJitter`), `stroke_order.py` (`StrokeOrder`), `sketch_planner.py` (`SketchSettings`, `SketchStroke`,
-`SketchStrokes`, `SketchPlanner`), `sketch_target_builder.py` (`SketchTargetBuilder`, `SketchPlan`),
+Files: `ur3_draw/sketch_planning/contour_lines.py` (`ContourLines`), `hatching.py` (`Hatching`, `HatchLayer`),
+`stroke_order.py` (`StrokeOrder`), `sketch_planner.py` (`SketchSettings`, `SketchStroke`, `SketchStrokes`,
+`SketchPlanner`), `sketch_target_builder.py` (`SketchTargetBuilder`, `SketchPlan`),
 `stroke_optimizer.py` (`OptimizerSettings`, `StrokeOptimizer`, `OptimizedStrokes`), `sketch_episode.py` (`SketchJob`,
 `SketchEpisode`, `SketchBox`, `SketchEpisodeFactory`), `__init__.py` (exports); `ur3_draw/brush_planning/plan_replay.py`
 (`RowPlan`, `PlanInkReplay`); `scripts/write_sketches.py`, `scripts/sketch_episode_video.py`.
@@ -24,8 +24,8 @@ Files: `ur3_draw/sketch_planning/contour_lines.py` (`ContourLines`), `hatching.p
 ```python
 # ur3_draw/sketch_planning/sketch_planner.py
 SketchSettings(line_map, contour_tolerance, min_contour_length, tone_sigma, tone_thresholds, layers,
-               min_hatch_length, max_hatch_gap, hatch_jitter_seed, angle_jitter_deg, spacing_jitter, length_jitter_m,
-               max_strokes, max_mark_diameter, min_spacing_factor, force, motion)   # frozen; default() below
+               min_hatch_length, max_hatch_gap, max_strokes, max_mark_diameter, min_spacing_factor, force,
+               motion)   # frozen; default() below
 SketchStroke(kind, layer, points, force=None)  # "contour" | "hatch"; index into layers (-1: contour);
                                                # (N >= 2, 2) painter m; N, the stroke's own force (None: builder's)
 SketchStrokes(strokes, max_strokes, spacing_scale, dropped_contours)
@@ -50,9 +50,8 @@ class StrokeOptimizer:
 
 # ur3_draw/sketch_planning/hatching.py
 HatchLayer(level, angle_deg, spacing, offset)
-HatchJitter(seed, angle_deg, spacing, length)
 class Hatching:
-    def __init__(self, sigma, thresholds, layers, min_length, max_gap, inset, min_gap, jitter) -> None: ...
+    def __init__(self, sigma, thresholds, layers, min_length, max_gap, inset) -> None: ...
     def tone(self, target, placement) -> np.ndarray: ...       # (H, W) blurred darkness
     def levels(self, target, placement) -> np.ndarray: ...     # (H, W) int, thresholds at or below the tone
     def lines(self, target, placement, spacing_scale) -> tuple[tuple[np.ndarray, ...], ...]: ...  # runs per layer
@@ -87,18 +86,17 @@ class SketchEpisodeFactory:
     def make(self, job: SketchJob, target: TargetImage) -> SketchEpisode: ...
 ```
 
-`ur3_draw/sketch_planning/__init__.py` exports `ContourLines`, `HatchJitter`, `HatchLayer`, `Hatching`,
-`OptimizedStrokes`, `OptimizerSettings`, `SketchBox`, `SketchEpisode`, `SketchEpisodeFactory`, `SketchJob`,
-`SketchPlan`, `SketchPlanner`, `SketchSettings`, `SketchStroke`, `SketchStrokes`, `SketchTargetBuilder`,
-`StrokeOptimizer` and `StrokeOrder`. `sketch_episode.py` imports `ur3_draw.runtime.drawing_rig` and
-`draw_metrics.brush_episode_measures`; nothing in the cycle runtime → `draw_metrics` → `brush_planning` → runtime
-imports `sketch_planning`, so the package can export the episode classes (unlike `glyph_episode`). Importing the
-package and then `ur3_draw.runtime`, `draw_metrics` and `ur3_draw.brush_planning` succeeds when the first import is
-the package itself or any of `draw_metrics`, `draw_metrics.blurred_tone`, `draw_metrics.brush_episode_measures`,
-`ur3_draw.runtime`, `ur3_draw.runtime.drawing_rig`, `ur3_draw.runtime.canonical_output`, `ur3_draw.runtime.pencil_ink`,
-`ur3_draw.brush_planning`, `ur3_draw.brush_planning.plan_replay`, `ur3_draw.brush_planning.glyph_episode`,
-`sketch_targets`, `ur3_draw.pencil`, `ur3_draw.config.pencil_config`, `burger_repro.target_sequence` or one of the
-package's modules.
+`ur3_draw/sketch_planning/__init__.py` exports `ContourLines`, `HatchLayer`, `Hatching`, `OptimizedStrokes`,
+`OptimizerSettings`, `SketchBox`, `SketchEpisode`, `SketchEpisodeFactory`, `SketchJob`, `SketchPlan`, `SketchPlanner`,
+`SketchSettings`, `SketchStroke`, `SketchStrokes`, `SketchTargetBuilder`, `StrokeOptimizer` and `StrokeOrder`.
+`sketch_episode.py` imports `ur3_draw.runtime.drawing_rig` and `draw_metrics.brush_episode_measures`; nothing in the
+cycle runtime → `draw_metrics` → `brush_planning` → runtime imports `sketch_planning`, so the package can export the
+episode classes (unlike `glyph_episode`). Importing the package and then `ur3_draw.runtime`, `draw_metrics` and
+`ur3_draw.brush_planning` succeeds when the first import is the package itself or any of `draw_metrics`,
+`draw_metrics.blurred_tone`, `draw_metrics.brush_episode_measures`, `ur3_draw.runtime`, `ur3_draw.runtime.drawing_rig`,
+`ur3_draw.runtime.canonical_output`, `ur3_draw.runtime.pencil_ink`, `ur3_draw.brush_planning`,
+`ur3_draw.brush_planning.plan_replay`, `ur3_draw.brush_planning.glyph_episode`, `sketch_targets`, `ur3_draw.pencil`,
+`ur3_draw.config.pencil_config`, `burger_repro.target_sequence` or one of the package's modules.
 
 State ownership: `SketchStrokes` holds the planned strokes, `SketchPlan` the rows; the planner, the builder and the
 optimiser hold only their settings (the optimiser returns new strokes). The target darkness stays with `TargetImage`.
@@ -146,24 +144,16 @@ centre within `contour_tolerance` of the result) and dropped when its simplified
 
 1. The target darkness is blurred with σ = `tone_sigma` (`BlurredTone.blur`, normalised, nothing assumed beyond the
    image) and level k is the region where the blurred darkness is at least `tone_thresholds[k]`.
-2. Layer lines: lines at the layer's angle through the points ((k + `offset`) + `spacing_jitter` u_k / 2) w from the
-   box centre across the lines, w = `spacing` × spacing scale, u_k uniform in [−1, 1]; each gap between consecutive
-   lines is w (1 + e) with |e| ≤ `spacing_jitter`, and the mean gap stays w. Each layer has its own offset so that
-   the layers' lines do not all cross at one point (with a common origin the 8 layers' central lines formed a visible
-   star at the box centre at wide spacings).
+2. Layer lines: lines at the layer's angle through the points (k + `offset`) w from the box centre across the lines,
+   w = `spacing` × spacing scale, so consecutive lines are w apart. Each layer has its own offset so that the layers'
+   lines do not all cross at one point (with a common origin the 8 layers' central lines formed a visible star at the
+   box centre at wide spacings).
 3. Runs: each line is sampled every 0.1 mm; a sample is inside when the bilinear blurred darkness is at least the
    layer level's threshold; maximal inside stretches are runs. Gaps up to `max_hatch_gap` are bridged, runs shorter
    than `min_hatch_length` dropped, and each run is shortened by the pencil's `tip_radius` at both ends (the mark of
    a line extends that far beyond its end points).
-4. Jitter per run, three draws v uniform in [−1, 1]: the ends move along the line by `length_jitter_m` v_1 and v_2
-   (extending or shortening; each end at most to the midpoint of the gap to the neighbouring run on its line or to
-   the line's end; a run that would become shorter than min(its length, `min_hatch_length`) keeps its ends); the run
-   turns about its midpoint by `angle_jitter_deg` v_3, limited to |sin a| ≤ (w (1 − `spacing_jitter`) − g_min) / L
-   for a run of length L (g_min the minimum gap), so neighbouring runs stay at least g_min apart; a turned run is cut
-   at the box edge.
-5. The draws come from one `numpy.random.Generator` per call seeded with (`hatch_jitter_seed`, CRC-32 of the target
-   name), drawn per layer in settings order, per line in ascending k (u_k), then per run of the line (v_1, v_2,
-   v_3). Zero amplitudes give the plan without jitter bit for bit (Measurements → Jitter).
+
+The runs are a deterministic function of the target and the settings (Measurements → Determinism).
 
 ### Mark limits and stroke budget
 
@@ -173,10 +163,10 @@ centre within `contour_tolerance` of the result) and dropped when its simplified
 - Budget: a plan holds at most `max_strokes` strokes, each contour polyline and each hatch run counting once.
   Contours have priority: with more contour polylines than the budget, the longest are kept and there is no
   hatching. Otherwise the hatching gets the remaining strokes, and every layer spacing is multiplied by the smallest
-  s = 1.05^j (j = 0, 1, …) with s × narrowest spacing × (1 − `spacing_jitter`) ≥ g_min for which the jittered runs
-  fit. One common factor thins all layers alike: each layer's blurred darkness falls by about 1 / s and the order of
-  the tone levels is kept. `plan` raises `ValueError` when no s up to the one spacing the narrowest layer's lines a
-  box diagonal apart fits.
+  s = 1.05^j (j = 0, 1, …) for which the runs fit; with s ≥ 1 every gap stays at least g_min. One common factor
+  thins all layers alike: each layer's blurred darkness falls by about 1 / s and the order of the tone levels is
+  kept. `plan` raises `ValueError` when no s up to the one spacing the narrowest layer's lines a box diagonal apart
+  fits.
 - `SketchStrokes` records `max_strokes`, the `spacing_scale` used and `dropped_contours`.
 
 ### Order
@@ -220,7 +210,6 @@ z unused.
 | `tone_thresholds` | 0.083, 0.231, 0.351, 0.448, 0.526, 0.588, 0.639, 0.680 | midpoints between the level darknesses below |
 | `layers` | 8 layers, level k = layer k, spacing 1.2 mm each, angles 45°, 135°, 0°, 90°, 22.5°, 112.5°, 67.5°, 157.5°, offsets 0.5, 0.882, 0.264, 0.646, 0.028, 0.41, 0.792, 0.174 | below |
 | `min_hatch_length`, `max_hatch_gap` | 2 mm, 1 mm | |
-| `hatch_jitter_seed`, `angle_jitter_deg`, `spacing_jitter`, `length_jitter_m` | 0, 2.5°, 0.15, 1.5 mm | Measurements → Jitter |
 | `max_strokes` | 450 | Measurements → Stroke budget |
 | `max_mark_diameter`, `min_spacing_factor` | 0.625 mm, 2 | minimum gap 1.2 mm |
 | `force` | 8 N | depth 4 mm, one force for all planned strokes |
@@ -343,30 +332,20 @@ and hatching:
 
 Rows range 17,650–23,761; about 14.3 rows per stroke beyond the drawn length (1 mm per row), of which 6.8 in the air.
 
-### Jitter
+### Determinism
 
-Default budget, jitter off (`spacing_jitter` = `angle_jitter_deg` = `length_jitter_m` = 0) against on (defaults):
+The hatching is a deterministic function of the target and the settings, and so is the whole plan: two planning
+processes of the 24 targets at budgets 150, 300, 450, 600 and unlimited give bitwise equal strokes (kind, layer, force,
+points), `SketchStrokes` records and `SketchPlan` arrays (`runs/sketch/deterministic/scripts/plan_dump.py`).
 
-| Jitter | Strokes | Spacing scale | Coverage | Rows | MAE 2 / 4 / 8 | r 2 / 4 / 8 | SSIM 2 / 4 / 8 |
+Evidence at the default budget, means over the 24 targets: a seeded perturbation of the hatching (gaps between
+consecutive lines varied by up to ±15 %, runs turned by up to 2.5°, run ends moved by up to 1.5 mm) lowered the
+correlation on every target (by 0.0002–0.0119 at 2 mm, mean 0.0047) and raised the mean MAE:
+
+| Hatching | Strokes | Spacing scale | Coverage | Rows | MAE 2 / 4 / 8 | r 2 / 4 / 8 | SSIM 2 / 4 / 8 |
 |---|---|---|---|---|---|---|---|
-| off | 441.1 | 2.15 | 0.566 | 20,593 | 0.1883 / 0.1883 / 0.1883 | 0.9759 / 0.9806 / 0.9851 | 0.828 / 0.836 / 0.841 |
-| on | 441.1 | 2.14 | 0.564 | 20,548 | 0.1892 / 0.1890 / 0.1889 | 0.9712 / 0.9791 / 0.9847 | 0.826 / 0.835 / 0.841 |
-| milder: 1.5°, 0.10, 1 mm | 442.1 | 2.14 | 0.565 | 20,627 | 0.1883 / 0.1882 / 0.1882 | 0.9734 / 0.9799 / 0.9851 | 0.828 / 0.836 / 0.842 |
-
-- Per target, jitter on minus off: MAE −0.0068 to +0.0117 at 2 mm (mean +0.0009), r −0.0119 to −0.0002 (mean
-  −0.0047).
-- Zero amplitudes reproduce the plan without jitter: the strokes of all 24 targets planned with zero amplitudes are
-  bitwise equal to those of the planner before the jitter existed (budget 450); planning the defaults twice gives
-  bitwise equal strokes.
-- Smallest distance between runs on neighbouring lines of one layer (exact segment distance, all targets): jitter
-  off 1.459 mm at budget 450 and 1.200 mm unlimited; jitter on 1.221 mm at budget 450 and 1.207 mm unlimited; the
-  minimum gap is 1.2 mm.
-- At the mean spacing scale of the default budget (2.14, w = 2.57 mm) the gap reserve w (1 − 0.15) − 1.2 mm is
-  0.99 mm, so a 100 mm run turns by at most 0.57° and runs of up to 20 mm by the full 2.5°; at the smallest scale of
-  the default plans (1.22, `still_life_002`) the reserve is 0.04 mm and runs hardly turn. In the crop pairs at native resolution
-  (`final_jitter_sheets/pair_still_life_003.png`, `pair_still_life_012.png`: off left, on right) the gaps between
-  parallel lines vary visibly and the run ends at region boundaries are ragged instead of lying on the blurred
-  contour; the turn of long table lines is not visible.
+| deterministic | 441.1 | 2.15 | 0.566 | 20,593 | 0.1883 / 0.1883 / 0.1883 | 0.9759 / 0.9806 / 0.9851 | 0.828 / 0.836 / 0.841 |
+| seeded perturbation | 441.1 | 2.14 | 0.564 | 20,548 | 0.1892 / 0.1890 / 0.1889 | 0.9712 / 0.9791 / 0.9847 | 0.826 / 0.835 / 0.841 |
 
 ### Observations from the sheets
 

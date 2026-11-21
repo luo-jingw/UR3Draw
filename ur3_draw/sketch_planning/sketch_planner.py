@@ -7,25 +7,23 @@ within a stroke budget.
 2. Hatching (`Hatching`): the target darkness blurred with `tone_sigma`, split into the levels `tone_thresholds`;
    every `HatchLayer` of `layers` is straight parallel lines at its angle, spacing and offset clipped to the region
    of its level; gaps up to `max_hatch_gap` bridged, runs shorter than `min_hatch_length` dropped, run ends shortened
-   by the pencil's `tip_radius`; then the seeded jitter (`hatch_jitter_seed`, `angle_jitter_deg`, `spacing_jitter`,
-   `length_jitter_m`; `HatchJitter`) of line positions, run angles and run ends. Zero amplitudes give the plan
-   without jitter.
-3. Stroke budget, on the jittered hatching: a plan holds at most `max_strokes` strokes (each contour polyline and
-   each hatch run is one pen-down stroke). Contours have priority: when there are more than `max_strokes` of them,
-   the longest `max_strokes` are kept (the shortest dropped first; equal lengths keep tracing order) and there is no
-   hatching. Otherwise the hatching gets the rest of the budget, and every layer spacing is multiplied by the
-   smallest s = `SPACING_SCALE_STEP` ** j (integer j >= 0) that keeps the narrowest jittered gap of the narrowest
-   layer at the minimum gap (s * spacing * (1 - `spacing_jitter`) >= minimum gap) and for which the hatch runs fit the
-   budget; s = 1 when the hatching fits as set and the gap allows it. A common factor thins every layer alike, so
-   each layer's blurred darkness falls by about the same factor and the order of the tone levels is kept. When no s
-   up to the one that spaces the narrowest layer's lines a box diagonal apart fits, `plan` raises `ValueError`.
+   by the pencil's `tip_radius`.
+3. Stroke budget: a plan holds at most `max_strokes` strokes (each contour polyline and each hatch run is one pen-down
+   stroke). Contours have priority: when there are more than `max_strokes` of them, the longest `max_strokes` are
+   kept (the shortest dropped first; equal lengths keep tracing order) and there is no hatching. Otherwise the
+   hatching gets the rest of the budget, and every layer spacing is multiplied by the smallest
+   s = `SPACING_SCALE_STEP` ** j (integer j >= 0) for which the hatch runs fit the budget; s = 1 when the hatching
+   fits as set. A common factor thins every layer alike, so each layer's blurred darkness falls by about the same
+   factor and the order of the tone levels is kept. When no s up to the one that spaces the narrowest layer's lines a
+   box diagonal apart fits, `plan` raises `ValueError`.
 4. Order (`StrokeOrder`): the contours, then the layers in ascending level (layers of one level in `layers` order);
    within each group nearest neighbour with reversal, continuing from the end of the previous group.
+The plan is a deterministic function of the target, the placement, the settings and the pencil.
 
 Mark limits, checked when the planner is made (`ValueError`): the pencil's mark diameter 2 `tip_radius` (the
 constant-radius contact disc of `GraphiteCanvas`) must not exceed `max_mark_diameter`, and every layer spacing must
 be at least the minimum gap `min_spacing_factor` times that mark diameter, so neighbouring lines of a layer stay
-apart; the spacing scale of step 3 keeps every jittered gap at or above it.
+apart; the spacing scale of step 3 is at least 1, so every gap stays at or above it.
 
 A `SketchStroke` is a polyline drawn with the pencil down from its first to its last point: `kind` "contour" or
 "hatch", `layer` the index into `settings.layers` (-1 for a contour), `points` (N >= 2, 2) painter m, and `force`
@@ -47,14 +45,13 @@ from ur3_draw.brush_planning.glyph_placement import GlyphPlacement
 from ur3_draw.brush_planning.target_builder import MotionSettings
 from ur3_draw.config.pencil_config import PencilConfig
 from ur3_draw.sketch_planning.contour_lines import ContourLines
-from ur3_draw.sketch_planning.hatching import HatchJitter, HatchLayer, Hatching
+from ur3_draw.sketch_planning.hatching import HatchLayer, Hatching
 from ur3_draw.sketch_planning.stroke_order import StrokeOrder
 
 CONTOUR: str = "contour"
 HATCH: str = "hatch"
 CONTOUR_LAYER: int = -1
 SPACING_SCALE_STEP: float = 1.05  # ratio between consecutive spacing scales tried under the stroke budget
-SCALE_EPS: float = 1e-9  # rounding tolerance of the first spacing-scale exponent
 
 
 @dataclass(frozen=True)
@@ -67,10 +64,6 @@ class SketchSettings:
     layers: tuple[HatchLayer, ...]  # hatch layers; `HatchLayer.level` indexes `tone_thresholds`
     min_hatch_length: float  # m, shorter hatch runs are dropped
     max_hatch_gap: float  # m, gaps along a hatch line up to this length are bridged
-    hatch_jitter_seed: int  # seeds the hatch jitter (with the target name)
-    angle_jitter_deg: float  # deg, largest turn of a hatch run about its midpoint
-    spacing_jitter: float  # [0, 1), largest relative change of a gap between consecutive hatch lines
-    length_jitter_m: float  # m, largest move of a hatch run end along its line
     max_strokes: int  # largest number of strokes (contours + hatch runs) of a plan
     max_mark_diameter: float  # m, largest pencil mark diameter the settings accept
     min_spacing_factor: float  # smallest layer spacing as a multiple of the pencil's mark diameter
@@ -90,8 +83,7 @@ class SketchSettings:
                     HatchLayer(level=5, angle_deg=112.5, spacing=0.0012, offset=0.41),
                     HatchLayer(level=6, angle_deg=67.5, spacing=0.0012, offset=0.792),
                     HatchLayer(level=7, angle_deg=157.5, spacing=0.0012, offset=0.174)),
-            min_hatch_length=0.002, max_hatch_gap=0.001, hatch_jitter_seed=0, angle_jitter_deg=2.5,
-            spacing_jitter=0.15, length_jitter_m=0.0015, max_strokes=450, max_mark_diameter=0.000625,
+            min_hatch_length=0.002, max_hatch_gap=0.001, max_strokes=450, max_mark_diameter=0.000625,
             min_spacing_factor=2.0, force=8.0,
             motion=MotionSettings(spacing=0.001, travel_step=0.004, lift_height=0.003, approach_height=0.001,
                                   approach_step=0.001, plunge_step=0.001, rise_step=0.001, dwell_steps=0,
@@ -131,11 +123,8 @@ class SketchPlanner:
         self.mark_diameter = mark
         self.contours = ContourLines(settings.line_map, settings.contour_tolerance, settings.min_contour_length)
         self.min_gap = settings.min_spacing_factor * mark
-        jitter = HatchJitter(seed=settings.hatch_jitter_seed, angle_deg=settings.angle_jitter_deg,
-                             spacing=settings.spacing_jitter, length=settings.length_jitter_m)
         self.hatching = Hatching(settings.tone_sigma, settings.tone_thresholds, settings.layers,
-                                 settings.min_hatch_length, settings.max_hatch_gap, pencil.tip_radius, self.min_gap,
-                                 jitter)
+                                 settings.min_hatch_length, settings.max_hatch_gap, pencil.tip_radius)
 
     def plan(self, target: TargetImage, placement: GlyphPlacement) -> SketchStrokes:
         budget = self.settings.max_strokes
@@ -160,8 +149,8 @@ class SketchPlanner:
 
     def _fit_hatching(self, target: TargetImage, placement: GlyphPlacement,
                       budget: int) -> tuple[float, tuple[tuple[np.ndarray, ...], ...]]:
-        """The smallest spacing scale of the sequence that keeps the minimum gap and whose hatch runs number at most
-        `budget`, and those runs (module docstring, step 3)."""
+        """The smallest spacing scale of the sequence whose hatch runs number at most `budget`, and those runs (module
+        docstring, step 3)."""
         layers = self.settings.layers
         if not layers:
             return 1.0, ()
@@ -169,8 +158,7 @@ class SketchPlanner:
             return 1.0, tuple(() for _ in layers)
         narrowest = min(layer.spacing for layer in layers)
         limit = np.sqrt(2.0) * placement.size / narrowest
-        floor = self.min_gap / (narrowest * (1.0 - self.settings.spacing_jitter))
-        j = 0 if floor <= 1.0 else int(np.ceil(np.log(floor) / np.log(SPACING_SCALE_STEP) - SCALE_EPS))
+        j = 0
         while True:
             scale = SPACING_SCALE_STEP ** j
             runs = self.hatching.lines(target, placement, scale)
