@@ -440,6 +440,24 @@ arm's depth error (−0.34 to −0.56 mm p5) becomes a larger force error and th
 % more rows at more loss. The holder is 4,000 N/m (`configs/pencil.json`); the level planner's measurements were made
 at 2,000 N/m (`docs/sketch_level_planner.md`).
 
+### Whole image against subject
+
+The loop planner of commit 6fdc38e drew the whole image (no subject masks, forces up to 13 N, spacing 1.0 → 0.7 mm,
+1 mm per row, stationary plunge). Arm copies of the same targets with that commit (a worktree at 6fdc38e run with
+`PYTHONPATH` set to it, `--planner loop`, `data/generated/ur3/sketch_presam/`, 2.7 GB) and at the current defaults
+(`sketch_subject_v5`; logs, videos with speed badges in `runs/sketch/consolidate/p11/launch/` and `p11/rocket/`):
+
+| Target, version | Strokes | Rows / arm time | Joint travel | Tip error mean | Arm − replay, r | Episode / peak RSS |
+|---|---|---|---|---|---|---|
+| `launch_v1` apollo_11_launch, whole image | 1,034 | 31,462 / 26.2 min | 276.5 rad | 1.38 mm | −0.0108, 0.9924 | 295 s / 13.2 GiB |
+| `launch_v1` apollo_11_launch, subject (plume and rocket, 20 % of the image) | 287 (58 backdrop) | 3,721 / 3.1 min | 39.4 rad | 1.89 mm | −0.0065, 0.9962 | 30 s / 2.8 GiB |
+| `image_copy_v2` rocket, whole image | 1,462 | 34,378 / 28.6 min | — | — | — | — |
+| `image_copy_v2` rocket, subject (3 % of the image) | 69 (42 backdrop) | 774 / 0.6 min | — | — | — | — |
+
+No run has IK non-convergence, contacts, speed violations or limit-band entries; every video rebuild equals the
+stored `paper_tone`. A dark sky fills the whole-image copies with layered hatching; the subject sketches leave it
+white.
+
 ### Goal halos
 
 The first goal compressed the guided-filter base instead of the mapped tone and amplified every detail,

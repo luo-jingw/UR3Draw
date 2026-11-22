@@ -344,6 +344,8 @@ What a new contributor must read or know before making the first change.
     `data/generated/ur3/sketch_speed/` (4.1 GB: still_012 and camera at five motions) holds the speed measurements. Kept
     arm copies: `data/generated/ur3/sketch_subject_v5/` (1.1 GB: the four test targets at the current defaults),
     `data/generated/ur3/sketch_subject_v4/` (1.3 GB: the same with the 2,000 N/m holder and greedy order),
+    `data/generated/ur3/sketch_presam/` (2.7 GB: whole-image copies of the rocket and the Apollo 11 launch with the
+    planner of commit 6fdc38e, → Whole image against subject),
     `data/generated/ur3/sketch_stiff/` (3.3 GB: hops without a vertical limit and the holder-stiffness runs,
     → Gliding strokes, Holder stiffness), `data/generated/ur3/sketch_subject_v2/` (1.5 GB: the four test targets
     with the stationary plunge), `data/generated/ur3/sketch_glide/` (2.2 GB) and `sketch_subject_v3/` (0.3 GB: gliding
