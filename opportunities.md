@@ -944,3 +944,34 @@ Sheets and darkest-area layers of the test targets with one stage against two.
 ## Promotion Condition
 
 The tone settings are tuned again or ported to another tool.
+
+# OPT-032
+
+Status: proposed
+
+Area: sketch rows (`ur3_draw/sketch_planning/glide_target_builder.py`)
+
+## Observation
+
+With the holder at 4,000 N/m the arm presses 0.14–0.18 mm shallower than planned in the middle of strokes (in-stroke
+median; p5 −0.37 to −0.45 mm), i.e. 0.6–0.7 N less force, and the four test copies are 0.006–0.016 lighter than their
+replays (`docs/sketch_planning.md` → Loop planner → Holder stiffness, Arm copies at the defaults). The shortfall is
+steady along a stroke, unlike the landing and lift errors.
+
+## Opportunity
+
+Plan each row's depth deeper by the arm's measured steady shortfall, or close the loop on the executed depth.
+
+## Expected Mechanism
+
+Hypothesis: a constant depth offset of about the in-stroke median brings the arm's tone to its replay without more
+rows; the stiffer holder's row and joint-travel savings then cost no tone.
+
+## Required Evidence
+
+Arm copies of still_life_012 and camera with and without the offset: in-stroke depth p5 / median, arm − replay,
+ink coverage, hop contact (`runs/sketch/consolidate/hop_marks.py`).
+
+## Promotion Condition
+
+The arm copies' tone against their replays matters for a result, or the holder is made stiffer again.

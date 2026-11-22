@@ -237,6 +237,7 @@ The plan is deterministic (two plans of each test target are equal). Planning ta
 | `max_strokes` | 4,000 |
 | `motion` | `SketchSettings.default()`'s with 2 mm per row along a stroke and 10 mm per row in the air (→ Arm speed) |
 | `glide` | entry and exit 1 mm, strokes extended 1 mm, hop height 0.25 × hop length in [1, 3] mm, z at most 1 mm per row, yaw following the base (`base_offset` −0.11235 m) |
+| pencil holder | 4,000 N/m (`configs/pencil.json`, → Holder stiffness) |
 | zones, gaps | those of `SketchSettings.default()` |
 
 ### Subject sketch
@@ -392,25 +393,28 @@ pencil is round, so its yaw may follow the base; the base angle of a vertical to
 atan2(y, x) + asin(d / r) with d the UR3's d4 (fit −0.112 m, residual 0.00014 rad std); with atan2 alone wrist 3 kept
 64 % of its travel.
 
-Arm copies at the defaults (`write_sketches.py --run sketch_subject_v4`, `data/generated/ur3/sketch_subject_v4/`,
-1.3 GB; joint travel = sum of |Δq| over rows, `runs/sketch/consolidate/joint_travel.py`; stationary plunge at the
-same motion: `sketch_subject_v2`, → Arm speed):
+Arm copies at the defaults (`write_sketches.py --run sketch_subject_v5`, `data/generated/ur3/sketch_subject_v5/`,
+1.1 GB, logs `runs/sketch/consolidate/p11/`; joint travel = sum of |Δq| over rows,
+`runs/sketch/consolidate/joint_travel.py`), after the stationary plunge at the same motion (`sketch_subject_v2`, →
+Arm speed) and gliding strokes with the 2,000 N/m holder and greedy order (`sketch_subject_v4`, 1.3 GB):
 
-| Target | Rows / arm time, stationary → gliding | Joint travel, stationary → gliding (base, shoulder, elbow, wrist 1, wrist 3 gliding) | Tip error mean / p95 | Ink coverage | Arm − replay, r |
+| Target | Rows: stationary → gliding at 2,000 N/m → defaults / arm time | Joint travel, same three (base, shoulder, elbow, wrist 1, wrist 3 at the defaults) | Tip error mean / p95 | Ink coverage | Arm − replay, r |
 |---|---|---|---|---|---|
-| still_life_002 | 5,431 → 4,643 / 3.9 min | 62.5 → 45.5 rad (8.5, 14.5, 14.9, 7.4, 0.0) | 1.71 / 2.95 mm | 0.867 | −0.0041, 0.9980 |
-| still_life_012 | 5,436 → 4,686 / 3.9 min | 59.8 → 43.0 rad (8.2, 13.0, 13.8, 7.9, 0.0) | 1.65 / 2.82 mm | 0.873 | −0.0042, 0.9985 |
-| Vermeer (whole) | 12,199 → 10,187 / 8.5 min | 151.3 → 110.9 rad (18.3, 35.7, 38.0, 18.7, 0.0) | 1.81 / 3.00 mm | 0.906 | −0.0097, 0.9978 |
-| camera | 13,612 → 11,810 / 9.8 min | 174.4 → 133.4 rad (21.4, 45.5, 46.6, 19.8, 0.0) | 1.96 / 3.03 mm | 0.919 | −0.0084, 0.9980 |
+| still_life_002 | 5,431 → 4,643 → 3,952 / 3.3 min | 62.5 → 45.5 → 38.4 rad (7.7, 13.4, 12.9, 4.4, 0.0) | 1.75 / 2.94 mm | 0.805 | −0.0057, 0.9960 |
+| still_life_012 | 5,436 → 4,686 → 3,936 / 3.3 min | 59.8 → 43.0 → 36.0 rad (7.2, 12.3, 11.9, 4.6, 0.0) | 1.69 / 2.85 mm | 0.795 | −0.0059, 0.9966 |
+| Vermeer (whole) | 12,199 → 10,187 → 8,877 / 7.4 min | 151.3 → 110.9 → 95.9 rad (17.2, 33.6, 33.2, 11.7, 0.0) | 1.84 / 3.00 mm | 0.838 | −0.0155, 0.9948 |
+| camera | 13,612 → 11,810 → 10,303 / 8.6 min | 174.4 → 133.4 → 117.4 rad (19.8, 43.0, 41.8, 12.6, 0.0) | 2.02 / 3.03 mm | 0.863 | −0.0124, 0.9956 |
 
-Gliding takes 13–16 % fewer rows and 24–28 % less joint travel (wrist 1 about −40 %, elbow −20 %, wrist 3 none); the
-arm comes closer to its replay than with the stationary plunge (arm − replay −0.006 to −0.014, ink coverage 0.844–0.894
-there), at the same tip error. Wrist 2 moves 0.1–0.2 rad in every run. No run has IK non-convergence, contacts, speed
-violations or limit-band entries. Executed − planned depth p5 / median / p95 over pressed rows −0.56 to −0.59 / −0.05
-to −0.12 / +0.20 to +0.21 mm, over in-stroke rows −0.57 to −0.69 / −0.23 to −0.26 / +0.18 to +0.20 mm; darkest-area
-layers 3.94–4.10; episodes 18.6–41.6 s, peak RSS 3.1–5.8 GiB. Replays of the six `image_copy_v2` targets
-(`runs/sketch/consolidate/p10/any_image/`): 66–1,129 strokes, 930–16,707 rows. The level planner's rows are
-unchanged (`plan_snapshot.py`).
+Against the stationary plunge the defaults take 24–28 % fewer rows and 33–40 % less joint travel; against gliding at
+2,000 N/m with the greedy order 13–16 % fewer rows and 12–16 % less joint travel (wrist 1 −40 to −42 %, elbow −10 to
+−14 %), for ink coverage 0.795–0.863 against 0.867–0.919 and arm − replay −0.006 to −0.016 against −0.004 to −0.010
+(the force a depth error means doubles, → Holder stiffness). Executed − planned depth p5 / median / p95 over pressed
+rows −0.39 to −0.44 / −0.05 to −0.11 / +0.08 to +0.09 mm, over in-stroke rows −0.37 to −0.45 / −0.14 to −0.18 / +0.09
+to +0.14 mm. Air rows touched while moving (`runs/sketch/consolidate/hop_marks.py`): 0.22–0.63 m along the stroke's
+line and 0.06–0.14 m off it, at most 0.41 mm deep. Wrist 2 moves 0.1 rad in every run. No run has IK
+non-convergence, contacts, speed violations or limit-band entries; darkest-area layers 4.01–4.10; episodes
+12.7–33.5 s, peak RSS 2.8–5.2 GiB. Replays of the six `image_copy_v2` targets
+(`runs/sketch/consolidate/p11/any_image/`): 69–1,164 strokes, 774–14,316 rows. The level planner's order is unchanged (`plan_snapshot.py`).
 
 ### Holder stiffness
 
