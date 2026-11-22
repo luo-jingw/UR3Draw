@@ -1459,8 +1459,8 @@ MAE of the default sketches is dominated by the overall lightness, not by the to
 
 ## Evidence
 
-`docs/sketch_planning.md` → Stroke budget, Settings grid, Chosen defaults; `runs/sketch/deterministic/grid_tables.md`,
-`runs/sketch/deterministic/arm_tables.md`.
+`docs/sketch_level_planner.md` → Stroke budget, Settings grid, Chosen defaults;
+`runs/sketch/archive/deterministic/grid_tables.md`, `runs/sketch/archive/deterministic/arm_tables.md`.
 
 ## Hypotheses
 
@@ -1506,11 +1506,11 @@ Optimised plans match the tone better but can stop reading as a hatched sketch o
 
 ## Evidence
 
-`docs/sketch_planning.md` → Stroke optimiser, Settings grid; `runs/sketch/deterministic/phase5/final/`,
-`runs/sketch/deterministic/grid_tables.md` (outside share);
+`docs/sketch_level_planner.md` → Stroke optimiser, Settings grid; `runs/sketch/archive/deterministic/phase5/final/`,
+`runs/sketch/archive/deterministic/grid_tables.md` (outside share);
 `data/generated/ur3/sketch_deterministic/still_life_{012,002}_opt.canonical.h5`,
-`runs/sketch/deterministic/video/still_life_012_opt.mp4`; `runs/sketch/image_copy/replay_450_opt/`
-(`docs/sketch_planning.md` → Image-file targets).
+`runs/sketch/archive/deterministic/video/still_life_012_opt.mp4`; `runs/sketch/image_copy/replay_450_opt/`
+(`docs/sketch_level_planner.md` → Image-file targets).
 
 ## Hypotheses
 
@@ -1553,7 +1553,7 @@ Stroke ends draw lighter than planned; small at the current settings, larger for
 
 ## Evidence
 
-`runs/sketch/deterministic/arm_tables.md`;
+`runs/sketch/archive/deterministic/arm_tables.md`;
 `data/generated/ur3/sketch_deterministic/still_life_012_{rule,opt}.canonical.h5` (`arrays/press_depth`,
 `arrays/press_depth_planned`).
 
@@ -1576,24 +1576,32 @@ Area: loop planner tone of the lightest areas (`ur3_draw/sketch_planning/force_r
 
 ## Observation
 
-On the whole Vermeer target (`image_copy_v2`) the loop planner draws the lightest goal tones too dark: goal darkness
-below 0.05 / 0.05–0.10 / 0.10–0.20 comes out at 0.146 / 0.190 / 0.222 (drawing blurred 1 mm, mean per goal bin;
-`runs/sketch/loop/tone_curve.py`), while goal 0.40–0.58 comes out at 0.466–0.501.
+At the subject defaults (`docs/sketch_planning.md` → Loop planner) the lightest goal tones inside the subject come
+out darker than the goal (drawing blurred 1 mm, mean per goal bin over the subject, `runs/sketch/loop/tone_curve.py`):
+
+| Target | Goal 0–0.05 | 0.05–0.10 | 0.10–0.20 | 0.20–0.30 | 0.40–0.45 |
+|---|---|---|---|---|---|
+| Vermeer (whole) | 0.078 | 0.109 | 0.162 | 0.247 | 0.382 |
+| camera | 0.194 | 0.130 | 0.174 | 0.273 | 0.387 |
+| still_life_012 | 0.037 | 0.135 | 0.150 | 0.261 | 0.397 |
+
+With the whole-image goal of the earlier defaults (ceiling 0.62, spacing 1.0 → 0.7 mm) the Vermeer bins below 0.05 /
+0.05–0.10 / 0.10–0.20 came out at 0.146 / 0.190 / 0.222.
 
 ## Impact
 
-Highlights and light skin read grey; the relative tone range of the drawing is narrower than the goal's at the light
-end.
+Light areas of the subject read a step darker than the goal; the light end of the tone range is compressed.
 
 ## Evidence
 
-`docs/sketch_planning.md` → Loop planner → Replay measurements; `runs/sketch/loop/tone_curve.py`.
+`runs/sketch/loop/tone_curve.py` (subject pixels only); `docs/sketch_planning.md` → Loop planner → Subject sketch.
 
 ## Hypotheses
 
-One layer at the lightest force (2.5 N) adds 0.07–0.1 darkness at 0.7–1.0 mm spacing, and a pixel joins a step when
+One layer at the lightest force (2.5 N) adds about 0.06 darkness at 1.2 mm spacing, and a pixel joins a step when
 the deficit exceeds half of that plus 0.03, so a light area ends up to one layer above its goal; blur at 1 mm also
-carries darker neighbours into small highlights.
+carries darker neighbours and contour lines into small highlights (the camera's few pixels below 0.05 lie beside the
+dark coat).
 
 ## Next Experiment
 

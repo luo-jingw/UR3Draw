@@ -176,9 +176,9 @@ Episode attributes, besides those of every episode (objects and lists stored as 
 A whole copy in a 10 cm box at the default settings has 17,638–23,829 rows (the 24 targets of `still_life_v1`); the 8
 measured on the arm took 0.85–1.06 GB, about 47 KB per row, of which the two camera streams are 98.6 %
 (`still_life_012`), and the writing process peaked at 7.9–9.9 GiB RSS while it held the episode
-(`docs/sketch_planning.md` → Arm). `scripts/sketch_episode_video.py` rebuilds `arrays/paper_tone` from
+(`docs/sketch_level_planner.md` → Episode measurements → Arm). `scripts/sketch_episode_video.py` rebuilds `arrays/paper_tone` from
 `obs/pen_tip_world` with the file's pencil and renders cam_high, the wrist camera, the drawing box and the target
-(`docs/sketch_planning.md` → Videos).
+(`docs/sketch_level_planner.md` → Episode measurements → Videos).
 
 ### LeRobot export
 

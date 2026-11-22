@@ -251,5 +251,6 @@ match:
   interior (target blurred at `mask_sigma` ≥ `dark_level`, eroded by a disk of `erode`) and over the whole image;
   `fill_share` is the share of given strokes whose midpoint lies where the target's band is below a threshold.
 
-Recomputed from the 8-bit replay images of the loop experiments (`runs/sketch/steps/out_pressure/work/`), the soft
-IoU at 1 mm and the dark-interior r agree with the values computed on the float drawings to within 0.0006 and 0.002.
+Recomputed from the 8-bit replay images of the loop experiments (`runs/sketch/archive/steps/out_pressure/work/`), the
+soft IoU at 1 mm and the dark-interior r agree with the values computed on the float drawings to within 0.0006 and
+0.002.

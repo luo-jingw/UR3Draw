@@ -305,47 +305,52 @@ What a new contributor must read or know before making the first change.
     `runs/sketch/phase1/scripts/`.
   - `scripts/render_targets.py` needs `MUJOCO_GL=egl`; 24 targets take 3.8 s, 182 MiB of GPU memory per 512² renderer.
     Target sets live in `data/sketch_targets/<name>/` (gitignored) and are loaded from the stored PNGs, not
-    re-rendered (ISSUE-041).
+    re-rendered (ISSUE-041); subject masks, their review record and the SAM 2 proposals sit beside them.
   - MuJoCo removes a shadow-casting light's ambient term inside its shadows; the still lifes take their ambient fill
     from the headlight.
   - `BlurredTone.compare` takes about 0.46 s per 800 × 800 pair at σ 2 / 4 / 8 mm, almost all of it Gaussian blurs;
     `scripts/check_blurred_tone.py` writes `runs/sketch/phase3/` in about 33 s.
-  - Sketch planning (`docs/sketch_planning.md`): plans are deterministic (the hatch line gaps come from numpy
-    generators with the fixed seed `hatch_gap_seed`), and so are the arm episodes written from them (two processes
-    gave bitwise-equal files with the planner of `fab74ee`). Hatch directions follow the contours (direction zones,
-    `hatch_directions.py`) and the default budget is 1,500 strokes; a copy is about 30–64k rows, and an arm run holds
-    about 0.4 GiB of RSS per 1,000 rows (19.8 GiB at 50k rows; 36.6 GiB at 94k rows with a 3,500-stroke budget). Plan, build and replay of one target take
-    about 3.1 s; the 24-target replay takes about 65 s with 6 processes on a loaded machine. Phase 4 scratch tools are
-    in `runs/sketch/phase4/scripts/`; the crop of `paper_tone` to the drawing box and the resampling of the target are
-    `SketchBox` (`ur3_draw/sketch_planning/sketch_episode.py`).
+  - Sketch planning (`docs/sketch_planning.md`, level planner `docs/sketch_level_planner.md`): plans are deterministic
+    (the hatch line gaps come from numpy generators with the fixed seed `hatch_gap_seed`), and so are the arm episodes
+    written from them (two processes gave bitwise-equal files with the planner of `fab74ee`). Hatch directions follow
+    the contours (direction zones, `hatch_directions.py`) and the default budget is 1,500 strokes; a copy is about
+    30–64k rows, and an arm run holds about 0.4 GiB of RSS per 1,000 rows (19.8 GiB at 50k rows; 36.6 GiB at 94k rows
+    with a 3,500-stroke budget). Plan, build and replay of one target take about 3.1 s; the 24-target replay takes about
+    65 s with 6 processes on a loaded machine. Phase 4 scratch tools are in `runs/sketch/archive/phase4/scripts/`; the
+    crop of `paper_tone` to the drawing box and the resampling of the target are `SketchBox`
+    (`ur3_draw/sketch_planning/sketch_episode.py`).
   - Sketch episodes: `scripts/write_sketches.py` (`docs/sketch_planning.md` → Episodes) and
     `scripts/sketch_episode_video.py`. `--replay-only` takes about 0.9 GB RSS per process and 53–150 s for 24 targets
     per process with 16 in parallel. On the arm, a rule-based whole copy is 18–24k rows, 88–163 s, 0.85–1.07 GB on disk
-    and 7.9–10.1 GiB peak RSS; an optimised one 23–30.5k rows, 107–192 s plus 39–53 s of optimisation, 1.05–1.45 GB
-    and 9.8–13.5 GiB. Both take 486 MiB of GPU memory and about 47 KB per row (camera images are 98.6 % of
-    still_life_012); three arm processes run at 147–284 steps/s each. The video script takes 4.5–5.3 min and about
-    1.0 GB RSS per whole copy at `--every 15`. Scratch tools of the current measurements:
-    `runs/sketch/deterministic/scripts/` (raw output beside them); kept episodes:
-    `data/generated/ur3/sketch_deterministic/` (4.0 GB: still_life_012 and 002, rule-based and optimised).
-    `data/generated/ur3/sketch_phase6/`, `data/generated/ur3/sketch_video/` and `runs/sketch/phase5/baseline/plans.npz`
-    hold plans and episodes of the earlier jittered hatching; the scratch tools in `runs/sketch/video/` resample the
-    target with PIL bilinear, so their stored scores differ slightly from `SketchBox` scores.
-    `data/generated/ur3/sketch_image_copy/` (2.9 GB) holds the arm copies of the Vermeer target at 450 and 900 strokes
-    with periodic hatch layers (`docs/sketch_planning.md` → Image-file targets); `data/generated/ur3/sketch_1500/`
-    (5.4 GB) the copies of still_life_012, still_life_002 and the Vermeer target with fixed view angles at 1,500
-    strokes (Gap spread and 1,500 strokes); `data/generated/ur3/sketch_hatchdir/` (8.8 GB) the copies with
-    contour-tied directions and gap spread 0.5 (Contour-tied directions); `data/generated/ur3/sketch_hatchdir2/`
-    (8.2 GB) the copies at gap spread 0 with a 3,500-stroke budget (Contour-tied directions → Gap spread with zones);
-    `data/generated/ur3/sketch_hatchdir3/` (5.8 GB) the copies before the zone-border rule (→ Budget 1,500 and
-    larger zones); `data/generated/ur3/sketch_hatchdir4/` (5.9 GB) the copies of the level planner at its defaults (→
-    Seams at zone borders). `data/generated/ur3/sketch_loop/` holds the arm copies of the loop planner (→ Loop planner):
-    still_life_002, still_life_012 and the whole Vermeer image.
+    and 7.9–10.1 GiB peak RSS; an optimised one 23–30.5k rows, 107–192 s plus 39–53 s of optimisation, 1.05–1.45 GB and
+    9.8–13.5 GiB. Both take 486 MiB of GPU memory and about 47 KB per row (camera images are 98.6 % of still_life_012);
+    three arm processes run at 147–284 steps/s each. The video script takes 4.5–5.3 min and about 1.0 GB RSS per whole
+    copy at `--every 15`. Scratch tools of the current measurements: `runs/sketch/archive/deterministic/scripts/` (raw
+    output beside them); kept episodes: `data/generated/ur3/sketch_deterministic/` (4.0 GB: still_life_012 and 002,
+    rule-based and optimised). `data/generated/ur3/sketch_phase6/`, `data/generated/ur3/sketch_video/` and
+    `runs/sketch/archive/phase5/baseline/plans.npz` hold plans and episodes of the earlier jittered hatching; the
+    scratch tools in `runs/sketch/archive/video/` resample the target with PIL bilinear, so their stored scores differ
+    slightly from `SketchBox` scores. `data/generated/ur3/sketch_image_copy/` (2.9 GB) holds the arm copies of the
+    Vermeer target at 450 and 900 strokes with periodic hatch layers (`docs/sketch_level_planner.md` → Image-file
+    targets); `data/generated/ur3/sketch_1500/` (5.4 GB) the copies of still_life_012, still_life_002 and the Vermeer
+    target with fixed view angles at 1,500 strokes (Gap spread and 1,500 strokes); `data/generated/ur3/sketch_hatchdir/`
+    (8.8 GB) the copies with contour-tied directions and gap spread 0.5 (Contour-tied directions);
+    `data/generated/ur3/sketch_hatchdir2/` (8.2 GB) the copies at gap spread 0 with a 3,500-stroke budget (Contour-tied
+    directions → Gap spread with zones); `data/generated/ur3/sketch_hatchdir3/` (5.8 GB) the copies before the
+    zone-border rule (→ Budget 1,500 and larger zones); `data/generated/ur3/sketch_hatchdir4/` (5.9 GB) the copies of
+    the level planner at its defaults (→ Seams at zone borders); the sections named are in
+    `docs/sketch_level_planner.md`.
   - Loop planner (`docs/sketch_planning.md` → Loop planner): the default of `scripts/write_sketches.py`; documented
-    runs of the level planner need `--planner level`. Planning takes 4–9 s per target (16 steps, the planner's own
-    ink fed only the new rows); `--replay-only` of `still_life_v1` and `image_copy_v2` at k = 16 takes about 6–8 s
-    per target. Plans are up to 4,000 strokes and about 71k rows (astronaut), so an arm copy can hold about 28 GiB
-    of RSS at 0.4 GiB per 1,000 rows: run such copies alone. Experiment scripts of its design are in
-    `runs/sketch/{detail,graded,steps}/` (indexed in `runs/sketch/EXPERIMENTS.md`); they are not used by the package.
+    runs of the level planner need `--planner level`. It draws a target's subject, so a target set needs subject
+    masks first (`scripts/segment_subjects.py`, `docs/sketch_targets.md` → Subjects): `still_life_v1` has them for
+    still_life_002 and still_life_012, `image_copy_v2` for all six targets. Planning takes 2–4 s per target; plans of
+    the test targets are 71–1,171 strokes and 2.2k–31k rows, and their arm copies took 27–79 s and 4.6–9.9 GiB peak
+    RSS. Kept arm copies: `data/generated/ur3/sketch_subject/` (2.3 GB: still_002, still_012, vermeer, camera at the
+    subject defaults) and `data/generated/ur3/sketch_consolidate/` (0.9 GB: still_012 with joined lines at the
+    earlier whole-image settings, for the in-stroke depth check). `data/generated/ur3/sketch_loop/` holds the arm
+    copies of the earlier whole-image defaults. Scratch tools: `runs/sketch/consolidate/`, `runs/sketch/loop/`; design
+    experiments before the loop planner in `runs/sketch/archive/{stages,detail,graded,steps}/` (indexed in
+    `runs/sketch/EXPERIMENTS.md`); none is used by the package.
   - `StrokeOptimizer` (`OptimizerSettings.default()`): about 38 s per target at 450 strokes on one core
     (`OMP_NUM_THREADS=1`); 24 targets × 3 budgets take about 450 s with 12 workers. Its `builder_force` must equal the
-    force given to `SketchTargetBuilder`. Phase 5 scratch tools: `runs/sketch/phase5/scripts/`.
+    force given to `SketchTargetBuilder`. Phase 5 scratch tools: `runs/sketch/archive/phase5/scripts/`.

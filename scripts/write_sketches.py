@@ -16,7 +16,7 @@ Settings of a run:
   layer spacing below `min_spacing_factor` (2) times the mark (`SketchPlanner`).
 - pencil: `configs/pencil.json` with `--tip-radius` (m) when given; the canonical file's `generation` attribute
   records the pencil used.
-- optimisation, per job: `--optimize off` (the default: rule-based strokes, `docs/sketch_planning.md` → Chosen
+- optimisation, per job: `--optimize off` (the default: rule-based strokes, `docs/sketch_level_planner.md` → Chosen
   defaults), `on` or `off,on`. `on` draws the strokes of `StrokeOptimizer` with
   `OptimizerSettings.default()`, its `min_gap` set to the planner's minimum gap (`min_spacing_factor` x mark
   diameter) and its `builder_force` to the planner's force.

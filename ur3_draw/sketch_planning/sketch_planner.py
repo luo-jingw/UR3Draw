@@ -36,7 +36,7 @@ every segment with the row builder's force. The planner sets no stroke forces: e
 one force `settings.force` (`SketchTargetBuilder`); `StrokeOptimizer` gives hatch strokes their own forces. `settings.motion` is the row motion. `SketchStrokes` records the budget, the spacing
 scale used and the contours dropped.
 
-`SketchSettings.default()` holds the defaults chosen in `docs/sketch_planning.md`.
+`SketchSettings.default()` holds the defaults chosen in `docs/sketch_level_planner.md`.
 """
 
 from dataclasses import asdict, dataclass

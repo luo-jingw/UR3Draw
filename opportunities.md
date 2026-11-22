@@ -675,13 +675,14 @@ A whole copy draws its strokes with rows every 1 mm; graphite is deposited per s
 not depend on the row spacing (`docs/sketch_planning.md`, `docs/ur3_pencil.md`). At 2 mm per row the replay tone is
 unchanged (MAE +0.0005 to +0.0019) with 31–38 % fewer rows and about 38 % less arm time, but on the arm (8 targets,
 level planner) the arm − replay MAE gap nearly doubles (+0.0087 against +0.0048), the mean tip error rises from 1.50
-to 2.27 mm and pen-down coverage falls from 0.987 to 0.883 (`docs/sketch_planning.md` → Arm). Loop-planner copies are
-22–71k rows (`docs/sketch_planning.md` → Loop planner), and an arm copy holds about 0.4 GiB of RSS per 1,000 rows.
+to 2.27 mm and pen-down coverage falls from 0.987 to 0.883 (`docs/sketch_level_planner.md` → Episode measurements
+→ Arm). Subject sketches of the loop planner are 8.6–31k rows (`docs/sketch_planning.md` → Loop planner → Subject
+sketch), and an arm copy holds about 0.4 GiB of RSS per 1,000 rows.
 
 ## Opportunity
 
-Draw at 2 mm per row once the arm's xy tracking keeps up with it. Joining hatch runs into zigzag strokes is not
-pursued: every hatch line is its own stroke.
+Draw at 2 mm per row once the arm's xy tracking keeps up with it. The pieces of one straight hatch line are already
+one stroke; joining different lines into zigzag strokes is not pursued.
 
 ## Expected Mechanism
 
@@ -706,7 +707,7 @@ Area: budgeted stroke optimisation (`ur3_draw/sketch_planning/stroke_optimizer.p
 
 One optimisation at 450 strokes takes about 39 s on one core, 41 % of it in Gaussian blurs; optimised plans keep the
 planner's stroke order and need about 11 % more air rows; free-direction strokes scored better in a 3-target trial
-(MAE 0.058, r 0.971 at 450) but turned by up to 62° into string art (`docs/sketch_planning.md` → Stroke optimiser).
+(MAE 0.058, r 0.971 at 450) but turned by up to 62° into string art (`docs/sketch_level_planner.md` → Stroke optimiser).
 
 ## Opportunity
 
@@ -821,3 +822,125 @@ Identical final replay (0 differing pixels) with the new order; travel rows and 
 ## Promotion Condition
 
 Intermediate drawings or demonstrations of the drawing process are used.
+
+# OPT-028
+
+Status: proposed
+
+Area: sketch planning of small features (`ur3_draw/sketch_planning/loop_planner.py`, `contour_lines.py`)
+
+## Observation
+
+Eyes, nostrils and the lips' corners are a few millimetres wide in a 10 cm box. Contours are simplified with a
+0.5 mm Ramer–Douglas–Peucker tolerance and shorter than `min_contour_length` are dropped, and the hatching steps
+reach 0.6 mm only in the last steps, so small closed features come out as one or two short lines or not at all
+(the Vermeer painting's eyes, `runs/sketch/loop/figures/vermeer_eyes_crop.png`). A face-landmark model (MediaPipe
+Face Landmarker, 478 points with irises) found the face and both irises on the Vermeer painting.
+
+## Opportunity
+
+Dedicated strokes for small features of a known kind: eyelid lines, iris and pupil from face landmarks, drawn after
+the contours; small closed contours kept below `min_contour_length` where a feature lies.
+
+## Expected Mechanism
+
+Hypothesis: a few strokes placed on landmarks make the face read without raising the stroke count noticeably.
+
+## Required Evidence
+
+Crops of the eyes and mouth with and without the feature strokes on the portrait targets; strokes added; landmark
+positions against the image.
+
+## Promotion Condition
+
+Portraits become a target class of the sketch task.
+
+# OPT-029
+
+Status: proposed
+
+Area: subject review (`sketch_targets/subject_review.py`, `scripts/segment_subjects.py`)
+
+## Observation
+
+Subject masks are selected from SAM 2 proposals by an agent session that reads numbered overlays and writes
+`subject_review.json` (`docs/sketch_targets.md` → Subjects): 8 targets took one review of about 14 minutes, with 22
+point prompts for parts the proposals missed.
+
+## Opportunity
+
+A script that sends each overlay to a vision-language model and writes the same review record, for target sets
+of hundreds of images.
+
+## Expected Mechanism
+
+Hypothesis: the same record format keeps the planner and the stored masks unchanged; only who fills the record
+changes.
+
+## Required Evidence
+
+Agreement of the automated selections with an agent review on the existing 8 targets (mask IoU); a project-scoped
+API credential recorded in PROJECT.md.
+
+## Promotion Condition
+
+Target sets larger than a manual or agent review can cover.
+
+# OPT-030
+
+Status: proposed
+
+Area: level planner and stroke optimiser (`ur3_draw/sketch_planning/sketch_planner.py`, `hatching.py`,
+`stroke_optimizer.py`, `docs/sketch_level_planner.md`)
+
+## Observation
+
+The level planner and the optimiser are kept working but not developed further; the loop planner uses only their
+contours (`ContourLines`), direction zones (`HatchDirections`), the lattice runs of `Hatching` (through
+`MaskHatching`), `SketchSettings.default()` for shared settings and the stroke types of `sketch_planner.py`.
+
+## Opportunity
+
+Retire `SketchPlanner`, `StrokeOptimizer` and their record, after moving the shared pieces to modules of their own.
+
+## Expected Mechanism
+
+Hypothesis: about 900 lines of code and 1,100 lines of docs leave the sketch package without changing any loop plan.
+
+## Required Evidence
+
+Loop-planner rows of the test targets identical before and after (`runs/sketch/consolidate/plan_snapshot.py`).
+
+## Promotion Condition
+
+The level planner is no longer needed for comparisons.
+
+# OPT-031
+
+Status: proposed
+
+Area: sketch tone goal (`ur3_draw/sketch_planning/tone_goal.py`)
+
+## Observation
+
+The goal lifts detail twice: the subject's own contrast below 4 mm (factor 1.8) and then the detail step (gain up to
+3 where the base is dark, faded above 0.06). Both were chosen on contact sheets of four test targets
+(`docs/sketch_planning.md` → Loop planner).
+
+## Opportunity
+
+One detail stage: the subject's contrast with a gain that depends on the base, without the second guided-filter
+step.
+
+## Expected Mechanism
+
+Hypothesis: fewer settings with the same sheets; the detail step's work in dark areas is mostly done by the subject
+curve's steep slope there.
+
+## Required Evidence
+
+Sheets and darkest-area layers of the test targets with one stage against two.
+
+## Promotion Condition
+
+The tone settings are tuned again or ported to another tool.
