@@ -340,7 +340,7 @@ What a new contributor must read or know before making the first change.
     of simulation and 4.6–9.9 GiB peak RSS. `data/generated/ur3/sketch_speed/` (4.1 GB: still_012 and camera at five
     motions) holds the speed measurements. Kept arm copies: `data/generated/ur3/sketch_subject_v2/` (1.5 GB: the four
     test targets at the current defaults), `data/generated/ur3/sketch_subject/` (2.3 GB: still_002,
-    still_012, vermeer, camera at the subject defaults) and `data/generated/ur3/sketch_consolidate/` (0.9 GB: still_012
+    still_012, vermeer, camera at 1 mm per row, before the vertex cleanup) and `data/generated/ur3/sketch_consolidate/` (0.9 GB: still_012
     with joined lines at the earlier whole-image settings, for the in-stroke depth check). Scratch tools:
     `runs/sketch/consolidate/`, `runs/sketch/loop/`; design experiments before the loop planner in
     `runs/sketch/archive/{stages,detail,graded,steps}/` (indexed in `runs/sketch/EXPERIMENTS.md`); none is used by the
