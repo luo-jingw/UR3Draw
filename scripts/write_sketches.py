@@ -6,8 +6,8 @@ Settings of a run:
   `LoopSettings.default()` and the steps `--steps`, the first and last line spacing `--spacing-max`, `--spacing-min`
   (m), the contours' XDoG threshold `--edge-epsilon`, the budget `--max-strokes` (its default when not given),
   `--max-mark-diameter`, and the motion: row sample spacing along a stroke `--spacing`, row step in the air
-  `--travel-step` and of the plunge and rise `--press-step` (m; each the planner's own `LoopSettings` motion when not
-  given), and `--follow-base on|off` (`GlideSettings.follow_base`: the round pencil's yaw turns with the arm's base;
+  `--travel-step` and of the plunge and rise `--press-step` (m) and the depth lead `--depth-lead` (rows; each the
+  planner's own `LoopSettings` motion when not given), and `--follow-base on|off` (`GlideSettings.follow_base`: the round pencil's yaw turns with the arm's base;
   the planner's when not given); or `level` (`SketchPlanner`), described next.
 - level planner: `SketchSettings.default()` with the first `--levels` tone thresholds and the hatch layers of those levels,
   every layer spacing `--layer-spacing` (m), the stroke budget `--max-strokes`, `--max-mark-diameter` (m), the
@@ -409,7 +409,7 @@ def loop_settings_of(args: argparse.Namespace) -> LoopSettings:
 
 
 def loop_motion(base: MotionSettings, args: argparse.Namespace) -> MotionSettings:
-    """The loop planner's motion with `--spacing`, `--travel-step` and `--press-step` where given."""
+    """The loop planner's motion with `--spacing`, `--travel-step`, `--press-step` and `--depth-lead` where given."""
     motion = base
     if args.spacing is not None:
         motion = dataclasses.replace(motion, spacing=args.spacing)
@@ -417,6 +417,8 @@ def loop_motion(base: MotionSettings, args: argparse.Namespace) -> MotionSetting
         motion = dataclasses.replace(motion, travel_step=args.travel_step)
     if args.press_step is not None:
         motion = dataclasses.replace(motion, plunge_step=args.press_step, rise_step=args.press_step)
+    if args.depth_lead is not None:
+        motion = dataclasses.replace(motion, depth_lead_steps=args.depth_lead)
     return motion
 
 
@@ -471,6 +473,7 @@ def main() -> None:
     parser.add_argument("--travel-step", type=float, help="m, loop planner: row step in the air")
     parser.add_argument("--press-step", type=float, help="m, loop planner: row step of the plunge and the rise")
     parser.add_argument("--follow-base", choices=("on", "off"), help="loop planner: pencil yaw turns with the base")
+    parser.add_argument("--depth-lead", type=int, help="loop planner: rows by which the commanded z leads the plan")
     parser.add_argument("--gap-spread", type=float, default=defaults.hatch_gap_spread,
                         help="hatch line gaps are 1 to 1 + this times the layer spacing")
     parser.add_argument("--turns", default="", help="comma-separated turn_deg of the layers; defaults when empty")

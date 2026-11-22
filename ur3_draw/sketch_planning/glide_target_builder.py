@@ -13,10 +13,12 @@ but without stationary vertical moves:
    full depth; the end at depth 0. Full depth is `pencil.depth_for` of the segment's force (`SketchStroke.forces`,
    the builder's `force` when None); each knot's depth is that times clip(min(s / `entry_length`, (L - s) /
    `exit_length`), 0, 1), so a stroke shorter than `entry_length` + `exit_length` stays shallower. Between two knots,
-   ceil(xy distance / `spacing`) rows (at least one) equally spaced, depth linear;
+   max(ceil(xy distance / `spacing`), ceil(|z change| / z step)) rows (at least one) equally spaced, depth linear;
+   the z step is `plunge_step` going down and `rise_step` going up, the vertical speeds the arm tracks (at one row
+   for a whole landing or lift the arm still pressed on 911 of 1,024 hop rows and drew hooks between lines);
 3. from a stroke's end (at the paper top) to the next start (at the paper top) the tip passes the apex above the hop's
-   middle at height h = clip(`hop_ratio` x hop length, `hop_min`, `hop_max`): two straight moves, `travel_step` per
-   row;
+   middle at height h = clip(`hop_ratio` x hop length, `hop_min`, `hop_max`): two straight moves, each in
+   max(ceil(xy distance / `travel_step`), ceil(h / z step)) rows (z step `rise_step` up, `approach_step` down);
 4. after the last stroke the tip goes straight up to `lift_height`, `travel_step` per row.
 Planned depth, stroke index (the stroke whose knots a row interpolates while its depth is positive, `AIR` otherwise)
 and the depth lead are as in `SketchTargetBuilder`. Yaw offsets: zeros, or with `follow_base` the base joint angle
@@ -53,7 +55,7 @@ class GlideSettings:
 
     @staticmethod
     def default() -> "GlideSettings":
-        return GlideSettings(entry_length=0.001, exit_length=0.001, hop_ratio=0.25, hop_min=0.0005, hop_max=0.003,
+        return GlideSettings(entry_length=0.001, exit_length=0.001, hop_ratio=0.25, hop_min=0.001, hop_max=0.003,
                              follow_base=True, extend=0.001, base_offset=-0.11235)
 
 
@@ -147,12 +149,19 @@ class GlideTargetBuilder(SketchTargetBuilder):
         return knots
 
     def _glide_to(self, rows: list[np.ndarray], owner: list[int], stroke: int, target: np.ndarray) -> None:
-        """Rows to `target` (3,), ceil(xy distance / `spacing`) of them (at least one), xyz linear."""
+        """Rows to `target` (3,) along a stroke (step 2), `spacing` in xy and the z steps at most, xyz linear."""
+        m = self.motion
+        self._move(rows, owner, stroke, target, m.spacing, m.plunge_step, m.rise_step)
+
+    def _move(self, rows: list[np.ndarray], owner: list[int], stroke: int, target: np.ndarray, xy_step: float,
+              down_step: float, up_step: float) -> None:
+        """Rows to `target` (3,), each moving at most `xy_step` in xy and `down_step` / `up_step` in z, xyz linear."""
         start = rows[-1]
-        distance = float(np.linalg.norm(target - start))
-        if distance <= SAME_POINT:
+        if float(np.linalg.norm(target - start)) <= SAME_POINT:
             return
-        n = max(1, int(np.ceil(float(np.linalg.norm(target[:2] - start[:2])) / self.motion.spacing - ROW_EPS)))
+        dz = float(target[2] - start[2])
+        n = max(1, int(np.ceil(float(np.linalg.norm(target[:2] - start[:2])) / xy_step - ROW_EPS)),
+                int(np.ceil(abs(dz) / (up_step if dz > 0.0 else down_step) - ROW_EPS)))
         for k in range(1, n + 1):
             rows.append(start + (target - start) * k / n)
             owner.append(stroke)
@@ -164,5 +173,6 @@ class GlideTargetBuilder(SketchTargetBuilder):
         length = float(np.linalg.norm(target[:2] - start[:2]))
         height = float(np.clip(g.hop_ratio * length, g.hop_min, g.hop_max))
         apex = np.r_[0.5 * (start[:2] + target[:2]), max(start[2], target[2]) + height]
-        self._go(rows, owner, AIR, apex, self.motion.travel_step)
-        self._go(rows, owner, AIR, target, self.motion.travel_step)
+        m = self.motion
+        self._move(rows, owner, AIR, apex, m.travel_step, m.approach_step, m.rise_step)
+        self._move(rows, owner, AIR, target, m.travel_step, m.approach_step, m.rise_step)

@@ -211,8 +211,8 @@ Files: `ur3_draw/sketch_planning/tone_goal.py` (`ToneGoalSettings`, `ToneGoal`),
    stop at them.
 6. Order: contours, then step by step, then the backdrop, each in `StrokeOrder` from the last stroke.
 7. Rows (`GlideTargetBuilder`, → Gliding strokes): each stroke extended 1 mm beyond both ends, the pencil landing over
-   the first and lifting over the last 1 mm while moving; arc hops between strokes; the round pencil's yaw turns with
-   the arm's base.
+   the first and lifting over the last 1 mm while moving, at most 1 mm of z per row; arc hops between strokes; the
+   round pencil's yaw turns with the arm's base.
 
 The plan is deterministic (two plans of each test target are equal). Planning takes 2–4 s per target.
 
@@ -231,7 +231,7 @@ The plan is deterministic (two plans of each test target are equal). Planning ta
 | `backdrop` | band 10 mm, parts ≥ 1 % of the image and ≥ 3 mm wide, outline smooth 1.5 px, tolerance 0.8 mm, edges ≥ 2.5 mm, first offset 0.6 mm, gap growth 1.3, shrink 0.92, overhang 0.15, length jitter 0.15, shift jitter 0.1, seed 7, force step 0.5 N |
 | `max_strokes` | 4,000 |
 | `motion` | `SketchSettings.default()`'s with 2 mm per row along a stroke and 10 mm per row in the air (→ Arm speed) |
-| `glide` | entry and exit 1 mm, strokes extended 1 mm, hop height 0.25 × hop length in [0.5, 3] mm, yaw following the base (`base_offset` −0.11235 m) |
+| `glide` | entry and exit 1 mm, strokes extended 1 mm, hop height 0.25 × hop length in [1, 3] mm, z at most 1 mm per row, yaw following the base (`base_offset` −0.11235 m) |
 | zones, gaps | those of `SketchSettings.default()` |
 
 ### Subject sketch
@@ -263,11 +263,11 @@ Arm (`MUJOCO_GL=egl scripts/write_sketches.py --run sketch_subject --target-set 
 | Vermeer (whole) | 670 (105) | 18,640 | 61.8 / 76 s | 8.4 GiB | 745 MB | 1.19 / 2.09 mm | 4.15 / 7 |
 | camera | 793 (150) | 22,661 | 79.0 / 97 s | 9.9 GiB | 918 MB | 1.26 / 2.16 mm | 4.09 / 6 |
 
-None has IK non-convergence, contacts, speed violations or limit-band entries. Executed − planned depth p5 / median
-/ p95 over all pressed rows −0.50 to −0.56 / −0.01 to −0.03 / +0.05 to +0.12 mm, over the in-stroke rows
-(`write_sketches.py` `in_stroke_depth`) −0.65 to −0.77 / −0.15 to −0.20 / +0.03 to +0.10 mm (ISSUE-046). Arm against ideal replay
-(blurred 2 mm, box raster): r 0.9985–0.9991, MAE 0.0028 (still lifes) and 0.0061–0.0063 (Vermeer, camera), the arm
-lighter by 0.003–0.006 in mean darkness. The soft IoU and r against the whole target in the summaries (0.18–0.28
+None has IK non-convergence, contacts, speed violations or limit-band entries. Executed − planned depth p5 / median /
+p95 over all pressed rows −0.50 to −0.56 / −0.01 to −0.03 / +0.05 to +0.12 mm, over the in-stroke rows
+(`write_sketches.py` `in_stroke_depth`) −0.65 to −0.77 / −0.15 to −0.20 / +0.03 to +0.10 mm (ISSUE-046). Arm against
+ideal replay (blurred 2 mm, box raster): r 0.9985–0.9991, MAE 0.0028 (still lifes) and 0.0061–0.0063 (Vermeer, camera),
+the arm lighter by 0.003–0.006 in mean darkness. The soft IoU and r against the whole target in the summaries (0.18–0.28
 soft IoU for the still lifes) measure the white background, not the subject.
 
 Videos (`scripts/sketch_episode_video.py <canonical> ep_0 ... --plain`, `--every` 6 for the still lifes (12×) and 10
@@ -345,7 +345,8 @@ rise, lift; each at least one row): about 10 of the 18.7 rows per stroke of the 
 lands and lifts in motion and hops along arcs. Landing and lifting inside the planned line (depth tapering over its
 first and last 1.5 mm) left every line lighter at its ends, and the loop planner added lines to make up for it (camera
 728 → 1,330 strokes, mean darkness 0.1279 → 0.1199 in replay); with the taper on 1 mm extensions outside the line the
-planned line keeps its full depth (`runs/sketch/consolidate/glide_trial.py`, `glide/taper_compare.png`):
+planned line keeps its full depth (`runs/sketch/consolidate/glide_trial.py`, `glide/taper_compare.png`; replay rows
+here without the vertical limit below):
 
 | Replay, camera | Strokes | Rows | Mean darkness |
 |---|---|---|---|
@@ -354,27 +355,39 @@ planned line keeps its full depth (`runs/sketch/consolidate/glide_trial.py`, `gl
 | taper 0.75 mm inside | 929 | 10,336 | 0.1230 |
 | taper 0.5 / 1 / 1.5 mm outside | 739 / 731 / 726 | 9,511 / 9,559 / 9,500 | 0.1277 / 0.1282 / 0.1284 |
 
+A whole landing or lift in one row (2 mm of xy and up to 3 mm of z) and a 0.5 mm hop left the arm on the paper
+through the hops: on still_life_002, 911 of 1,024 rows planned in the air were pressed (up to 1.88 mm, against 196
+rows up to 0.41 mm with the stationary plunge), and the arm drew hooks joining neighbouring lines
+(`runs/sketch/consolidate/glide/arm_stroke_ends.png`; arm copies `data/generated/ur3/sketch_glide/*_glide*` and
+`sketch_subject_v3/still_002`, rows 3,735–9,559). The rows now move at most `plunge_step` down and `rise_step` up per
+row (1 mm, the vertical speed of the stationary plunge) and hops rise at least 1 mm: 688 of 1,119 air rows are still
+touched, up to 0.58 mm, and the hooks are gone. A longer depth lead made it worse (2 rows: up to 1.06 mm; 3 rows:
+1.82 mm).
+
 With the tool yaw fixed, wrist 3 turned back exactly as far as the base (20.8 rad each over the camera sketch). The
 pencil is round, so its yaw may follow the base; the base angle of a vertical tool at painter (x, y) is
 atan2(y, x) + asin(d / r) with d the UR3's d4 (fit −0.112 m, residual 0.00014 rad std); with atan2 alone wrist 3 kept
-64 % of its travel. Arm copies (`write_sketches.py --run sketch_glide [--follow-base on]`,
-`data/generated/ur3/sketch_glide/`; joint travel = sum of |Δq| over rows, `runs/sketch/consolidate/joint_travel.py`):
+64 % of its travel.
 
-| Arm copy | Rows / arm time | Joint travel total (base, shoulder, elbow, wrist 1, wrist 3) | Tip error mean / p95 | Ink coverage | Arm − replay, r |
+Arm copies at the defaults (`write_sketches.py --run sketch_subject_v4`, `data/generated/ur3/sketch_subject_v4/`,
+1.3 GB; joint travel = sum of |Δq| over rows, `runs/sketch/consolidate/joint_travel.py`; stationary plunge at the
+same motion: `sketch_subject_v2`, → Arm speed):
+
+| Target | Rows / arm time, stationary → gliding | Joint travel, stationary → gliding (base, shoulder, elbow, wrist 1, wrist 3 gliding) | Tip error mean / p95 | Ink coverage | Arm − replay, r |
 |---|---|---|---|---|---|
-| still_life_012, stationary plunge | 5,436 / 4.5 min | 59.8 rad (8.0, 12.8, 17.7, 13.3, 7.9) | 1.66 / 2.83 mm | 0.859 | −0.0059, 0.9966 |
-| still_life_012, gliding | 3,735 / 3.1 min | 47.9 rad (7.9, 12.5, 12.8, 6.9, 7.8) | 1.95 / 3.21 mm | 0.850 | −0.0035, 0.9980 |
-| still_life_012, gliding, yaw following the base | 3,735 / 3.1 min | 40.1 rad (7.9, 12.5, 12.8, 6.9, 0.0) | 1.95 / 3.21 mm | 0.850 | −0.0035, 0.9980 |
-| camera, stationary plunge | 13,612 / 11.3 min | 174.4 rad (20.8, 45.8, 55.2, 31.6, 20.8) | 1.93 / 3.03 mm | 0.894 | −0.0119, 0.9961 |
-| camera, gliding | 9,559 / 8.0 min | 147.5 rad (20.4, 44.7, 44.3, 17.6, 20.3) | 2.34 / 3.88 mm | 0.900 | −0.0074, 0.9969 |
-| camera, gliding, yaw following the base | 9,559 / 8.0 min | 127.2 rad (20.4, 44.7, 44.3, 17.6, 0.0) | 2.34 / 3.88 mm | 0.901 | −0.0074, 0.9969 |
+| still_life_002 | 5,431 → 4,643 / 3.9 min | 62.5 → 45.5 rad (8.5, 14.5, 14.9, 7.4, 0.0) | 1.71 / 2.95 mm | 0.867 | −0.0041, 0.9980 |
+| still_life_012 | 5,436 → 4,686 / 3.9 min | 59.8 → 43.0 rad (8.2, 13.0, 13.8, 7.9, 0.0) | 1.65 / 2.82 mm | 0.873 | −0.0042, 0.9985 |
+| Vermeer (whole) | 12,199 → 10,187 / 8.5 min | 151.3 → 110.9 rad (18.3, 35.7, 38.0, 18.7, 0.0) | 1.81 / 3.00 mm | 0.906 | −0.0097, 0.9978 |
+| camera | 13,612 → 11,810 / 9.8 min | 174.4 → 133.4 rad (21.4, 45.5, 46.6, 19.8, 0.0) | 1.96 / 3.03 mm | 0.919 | −0.0084, 0.9980 |
 
-Wrist 2 moves 0.1–0.2 rad in every run. No run has IK non-convergence, contacts, speed violations or limit-band
-entries. Gliding takes 30–31 % fewer rows and 20–27 % less joint travel with yaw following the base 33 / 27 % less;
-the arm comes closer to its replay (the stationary plunge pressed shallow at the stroke starts, ISSUE-046); the tip
-error is higher because the tip no longer stops. Executed − planned depth p5 / median / p95: all pressed rows −0.90
-to −0.95 / −0.11 to −0.20 / +0.19 to +0.20 mm, in-stroke rows −0.60 / −0.20 / +0.24 to +0.32 mm. The level planner's
-rows are unchanged (`plan_snapshot.py`).
+Gliding takes 13–16 % fewer rows and 24–28 % less joint travel (wrist 1 about −40 %, elbow −20 %, wrist 3 none); the
+arm comes closer to its replay than with the stationary plunge (arm − replay −0.006 to −0.014, ink coverage 0.844–0.894
+there), at the same tip error. Wrist 2 moves 0.1–0.2 rad in every run. No run has IK non-convergence, contacts, speed
+violations or limit-band entries. Executed − planned depth p5 / median / p95 over pressed rows −0.56 to −0.59 / −0.05
+to −0.12 / +0.20 to +0.21 mm, over in-stroke rows −0.57 to −0.69 / −0.23 to −0.26 / +0.18 to +0.20 mm; darkest-area
+layers 3.94–4.10; episodes 18.6–41.6 s, peak RSS 3.1–5.8 GiB. Replays of the six `image_copy_v2` targets
+(`runs/sketch/consolidate/p10/any_image/`): 66–1,129 strokes, 930–16,707 rows. The level planner's rows are
+unchanged (`plan_snapshot.py`).
 
 ### Goal halos
 
@@ -425,11 +438,11 @@ Replays of the whole targets at the loop settings of the time (forces up to 13 N
 
 The white specks where a line used to stop at a band border are gone (`runs/sketch/consolidate/p3/`).
 
-Arm, still_life_012 at those settings (`write_sketches.py --run sketch_consolidate --name still_012_p3`): 431
-strokes, 20,910 rows, episode 71.6 s (87 s wall), peak RSS 9.3 GiB; tip error mean 1.35 mm, p95 1.56 mm; no IK
-non-convergence, contacts, speed or limit events; soft IoU replay 0.922 / 0.882, arm 0.911 / 0.877. Executed − planned depth by row
-(`runs/sketch/consolidate/depth_at_changes.py`; in-stroke rows: rows at a force change within a stroke and the two
-rows after it):
+Arm, still_life_012 at those settings (`write_sketches.py --run sketch_consolidate --name still_012_p3`): 431 strokes,
+20,910 rows, episode 71.6 s (87 s wall), peak RSS 9.3 GiB; tip error mean 1.35 mm, p95 1.56 mm; no IK non-convergence,
+contacts, speed or limit events; soft IoU replay 0.922 / 0.882, arm 0.911 / 0.877. Executed − planned depth by row
+(`runs/sketch/consolidate/depth_at_changes.py`; in-stroke rows: rows at a force change within a stroke and the two rows
+after it):
 
 | Rows | Count | p5 / median / p95 |
 |---|---|---|

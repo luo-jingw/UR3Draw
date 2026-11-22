@@ -1547,7 +1547,10 @@ still_life_012 at the loop defaults the rows at such a change and the two rows a
 rows, with executed − planned p5 / median / p95 of −0.63 / −0.18 / +0.39 mm (plunge and rise rows: 862, −0.35 / −0.19 /
 +0.45 mm; steady rows −0.27 / −0.01 / +0.01 mm). Faster motion deepens the shortfall: with a 2 mm-per-row plunge and
 rise the p5 over all pressed rows is −0.97 to −1.04 mm against −0.56 mm at 1 mm per row, and drawing at 2 mm per row
-moves the in-stroke median from −0.21 to −0.34 mm (`docs/sketch_planning.md` → Loop planner → Arm speed).
+moves the in-stroke median from −0.21 to −0.34 mm (`docs/sketch_planning.md` → Loop planner → Arm speed). Strokes that
+land and lift in motion (`GlideTargetBuilder`, at most 1 mm of z per row) press closer to plan: over pressed rows p5
+−0.56 to −0.59 mm, in-stroke median −0.23 to −0.26 mm, arm − replay darkness −0.004 to −0.010 (`docs/sketch_planning.md`
+→ Loop planner → Gliding strokes); rows planned in the air are still touched up to 0.58 mm at the stroke extensions.
 
 ## Impact
 

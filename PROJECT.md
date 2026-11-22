@@ -335,14 +335,17 @@ What a new contributor must read or know before making the first change.
     of the level planner need `--planner level`. It draws a target's subject, so a target set needs subject masks first
     (`scripts/segment_subjects.py`, `docs/sketch_targets.md` → Subjects): `still_life_v1` has them for still_life_002
     and still_life_012, `image_copy_v2` for all six targets. Planning takes 2–4 s per target. Its motion is 2 mm per row
-    along a stroke and 10 mm in the air (`docs/sketch_planning.md` → Loop planner → Arm speed): the four test targets
-    are 5.4k–13.6k rows (4.5–11.3 min of arm time at 20 Hz); at the earlier 1 mm per row their arm copies took 27–79 s
-    of simulation and 4.6–9.9 GiB peak RSS. `data/generated/ur3/sketch_speed/` (4.1 GB: still_012 and camera at five
-    motions) holds the speed measurements. Kept arm copies: `data/generated/ur3/sketch_subject_v2/` (1.5 GB: the four
-    test targets at the current defaults), `data/generated/ur3/sketch_subject/` (2.3 GB: still_002,
-    still_012, vermeer, camera at 1 mm per row, before the vertex cleanup) and `data/generated/ur3/sketch_consolidate/` (0.9 GB: still_012
-    with joined lines at the earlier whole-image settings, for the in-stroke depth check). Scratch tools:
-    `runs/sketch/consolidate/`, `runs/sketch/loop/`; design experiments before the loop planner in
+    along a stroke and 10 mm in the air, strokes landing and lifting in motion with the pencil's yaw following the base
+    (`docs/sketch_planning.md` → Loop planner → Arm speed, Gliding strokes): the four test targets are 4.6k–11.8k rows
+    (3.9–9.8 min of arm time at 20 Hz), 19–42 s of simulation and 3.1–5.8 GiB peak RSS on the arm.
+    `data/generated/ur3/sketch_speed/` (4.1 GB: still_012 and camera at five motions) holds the speed measurements. Kept
+    arm copies: `data/generated/ur3/sketch_subject_v4/` (1.3 GB: the four test targets at the current defaults, gliding
+    strokes), `data/generated/ur3/sketch_subject_v2/` (1.5 GB: the same with the stationary plunge),
+    `data/generated/ur3/sketch_glide/` (2.2 GB) and `sketch_subject_v3/` (0.3 GB: gliding trials, → Gliding strokes),
+    `data/generated/ur3/sketch_subject/` (2.3 GB: still_002, still_012, vermeer, camera at 1 mm per row, before the
+    vertex cleanup) and `data/generated/ur3/sketch_consolidate/` (0.9 GB: still_012 with joined lines at the earlier
+    whole-image settings, for the in-stroke depth check). Scratch tools: `runs/sketch/consolidate/`,
+    `runs/sketch/loop/`; design experiments before the loop planner in
     `runs/sketch/archive/{stages,detail,graded,steps}/` (indexed in `runs/sketch/EXPERIMENTS.md`); none is used by the
     package.
   - `StrokeOptimizer` (`OptimizerSettings.default()`): about 38 s per target at 450 strokes on one core
