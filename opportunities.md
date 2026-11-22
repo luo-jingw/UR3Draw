@@ -750,12 +750,12 @@ same factor without changing the arm or the tone.
 
 ## Required Evidence
 
-File size, peak RSS and write time with each storage choice on one whole copy; the images a policy would read
-(pixel differences at the policy's input resolution).
+File size, peak RSS and write time with each storage choice on one whole copy; pixel differences of the stored
+camera images.
 
 ## Promotion Condition
 
-Batch generation of sketch episodes for training data.
+Batch generation of many sketch episodes.
 
 # OPT-026
 
@@ -812,7 +812,7 @@ the terminator lines before the hatching.
 ## Expected Mechanism
 
 Hypothesis: the final drawing does not change; the intermediate drawings read as a hand sketch earlier, which matters
-for videos and for policies trained on partial drawings.
+for videos of the drawing process.
 
 ## Required Evidence
 
