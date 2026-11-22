@@ -44,6 +44,10 @@ layout matches the real rig. The literature context is the `vla-drawing-writing`
     project's own code runs in `.venv` (Python 3.12, MuJoCo 3.17.0, the MuJoCo version of `ur3_cloth_sim`'s `.venv`).
   - The RTX 5090 has compute capability 12.0 (sm_120). CUDA builds of torch need CUDA 12.8 or later (torch 2.7 or
     later); `.venv-maniskill` uses torch 2.7.0+cu128 instead of BURGER's 2.6.0+cu124 (`docs/burger_reproduction.md`).
+  - `.venv` core dependencies carry no torch. The optional group `segment` (`uv sync --extra segment`: torch 2.15.0
+    +cu132, torchvision 0.29.2, sam2 1.1.0) is needed only for subject masks of sketch targets; the SAM 2.1
+    hiera-large checkpoint (857 MB) is downloaded from the public Hugging Face repository
+    `facebook/sam2.1-hiera-large` without a token into `~/.cache/huggingface/hub/`.
   - SAPIEN stores its PhysX GPU library in `~/.sapien/physx/`, shared by every SAPIEN environment of this account.
   - Engine environments for the comparison in `docs/engine_comparison.md` are created by
     `scripts/setup_engine_envs.sh` under `third_party/engines/` (33 GB in total, of which `isaacsim` 24 GB):

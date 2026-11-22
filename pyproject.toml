@@ -21,6 +21,14 @@ dependencies = [
   "scikit-image>=0.26.0",
 ]
 
+[project.optional-dependencies]
+# Subject masks of sketch targets (`scripts/segment_subjects.py`, `sketch_targets/sam_proposals.py`): SAM 2 on the GPU.
+segment = [
+  "torch>=2.15.0",
+  "torchvision>=0.29.2",
+  "sam2>=1.1.0",
+]
+
 [tool.setuptools.packages.find]
 include = ["burger_repro*", "ur3_draw*", "draw_metrics*", "glyph_sources*", "sketch_targets*"]
 

@@ -672,10 +672,11 @@ Files: `ur3_draw/sketch_planning/tone_goal.py` (`ToneGoalSettings`, `ToneGoal`),
 ### Flow
 
 1. Goal (`ToneGoal`): the target darkness mapped to [0, 1] by its 0.5th and 99.5th percentiles (the pencil's darkest
-   tone is far below the target's black, so the goal is the relative tone); a guided-filter base (radius 3 mm,
-   eps 0.05) compressed by 0.85 and the detail (target − base) amplified by up to 3 where the base is dark, so that
-   folds and strands inside dark areas exceed the darkness one hatch layer adds; times the ceiling `top` 0.62;
-   blurred 0.25 mm.
+   tone is far below the target's black, so the goal is the relative tone); the mapped tone compressed pointwise by
+   0.85, plus the detail (mapped − guided-filter base, radius 3 mm, eps 0.05) amplified by up to 2 more where the
+   base is dark, so that folds and strands inside dark areas exceed the darkness one hatch layer adds; the extra
+   gain fades as exp(−(detail / 0.06)²), so strong edges are not amplified (→ Goal halos); times the ceiling `top`
+   0.62; blurred 0.25 mm.
 2. Contours: XDoG line map (`epsilon` −0.005; the level planner's −0.01 drops the nose, the lips and strands of hair)
    of the remapped target, traced and simplified as `ContourLines`, drawn first at 8 N; direction zones
    (`HatchDirections`) from them.
@@ -712,7 +713,7 @@ The plan is deterministic (two plans of `still_life_012` and of the Vermeer targ
 
 | Setting | Value |
 |---|---|
-| `goal` | percentiles 0.5 / 99.5, top 0.62, guided radius 3 mm, eps 0.05, base gain 0.85, detail gain up to 3, noise blur 0.25 mm |
+| `goal` | percentiles 0.5 / 99.5, top 0.62, guided radius 3 mm, eps 0.05, base gain 0.85, detail gain up to 3, detail limit 0.06, noise blur 0.25 mm |
 | `line_map` | XDoG `epsilon` −0.005, other values of `LineMapSettings()` |
 | `steps`, `scale_max`, `scale_min` | 16, 3 mm, 0.6 mm |
 | `spacing_max`, `spacing_min` | 1.0 mm, 0.7 mm |
@@ -720,6 +721,34 @@ The plan is deterministic (two plans of `still_life_012` and of the Vermeer targ
 | `margin`, `detail_area`, `detail_delta`, `compare_eps`, `coverage_area` | 0.03, 4 mm², 0.03, 0.0025, 0.5 mm² |
 | `max_strokes` | 4,000 |
 | zones, gaps, motion | those of `SketchSettings.default()` |
+
+### Goal halos
+
+The first goal compressed the guided-filter base instead of the mapped tone and amplified every detail,
+I' = 0.85 B + g (I − B). Where a strong edge leaks into B, the light side gets I − B < 0, multiplied by g up to 3:
+the goal was lighter than the flat tone beside every shadow, and the planner left a white rim there (the blank
+areas around the still-life objects). The current goal is 0.85 I + (g − 1) exp(−(d / 0.06)²) d, d = I − B: the
+flat tone is compressed pointwise and only small detail (folds, strands; |d| a few hundredths) is amplified.
+
+On the light side of strong edges (I < 0.6, 0.25–3 mm from I > 0.8), the goal minus 0.62 × 0.85 I (`runs/sketch/loop/
+goal_halo_measure.py`, 10 cm box):
+
+| Target | Old p1 / min | Current p1 / min |
+|---|---|---|
+| still_life_012 | −0.069 / −0.090 | −0.015 / −0.020 |
+| still_life_002 | −0.075 / −0.113 | −0.014 / −0.016 |
+| Vermeer (whole) | −0.133 / −0.181 | −0.018 / −0.020 |
+
+Replays at the loop defaults with the current goal (`runs/sketch/loop/check_loop_planner.py`; deterministic,
+incremental feeding equal to a whole replay) against the old goal's replays of the Arm section:
+
+| Target | Strokes, old → current | Rows, old → current | Soft IoU 1 / 2 mm, old → current | Dark r, old → current |
+|---|---|---|---|---|
+| still_life_012 | 1,370 → 1,338 | 32,461 → 31,494 | 0.908 / 0.898 → 0.926 / 0.889 | 0.437 → 0.479 |
+| still_life_002 | 877 → 793 | 21,694 → 20,292 | 0.917 / 0.909 → 0.931 / 0.907 | 0.765 → 0.651 |
+| Vermeer (whole) | 2,272 → 1,814 | 47,554 → 41,534 | 0.925 / 0.918 → 0.924 / 0.908 | 0.612 → 0.511 |
+
+The replay measurements below and the arm copies were made with the old goal.
 
 ### Replay measurements
 
