@@ -660,29 +660,36 @@ forces each stroke's largest planned depth equals `depth_for` of its force (larg
 
 ## Loop planner
 
-`LoopPlanner(settings, pencil, cell).plan(target, placement)` (`loop_planner.py`, `LoopSettings`) builds the sketch in
-k steps that each look at the drawing so far and hatch where it is still lighter than a goal, coarse to fine. It is
-the default planner of `scripts/write_sketches.py` (`--planner loop`); the level planner of the sections above is
-`--planner level`.
+`LoopPlanner(settings, pencil, cell).plan(target, placement)` (`loop_planner.py`, `LoopSettings`) sketches a target's
+subject (`TargetImage.subject`, `docs/sketch_targets.md` → Subjects) in k steps that each look at the drawing so far
+and hatch where it is still lighter than a goal, coarse to fine, then hatches a backdrop around the subject. It is the
+default planner of `scripts/write_sketches.py` (`--planner loop`); the level planner of the sections above is
+`--planner level`. A target without a subject raises `ValueError`.
 
 Files: `ur3_draw/sketch_planning/tone_goal.py` (`ToneGoalSettings`, `ToneGoal`), `pencil_layer.py` (`PencilLayer`),
 `loop_schedule.py` (`LoopStep`, `LoopSchedule`), `guided_filter.py` (`GuidedFilter`), `region_mask.py`
 (`RegionMask`), `force_regions.py` (`ForceRegions`, `StepRegions`), `region_lines.py` (`RegionLines`, `RegionLine`),
+`backdrop_hatching.py` (`BackdropSettings`, `BackdropHatching`), `layer_count.py` (`LayerCount`, `LayerScores`),
 `loop_planner.py` (`LoopSettings`, `LoopPlanner`), `stroke_planner.py` (`StrokePlanner`); metrics
 `draw_metrics/tone_overlap.py` and `dark_detail.py` (`docs/blurred_tone.md` → Normalised overlap and dark detail).
 
 ### Flow
 
-1. Goal (`ToneGoal`): the target darkness mapped to [0, 1] by its 0.5th and 99.5th percentiles (the pencil's darkest
-   tone is far below the target's black, so the goal is the relative tone); the mapped tone compressed pointwise by
-   0.85, plus the detail (mapped − guided-filter base, radius 3 mm, eps 0.05) amplified by up to 2 more where the
-   base is dark, so that folds and strands inside dark areas exceed the darkness one hatch layer adds; the extra
-   gain fades as exp(−(detail / 0.06)²), so strong edges are not amplified (→ Goal halos); times the ceiling `top`
-   0.62; blurred 0.25 mm.
-2. Contours: XDoG line map (`epsilon` −0.005; the level planner's −0.01 drops the nose, the lips and strands of hair)
-   of the remapped target, traced and simplified as `ContourLines`, drawn first at 8 N; direction zones
-   (`HatchDirections`) from them.
-3. k steps (`LoopSchedule.geometric`): scale from 3 to 0.6 mm (geometric), line spacing from 1.0 to 0.7 mm
+1. Ceiling: top = the darkness of `dark_layers` (4) layers at the largest force (6 N) laid at the spacings of the
+   first four steps (`PencilLayer.stacked`, 0.4264) / the goal's base gain 0.85 = 0.5016, so that the goal's flat
+   darkest areas take four layers.
+2. Goal (`ToneGoal.goal`, 0 outside the subject): the whole image mapped to [0, 1] by its 0.5th and 99.5th
+   percentiles (W); the subject's own curve S, its darkness mapped through its 15th / 50th / 95th percentiles to
+   0 / 0.3 / 1; M = clip(G * W + 1.8 (S − G * S), 0, 1), G a 4 mm Gaussian: the whole image's grey levels at the
+   scale of 4 mm (a dark coat stays dark) plus the subject's own contrast below it (folds, features). Then the
+   detail step: M compressed pointwise by 0.85, plus its detail (M − guided-filter base, radius 3 mm, eps 0.05)
+   amplified by up to 2 more where the base is dark, the extra gain fading as exp(−(detail / 0.06)²) so that strong
+   edges are not amplified (→ Goal halos); times top; blurred 0.25 mm.
+3. Contours: XDoG line map (`epsilon` −0.005; the level planner's −0.01 drops the nose, the lips and strands of hair)
+   of the whole remapped target, traced and simplified as `ContourLines`; the pieces within 1 mm of the subject and
+   at least `min_contour_length` long are kept and drawn first at 8 N; direction zones (`HatchDirections`) from
+   them.
+4. k steps (`LoopSchedule.geometric`): scale from 3 to 0.6 mm (geometric), line spacing from 1.2 to 0.84 mm
    (linear; the mark is 0.625 mm wide), one direction per step (zone angle + 0, 25, −25, 12.5, −12.5, 20, −20, 6
    degrees, cycled), offsets in golden-ratio steps. Each step, the same procedure:
    a. the drawing so far from the planner's own `PencilInk`, fed only the rows of the new strokes (the pencil
@@ -696,9 +703,10 @@ Files: `ur3_draw/sketch_planning/tone_goal.py` (`ToneGoalSettings`, `ToneGoal`),
       is where the lightest layer (2.5 N at the step's spacing) brings the drawing closer than 0.03 to the smoothed
       goal (saturation taken into account, `PencilLayer.darkness`), opened at scale / 2 and closed at scale / 4;
       components below 4 mm² are kept only where the goal is darker than its surroundings (detail, not specks).
-      Inside it each pixel takes the force (2.5, 4, 6, 9 or 13 N) whose layer darkness is nearest to the need:
-      one force per area. A force per line, from the line's own mean deficit, made neighbouring lines differ
-      (dark-interior r 0.29 → 0.20 on the Vermeer target in the experiments of `runs/sketch/steps`).
+      Inside it each pixel takes the force (2.5, 4 or 6 N) whose layer darkness is nearest to the need: one force
+      per area, so dark areas are built from several crossing layers. A force per line, from the line's own mean
+      deficit, made neighbouring lines differ (dark-interior r 0.29 → 0.20 on the Vermeer target in the experiments
+      of `runs/sketch/steps`).
    c. `RegionLines`: the step's lines on each zone's lattice inside the region; a band border cuts the lattice line
       into pieces without shortening, and the pieces of one straight line are joined again into one stroke whose
       segments keep their bands' forces (the force changes along the stroke, → Joined lines); lines shorter than
@@ -707,24 +715,53 @@ Files: `ur3_draw/sketch_planning/tone_goal.py` (`ToneGoalSettings`, `ToneGoal`),
       largest deficit are kept and the loop ends. There is no per-step cap: with caps of 2 × (remaining budget /
       steps left), spacings below 1.2 mm were widened up to 9× (experiments), and with half the steps gated to target
       detail flat dark areas stayed unfilled.
-4. Order: contours, then step by step, each in `StrokeOrder` from the last stroke.
+5. Backdrop (`BackdropHatching`, after the steps, not compared with the goal): the outline of the subject's parts at
+   least 3 mm wide (opened with a 3 mm disk; components of at least 1 % of the image) simplified into straight
+   edges (0.8 mm tolerance, edges ≥ 2.5 mm); outside each edge, lines parallel to it at offsets 0.6 mm, then gaps
+   growing ×1.3 up to 10 mm; each line 0.92 × the previous one's length, the first 1.3 × the edge's length, all
+   shortened by up to 15 % and shifted along the edge by up to 10 % of its length (seeded); a line is kept where it
+   is outside the subject, at about its own offset from it (so lines of neighbouring edges do not run into each
+   other at concave corners) and where the background's tone (`ToneGoal.whole`, at most one 6 N layer, fading
+   linearly to 0 at 10 mm) is at least half a 2.5 N layer; its force follows that tone every 1 mm. Thin parts (a
+   tripod's legs) get no lines of their own, and lines stop at them.
+6. Order: contours, then step by step, then the backdrop, each in `StrokeOrder` from the last stroke.
 
-The plan is deterministic (two plans of `still_life_012` and of the Vermeer target are equal). Planning takes
-4–9 s per target.
+The plan is deterministic (two plans of each test target are equal). Planning takes 2–4 s per target.
 
 ### Defaults
 
 | Setting | Value |
 |---|---|
-| `goal` | percentiles 0.5 / 99.5, top 0.62, guided radius 3 mm, eps 0.05, base gain 0.85, detail gain up to 3, detail limit 0.06, noise blur 0.25 mm |
-| `line_map` | XDoG `epsilon` −0.005, other values of `LineMapSettings()` |
+| `goal` | whole-image percentiles 0.5 / 99.5; subject percentiles 15 / 50 / 95 → 0 / 0.3 / 1; mix Gaussian 4 mm, detail factor 1.8; guided radius 3 mm, eps 0.05, base gain 0.85, detail gain up to 3, detail limit 0.06; noise blur 0.25 mm |
+| `dark_layers` | 4 (ceiling 0.5016 at the defaults) |
+| `line_map`, `contour_reach` | XDoG `epsilon` −0.005, other values of `LineMapSettings()`; 1 mm |
 | `steps`, `scale_max`, `scale_min` | 16, 3 mm, 0.6 mm |
-| `spacing_max`, `spacing_min` | 1.0 mm, 0.7 mm |
-| `forces`, `contour_force` | 2.5, 4, 6, 9, 13 N; 8 N |
+| `spacing_max`, `spacing_min` | 1.2 mm, 0.84 mm |
+| `forces`, `contour_force` | 2.5, 4, 6 N; 8 N |
 | `margin`, `detail_area`, `detail_delta`, `compare_eps`, `coverage_area` | 0.03, 4 mm², 0.03, 0.0025, 0.5 mm² |
 | `min_line` | 2 mm |
+| `backdrop` | band 10 mm, parts ≥ 1 % of the image and ≥ 3 mm wide, outline smooth 1.5 px, tolerance 0.8 mm, edges ≥ 2.5 mm, first offset 0.6 mm, gap growth 1.3, shrink 0.92, overhang 0.15, length jitter 0.15, shift jitter 0.1, seed 7 |
 | `max_strokes` | 4,000 |
 | zones, gaps, motion | those of `SketchSettings.default()` |
+
+### Subject sketch
+
+Replays at the defaults on the four test targets (`runs/sketch/consolidate/subject_sheet.py`, sheet and PNGs in
+`runs/sketch/consolidate/p4/`; layers: `LayerCount` over the subject's darkest 10 % of the goal, mean / max):
+
+| Target | Strokes | Contours / steps / backdrop | Rows | Layers, darkest 10 % |
+|---|---|---|---|---|
+| still_life_012 | 328 | 17 / 195 / 116 | 8,666 | 4.01 / 5 |
+| still_life_002 | 329 | 7 / 187 / 135 | 8,588 | 4.09 / 5 |
+| Vermeer (whole) | 670 | 68 / 497 / 105 | 18,640 | 4.15 / 7 |
+| camera | 793 | 78 / 565 / 150 | 22,661 | 4.09 / 6 |
+
+With detail factor 1.5 instead of 1.8 the step strokes are 0–46 fewer (Vermeer 451, camera 535) and the darkest
+areas take the same layers. Against the whole-image copies with joined lines (→ Joined lines: 20,910 / 15,712 /
+32,145 / 23,355 rows) the subject sketches take 41 / 55 / 58 / 97 % of the rows: the camera's subject (the man and the
+tripod) is a third of the image and mostly the dark coat, which now takes four layers. Giving every part of the
+outline a backdrop, including the 1–2 mm tripod legs, put parallel lines on both sides of each leg; parts thinner
+than 3 mm get none (`backdrop_zoom.png`).
 
 ### Goal halos
 
@@ -764,8 +801,8 @@ trimmed so that no stretch is drawn twice, and lines shorter than 2 mm are dropp
 optimiser's rows of still_life_012 are identical before and after the change (44,294 and 49,640 rows,
 `runs/sketch/consolidate/plan_snapshot.py`).
 
-Replays at the loop defaults (current goal), before → after (`check_loop_planner.py`; deterministic, incremental
-feeding equal to a whole replay):
+Replays of the whole targets at the loop settings of the time (forces up to 13 N, spacing 1.0 → 0.7 mm, ceiling
+0.62), before → after (`check_loop_planner.py`; deterministic, incremental feeding equal to a whole replay):
 
 | Target | Strokes | Rows | Soft IoU 1 / 2 mm |
 |---|---|---|---|
@@ -776,7 +813,7 @@ feeding equal to a whole replay):
 
 The white specks where a line used to stop at a band border are gone (`runs/sketch/consolidate/p3/`).
 
-Arm, still_life_012 (`write_sketches.py --run sketch_consolidate --name still_012_p3`): 431 strokes, 20,910 rows,
+Arm, still_life_012 at those settings (`write_sketches.py --run sketch_consolidate --name still_012_p3`): 431 strokes, 20,910 rows,
 episode 71.6 s (87 s wall), peak RSS 9.3 GiB; tip error mean 1.35 mm, p95 1.56 mm; no IK non-convergence, contacts,
 speed or limit events; soft IoU replay 0.922 / 0.882, arm 0.911 / 0.877. Executed − planned depth by row
 (`runs/sketch/consolidate/depth_at_changes.py`; in-stroke rows: rows at a force change within a stroke and the two

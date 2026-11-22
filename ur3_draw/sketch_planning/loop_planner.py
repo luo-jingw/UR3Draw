@@ -1,12 +1,16 @@
-"""Loop planner: a pencil sketch built in k steps that each look at the drawing so far and hatch where it is still
-lighter than the goal, coarse to fine.
+"""Loop planner: a pencil sketch of a target's subject built in k steps that each look at the drawing so far and
+hatch where it is still lighter than the goal, coarse to fine.
 
-`LoopPlanner(settings, pencil, cell).plan(target, placement)` -> `SketchStrokes`:
-0. Goal: `ToneGoal(settings.goal).goal(target)` (relative tone in [0, top], dark detail kept). The remapped target
-   T' = top x `ToneGoal.mapped(target)` gives the contours (`ContourLines` with `line_map`, `contour_tolerance`,
-   `min_contour_length`; the longest `max_strokes` kept when there are more) and the direction zones
-   (`HatchDirections` with the direction settings). Contours are drawn first, in `StrokeOrder`, at
-   `contour_force` (`SketchStroke.forces` None: the row builder's force).
+`LoopPlanner(settings, pencil, cell).plan(target, placement)` -> `SketchStrokes`; the target must have a subject
+(`TargetImage.subject`, `ValueError` otherwise):
+0. Ceiling and goal: top = `PencilLayer.stacked(max(forces), spacings of the first dark_layers steps)` / the goal's
+   `base_gain`, so that the goal's flat darkest areas (`base_gain` x top) take `dark_layers` layers at the largest
+   force; goal = `ToneGoal(settings.goal).goal(target, px_per_m, top)` (0 outside the subject). The remapped target
+   T' = top x `ToneGoal.mapped(target)` (the whole image) gives the contours (`ContourLines` with `line_map`,
+   `contour_tolerance`, `min_contour_length`), of which the pieces within `contour_reach` of the subject at least
+   `min_contour_length` long are kept (sampled every `CONTOUR_SAMPLE`; the longest `max_strokes` when there are
+   more), and the direction zones (`HatchDirections` with the direction settings) from those pieces. Contours are
+   drawn first, in `StrokeOrder`, at `contour_force` (`SketchStroke.forces` None: the row builder's force).
 1. Steps: `LoopSchedule.geometric(steps, scale_max, scale_min, spacing_max, spacing_min, turns)`. For step s:
    a. drawing: the planner's own `PencilInk` holds the graphite of the strokes so far (fed the rows of each new group
       of strokes, `SketchTargetBuilder` and `PlanInkReplay.tips_world` / `yaws`; the pencil deposits only while
@@ -21,6 +25,9 @@ lighter than the goal, coarse to fine.
    d. budget: when the step's lines exceed what is left of `max_strokes`, the lines with the largest deficit
       (`StepRegions.deficit` at the line's midpoint) are kept up to the budget and the loop ends after this step;
    e. the step's strokes in `StrokeOrder` from the last stroke drawn (a reversed stroke keeps each segment's force).
+2. Backdrop: `BackdropHatching(backdrop).strokes(subject, ToneGoal.whole(target, px_per_m, top), spacing of step 0,
+   forces, min_line, placement, layer k)` in `StrokeOrder` from the last stroke, up to what is left of
+   `max_strokes`; drawn after the steps, not compared with the goal.
 The plan is a deterministic function of the target, the placement, the settings, the pencil and the workcell.
 `SketchStrokes.spacing_scale` is 1 (spacings are the schedule's); `dropped_contours` as `SketchPlanner`.
 
@@ -33,7 +40,7 @@ import dataclasses
 from dataclasses import dataclass
 
 import numpy as np
-from scipy.ndimage import map_coordinates
+from scipy.ndimage import distance_transform_edt, map_coordinates
 
 from draw_metrics.blurred_tone import BlurredTone
 from sketch_targets.line_map import LineMapSettings
@@ -43,10 +50,12 @@ from ur3_draw.brush_planning.plan_replay import PlanInkReplay
 from ur3_draw.brush_planning.target_builder import MotionSettings
 from ur3_draw.config.pencil_config import PencilConfig
 from ur3_draw.runtime.drawing_rig import DrawingRig, Workcell
+from ur3_draw.sketch_planning.backdrop_hatching import BackdropHatching, BackdropSettings
 from ur3_draw.sketch_planning.contour_lines import ContourLines
 from ur3_draw.sketch_planning.force_regions import ForceRegions
 from ur3_draw.sketch_planning.hatch_directions import HatchDirections
 from ur3_draw.sketch_planning.loop_schedule import TURNS, LoopSchedule, LoopStep
+from ur3_draw.sketch_planning.pencil_layer import PencilLayer
 from ur3_draw.sketch_planning.region_lines import RegionLines
 from ur3_draw.sketch_planning.sketch_episode import TONE_SCALE, SketchBox
 from ur3_draw.sketch_planning.sketch_planner import (CONTOUR, CONTOUR_LAYER, HATCH, SketchSettings, SketchStroke,
@@ -57,6 +66,7 @@ from ur3_draw.sketch_planning.tone_goal import ToneGoal, ToneGoalSettings
 
 KIND: str = "loop"
 SAMPLE_SIGMA: float = 0.00025  # m, blur of the drawing before it is sampled on the target grid
+CONTOUR_SAMPLE: float = 0.00025  # m, sample step along a contour when it is clipped to the subject
 
 
 @dataclass(frozen=True)
@@ -65,7 +75,9 @@ class LoopSettings:
     contour_tolerance: float  # m, Ramer-Douglas-Peucker tolerance of the contours
     min_contour_length: float  # m
     contour_force: float  # N, force of the contour strokes (the row builder's force)
+    contour_reach: float  # m, contours are kept within this distance of the subject
     goal: ToneGoalSettings
+    dark_layers: int  # layers at the largest force that make the goal's flat darkest areas
     steps: int  # k
     scale_max: float  # m, comparison and cleaning scale of the first step
     scale_min: float  # m, of the last step
@@ -87,6 +99,7 @@ class LoopSettings:
     direction_grid_step: int  # px
     max_hatch_gap: float  # m (`RegionLines`)
     max_strokes: int
+    backdrop: BackdropSettings
     max_mark_diameter: float  # m
     motion: MotionSettings
 
@@ -95,14 +108,14 @@ class LoopSettings:
         level = SketchSettings.default()
         return LoopSettings(
             line_map=LineMapSettings(epsilon=-0.005), contour_tolerance=level.contour_tolerance,
-            min_contour_length=level.min_contour_length, contour_force=level.force, goal=ToneGoalSettings.default(),
-            steps=16, scale_max=0.003, scale_min=0.0006, spacing_max=0.001, spacing_min=0.0007, turns=TURNS,
-            forces=(2.5, 4.0, 6.0, 9.0, 13.0), margin=0.03, detail_area=4e-6, detail_delta=0.03, compare_eps=0.0025,
+            min_contour_length=level.min_contour_length, contour_force=level.force, contour_reach=0.001,
+            goal=ToneGoalSettings.default(), dark_layers=4, steps=16, scale_max=0.003, scale_min=0.0006,
+            spacing_max=0.0012, spacing_min=0.00084, turns=TURNS, forces=(2.5, 4.0, 6.0), margin=0.03, detail_area=4e-6, detail_delta=0.03, compare_eps=0.0025,
             coverage_area=5e-7, min_line=0.002, direction_sigma=level.direction_sigma,
             direction_min_weight=level.direction_min_weight, background_deg=level.background_deg,
             direction_bin_deg=level.direction_bin_deg, min_zone_area=level.min_zone_area,
             direction_grid_step=level.direction_grid_step, max_hatch_gap=level.max_hatch_gap, max_strokes=4000,
-            max_mark_diameter=level.max_mark_diameter, motion=level.motion)
+            backdrop=BackdropSettings.default(), max_mark_diameter=level.max_mark_diameter, motion=level.motion)
 
     def schedule(self) -> tuple[LoopStep, ...]:
         return LoopSchedule.geometric(self.steps, self.scale_max, self.scale_min, self.spacing_max, self.spacing_min,
@@ -118,6 +131,8 @@ class LoopPlanner:
             raise ValueError(f"spacing_min {settings.spacing_min} m must exceed the mark diameter {mark} m")
         if settings.max_strokes < 1:
             raise ValueError("max_strokes must be at least 1")
+        if not 1 <= settings.dark_layers <= settings.steps or settings.contour_reach < 0.0:
+            raise ValueError("1 <= dark_layers <= steps and contour_reach >= 0 required")
         pencil.depth_for(settings.contour_force)
         for force in settings.forces:
             pencil.depth_for(force)  # raises when the holder cannot give the force
@@ -132,6 +147,7 @@ class LoopPlanner:
         self.regions = ForceRegions(settings.forces, settings.margin, settings.detail_area, settings.detail_delta,
                                     settings.compare_eps)
         self.lines = RegionLines(settings.max_hatch_gap, pencil.tip_radius, settings.coverage_area, settings.min_line)
+        self.backdrop = BackdropHatching(settings.backdrop)
         self.builder = SketchTargetBuilder(cell.canvas, pencil, settings.motion, settings.contour_force)
         self.replay = PlanInkReplay(cell.canvas, cell.frame)
         self.ink = DrawingRig.tool_ink(cell, DrawingRig.tool_scene(cell, 1, "pencil"), "pencil")
@@ -141,11 +157,17 @@ class LoopPlanner:
 
     def plan(self, target: TargetImage, placement: GlyphPlacement) -> SketchStrokes:
         s = self.settings
+        if target.subject is None:
+            raise ValueError(f"target {target.name} has no subject")
         px_per_m = max(target.shape) / placement.size
-        goal = self.tone_goal.goal(target, px_per_m)
-        remapped = dataclasses.replace(
-            target, darkness=(s.goal.top * self.tone_goal.mapped(target)).astype(np.float32))
-        contours = self.contours.trace(remapped, placement)
+        schedule = s.schedule()
+        top = PencilLayer.stacked(max(s.forces), tuple(step.spacing for step in schedule[:s.dark_layers]))
+        top /= s.goal.base_gain
+        if top > 1.0:
+            raise ValueError(f"ceiling {top:.3f} of {s.dark_layers} layers exceeds darkness 1")
+        goal = self.tone_goal.goal(target, px_per_m, top)
+        remapped = dataclasses.replace(target, darkness=(top * self.tone_goal.mapped(target)).astype(np.float32))
+        contours = self._clipped(self.contours.trace(remapped, placement), target.subject, placement, px_per_m)
         dropped = max(0, len(contours) - s.max_strokes)
         if dropped:
             lengths = [float(np.sum(np.linalg.norm(np.diff(c, axis=0), axis=1))) for c in contours]
@@ -160,7 +182,7 @@ class LoopPlanner:
             position = points[-1]
         self.ink.reset()
         self._feed(strokes)
-        for index, step in enumerate(s.schedule()):
+        for index, step in enumerate(schedule):
             drawn = self._drawn_on_grid(box, target.shape)
             regions = self.regions.regions(step, goal, drawn, px_per_m)
             lines = list(self.lines.lines(step, regions, zones, remapped, placement)) if regions.region.any() else []
@@ -178,8 +200,35 @@ class LoopPlanner:
             self._feed(ordered)
             if full:
                 break
+        backdrop = self.backdrop.strokes(target.subject, self.tone_goal.whole(target, px_per_m, top),
+                                         schedule[0].spacing, s.forces, s.min_line, placement, len(schedule))
+        strokes += self._ordered(list(backdrop), position)[:max(0, s.max_strokes - len(strokes))]
         return SketchStrokes(strokes=tuple(strokes), max_strokes=s.max_strokes, spacing_scale=1.0,
                              dropped_contours=dropped)
+
+    def _clipped(self, contours: tuple[np.ndarray, ...], subject: np.ndarray, placement: GlyphPlacement,
+                 px_per_m: float) -> tuple[np.ndarray, ...]:
+        """Pieces of `contours` within `contour_reach` of `subject`, at least `min_contour_length` long (step 0)."""
+        near = distance_transform_edt(~subject) <= self.settings.contour_reach * px_per_m
+        out = []
+        for contour in contours:
+            dense = [contour[0]]
+            for a, b in zip(contour[:-1], contour[1:]):
+                n = max(1, int(np.ceil(np.linalg.norm(b - a) / CONTOUR_SAMPLE)))
+                dense += list(a + np.outer(np.arange(1, n + 1) / n, b - a))
+            dense = np.array(dense)
+            rows = np.clip(np.floor((dense[:, 0] - placement.top_left_xy[0]) * px_per_m).astype(np.int64), 0,
+                           near.shape[0] - 1)
+            cols = np.clip(np.floor((dense[:, 1] - placement.top_left_xy[1]) * px_per_m).astype(np.int64), 0,
+                           near.shape[1] - 1)
+            inside = near[rows, cols]
+            edges = np.flatnonzero(np.diff(np.r_[0, inside.astype(np.int8), 0]))
+            for i0, i1 in zip(edges[0::2], edges[1::2]):
+                piece = dense[i0:i1]
+                if len(piece) >= 2 and float(np.sum(np.linalg.norm(np.diff(piece, axis=0), axis=1))) >= \
+                        self.settings.min_contour_length:
+                    out.append(piece)
+        return tuple(out)
 
     def _feed(self, strokes: list[SketchStroke]) -> None:
         """Updates the planner's ink with the rows of `strokes` (step 1a)."""

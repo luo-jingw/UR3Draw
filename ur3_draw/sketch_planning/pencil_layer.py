@@ -9,6 +9,8 @@ single-line cross integrals of `docs/ur3_pencil.md`).
 - `PencilLayer.darkness(force, spacing, paper)`: the darkness one layer adds on paper already at darkness `paper`,
   (line_integral / spacing)(1 - paper / `SATURATION`), the first-order effect of graphite saturating as
   `SATURATION` (1 - exp(-g)) (`GraphiteCanvas`).
+- `PencilLayer.stacked(force, spacings)`: the darkness of layers at `force` laid one after another on fresh paper at
+  the given spacings, each adding `darkness(force, spacing, darkness so far)`.
 """
 
 import numpy as np
@@ -44,3 +46,10 @@ class PencilLayer:
         if spacing <= 0.0:
             raise ValueError(f"spacing {spacing} m must be positive")
         return PencilLayer.line_integral(force) / spacing * np.clip(1.0 - np.asarray(paper) / SATURATION, 0.0, 1.0)
+
+    @staticmethod
+    def stacked(force: float, spacings: tuple[float, ...]) -> float:
+        total = 0.0
+        for spacing in spacings:
+            total += float(PencilLayer.darkness(force, spacing, total))
+        return total

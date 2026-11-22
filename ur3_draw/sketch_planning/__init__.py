@@ -1,8 +1,10 @@
+from ur3_draw.sketch_planning.backdrop_hatching import BackdropHatching, BackdropSettings
 from ur3_draw.sketch_planning.contour_lines import ContourLines
 from ur3_draw.sketch_planning.force_regions import ForceRegions, StepRegions
 from ur3_draw.sketch_planning.guided_filter import GuidedFilter
 from ur3_draw.sketch_planning.hatch_directions import DirectionZones, HatchDirections
 from ur3_draw.sketch_planning.hatching import HatchLayer, Hatching
+from ur3_draw.sketch_planning.layer_count import LayerCount, LayerScores
 from ur3_draw.sketch_planning.loop_planner import LoopPlanner, LoopSettings
 from ur3_draw.sketch_planning.loop_schedule import LoopSchedule, LoopStep
 from ur3_draw.sketch_planning.pencil_layer import PencilLayer
@@ -17,6 +19,8 @@ from ur3_draw.sketch_planning.stroke_planner import StrokePlanner
 from ur3_draw.sketch_planning.tone_goal import ToneGoal, ToneGoalSettings
 
 __all__ = [
+    "BackdropHatching",
+    "BackdropSettings",
     "ContourLines",
     "DirectionZones",
     "ForceRegions",
@@ -24,6 +28,8 @@ __all__ = [
     "HatchDirections",
     "HatchLayer",
     "Hatching",
+    "LayerCount",
+    "LayerScores",
     "LoopPlanner",
     "LoopSchedule",
     "LoopSettings",
