@@ -20,10 +20,12 @@ one-pixel skeleton, from which contour lines are traced.
 
 | File | Content |
 |---|---|
-| `target_image.py` | `TargetImage` (frozen; `name`, `darkness`, `source`; darkness is copied and made read-only), `TargetSource` (protocol: `kind`) |
+| `target_image.py` | `TargetImage` (frozen; `name`, `darkness`, `source`, `subject`; darkness and subject are copied and made read-only), `TargetSource` (protocol: `kind`) |
 | `still_life.py` | `StillLifeSettings`, `StillLifeSource` (`seed`, `settings`; kind `still_life`), `StillLifeObject`, `StillLifeScene`, `StillLifeRenderer` |
 | `image_file.py` | `ImageFileSource` (`path`, `sha256`, `file_size_px`, `crop_box`, `size_px`; kind `image_file`), `ImageFileTarget` |
-| `target_set.py` | `TargetSet`: named sets on disk |
+| `target_set.py` | `TargetSet`: named sets on disk, with subject masks |
+| `subject_review.py` | `MaskProposals`, `SubjectSelection`, `SubjectReview`: proposals, the reviewed choice of the subject, its mask |
+| `sam_proposals.py` | `SamProposals`: SAM 2 proposals, point-prompted masks, overlays (the `segment` dependency group; not exported by `__init__.py`) |
 | `line_map.py` | `LineMapSettings`, `LineMapResult` (`mask`, `skeleton`, (H, W) bool), `LineMap` |
 
 ```python
@@ -41,6 +43,7 @@ class ImageFileTarget:
 class TargetSet:
     def __init__(self, root: Path) -> None: ...                  # sets in <root>/<name>/
     def save(self, name: str, targets: list[TargetImage]) -> Path: ...
+    def set_subjects(self, name: str, subjects: dict[str, np.ndarray]) -> None: ...
     def load(self, name: str) -> list[TargetImage]: ...
 
 class LineMap:
@@ -130,10 +133,49 @@ cover that rectangle (`SketchBox(cell, pencil, placement, shape)`, `docs/sketch_
   (`TargetImage.checksum()`) and `source` (`kind` plus the source's fields; a still-life source holds its seed and
   every `StillLifeSettings` field).
 
+Subject masks (→ Subjects) add `<target name>.subject.png` (8-bit, 255 inside the subject) and, in the target's
+record, `subject` (`file`, `sha256` of the PNG's bytes); `subject_review.json` and `proposals/` sit beside them.
+
 `save` refuses an existing directory (`FileExistsError`) and names outside `[A-Za-z0-9_.-]+` or duplicated
 (`ValueError`). `load` returns the targets in saved order with darkness = stored uint8 / 255 and raises `ValueError`
 when a PNG's checksum differs from `targets.json`. Loaded darkness differs from the rendered float32 darkness by the
 quantisation, at most 0.5 / 255 (measured 0.00193).
+
+## Subjects
+
+`TargetImage.subject` ((H, W) bool or None) is the part of a target the loop planner draws. It is chosen once per
+target and stored with the set, so a plan depends on the stored mask, not on a model run:
+
+1. `scripts/segment_subjects.py propose --target-set S [--targets a,b]`: SAM 2.1 hiera-large automatic masks
+   (`SamProposals.propose`, default generator settings) of the image the model sees (an `image_file` target: its
+   source file in colour, crop box resized to the target's shape; a still life: the grey target), largest first →
+   `S/proposals/<target>.npz` and an overlay, the image beside the proposals painted and numbered by id.
+2. Review: an agent session reads the overlays and writes `S/subject_review.json` (`SubjectReview`): per target the
+   proposal ids that make up the subject, point prompts (x, y image px; label 1 adds, 0 removes the region SAM 2
+   segments from the point, best of its three masks) for parts the proposals miss or add, and a note.
+3. `segment_subjects.py apply --target-set S`: the union of the selected proposals and the added regions, minus the
+   removed ones, holes filled (`SubjectReview.compose`) → `TargetSet.set_subjects`; `S/proposals/subjects.png` shows
+   every subject.
+
+SAM 2 needs `uv sync --extra segment` and the GPU; the drawing code imports neither torch nor sam2.
+
+Subjects recorded (2026-11-22; review by an agent session, `subject_review.json` of each set; sheets in
+`runs/sketch/consolidate/p2/`):
+
+| Set, target | Proposals | Selected | Point prompts | Subject share |
+|---|---|---|---|---|
+| `still_life_v1`, still_life_002 | 6 | 4 (objects, cast shadows) | 0 | 0.143 |
+| `still_life_v1`, still_life_012 | 9 | 6 (objects, cast shadows) | 0 | 0.134 |
+| `image_copy_v2`, girl_with_a_pearl_earring | 7 | 6 | 2 (neck shadow, back) | 0.441 |
+| `image_copy_v2`, chelsea | 11 | 6 | 0 | 0.777 |
+| `image_copy_v2`, coffee | 10 | 6 | 2 (cup wall, rim) | 0.471 |
+| `image_copy_v2`, camera | 22 | 7 | 8 (tripod head, column, legs, plate, strap) | 0.361 |
+| `image_copy_v2`, astronaut | 39 | 16 | 8 (suit, collar, gloves, helmet kept) | 0.529 |
+| `image_copy_v2`, rocket | 8 | 1 (pad) | 2 (body, fairing) | 0.030 |
+
+The automatic proposals miss parts that differ little from their surroundings (the camera's tripod merged into the
+grass, the astronaut's orange suit, the coffee cup's wall); the point prompts recover them. Thin parts (tripod cross
+braces of 2–5 px, the launch tower's lattice, whiskers) stay outside the subjects.
 
 ## Line map
 

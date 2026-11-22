@@ -10,10 +10,17 @@
 
 `save(name, targets)` writes a new set and raises `FileExistsError` when `<root>/<name>/` exists. `load(name)` reads
 it back in the saved order, checks every PNG against its recorded checksum (`ValueError` on a mismatch) and returns
-targets whose darkness is the stored uint8 / 255, i.e. the saved darkness quantised to 1/255.
+targets whose darkness is the stored uint8 / 255, i.e. the saved darkness quantised to 1/255, with their subject
+masks where the set records them.
+
+`set_subjects(name, subjects)` records subject masks ({target name: (H, W) bool}) of targets of an existing set:
+`<target name>.subject.png` (8-bit, 255 inside the subject) and, in the target's `targets.json` record,
+`subject: {"file", "sha256"}` (SHA-256 of the PNG's uint8 bytes, row-major); it replaces earlier masks of those
+targets and leaves the others as they are. Unknown target names or masks of another shape raise `ValueError`.
 """
 
 import dataclasses
+import hashlib
 import json
 import re
 from pathlib import Path
@@ -58,6 +65,22 @@ class TargetSet:
         (directory / TARGETS_FILE).write_text(text + "\n")
         return directory
 
+    def set_subjects(self, name: str, subjects: dict[str, np.ndarray]) -> None:
+        directory = self.directory(name)
+        stored = json.loads((directory / TARGETS_FILE).read_text())
+        records = {record["name"]: record for record in stored["targets"]}
+        for target_name, mask in subjects.items():
+            if target_name not in records:
+                raise ValueError(f"set {name!r} has no target {target_name!r}")
+            record = records[target_name]
+            if mask.shape != (record["height"], record["width"]) or mask.dtype != np.bool_:
+                raise ValueError(f"{target_name}: subject must be ({record['height']}, {record['width']}) bool")
+            stored_mask = np.where(mask, 255, 0).astype(np.uint8)
+            file = f"{target_name}.subject.png"
+            Image.fromarray(stored_mask, mode="L").save(directory / file)
+            record["subject"] = dict(file=file, sha256=TargetSet._mask_checksum(stored_mask))
+        (directory / TARGETS_FILE).write_text(json.dumps(stored, indent=2) + "\n")
+
     def load(self, name: str) -> list[TargetImage]:
         directory = self.directory(name)
         stored = json.loads((directory / TARGETS_FILE).read_text())
@@ -65,12 +88,23 @@ class TargetSet:
         for record in stored["targets"]:
             with Image.open(directory / record["file"]) as image:
                 darkness_uint8 = np.asarray(image.convert("L"), dtype=np.uint8)
+            subject = None
+            if "subject" in record:
+                with Image.open(directory / record["subject"]["file"]) as image:
+                    stored_mask = np.asarray(image.convert("L"), dtype=np.uint8)
+                if TargetSet._mask_checksum(stored_mask) != record["subject"]["sha256"]:
+                    raise ValueError(f"{directory / record['subject']['file']}: checksum differs from {TARGETS_FILE}")
+                subject = stored_mask > 127
             target = TargetImage(name=record["name"], darkness=darkness_uint8.astype(np.float32) / np.float32(255.0),
-                                 source=self._source(record["source"]))
+                                 source=self._source(record["source"]), subject=subject)
             if target.checksum() != record["sha256"]:
                 raise ValueError(f"{directory / record['file']}: checksum differs from {TARGETS_FILE}")
             targets.append(target)
         return targets
+
+    @staticmethod
+    def _mask_checksum(stored_mask: np.ndarray) -> str:
+        return hashlib.sha256(np.ascontiguousarray(stored_mask).tobytes()).hexdigest()
 
     @staticmethod
     def _source_record(source: TargetSource) -> dict[str, Any]:
