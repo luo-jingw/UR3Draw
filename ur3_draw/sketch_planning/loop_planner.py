@@ -15,8 +15,8 @@ hatch where it is still lighter than the goal, coarse to fine.
    (`SketchStroke.forces` None: the row builder's force).
 1. Steps: `LoopSchedule.geometric(steps, scale_max, scale_min, spacing_max, spacing_min, turns)`. For step s:
    a. drawing: the planner's own `PencilInk` holds the graphite of the strokes so far (fed the rows of each new group
-      of strokes, `SketchTargetBuilder` and `PlanInkReplay.tips_world` / `yaws`; the pencil deposits only while
-      pressed, so feeding the groups one after the other gives the graphite of replaying them together); its paper
+      of strokes, `GlideTargetBuilder` with `glide` and `PlanInkReplay.tips_world` / `yaws`; the pencil deposits only
+      while pressed, so feeding the groups one after the other gives the graphite of replaying them together); its paper
       tone on the target's window (`SketchBox`), blurred with `SAMPLE_SIGMA` against aliasing and sampled bilinearly
       at the target's pixel centres;
    b. region and force bands: `ForceRegions(forces, margin, detail_area, detail_delta, compare_eps).regions(step,
@@ -55,6 +55,7 @@ from ur3_draw.brush_planning.target_builder import MotionSettings
 from ur3_draw.config.pencil_config import PencilConfig
 from ur3_draw.runtime.drawing_rig import DrawingRig, Workcell
 from ur3_draw.sketch_planning.backdrop_hatching import BackdropHatching, BackdropSettings
+from ur3_draw.sketch_planning.glide_target_builder import GlideSettings, GlideTargetBuilder
 from ur3_draw.sketch_planning.contour_lines import ContourLines
 from ur3_draw.sketch_planning.force_regions import ForceRegions
 from ur3_draw.sketch_planning.hatch_directions import HatchDirections
@@ -64,7 +65,6 @@ from ur3_draw.sketch_planning.region_lines import RegionLines
 from ur3_draw.sketch_planning.sketch_episode import TONE_SCALE, SketchBox
 from ur3_draw.sketch_planning.sketch_planner import (CONTOUR, CONTOUR_LAYER, HATCH, SketchSettings, SketchStroke,
                                                      SketchStrokes)
-from ur3_draw.sketch_planning.sketch_target_builder import SketchTargetBuilder
 from ur3_draw.sketch_planning.stroke_order import StrokeOrder
 from ur3_draw.sketch_planning.tone_goal import ToneGoal, ToneGoalSettings
 
@@ -106,6 +106,7 @@ class LoopSettings:
     max_hatch_gap: float  # m (`RegionLines`)
     max_strokes: int
     backdrop: BackdropSettings
+    glide: GlideSettings  # rows: landing and lifting in motion, arc hops (`GlideTargetBuilder`)
     max_mark_diameter: float  # m
     motion: MotionSettings
 
@@ -122,7 +123,8 @@ class LoopSettings:
             direction_min_weight=level.direction_min_weight, background_deg=level.background_deg,
             direction_bin_deg=level.direction_bin_deg, min_zone_area=level.min_zone_area,
             direction_grid_step=level.direction_grid_step, max_hatch_gap=level.max_hatch_gap, max_strokes=4000,
-            backdrop=BackdropSettings.default(), max_mark_diameter=level.max_mark_diameter,
+            backdrop=BackdropSettings.default(), glide=GlideSettings.default(),
+            max_mark_diameter=level.max_mark_diameter,
             motion=dataclasses.replace(level.motion, spacing=MOTION_SPACING, travel_step=MOTION_TRAVEL_STEP))
 
     def schedule(self) -> tuple[LoopStep, ...]:
@@ -156,7 +158,7 @@ class LoopPlanner:
                                     settings.compare_eps)
         self.lines = RegionLines(settings.max_hatch_gap, pencil.tip_radius, settings.coverage_area, settings.min_line)
         self.backdrop = BackdropHatching(settings.backdrop)
-        self.builder = SketchTargetBuilder(cell.canvas, pencil, settings.motion, settings.contour_force)
+        self.builder = GlideTargetBuilder(cell.canvas, pencil, settings.motion, settings.contour_force, settings.glide)
         self.replay = PlanInkReplay(cell.canvas, cell.frame)
         self.ink = DrawingRig.tool_ink(cell, DrawingRig.tool_scene(cell, 1, "pencil"), "pencil")
 

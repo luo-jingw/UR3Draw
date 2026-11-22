@@ -7,7 +7,8 @@ Settings of a run:
   (m), the contours' XDoG threshold `--edge-epsilon`, the budget `--max-strokes` (its default when not given),
   `--max-mark-diameter`, and the motion: row sample spacing along a stroke `--spacing`, row step in the air
   `--travel-step` and of the plunge and rise `--press-step` (m; each the planner's own `LoopSettings` motion when not
-  given); or `level` (`SketchPlanner`), described next.
+  given), and `--follow-base on|off` (`GlideSettings.follow_base`: the round pencil's yaw turns with the arm's base;
+  the planner's when not given); or `level` (`SketchPlanner`), described next.
 - level planner: `SketchSettings.default()` with the first `--levels` tone thresholds and the hatch layers of those levels,
   every layer spacing `--layer-spacing` (m), the stroke budget `--max-strokes`, `--max-mark-diameter` (m), the
   spread of the hatch line gaps `--gap-spread` (`Hatching`), the layers' turns `--turns` (degrees, comma-separated),
@@ -110,6 +111,7 @@ from ur3_draw.runtime.gpu_sampler import GpuSampler
 from ur3_draw.runtime.pencil_ink import PencilInk
 from ur3_draw.sketch_planning.sketch_episode import (LANGUAGE, SIGMAS, TONE_SCALE, SketchEpisode,
                                                      SketchEpisodeFactory, SketchJob)
+from ur3_draw.sketch_planning.glide_target_builder import GlideTargetBuilder
 from ur3_draw.sketch_planning.layer_count import LayerCount, LayerScores
 from ur3_draw.sketch_planning.loop_planner import LoopPlanner, LoopSettings
 from ur3_draw.sketch_planning.sketch_planner import HATCH, SketchPlanner, SketchSettings, SketchStrokes
@@ -401,7 +403,9 @@ def loop_settings_of(args: argparse.Namespace) -> LoopSettings:
     return dataclasses.replace(base, steps=args.steps, spacing_max=args.spacing_max, spacing_min=args.spacing_min,
                                line_map=dataclasses.replace(base.line_map, epsilon=args.edge_epsilon),
                                max_strokes=base.max_strokes if args.max_strokes is None else args.max_strokes,
-                               max_mark_diameter=args.max_mark_diameter, motion=loop_motion(base.motion, args))
+                               max_mark_diameter=args.max_mark_diameter, motion=loop_motion(base.motion, args),
+                               glide=base.glide if args.follow_base is None else dataclasses.replace(
+                                   base.glide, follow_base=args.follow_base == "on"))
 
 
 def loop_motion(base: MotionSettings, args: argparse.Namespace) -> MotionSettings:
@@ -466,6 +470,7 @@ def main() -> None:
     parser.add_argument("--spacing", type=float, help="m, row spacing along a stroke; the planner's when not given")
     parser.add_argument("--travel-step", type=float, help="m, loop planner: row step in the air")
     parser.add_argument("--press-step", type=float, help="m, loop planner: row step of the plunge and the rise")
+    parser.add_argument("--follow-base", choices=("on", "off"), help="loop planner: pencil yaw turns with the base")
     parser.add_argument("--gap-spread", type=float, default=defaults.hatch_gap_spread,
                         help="hatch line gaps are 1 to 1 + this times the layer spacing")
     parser.add_argument("--turns", default="", help="comma-separated turn_deg of the layers; defaults when empty")
@@ -518,7 +523,8 @@ def main() -> None:
             raise SystemExit("--optimize on needs --planner level")
         loop_settings = loop_settings_of(args)
         planner = LoopPlanner(loop_settings, pencil, cell)
-        builder = SketchTargetBuilder(cell.canvas, pencil, loop_settings.motion, loop_settings.contour_force)
+        builder = GlideTargetBuilder(cell.canvas, pencil, loop_settings.motion, loop_settings.contour_force,
+                                     loop_settings.glide)
         mark = 2.0 * pencil.tip_radius
         measures = SketchMeasures(None, mark, mark, loop_settings.contour_force, pencil.paper_px_per_m)
     optimizer = None

@@ -210,6 +210,9 @@ Files: `ur3_draw/sketch_planning/tone_goal.py` (`ToneGoalSettings`, `ToneGoal`),
    with a vertex only where the force changes. Thin parts (a tripod's legs) get no lines of their own, and lines
    stop at them.
 6. Order: contours, then step by step, then the backdrop, each in `StrokeOrder` from the last stroke.
+7. Rows (`GlideTargetBuilder`, → Gliding strokes): each stroke extended 1 mm beyond both ends, the pencil landing over
+   the first and lifting over the last 1 mm while moving; arc hops between strokes; the round pencil's yaw turns with
+   the arm's base.
 
 The plan is deterministic (two plans of each test target are equal). Planning takes 2–4 s per target.
 
@@ -228,6 +231,7 @@ The plan is deterministic (two plans of each test target are equal). Planning ta
 | `backdrop` | band 10 mm, parts ≥ 1 % of the image and ≥ 3 mm wide, outline smooth 1.5 px, tolerance 0.8 mm, edges ≥ 2.5 mm, first offset 0.6 mm, gap growth 1.3, shrink 0.92, overhang 0.15, length jitter 0.15, shift jitter 0.1, seed 7, force step 0.5 N |
 | `max_strokes` | 4,000 |
 | `motion` | `SketchSettings.default()`'s with 2 mm per row along a stroke and 10 mm per row in the air (→ Arm speed) |
+| `glide` | entry and exit 1 mm, strokes extended 1 mm, hop height 0.25 × hop length in [0.5, 3] mm, yaw following the base (`base_offset` −0.11235 m) |
 | zones, gaps | those of `SketchSettings.default()` |
 
 ### Subject sketch
@@ -333,6 +337,44 @@ Videos (`--plain`, `--every` 5 for the still lifes, 10×, and 8 for the Vermeer 
 `runs/sketch/consolidate/p8/video/`): 1,248 / 1,247 / 1,686 / 1,863 frames, 0.96–2.4 MB, every rebuild equal to the
 stored `paper_tone` (0 differing pixels). Replays of the six `image_copy_v2` targets (`any_image_sheet.py`,
 `runs/sketch/consolidate/p8/any_image/`): 67–1,174 strokes, 1,102–19,644 rows.
+
+### Gliding strokes
+
+With `SketchTargetBuilder` every stroke stopped for separate vertical moves (travel at 3 mm, descend, approach, plunge,
+rise, lift; each at least one row): about 10 of the 18.7 rows per stroke of the camera sketch. `GlideTargetBuilder`
+lands and lifts in motion and hops along arcs. Landing and lifting inside the planned line (depth tapering over its
+first and last 1.5 mm) left every line lighter at its ends, and the loop planner added lines to make up for it (camera
+728 → 1,330 strokes, mean darkness 0.1279 → 0.1199 in replay); with the taper on 1 mm extensions outside the line the
+planned line keeps its full depth (`runs/sketch/consolidate/glide_trial.py`, `glide/taper_compare.png`):
+
+| Replay, camera | Strokes | Rows | Mean darkness |
+|---|---|---|---|
+| stationary plunge (`SketchTargetBuilder`) | 728 | 13,612 | 0.1279 |
+| taper 1.5 mm inside | 1,330 | 12,445 | 0.1199 |
+| taper 0.75 mm inside | 929 | 10,336 | 0.1230 |
+| taper 0.5 / 1 / 1.5 mm outside | 739 / 731 / 726 | 9,511 / 9,559 / 9,500 | 0.1277 / 0.1282 / 0.1284 |
+
+With the tool yaw fixed, wrist 3 turned back exactly as far as the base (20.8 rad each over the camera sketch). The
+pencil is round, so its yaw may follow the base; the base angle of a vertical tool at painter (x, y) is
+atan2(y, x) + asin(d / r) with d the UR3's d4 (fit −0.112 m, residual 0.00014 rad std); with atan2 alone wrist 3 kept
+64 % of its travel. Arm copies (`write_sketches.py --run sketch_glide [--follow-base on]`,
+`data/generated/ur3/sketch_glide/`; joint travel = sum of |Δq| over rows, `runs/sketch/consolidate/joint_travel.py`):
+
+| Arm copy | Rows / arm time | Joint travel total (base, shoulder, elbow, wrist 1, wrist 3) | Tip error mean / p95 | Ink coverage | Arm − replay, r |
+|---|---|---|---|---|---|
+| still_life_012, stationary plunge | 5,436 / 4.5 min | 59.8 rad (8.0, 12.8, 17.7, 13.3, 7.9) | 1.66 / 2.83 mm | 0.859 | −0.0059, 0.9966 |
+| still_life_012, gliding | 3,735 / 3.1 min | 47.9 rad (7.9, 12.5, 12.8, 6.9, 7.8) | 1.95 / 3.21 mm | 0.850 | −0.0035, 0.9980 |
+| still_life_012, gliding, yaw following the base | 3,735 / 3.1 min | 40.1 rad (7.9, 12.5, 12.8, 6.9, 0.0) | 1.95 / 3.21 mm | 0.850 | −0.0035, 0.9980 |
+| camera, stationary plunge | 13,612 / 11.3 min | 174.4 rad (20.8, 45.8, 55.2, 31.6, 20.8) | 1.93 / 3.03 mm | 0.894 | −0.0119, 0.9961 |
+| camera, gliding | 9,559 / 8.0 min | 147.5 rad (20.4, 44.7, 44.3, 17.6, 20.3) | 2.34 / 3.88 mm | 0.900 | −0.0074, 0.9969 |
+| camera, gliding, yaw following the base | 9,559 / 8.0 min | 127.2 rad (20.4, 44.7, 44.3, 17.6, 0.0) | 2.34 / 3.88 mm | 0.901 | −0.0074, 0.9969 |
+
+Wrist 2 moves 0.1–0.2 rad in every run. No run has IK non-convergence, contacts, speed violations or limit-band
+entries. Gliding takes 30–31 % fewer rows and 20–27 % less joint travel with yaw following the base 33 / 27 % less;
+the arm comes closer to its replay (the stationary plunge pressed shallow at the stroke starts, ISSUE-046); the tip
+error is higher because the tip no longer stops. Executed − planned depth p5 / median / p95: all pressed rows −0.90
+to −0.95 / −0.11 to −0.20 / +0.19 to +0.20 mm, in-stroke rows −0.60 / −0.20 / +0.24 to +0.32 mm. The level planner's
+rows are unchanged (`plan_snapshot.py`).
 
 ### Goal halos
 

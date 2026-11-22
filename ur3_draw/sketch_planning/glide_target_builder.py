@@ -1,0 +1,168 @@
+"""Pencil target rows in which strokes land and lift while moving and hops between strokes are arcs.
+
+`GlideTargetBuilder(canvas, pencil, motion, force, glide).build(strokes)` -> `SketchPlan`, the rows of the strokes in
+order in the UR3 painter frame (z = paper top - press depth, one row per control step), like `SketchTargetBuilder`
+but without stationary vertical moves:
+1. the first row is above the first stroke's start at `lift_height`; the tip goes straight down to the paper top,
+   `approach_step` per row;
+2. each stroke is first extended by `extend` beyond both ends along its end segments (the tails where the pencil
+   lands and lifts lie outside the planned line when `extend` equals the entry and exit lengths); the extended
+   stroke of length L is a list of knots (arc length s, point, depth): the start at depth 0; the point
+   `entry_length` along at full depth; every vertex, and where the force changes the point `FORCE_RAMP` past the
+   vertex (the depth moves over that stretch, as in `SketchTargetBuilder`); the point `exit_length` before the end at
+   full depth; the end at depth 0. Full depth is `pencil.depth_for` of the segment's force (`SketchStroke.forces`,
+   the builder's `force` when None); each knot's depth is that times clip(min(s / `entry_length`, (L - s) /
+   `exit_length`), 0, 1), so a stroke shorter than `entry_length` + `exit_length` stays shallower. Between two knots,
+   ceil(xy distance / `spacing`) rows (at least one) equally spaced, depth linear;
+3. from a stroke's end (at the paper top) to the next start (at the paper top) the tip passes the apex above the hop's
+   middle at height h = clip(`hop_ratio` x hop length, `hop_min`, `hop_max`): two straight moves, `travel_step` per
+   row;
+4. after the last stroke the tip goes straight up to `lift_height`, `travel_step` per row.
+Planned depth, stroke index (the stroke whose knots a row interpolates while its depth is positive, `AIR` otherwise)
+and the depth lead are as in `SketchTargetBuilder`. Yaw offsets: zeros, or with `follow_base` the base joint angle
+of each row's tip minus that of the canvas centre, so that the round pencil turns with the base and the last wrist
+joint does not counter-rotate. With the tool vertical the wrist axis lies `base_offset` beside the vertical plane of
+the base joint, so the base angle of a tip at painter (x, y) (origin at the base, r = hypot(x, y)) is
+atan2(y, x) + asin(`base_offset` / r) plus a constant. On the right arm's branch (`PenIK`) a fit of the base joint
+against 9,559 rows of an arm copy gave `base_offset` −0.112 m with a residual of 0.00014 rad std, the UR3's d4
+(0.11235 m); atan2 alone left 64 % of the wrist 3 travel.
+"""
+
+from dataclasses import dataclass
+
+import numpy as np
+
+from ur3_draw.brush_planning.target_builder import MotionSettings
+from ur3_draw.config.canvas_config import CanvasConfig
+from ur3_draw.config.pencil_config import PencilConfig
+from ur3_draw.sketch_planning.sketch_planner import SketchStrokes
+from ur3_draw.sketch_planning.sketch_target_builder import (AIR, FORCE_RAMP, ROW_EPS, SAME_POINT, SketchPlan,
+                                                            SketchTargetBuilder)
+
+
+@dataclass(frozen=True)
+class GlideSettings:
+    entry_length: float  # m, the depth rises from 0 to the stroke's depth over this length from the start
+    exit_length: float  # m, the depth falls to 0 over this length before the end
+    hop_ratio: float  # hop height = clip(hop_ratio x hop length, hop_min, hop_max)
+    hop_min: float  # m
+    hop_max: float  # m
+    follow_base: bool  # tool yaw follows the base angle of the tip (round pencil)
+    extend: float  # m, each stroke is extended by this beyond both ends before the entry and exit are laid out
+    base_offset: float  # m, signed offset of the wrist axis from the base joint's vertical plane (follow_base)
+
+    @staticmethod
+    def default() -> "GlideSettings":
+        return GlideSettings(entry_length=0.001, exit_length=0.001, hop_ratio=0.25, hop_min=0.0005, hop_max=0.003,
+                             follow_base=True, extend=0.001, base_offset=-0.11235)
+
+
+class GlideTargetBuilder(SketchTargetBuilder):
+    def __init__(self, canvas: CanvasConfig, pencil: PencilConfig, motion: MotionSettings, force: float,
+                 glide: GlideSettings) -> None:
+        super().__init__(canvas, pencil, motion, force)
+        g = glide
+        if g.entry_length <= 0.0 or g.exit_length <= 0.0 or not 0.0 < g.hop_min <= g.hop_max or g.hop_ratio < 0.0:
+            raise ValueError("entry_length > 0, exit_length > 0, 0 < hop_min <= hop_max, hop_ratio >= 0 required")
+        if g.extend < 0.0:
+            raise ValueError("extend must be non-negative")
+        self.glide = glide
+
+    def build(self, strokes: SketchStrokes) -> SketchPlan:
+        if not strokes.strokes:
+            raise ValueError("no strokes to plan")
+        m = self.motion
+        top = self.canvas.canvas_map.paper_top_z
+        first = self._extended(np.asarray(strokes.strokes[0].points, dtype=float))[0]
+        rows: list[np.ndarray] = [np.array([first[0], first[1], top + m.lift_height])]
+        owner: list[int] = [AIR]
+        self._go(rows, owner, AIR, np.array([first[0], first[1], top]), m.approach_step)
+        for n, stroke in enumerate(strokes.strokes):
+            xy = self._extended(np.asarray(stroke.points, dtype=float))
+            if n > 0:
+                self._hop(rows, owner, np.array([xy[0][0], xy[0][1], top]))
+            for point, depth in self._knots(xy, stroke.forces)[1:]:
+                self._glide_to(rows, owner, n, np.array([point[0], point[1], top - depth]))
+        end = self._extended(np.asarray(strokes.strokes[-1].points, dtype=float))[-1]
+        self._go(rows, owner, AIR, np.array([end[0], end[1], top + m.lift_height]), m.travel_step)
+        painter = np.array(rows)
+        depth = np.maximum(0.0, top - painter[:, 2])
+        stroke_index = np.where(depth > 0.0, np.array(owner, dtype=np.int64), AIR)
+        commanded = painter.copy()
+        if m.depth_lead_steps > 0:
+            lead = np.minimum(np.arange(len(painter)) + m.depth_lead_steps, len(painter) - 1)
+            commanded[:, 2] = painter[lead, 2]
+        yaw = np.zeros(len(painter))
+        if self.glide.follow_base:
+            cx, cy = self.canvas.canvas_map.ur3_centre_xy
+            yaw = self._base_angle(painter[:, 0], painter[:, 1]) - self._base_angle(np.array([cx]), np.array([cy]))[0]
+        return SketchPlan(targets_burger=self.canvas.canvas_map.to_burger(commanded), depth=depth,
+                          stroke_index=stroke_index, yaw=yaw, strokes=strokes)
+
+    def _base_angle(self, x: np.ndarray, y: np.ndarray) -> np.ndarray:
+        """Base joint angle (up to a constant) of tips at painter (x, y) with the tool vertical."""
+        return np.arctan2(y, x) + np.arcsin(self.glide.base_offset / np.hypot(x, y))
+
+    def _extended(self, xy: np.ndarray) -> np.ndarray:
+        """`xy` (N, 2) with its first and last points moved `extend` outwards along the end segments."""
+        out = xy.copy()
+        d = self.glide.extend
+        if d > 0.0:
+            head = xy[0] - xy[1]
+            tail = xy[-1] - xy[-2]
+            out[0] = xy[0] + d * head / max(float(np.linalg.norm(head)), SAME_POINT)
+            out[-1] = xy[-1] + d * tail / max(float(np.linalg.norm(tail)), SAME_POINT)
+        return out
+
+    def _knots(self, xy: np.ndarray, forces: tuple[float, ...] | None) -> list[tuple[np.ndarray, float]]:
+        """(point, depth) knots of one stroke (step 2), in order along it."""
+        g = self.glide
+        if forces is None:
+            presses = [self.press_depth] * (len(xy) - 1)
+        else:
+            if len(forces) != len(xy) - 1:
+                raise ValueError(f"{len(forces)} forces for {len(xy) - 1} segments")
+            presses = [self.pencil.depth_for(f) for f in forces]
+        lengths = np.linalg.norm(np.diff(xy, axis=0), axis=1)
+        arc = np.r_[0.0, np.cumsum(lengths)]
+        total = float(arc[-1])
+        base: list[tuple[float, float]] = []  # (s, full depth) breakpoints, depth linear between them
+        for j, press in enumerate(presses):
+            if j == 0:
+                base.append((0.0, press))
+            elif press != presses[j - 1]:
+                base.append((float(arc[j]), presses[j - 1]))
+                base.append((float(min(arc[j] + FORCE_RAMP, arc[j + 1])), press))
+        base.append((total, presses[-1]))
+        marks = sorted({0.0, total, min(g.entry_length, total), max(total - g.exit_length, 0.0),
+                        *(float(s) for s in arc), *(s for s, _ in base)})
+        s_base = np.array([s for s, _ in base])
+        d_base = np.array([d for _, d in base])
+        knots = []
+        for s in marks:
+            full = float(np.interp(s, s_base, d_base))
+            taper = float(np.clip(min(s / g.entry_length, (total - s) / g.exit_length), 0.0, 1.0))
+            point = np.array([np.interp(s, arc, xy[:, 0]), np.interp(s, arc, xy[:, 1])])
+            knots.append((point, full * taper))
+        return knots
+
+    def _glide_to(self, rows: list[np.ndarray], owner: list[int], stroke: int, target: np.ndarray) -> None:
+        """Rows to `target` (3,), ceil(xy distance / `spacing`) of them (at least one), xyz linear."""
+        start = rows[-1]
+        distance = float(np.linalg.norm(target - start))
+        if distance <= SAME_POINT:
+            return
+        n = max(1, int(np.ceil(float(np.linalg.norm(target[:2] - start[:2])) / self.motion.spacing - ROW_EPS)))
+        for k in range(1, n + 1):
+            rows.append(start + (target - start) * k / n)
+            owner.append(stroke)
+
+    def _hop(self, rows: list[np.ndarray], owner: list[int], target: np.ndarray) -> None:
+        """From the last row (a stroke's end at the paper top) through the arc's apex to `target` (step 3)."""
+        g = self.glide
+        start = rows[-1]
+        length = float(np.linalg.norm(target[:2] - start[:2]))
+        height = float(np.clip(g.hop_ratio * length, g.hop_min, g.hop_max))
+        apex = np.r_[0.5 * (start[:2] + target[:2]), max(start[2], target[2]) + height]
+        self._go(rows, owner, AIR, apex, self.motion.travel_step)
+        self._go(rows, owner, AIR, target, self.motion.travel_step)
