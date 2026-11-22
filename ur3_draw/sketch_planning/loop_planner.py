@@ -8,8 +8,9 @@ hatch where it is still lighter than the goal, coarse to fine.
    force; goal = `ToneGoal(settings.goal).goal(target, px_per_m, top)` (0 outside the subject). The remapped target
    T' = top x `ToneGoal.mapped(target)` (the whole image) gives the contours (`ContourLines` with `line_map`,
    `contour_tolerance`, `min_contour_length`), of which the pieces within `contour_reach` of the subject at least
-   `min_contour_length` long are kept (sampled every `CONTOUR_SAMPLE`; the longest `max_strokes` when there are
-   more), and the direction zones (`HatchDirections` with the direction settings) from those pieces. Contours are
+   `min_contour_length` long are kept (sampled every `CONTOUR_SAMPLE` to cut them, then simplified again with
+   Ramer-Douglas-Peucker at `contour_tolerance`, so a piece has the vertices of a traced contour, not one every
+   sample; the longest `max_strokes` when there are more), and the direction zones (`HatchDirections` with the direction settings) from those pieces. Contours are
    drawn first, in `StrokeOrder`, at `contour_force` (`SketchStroke.forces` None: the row builder's force).
 1. Steps: `LoopSchedule.geometric(steps, scale_max, scale_min, spacing_max, spacing_min, turns)`. For step s:
    a. drawing: the planner's own `PencilInk` holds the graphite of the strokes so far (fed the rows of each new group
@@ -41,6 +42,7 @@ from dataclasses import dataclass
 
 import numpy as np
 from scipy.ndimage import distance_transform_edt, map_coordinates
+from skimage.measure import approximate_polygon
 
 from draw_metrics.blurred_tone import BlurredTone
 from sketch_targets.line_map import LineMapSettings
@@ -214,7 +216,8 @@ class LoopPlanner:
 
     def _clipped(self, contours: tuple[np.ndarray, ...], subject: np.ndarray, placement: GlyphPlacement,
                  px_per_m: float) -> tuple[np.ndarray, ...]:
-        """Pieces of `contours` within `contour_reach` of `subject`, at least `min_contour_length` long (step 0)."""
+        """Pieces of `contours` within `contour_reach` of `subject`, at least `min_contour_length` long, simplified at
+        `contour_tolerance` (step 0)."""
         near = distance_transform_edt(~subject) <= self.settings.contour_reach * px_per_m
         out = []
         for contour in contours:
@@ -233,7 +236,7 @@ class LoopPlanner:
                 piece = dense[i0:i1]
                 if len(piece) >= 2 and float(np.sum(np.linalg.norm(np.diff(piece, axis=0), axis=1))) >= \
                         self.settings.min_contour_length:
-                    out.append(piece)
+                    out.append(approximate_polygon(piece, self.settings.contour_tolerance))
         return tuple(out)
 
     def _feed(self, strokes: list[SketchStroke]) -> None:

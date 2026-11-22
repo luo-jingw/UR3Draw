@@ -17,7 +17,8 @@ L = max(the step's `min_length`, `min_line`).
    is cut where the band changes, without shortening (the zone-border rule of `Hatching`); a piece's band is the band
    at its midpoint. The pieces of one lattice line (same direction within `SAME_ANGLE`, same offset within
    `SAME_LINE`, one starting within `JOIN` of where the other ends) are joined into one line whose segments keep
-   their bands: one stroke whose force changes along it. Pieces of one line overlap where a band's run bridges a
+   their bands, neighbouring pieces of one band making one segment: one stroke whose force changes along it, with a
+   vertex only where the band changes. Pieces of one line overlap where a band's run bridges a
    short stretch of another band (`max_gap`); a piece starts where the line so far ends and a piece inside it is
    dropped, so no stretch is drawn twice. Joined lines shorter than L are dropped. A wide component
    that no kept line crosses gets one line along its long axis (as in 2).
@@ -167,8 +168,14 @@ class RegionLines:
 
     @staticmethod
     def _line_of(group: list[tuple]) -> RegionLine:
-        points = np.array([group[0][4]] + [item[5] for item in group])
-        return RegionLine(points=points, bands=tuple(item[6] for item in group))
+        points, bands = [group[0][4]], []
+        for item in group:
+            if bands and item[6] == bands[-1]:
+                points[-1] = item[5]
+            else:
+                points.append(item[5])
+                bands.append(item[6])
+        return RegionLine(points=np.array(points), bands=tuple(bands))
 
     @staticmethod
     def _majority(band: np.ndarray, bands: int) -> int:

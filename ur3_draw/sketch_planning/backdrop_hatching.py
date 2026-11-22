@@ -18,8 +18,10 @@ goal darkness of the whole image, `ToneGoal.whole`):
    every `SAMPLE` and kept where it is outside the subject, inside the image, n >= half the smallest force's layer at
    `spacing`, and |d - o_j| <= o_j - o_{j-1} (o_{-1} = 0): where its distance to the subject is about its own
    offset, so lines of neighbouring edges do not run into each other's band at concave corners. Each kept run of at
-   least `min_line` is one straight stroke; its segments, every `SAMPLE`, take the force whose layer at `spacing`
-   has the darkness n at the segment's middle (`PencilLayer.force_for`, clipped to [min, max] of `forces`).
+   least `min_line` is one straight stroke: sampled every `SAMPLE`, each sample segment takes the force whose layer
+   at `spacing` has the darkness n at the segment's middle (`PencilLayer.force_for`), rounded to a multiple of
+   `force_step` and clipped to [min, max] of `forces`; neighbouring segments of equal force are one segment, so the
+   stroke has a vertex only where its force changes.
 """
 
 from dataclasses import dataclass
@@ -53,12 +55,13 @@ class BackdropSettings:
     length_jitter: float  # lines are shortened by up to this share
     shift_jitter: float  # lines are shifted along the edge by up to this share of the edge length
     seed: int
+    force_step: float  # N, segment forces are rounded to multiples of it
 
     @staticmethod
     def default() -> "BackdropSettings":
         return BackdropSettings(band=0.01, min_part=0.01, min_width=0.003, outline_smooth=1.5, outline_tolerance=0.0008,
                                 edge_min=0.0025, first_gap=0.0006, gap_growth=1.3, shrink=0.92, overhang=0.15,
-                                length_jitter=0.15, shift_jitter=0.1, seed=7)
+                                length_jitter=0.15, shift_jitter=0.1, seed=7, force_step=0.5)
 
 
 class BackdropHatching:
@@ -103,7 +106,8 @@ class BackdropHatching:
                     centre = (0.5 * (a + b) + s.shift_jitter * length * rng.uniform(-1.0, 1.0) * u
                               + offset * px_per_m * normal)
                     out += self._runs(centre, u, line_length, offset, offset - previous, need, distance, subject,
-                                      spacing, forces, threshold, min_line, placement, px_per_m, side, layer)
+                                      spacing, forces, threshold, min_line, placement, px_per_m, side, layer,
+                                      s.force_step)
                     previous = offset
                     gap *= s.gap_growth
                     offset += gap
@@ -114,7 +118,7 @@ class BackdropHatching:
     def _runs(centre: np.ndarray, u: np.ndarray, length: float, offset: float, tolerance: float, need: np.ndarray,
               distance: np.ndarray, subject: np.ndarray, spacing: float, forces: tuple[float, ...],
               threshold: float, min_line: float, placement: GlyphPlacement, px_per_m: float, side: float,
-              layer: int) -> list[SketchStroke]:
+              layer: int, force_step: float) -> list[SketchStroke]:
         """The kept runs of one line (step 3)."""
         height, width = subject.shape
         t = np.arange(-0.5 * length, 0.5 * length, FINE * px_per_m)
@@ -136,8 +140,15 @@ class BackdropHatching:
             mid = 0.5 * (run[:-1] + run[1:])
             segment_need = map_coordinates(need, np.vstack([mid[:, 1] - 0.5, mid[:, 0] - 0.5]), order=1,
                                            mode="nearest")
-            segment_forces = tuple(float(np.clip(PencilLayer.force_for(n * spacing), min(forces), max(forces)))
-                                   for n in segment_need)
-            out.append(SketchStroke(kind=HATCH, layer=layer, points=placement.to_painter(run / side),
-                                    forces=segment_forces))
+            sampled = [float(np.clip(force_step * round(PencilLayer.force_for(n * spacing) / force_step), min(forces),
+                                     max(forces))) for n in segment_need]
+            points, segment_forces = [run[0]], []
+            for end, force in zip(run[1:], sampled):
+                if segment_forces and force == segment_forces[-1]:
+                    points[-1] = end
+                else:
+                    points.append(end)
+                    segment_forces.append(force)
+            out.append(SketchStroke(kind=HATCH, layer=layer, points=placement.to_painter(np.array(points) / side),
+                                    forces=tuple(segment_forces)))
         return out
