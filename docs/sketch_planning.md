@@ -209,7 +209,11 @@ Files: `ur3_draw/sketch_planning/tone_goal.py` (`ToneGoalSettings`, `ToneGoal`),
    linearly to 0 at 10 mm) is at least half a 2.5 N layer; its force follows that tone every 1 mm in steps of 0.5 N,
    with a vertex only where the force changes. Thin parts (a tripod's legs) get no lines of their own, and lines
    stop at them.
-6. Order: contours, then step by step, then the backdrop, each in `StrokeOrder` from the last stroke.
+6. Order: contours, then step by step, then the backdrop, each group in `StrokeOrder` order from the last stroke
+   (greedy nearest neighbour with reversal), shortened by `StrokeOrder.improve` (2-opt with reversal). Against the
+   greedy order alone the hops are 11–19 % shorter (still_life_012 1.127 → 0.916 m, Vermeer 3.204 → 2.840 m, camera
+   3.756 → 3.243 m; `runs/sketch/consolidate/order_trial.py`) and the rows 0.4–1.3 % fewer, at the same mean tone;
+   the level planner keeps the greedy order.
 7. Rows (`GlideTargetBuilder`, → Gliding strokes): each stroke extended 1 mm beyond both ends, the pencil landing over
    the first and lifting over the last 1 mm while moving, at most 1 mm of z per row; arc hops between strokes; the
    round pencil's yaw turns with the arm's base.

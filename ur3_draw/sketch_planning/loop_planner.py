@@ -11,8 +11,8 @@ hatch where it is still lighter than the goal, coarse to fine.
    `min_contour_length` long are kept (sampled every `CONTOUR_SAMPLE` to cut them, then simplified again with
    Ramer-Douglas-Peucker at `contour_tolerance`, so a piece has the vertices of a traced contour, not one every
    sample; the longest `max_strokes` when there are more), and the direction zones (`HatchDirections` with the
-   direction settings) from those pieces. Contours are drawn first, in `StrokeOrder`, at `contour_force`
-   (`SketchStroke.forces` None: the row builder's force).
+   direction settings) from those pieces. Contours are drawn first, in `StrokeOrder` order improved by 2-opt, at
+   `contour_force` (`SketchStroke.forces` None: the row builder's force).
 1. Steps: `LoopSchedule.geometric(steps, scale_max, scale_min, spacing_max, spacing_min, turns)`. For step s:
    a. drawing: the planner's own `PencilInk` holds the graphite of the strokes so far (fed the rows of each new group
       of strokes, `GlideTargetBuilder` with `glide` and `PlanInkReplay.tips_world` / `yaws`; the pencil deposits only
@@ -26,9 +26,10 @@ hatch where it is still lighter than the goal, coarse to fine.
       changes along the stroke where the line crosses a band border);
    d. budget: when the step's lines exceed what is left of `max_strokes`, the lines with the largest deficit
       (`StepRegions.deficit` at the line's midpoint) are kept up to the budget and the loop ends after this step;
-   e. the step's strokes in `StrokeOrder` from the last stroke drawn (a reversed stroke keeps each segment's force).
+   e. the step's strokes in `StrokeOrder` order from the last stroke drawn, improved by `StrokeOrder.improve`
+      (2-opt with reversal; a reversed stroke keeps each segment's force).
 2. Backdrop: `BackdropHatching(backdrop).strokes(subject, ToneGoal.whole(target, px_per_m, top), spacing of step 0,
-   forces, min_line, placement, layer k)` in `StrokeOrder` from the last stroke, up to what is left of
+   forces, min_line, placement, layer k)` in improved `StrokeOrder` order from the last stroke, up to what is left of
    `max_strokes`; drawn after the steps, not compared with the goal.
 The plan is a deterministic function of the target, the placement, the settings, the pencil and the workcell.
 `SketchStrokes.spacing_scale` is 1 (spacings are the schedule's); `dropped_contours` as `SketchPlanner`.
@@ -193,9 +194,10 @@ class LoopPlanner:
         box = SketchBox(self.cell, self.pencil, placement, target.shape)
         strokes: list[SketchStroke] = []
         position: np.ndarray | None = None
-        for points in StrokeOrder.order(contours, position):
-            strokes.append(SketchStroke(kind=CONTOUR, layer=CONTOUR_LAYER, points=points))
-            position = points[-1]
+        for stroke in self._ordered([SketchStroke(kind=CONTOUR, layer=CONTOUR_LAYER, points=c) for c in contours],
+                                    position):
+            strokes.append(stroke)
+            position = stroke.points[-1]
         self.ink.reset()
         self._feed(strokes)
         for index, step in enumerate(schedule):
@@ -277,7 +279,8 @@ class LoopPlanner:
 
     @staticmethod
     def _ordered(strokes: list[SketchStroke], start: np.ndarray | None) -> list[SketchStroke]:
-        """The strokes in `StrokeOrder` order and direction, each keeping its kind, layer and segment forces."""
+        """The strokes in `StrokeOrder.order` order and direction, then shortened by `StrokeOrder.improve`, each keeping
+        its kind, layer and segment forces (reversed with the stroke)."""
         if not strokes:
             return []
         left: dict[tuple[float, ...], list[int]] = {}
@@ -292,7 +295,14 @@ class LoopPlanner:
             if forces is not None and not forward:
                 forces = forces[::-1]
             out.append(dataclasses.replace(strokes[i], points=points, forces=forces))
-        return out
+        better = []
+        for k, reverse in StrokeOrder.improve([s.points for s in out], start):
+            stroke = out[k]
+            if reverse:
+                stroke = dataclasses.replace(stroke, points=stroke.points[::-1].copy(),
+                                             forces=None if stroke.forces is None else stroke.forces[::-1])
+            better.append(stroke)
+        return better
 
     @staticmethod
     def _ends(points: np.ndarray) -> tuple[float, ...]:
