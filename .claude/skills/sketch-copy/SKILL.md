@@ -63,7 +63,7 @@ OMP_NUM_THREADS=4 .venv/bin/python scripts/write_sketches.py --target-set <set> 
 ```
 
 Check per target in `episodes.jsonl` and `png/*_replay.png`:
-- strokes, `backdrop_strokes`, rows (an arm copy holds about 0.4 GiB of RSS per 1,000 rows);
+- strokes, `backdrop_strokes`, rows (an arm copy holds about 1.3 GiB plus 0.4 GiB of RSS per 1,000 rows);
 - `layers`: the mean over the subject's darkest goal pixels should be about the planner's `dark_layers` (4);
 - the replay image itself (look at it): subject drawn, background white with backdrop lines along the outline,
   contours present, no white rims beside shadows.
@@ -82,8 +82,8 @@ MUJOCO_GL=egl OMP_NUM_THREADS=4 .venv/bin/python scripts/write_sketches.py --tar
 
 - Check in `episodes.jsonl`: no IK non-convergence, contacts or limit violations (`metrics`), tip error,
   `in_stroke_depth` (force changes along strokes; ISSUE-046), and arm against replay: blur both `png/*_replay.png`
-  and `png/*_arm.png` by 2 mm (16 px) and compare (r about 0.998 with the arm a few thousandths lighter is the
-  current state).
+  and `png/*_arm.png` by 2 mm (16 px) and compare (with the 4,000 N/m holder: r 0.995–0.997, the arm 0.006–0.016
+  lighter in mean darkness, the larger values for the darker paintings and photos).
 - Do not start `pkill -f` with a pattern that also matches the calling shell; stop runs by PID.
 
 ## 6. Video
