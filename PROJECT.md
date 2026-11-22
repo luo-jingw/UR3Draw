@@ -147,6 +147,9 @@ Rules that apply only to this project, in addition to `AGENTS.md`.
   - Sketch launch photograph (`data/sketch_targets/launch_v1`, `runs/sketch/image_copy/make_targets_launch.py`): NASA,
     Apollo 11 Launch (GPN-2000-000628), 1280 × 1600 px from Wikimedia Commons, public domain, kept in
     `data/sketch_sources/apollo_11_launch/` with its download URL and SHA-256 in `SOURCE.json`.
+  - Sketch museum photographs (`data/sketch_targets/museum_v1`, `runs/sketch/image_copy/make_targets_museum.py`): a
+    babirusa skull replica and an Apollo command module, 1707 × 1280 px, supplied by the project owner for this
+    project, no public licence; kept in `data/sketch_sources/museum/` with `SOURCE.json`.
 
 ## Onboarding
 

@@ -152,6 +152,17 @@ with `SOURCE.json`; loaded whole with `ImageFileTarget.load(path, 512, "full")` 
 |---|---|---|---|
 | `apollo_11_launch` | 512 × 410 | 0.731 | 0.015, 0.028, 0.089, 0.630, 0.239 |
 
+## Set `museum_v1`
+
+Two photographs of museum exhibits supplied by the project owner (no public licence; kept in
+`data/sketch_sources/museum/` with `SOURCE.json`), loaded whole with `ImageFileTarget.load(path, 512, "full")` and
+saved by `runs/sketch/image_copy/make_targets_museum.py`; the stored checksums equal the loaded ones.
+
+| Target | Shape (H × W px) | Mean darkness | Bands |
+|---|---|---|---|
+| `babirusa_skull` | 384 × 512 | 0.501 | 0.121, 0.271, 0.270, 0.165, 0.173 |
+| `apollo_capsule` | 384 × 512 | 0.721 | 0.036, 0.139, 0.163, 0.156, 0.506 |
+
 ## Subjects
 
 `TargetImage.subject` ((H, W) bool or None) is the part of a target the loop planner draws. It is chosen once per
@@ -164,9 +175,11 @@ target and stored with the set, so a plan depends on the stored mask, not on a m
 2. Review: an agent session reads the overlays and writes `S/subject_review.json` (`SubjectReview`): per target the
    proposal ids that make up the subject, point prompts (x, y image px; label 1 adds, 0 removes the region SAM 2
    segments from the point, best of its three masks) for parts the proposals miss or add, and a note.
-3. `segment_subjects.py apply --target-set S`: the union of the selected proposals and the added regions, minus the
-   removed ones, holes filled (`SubjectReview.compose`) → `TargetSet.set_subjects`; `S/proposals/subjects.png` shows
-   every subject.
+3. `segment_subjects.py apply --target-set S`: the union of the selected proposals and the added regions, holes
+   filled, minus the removed ones (so a removal prompt also clears background the subject encloses, such as the wall
+   between two tusks) (`SubjectReview.compose`) → `TargetSet.set_subjects`; `S/proposals/subjects.png` shows every
+   subject. The reviews of `still_life_v1`, `image_copy_v2` and `launch_v1` have no removal prompts, so their
+   subjects do not depend on the order.
 
 SAM 2 needs `uv sync --extra segment`; it runs on the GPU or, with `--device cpu` and `CUDA_VISIBLE_DEVICES=` (SAM 2
 builds its position encoding on a visible GPU), on the CPU: 6 s for one point prompt. The drawing code imports
@@ -186,8 +199,13 @@ Subjects recorded (2026-11-22; review by an agent session, `subject_review.json`
 | `image_copy_v2`, astronaut | 39 | 16 | 8 (suit, collar, gloves, helmet kept) | 0.529 |
 | `image_copy_v2`, rocket | 8 | 1 (pad) | 2 (body, fairing) | 0.030 |
 | `launch_v1`, apollo_11_launch | 2 | 1 (exhaust plume) | 1 (rocket body) | 0.199 |
+| `museum_v1`, babirusa_skull | 31 | 4 (skull, three tusks) | 3 removal (the wall the upper tusks enclose) | 0.134 |
+| `museum_v1`, apollo_capsule | 13 | 7 (hatch, windows, fittings) | 4 (body, top, cradle, leg foot); 2 removal (the capsule behind) | 0.233 |
 
-The automatic proposals miss parts that differ little from their surroundings (the camera's tripod merged into the
+A prompt's best mask can reach beyond the part: the command module's body prompts also covered the Gemini capsule
+behind it (removed with two prompts on that capsule), and a prompt in a 6 px gap between the babirusa's tusks
+returned the whole skull (so the removal prompts sit on the open wall, where the best mask is the wall). The
+automatic proposals miss parts that differ little from their surroundings (the camera's tripod merged into the
 grass, the astronaut's orange suit, the coffee cup's wall); the point prompts recover them. Thin parts (tripod cross
 braces of 2–5 px, the launch tower's lattice, whiskers) stay outside the subjects.
 

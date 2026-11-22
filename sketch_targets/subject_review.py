@@ -10,8 +10,9 @@ target set: {"targets": [{"target", "mask_ids", "points": [[x px, y px, label], 
 label 1 adds the prompted region and 0 removes it.
 
 `SubjectReview.compose(proposals, selection, added, removed)` -> (H, W) bool: the union of the selected proposals and
-of `added` (the mask the label-1 prompts give, or None), minus `removed` (label 0, or None), with holes filled
-(`scipy.ndimage.binary_fill_holes`); a subject of no pixels raises `ValueError`.
+of `added` (the mask the label-1 prompts give, or None) with holes filled (`scipy.ndimage.binary_fill_holes`), minus
+`removed` (label 0, or None), so that a label-0 prompt also removes background enclosed by the subject (the wall
+between two tusks); a subject of no pixels raises `ValueError`.
 """
 
 import json
@@ -67,9 +68,9 @@ class SubjectReview:
             subject |= proposals.masks[i]
         if added is not None:
             subject |= added
+        subject = ndimage.binary_fill_holes(subject)
         if removed is not None:
             subject &= ~removed
-        subject = ndimage.binary_fill_holes(subject)
         if not subject.any():
             raise ValueError(f"{selection.target}: the subject has no pixels")
         return subject
