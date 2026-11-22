@@ -671,31 +671,30 @@ Area: sketch planning motion (`ur3_draw/sketch_planning/`)
 
 ## Observation
 
-A default whole copy draws about 14.3 m of line in 441 strokes over about 20.6k rows (rows every 1 mm, travel share
-0.145); graphite is deposited per sliding length, so the replay tone does not depend on the row spacing
-(`docs/sketch_planning.md`, `docs/ur3_pencil.md`). At 2 mm per row the replay tone is unchanged (MAE +0.0005 to
-+0.0019) with 31–38 % fewer rows and about 38 % less arm time, but on the arm (8 targets) the arm − replay MAE gap
-nearly doubles (+0.0087 against +0.0048), the mean tip error rises from 1.50 to 2.27 mm and pen-down coverage falls
-from 0.987 to 0.883 (smallest of the 8 targets; `docs/sketch_planning.md` → Arm).
+A whole copy draws its strokes with rows every 1 mm; graphite is deposited per sliding length, so the replay tone does
+not depend on the row spacing (`docs/sketch_planning.md`, `docs/ur3_pencil.md`). At 2 mm per row the replay tone is
+unchanged (MAE +0.0005 to +0.0019) with 31–38 % fewer rows and about 38 % less arm time, but on the arm (8 targets,
+level planner) the arm − replay MAE gap nearly doubles (+0.0087 against +0.0048), the mean tip error rises from 1.50
+to 2.27 mm and pen-down coverage falls from 0.987 to 0.883 (`docs/sketch_planning.md` → Arm). Loop-planner copies are
+22–71k rows (`docs/sketch_planning.md` → Loop planner), and an arm copy holds about 0.4 GiB of RSS per 1,000 rows.
 
 ## Opportunity
 
-Join neighbouring hatch runs into zigzag strokes (more drawn length per stroke at the same budget), and draw at 2 mm
-per row once the arm's xy tracking keeps up with it.
+Draw at 2 mm per row once the arm's xy tracking keeps up with it. Joining hatch runs into zigzag strokes is not
+pursued: every hatch line is its own stroke.
 
 ## Expected Mechanism
 
-Hypothesis: zigzags raise the darkness reachable within a budget; the 2 mm loss comes from the arm cutting between
-sparser targets, so a tighter tracking setting keeps the arm tone at half the rows.
+Hypothesis: the 2 mm loss comes from the arm cutting between sparser targets, so a tighter tracking setting keeps the
+arm tone at half the rows.
 
 ## Required Evidence
 
-Replay scores, strokes and rows with and without zigzags; tip error, coverage and arm − replay MAE at 1.5 and 2 mm per
-row with the tracking change.
+Tip error, coverage and arm − replay soft IoU at 1.5 and 2 mm per row with the tracking change.
 
 ## Promotion Condition
 
-Episode length or the tone reachable within the budget limits the sketch task.
+Episode length or memory limits the sketch task.
 
 # OPT-024
 
@@ -791,3 +790,34 @@ crops) per factor for pencil and brush.
 
 The data-generation speed matters enough to accept the change, and for the factor, small changes to the camera images.
 
+
+# OPT-027
+
+Status: proposed
+
+Area: sketch stroke order (`ur3_draw/sketch_planning/loop_planner.py`)
+
+## Observation
+
+The loop planner draws the contours, then its steps coarse to fine, each step in nearest-neighbour order
+(`docs/sketch_planning.md` → Loop planner). Drawing manuals start the shading at the boundary between light and shadow
+(the terminator) and build the dark side outwards from it (`Research` survey robot-painting-reproduction §2.5).
+
+## Opportunity
+
+Order each step's strokes from the terminator outwards (by the goal's distance to the light–shadow boundary) and draw
+the terminator lines before the hatching.
+
+## Expected Mechanism
+
+Hypothesis: the final drawing does not change; the intermediate drawings read as a hand sketch earlier, which matters
+for videos and for policies trained on partial drawings.
+
+## Required Evidence
+
+Identical final replay (0 differing pixels) with the new order; travel rows and arm time; frames of the video at 25 /
+50 / 75 % of the rows.
+
+## Promotion Condition
+
+Intermediate drawings or demonstrations of the drawing process are used.

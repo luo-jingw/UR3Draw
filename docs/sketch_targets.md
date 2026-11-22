@@ -107,11 +107,17 @@ boxes and cylinders, lit like the table, have 1.23–1.33 times its luminance; s
 
 ## Image files
 
-`ImageFileTarget.load(path, size_px)` reads the file with Pillow, composites an alpha channel (modes RGBA, LA, PA)
-over white, converts to "L" luminance, crops the centred square of side min(W, H) (offsets floor((W − side) / 2),
-floor((H − side) / 2)), resizes it to `size_px` with Lanczos filtering (no resize when the side already equals
-`size_px`) and returns darkness = 1 − L / 255. The EXIF orientation tag is not applied. The name is the file name
-without its suffix; the source records the absolute path, the file's SHA-256, its size and the crop box.
+`ImageFileTarget.load(path, size_px, crop)` reads the file with Pillow, composites an alpha channel (modes RGBA, LA,
+PA) over white, converts to "L" luminance and takes either the centred square of side min(W, H) (`crop` "square",
+offsets floor((W − side) / 2), floor((H − side) / 2)), resized to `size_px` × `size_px`, or the whole image (`crop`
+"full"), resized so that its longer side is `size_px` and the shorter round(`size_px` × shorter / longer), with
+Lanczos filtering (no resize when the size already matches), and returns darkness = 1 − L / 255. The EXIF
+orientation tag is not applied. The name is the file name without its suffix; the source records the absolute path,
+the file's SHA-256, its size, the part of the file used (crop box) and the target's longer side.
+
+Targets of any aspect ratio are drawn with their longer side spanning the drawing box and their rectangle centred on
+the canvas centre (`SketchEpisodeFactory.placement(size, shape)`); the drawing-box window, the scores and the videos
+cover that rectangle (`SketchBox(cell, pencil, placement, shape)`, `docs/sketch_planning.md` → Episodes).
 
 ## Target sets on disk
 
@@ -325,7 +331,7 @@ Measured with still life 005 (scratch files, Pillow):
 
 ## Set `image_copy_v1`
 
-Six image files loaded with `ImageFileTarget.load(path, 512)` and saved with `TargetSet` by
+Six image files loaded with `ImageFileTarget.load(path, 512, "square")` and saved with `TargetSet` by
 `runs/sketch/image_copy/make_targets.py`; every stored checksum equals the loaded one. Files and licences are in
 `PROJECT.md` → Licences. Darkness bands are the shares of pixels in [0, 0.2), [0.2, 0.4), …, [0.8, 1].
 
@@ -340,3 +346,17 @@ Six image files loaded with `ImageFileTarget.load(path, 512)` and saved with `Ta
 
 All six are darker on average than `still_life_v1` (0.31–0.52). The Vermeer crop drops 7.8 % of the painting at the
 top and at the bottom.
+
+## Set `image_copy_v2`
+
+The files of `image_copy_v1` loaded whole (`ImageFileTarget.load(path, 512, "full")`, aspect ratio kept, longer side
+512 px) and saved by `runs/sketch/image_copy/make_targets_v2.py`; every stored checksum equals the loaded one.
+
+| Target | Shape (H × W px) | Mean darkness | Bands |
+|---|---|---|---|
+| `girl_with_a_pearl_earring` | 512 × 432 | 0.732 | 0.027, 0.094, 0.115, 0.163, 0.602 |
+| `chelsea` | 341 × 512 | 0.531 | 0.000, 0.143, 0.587, 0.238, 0.033 |
+| `coffee` | 341 × 512 | 0.594 | 0.052, 0.137, 0.312, 0.288, 0.211 |
+| `camera` | 512 × 512 | 0.494 | 0.162, 0.324, 0.193, 0.037, 0.284 |
+| `astronaut` | 512 × 512 | 0.547 | 0.110, 0.266, 0.227, 0.118, 0.279 |
+| `rocket` | 342 × 512 | 0.761 | 0.006, 0.013, 0.047, 0.499, 0.436 |

@@ -20,15 +20,21 @@ blur is `BlurredTone.blur` at `--sigma`: the target is blurred once, the drawing
 the MAE and Pearson r of these two blurred images (the formulas of `BlurredTone.compare`, without its SSIM). Panels
 show paper (`PAPER_RGB`) mixed with the pencil's `graphite_rgb` by the darkness.
 
+`--overlap` shows, instead of the MAE, the soft IoU of the drawing against the target (`ToneOverlap`: the drawing
+blurred at `OVERLAP_SIGMA`, the target not, each normalised to its 0.5th-99.5th percentiles), with r as before.
+
 `--plain` drops the blurred row and the live score: the right side holds the drawing and the target (or original) as
 two `PLAIN_PANEL` px panels side by side; nothing is blurred per frame.
 
 `--original` names the image file the episode's target was loaded from with `ImageFileTarget`
-(`sketch_targets/image_file.py`). The file is loaded again at the stored target's side; its `darkness_uint8()` must
-equal `arrays/target_image` (`ValueError` otherwise). The upper right panel then shows the file's colour pixels in
-the same centred square crop (`ImageFileSource.crop_box`, Pillow "RGB" after compositing an alpha channel over white,
-Lanczos to the panel) instead of the target; the lower right panel stays the blurred target, i.e. the original's
-luminance blurred.
+(`sketch_targets/image_file.py`). The file is loaded again at the stored target's longer side, as its centred square
+when the stored target is square and the file is not, whole otherwise; its `darkness_uint8()` must equal
+`arrays/target_image` (`ValueError` otherwise). The upper right panel then shows the file's colour pixels of that part
+(`ImageFileSource.crop_box`, Pillow "RGB" after compositing an alpha channel over white) instead of the target; the
+lower right panel stays the blurred target, i.e. the original's luminance blurred.
+
+Panels are squares: the drawing box window (the target's rectangle, `SketchBox`) is scaled so that its longer side
+fills the panel and centred, the rest background (`PanelPainter`).
 
 The tip after the last step is not stored, so the last step's update is not rebuilt (a sketch ends lifted). After the
 last frame the rebuilt `paper_tone` is compared with the stored `arrays/paper_tone` (differing pixels printed), and
@@ -48,7 +54,8 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 from draw_metrics.blurred_tone import CONSTANT_RANGE, BlurredTone
-from sketch_targets.image_file import ALPHA_MODES, ImageFileSource, ImageFileTarget
+from draw_metrics.tone_overlap import ToneOverlap
+from sketch_targets.image_file import ALPHA_MODES, FULL, SQUARE, ImageFileSource, ImageFileTarget
 from ur3_draw.brush_planning.glyph_placement import GlyphPlacement
 from ur3_draw.config.brush_config import BrushConfig
 from ur3_draw.config.pencil_config import PencilConfig
@@ -73,6 +80,7 @@ FRAME_PX: tuple[int, int] = (LEFT_W + 2 * PANEL + 50, HEADER + 2 * PANEL + 130)
 PLAIN_PANEL: int = 520  # px, side of a panel with --plain
 PLAIN_FRAME_PX: tuple[int, int] = (LEFT_W + 2 * PLAIN_PANEL + 3 * PANEL_GAP, HEADER + 2 * CAM_HIGH_PX[1])
 FPS: float = 40.0
+OVERLAP_SIGMA: float = 0.001  # m, drawing blur of the soft IoU of `--overlap`
 HOLD_S: float = 4.0
 CRF: int = 22
 TIP_MARK: float = 5.0  # px, radius of the tip circle
@@ -116,14 +124,15 @@ class StoredSketch:
 
 
 class OriginalPanel:
-    """Colour panel of the image file an episode's target was loaded from."""
+    """Colour image of the file an episode's target was loaded from, over the target's part of the file."""
 
     @staticmethod
     def image(path: Path, target_image: np.ndarray) -> Image.Image:
         height, width = target_image.shape
-        if height != width:
-            raise ValueError(f"image-file targets are square, the stored target is {target_image.shape}")
-        target = ImageFileTarget.load(path, width)
+        with Image.open(path) as probe:
+            file_square = probe.size[0] == probe.size[1]
+        crop = SQUARE if height == width and not file_square else FULL
+        target = ImageFileTarget.load(path, max(height, width), crop)
         if not np.array_equal(target.darkness_uint8(), target_image):
             raise ValueError(f"{path} does not give the stored target image")
         source = target.source
@@ -135,20 +144,34 @@ class OriginalPanel:
                 rgba = image.convert("RGBA")
                 image = Image.alpha_composite(Image.new("RGBA", rgba.size, (255, 255, 255, 255)), rgba)
             rgb = image.convert("RGB")
-        return rgb.crop(source.crop_box).resize((PANEL, PANEL), Image.LANCZOS)
+        return rgb.crop(source.crop_box)
 
 
 class PanelPainter:
-    """Darkness images of the drawing box as panel images."""
+    """Darkness images of the drawing box as square panel images: the window's rectangle scaled so that its longer
+    side fills the panel, centred, the rest `BACKGROUND_RGB`."""
 
-    def __init__(self, pencil: PencilConfig, side: int) -> None:
+    def __init__(self, pencil: PencilConfig, side: int, shape: tuple[int, int]) -> None:
+        """`shape`: (rows, cols) of the drawing box window."""
         self.graphite = np.array(pencil.graphite_rgb, dtype=np.float32) * np.float32(TONE_SCALE)
         self.side = side
+        self.scale = side / float(max(shape))  # panel px per window px
+        self.size = (max(1, round(shape[1] * self.scale)), max(1, round(shape[0] * self.scale)))  # (w, h)
+        self.offset = ((side - self.size[0]) // 2, (side - self.size[1]) // 2)  # (x, y)
+
+    def fit(self, image: Image.Image) -> Image.Image:
+        panel = Image.new("RGB", (self.side, self.side), BACKGROUND_RGB)
+        panel.paste(image.convert("RGB").resize(self.size, Image.LANCZOS), self.offset)
+        return panel
 
     def image(self, darkness: np.ndarray) -> Image.Image:
         d = darkness[..., None].astype(np.float32)
         rgb = (PAPER_RGB * (1.0 - d) + self.graphite * d).clip(0, 255).astype(np.uint8)
-        return Image.fromarray(rgb).resize((self.side, self.side), Image.LANCZOS)
+        return self.fit(Image.fromarray(rgb))
+
+    def to_panel(self, row: float, col: float) -> tuple[float, float]:
+        """(x, y) panel px of a window (row, column) position."""
+        return col * self.scale + self.offset[0], row * self.scale + self.offset[1]
 
 
 class LiveScore:
@@ -179,6 +202,8 @@ def main() -> None:
     parser.add_argument("--sigma", type=float, default=SIGMAS[0], help="m, blur of the lower panels and the score")
     parser.add_argument("--original", type=Path, help="image file of the target (ImageFileTarget); shown in colour")
     parser.add_argument("--plain", action="store_true", help="drawing and target only, no blurred row or score")
+    parser.add_argument("--overlap", action="store_true",
+                        help="live score: soft IoU (`ToneOverlap`, drawing blurred OVERLAP_SIGMA) and r, not MAE")
     args = parser.parse_args()
     f = h5py.File(args.canonical, "r")
     stored = StoredSketch.read(f, args.episode)
@@ -189,19 +214,20 @@ def main() -> None:
     if not isinstance(ink, PencilInk):
         raise TypeError("the pencil scene has no PencilInk")
     raster = GraphiteCanvas(cell.paper_centre, np.asarray(cell.canvas.paper.size_xy), pencil.paper_px_per_m, pencil)
-    box = SketchBox(cell, pencil, stored.placement)
-    n = box.rows.stop - box.rows.start
+    box = SketchBox(cell, pencil, stored.placement, stored.target_image.shape)
+    window = (box.rows.stop - box.rows.start, box.cols.stop - box.cols.start)
     target = box.resample(stored.target_image.astype(np.float32) / np.float32(TONE_SCALE))
     panel = PLAIN_PANEL if args.plain else PANEL
-    painter = PanelPainter(pencil, panel)
+    painter = PanelPainter(pencil, panel, window)
     target_panel = painter.image(target)
     target_label, target_blur_label = "目标图", "目标图模糊后"
     if args.original is not None:
-        target_panel = OriginalPanel.image(args.original, stored.target_image).resize((panel, panel), Image.LANCZOS)
+        target_panel = painter.fit(OriginalPanel.image(args.original, stored.target_image))
         target_label, target_blur_label = "原图", "原图转灰度后模糊"
     target_blurred = BlurredTone.blur(target, args.sigma, pencil.paper_px_per_m)
     target_blur_panel = painter.image(target_blurred)
     live = LiveScore(target_blurred)
+    overlap = ToneOverlap(OVERLAP_SIGMA, 0.5, 99.5, ())
     font = ImageFont.truetype(str(LABEL_FONT), 22, index=LABEL_FONT_INDEX)
     small = ImageFont.truetype(str(LABEL_FONT), 16, index=LABEL_FONT_INDEX)
     speed = args.every * FPS / stored.control_freq
@@ -233,8 +259,8 @@ def main() -> None:
         drawn_panel = painter.image(drawn)
         mark = ImageDraw.Draw(drawn_panel)
         tip = raster.world_to_px(stored.tip_world[t][:2]) - np.array([box.rows.start, box.cols.start])
-        x, y = tip[1] * panel / n, tip[0] * panel / n
-        if 0 <= x < panel and 0 <= y < panel:
+        x, y = painter.to_panel(tip[0], tip[1])
+        if 0 <= tip[0] < window[0] and 0 <= tip[1] < window[1]:
             colour = PRESSED_RGB if stored.tip_world[t][2] < paper_top else LIFTED_RGB
             mark.ellipse([x - TIP_MARK, y - TIP_MARK, x + TIP_MARK, y + TIP_MARK], outline=colour, width=3)
         image = Image.new("RGB", frame_size, BACKGROUND_RGB)
@@ -254,6 +280,9 @@ def main() -> None:
             draw.text((x0 + PANEL + PANEL_GAP, y0 + PANEL + 12), target_blur_label, fill=LABEL_RGB, font=small)
             mae, correlation = live.scores(drawn_blurred)
             score_text = f"模糊后平均误差 {mae:.3f}　相关系数 {correlation:.3f}"
+            if args.overlap:
+                iou = overlap.compare(drawn, target, pencil.paper_px_per_m).soft_iou
+                score_text = f"归一化 IoU {iou:.3f}　相关系数 {correlation:.3f}"
             draw.text((x0, y0 + 2 * PANEL + LABEL_H + 10), score_text, fill=SCORE_RGB, font=font)
         draw.text((12, 6), args.title, fill=TEXT_RGB, font=font)
         draw.text((12, 36), f"{args.subtitle}   step {t + 1}/{steps}   {stored.control_freq:.0f} Hz 录制，{speed:g} 倍速",

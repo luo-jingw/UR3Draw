@@ -1563,57 +1563,36 @@ MAE of a few rule-based copies.
 
 ## Resolution
 
-# ISSUE-047
+# ISSUE-049
 
 Status: open
 
-Area: rule-based hatching of dark targets under the stroke budget (`ur3_draw/sketch_planning/hatching.py`,
-`sketch_planner.py`)
+Area: loop planner tone of the lightest areas (`ur3_draw/sketch_planning/force_regions.py`, `loop_planner.py`)
 
 ## Observation
 
-On image files darker than the still lifes (`image_copy_v1`, mean darkness 0.49–0.74) the 450-stroke default draws
-far too light: drawn mean darkness 0.12–0.35, blurred MAE 0.267–0.482 and r 0.738–0.976 at 2 mm. Dark areas get the
-hatching of all eight levels at the spacing scale that fits the budget, i.e. eight directions at wide spacing that
-cross in regular star-shaped knots; the result reads as a mechanical mesh rather than hatching. At 900 strokes the
-drawn mean is 0.25–0.59, MAE 0.087–0.299 and r 0.865–0.974; the Vermeer figure, the cat, the cup and the cameraman
-read clearly, while the rocket photograph (92 % of pixels at darkness ≥ 0.6) stays an even mesh (r 0.865). With 900
-strokes on the Vermeer target, 4 or 6 levels give r 0.758 / 0.911 against 0.952 for 8. On the arm the Vermeer copy
-gives MAE 0.487 / r 0.884 at 450 strokes and 0.288 / 0.947 at 900 (replay 0.482 / 0.880 and 0.280 / 0.952). These
-runs used periodic layers. With the current defaults (1,500 strokes, non-periodic line gaps, spread 0.5) the six
-targets stop at the minimum gap with 820–1,478 strokes; the Vermeer copy draws 0.55 against 0.72 (arm MAE 0.164, r
-0.952), the rocket photograph reaches r 0.857, and isolated star-shaped crossings of the eight directions remain in
-the dark regions although the periodic lattice is gone. With contour-tied directions (zones from the contours,
-layers turned by at most ±25° within a zone) the star-shaped mesh is gone as well, and with the budget at 3,500 every
-target reaches the minimum gap: the Vermeer replay draws 0.554 against 0.72 (MAE 0.161, r 0.957), the six image
-files 0.383–0.609 (`docs/sketch_planning.md` → Contour-tied directions). With equal gaps (gap spread 0, the current
-default) the Vermeer replay draws 0.622 (MAE 0.103, r 0.955) and the still lifes 0.420 on average against 0.433; in
-the darkest regions two equally spaced layers a small angle apart beat into a woven pattern visible at full
-resolution. The remaining gap to the target darkness is the minimum gap itself.
+On the whole Vermeer target (`image_copy_v2`) the loop planner draws the lightest goal tones too dark: goal darkness
+below 0.05 / 0.05–0.10 / 0.10–0.20 comes out at 0.146 / 0.190 / 0.222 (drawing blurred 1 mm, mean per goal bin;
+`runs/sketch/loop/tone_curve.py`), while goal 0.40–0.58 comes out at 0.466–0.501.
 
 ## Impact
 
-A copy of an arbitrary picture with large dark areas stays lighter than the picture at the minimum gap, and its dark
-areas look unlike hand hatching at every budget tested.
+Highlights and light skin read grey; the relative tone range of the drawing is narrower than the goal's at the light
+end.
 
 ## Evidence
 
-`docs/sketch_planning.md` → Image-file targets, Gap spread and 1,500 strokes; `runs/sketch/image_copy/replay_450/`,
-`replay_900/`, `replay_vermeer_900_l4/`, `replay_vermeer_900_l6/`, `replay_default/`, `contact_sheet_450_900.png`,
-`contact_sheet_default.png`, `gap_spread_crops.png`, `video/vermeer_{450,900}.mp4`, `video1500/`;
-`data/generated/ur3/sketch_image_copy/`, `data/generated/ur3/sketch_1500/`.
+`docs/sketch_planning.md` → Loop planner → Replay measurements; `runs/sketch/loop/tone_curve.py`.
 
 ## Hypotheses
 
-One spacing scale for every layer spreads the budget over eight directions in the dark areas; each straight stroke
-adds one line, so the drawable darkness per stroke is fixed by the line length and mark width. Fewer directions at
-closer spacing in the darkest levels, or strokes that fold back and forth inside a region (OPT-023), would put more
-graphite into the dark areas per stroke.
+One layer at the lightest force (2.5 N) adds 0.07–0.1 darkness at 0.7–1.0 mm spacing, and a pixel joins a step when
+the deficit exceeds half of that plus 0.03, so a light area ends up to one layer above its goal; blur at 1 mm also
+carries darker neighbours into small highlights.
 
 ## Next Experiment
 
-On `image_copy_v1` at 450 and 900 strokes: (a) zigzag hatch strokes within one layer region, (b) the darkest levels
-drawn as closer spacing of the first four directions instead of new directions; drawn mean, MAE and r at 2 mm, and
-raw crops of the dark areas.
+Light steps at wider spacing or a lighter force (2 N, with the arm's force error at low depth checked); the tone curve
+per goal bin and the arm's pen-down coverage at that force.
 
 ## Resolution

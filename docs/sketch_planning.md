@@ -12,6 +12,11 @@ each its own force so that the multi-scale blurred error against the target fall
 The episode factory (section Episodes) runs plan, optional optimisation, rows, replay and the arm episode of one
 target and stores the target and the scores with the episode.
 
+Two planners share this interface (`StrokePlanner`): the level planner described first (`SketchPlanner`: absolute
+tone levels, one layer per level, planned at once) and the loop planner (section Loop planner: k steps that compare
+the drawing so far with a relative-tone goal and hatch the remaining deficit with one force per area), the default of
+`scripts/write_sketches.py`.
+
 Files: `ur3_draw/sketch_planning/contour_lines.py` (`ContourLines`), `hatching.py` (`Hatching`, `HatchLayer`),
 `stroke_order.py` (`StrokeOrder`), `sketch_planner.py` (`SketchSettings`, `SketchStroke`, `SketchStrokes`,
 `SketchPlanner`), `sketch_target_builder.py` (`SketchTargetBuilder`, `SketchPlan`),
@@ -651,14 +656,127 @@ the strokes and the `SketchPlan` arrays (`targets_burger`, `depth`, `stroke_inde
 budgets 150, 300 and 450 (998,796 rows) are bitwise equal before (`d52d871`) and after the change. With per-stroke
 forces each stroke's largest planned depth equals `depth_for` of its force (largest difference 3.5e−18 m).
 
+## Loop planner
+
+`LoopPlanner(settings, pencil, cell).plan(target, placement)` (`loop_planner.py`, `LoopSettings`) builds the sketch in
+k steps that each look at the drawing so far and hatch where it is still lighter than a goal, coarse to fine. It is
+the default planner of `scripts/write_sketches.py` (`--planner loop`); the level planner of the sections above is
+`--planner level`.
+
+Files: `ur3_draw/sketch_planning/tone_goal.py` (`ToneGoalSettings`, `ToneGoal`), `pencil_layer.py` (`PencilLayer`),
+`loop_schedule.py` (`LoopStep`, `LoopSchedule`), `guided_filter.py` (`GuidedFilter`), `region_mask.py`
+(`RegionMask`), `force_regions.py` (`ForceRegions`, `StepRegions`), `region_lines.py` (`RegionLines`, `RegionLine`),
+`loop_planner.py` (`LoopSettings`, `LoopPlanner`), `stroke_planner.py` (`StrokePlanner`); metrics
+`draw_metrics/tone_overlap.py` and `dark_detail.py` (`docs/blurred_tone.md` → Normalised overlap and dark detail).
+
+### Flow
+
+1. Goal (`ToneGoal`): the target darkness mapped to [0, 1] by its 0.5th and 99.5th percentiles (the pencil's darkest
+   tone is far below the target's black, so the goal is the relative tone); a guided-filter base (radius 3 mm,
+   eps 0.05) compressed by 0.85 and the detail (target − base) amplified by up to 3 where the base is dark, so that
+   folds and strands inside dark areas exceed the darkness one hatch layer adds; times the ceiling `top` 0.62;
+   blurred 0.25 mm.
+2. Contours: XDoG line map (`epsilon` −0.005; the level planner's −0.01 drops the nose, the lips and strands of hair)
+   of the remapped target, traced and simplified as `ContourLines`, drawn first at 8 N; direction zones
+   (`HatchDirections`) from them.
+3. k steps (`LoopSchedule.geometric`): scale from 3 to 0.6 mm (geometric), line spacing from 1.0 to 0.7 mm
+   (linear; the mark is 0.625 mm wide), one direction per step (zone angle + 0, 25, −25, 12.5, −12.5, 20, −20, 6
+   degrees, cycled), offsets in golden-ratio steps. Each step, the same procedure:
+   a. the drawing so far from the planner's own `PencilInk`, fed only the rows of the new strokes (the pencil
+      deposits only while pressed, so this equals replaying all strokes: 0 differing raster pixels on the targets
+      below);
+   b. `ForceRegions`: goal and drawing smoothed at the step's scale by a guided filter whose guide is the goal
+      (`GuidedFilter`, eps 0.0025): each side of a goal edge is averaged only with itself. A Gaussian of the drawing
+      alone made the contour lines and shadows count as tone on the light side, which stayed light (white halos of
+      2–3 mm around the still-life objects); a Gaussian of both made the light side near an edge count as lacking
+      tone, which was then drawn dark (the Vermeer target's light tones, goal < 0.1, drawn at 0.25). The step's region
+      is where the lightest layer (2.5 N at the step's spacing) brings the drawing closer than 0.03 to the smoothed
+      goal (saturation taken into account, `PencilLayer.darkness`), opened at scale / 2 and closed at scale / 4;
+      components below 4 mm² are kept only where the goal is darker than its surroundings (detail, not specks).
+      Inside it each pixel takes the force (2.5, 4, 6, 9 or 13 N) whose layer darkness is nearest to the need:
+      one force per area. A force per line, from the line's own mean deficit, made neighbouring lines differ
+      (dark-interior r 0.29 → 0.20 on the Vermeer target in the experiments of `runs/sketch/steps`).
+   c. `RegionLines`: the step's lines on each zone's lattice inside the region; a band border is treated like a zone
+      border (the line is cut without shortening and continues at the other force); narrow components get lines
+      along their long axis. Every line is one stroke; nothing is joined.
+   d. budget: `max_strokes` (4,000) counts all strokes; when a step's lines exceed what is left, its lines with the
+      largest deficit are kept and the loop ends. There is no per-step cap: with caps of 2 × (remaining budget /
+      steps left), spacings below 1.2 mm were widened up to 9× (experiments), and with half the steps gated to target
+      detail flat dark areas stayed unfilled.
+4. Order: contours, then step by step, each in `StrokeOrder` from the last stroke.
+
+The plan is deterministic (two plans of `still_life_012` and of the Vermeer target are equal). Planning takes
+4–9 s per target.
+
+### Defaults
+
+| Setting | Value |
+|---|---|
+| `goal` | percentiles 0.5 / 99.5, top 0.62, guided radius 3 mm, eps 0.05, base gain 0.85, detail gain up to 3, noise blur 0.25 mm |
+| `line_map` | XDoG `epsilon` −0.005, other values of `LineMapSettings()` |
+| `steps`, `scale_max`, `scale_min` | 16, 3 mm, 0.6 mm |
+| `spacing_max`, `spacing_min` | 1.0 mm, 0.7 mm |
+| `forces`, `contour_force` | 2.5, 4, 6, 9, 13 N; 8 N |
+| `margin`, `detail_area`, `detail_delta`, `compare_eps`, `coverage_area` | 0.03, 4 mm², 0.03, 0.0025, 0.5 mm² |
+| `max_strokes` | 4,000 |
+| zones, gaps, motion | those of `SketchSettings.default()` |
+
+### Replay measurements
+
+`write_sketches.py --planner loop --replay-only` on `still_life_v1` (24 targets) and `image_copy_v2` (6 targets,
+whole images), k = 16 and 24 (`runs/sketch/loop/grid/`). Soft IoU at 1 / 2 mm, missing / excess shares at 1 mm,
+r at 2 mm, dark-interior r (`DarkDetail`), means over the set:
+
+| Set, k | Strokes mean / max | Rows mean / max | Soft IoU 1 / 2 mm | r 2 mm | Missing / excess | Dark r |
+|---|---|---|---|---|---|---|
+| `still_life_v1`, 16 | 1,219 / 1,955 | 29,008 / 42,001 | 0.891 / 0.893 | 0.984 | 0.5 / 1.2 % | 0.736 |
+| `still_life_v1`, 24 | 1,236 / 2,004 | 29,257 / 42,552 | 0.891 / 0.893 | 0.983 | 0.5 / 1.2 % | 0.729 |
+| `image_copy_v2`, 16 | 2,482 / 4,000 | 46,627 / 70,866 | 0.876 / 0.853 | 0.982 | 2.5 / 2.9 % | 0.685 |
+| `image_copy_v2`, 24 | 2,512 / 4,000 | 47,230 / 71,263 | 0.875 / 0.853 | 0.982 | 2.5 / 2.9 % | 0.668 |
+
+k = 24 changes nothing measurable against 16 and plans about 1 s longer. Per image of `image_copy_v2` at k = 16
+(strokes, soft IoU 1 / 2 mm, r): Vermeer 2,272, 0.925 / 0.918, 0.983; chelsea 2,600, 0.852 / 0.799, 0.983; coffee
+2,227, 0.862 / 0.846, 0.982; camera 2,336, 0.876 / 0.879, 0.988; astronaut 4,000 (budget reached), 0.861 / 0.831,
+0.988; rocket 1,462, 0.877 / 0.842, 0.968. On `still_life_012` the level planner gives soft IoU 0.877 / 0.848 at 1,491
+strokes and the loop planner 0.908 / 0.898 at 1,370. The lightest tones come out about 0.1 darker than the goal on
+the Vermeer target (goal < 0.1 drawn at 0.15–0.19, blurred 1 mm): one 2.5 N layer at 0.7–1.0 mm adds 0.07–0.1.
+
+### Arm
+
+`MUJOCO_GL=egl scripts/write_sketches.py --run sketch_loop` (loop planner defaults, one process at a time):
+`--target-set still_life_v1 --targets still_life_002 --name still_002`, `--targets still_life_012 --name still_012`,
+`--target-set image_copy_v2 --targets girl_with_a_pearl_earring --name vermeer` (`runs/sketch/loop/arm_*`,
+`data/generated/ur3/sketch_loop/`, 4.3 GB). Soft IoU at 1 / 2 mm and r at 2 mm of the replay and of the arm:
+
+| Target | Strokes | Rows | Replay IoU, r | Arm IoU, r | Dark r replay / arm | Run | Peak RSS | File |
+|---|---|---|---|---|---|---|---|---|
+| still_life_002 | 877 | 21,694 | 0.917 / 0.909, 0.996 | 0.902 / 0.885, 0.990 | 0.765 / 0.753 | 149 s | 9.6 GiB | 0.94 GB |
+| still_life_012 | 1,370 | 32,461 | 0.908 / 0.898, 0.996 | 0.894 / 0.887, 0.996 | 0.437 / 0.436 | 218 s | 13.6 GiB | 1.45 GB |
+| Vermeer (whole, 512 × 432) | 2,272 | 47,554 | 0.925 / 0.918, 0.983 | 0.932 / 0.919, 0.989 | 0.612 / 0.555 | 298 s | 19.3 GiB | 2.12 GB |
+
+All three: no IK non-convergence, contacts, speed violations or limit-band entries; tip error mean 1.34–1.36 mm,
+p95 1.98–2.07 mm; GPU 486 MiB. The drawn mean darkness is 0.155 / 0.209 / 0.393 against the targets' 0.332 / 0.398 /
+0.732: the goal is the relative tone (ceiling 0.62), so MAE against the target darkness (0.176 / 0.189 / 0.337 at
+2 mm) is not a measure of this planner.
+
+### Videos
+
+`scripts/sketch_episode_video.py <canonical> ep_0 ... --overlap` (live score: soft IoU at 1 mm and r at 2 mm instead
+of MAE; panels fit the drawing box's rectangle) with `--every` 15 / 20 / 30 (30 / 40 / 60×) for still_002 / still_012
+/ vermeer (`--original data/sketch_sources/vermeer/girl_with_a_pearl_earring.jpg`, the whole image), in
+`runs/sketch/loop/video/`: 1,608 / 1,784 / 1,747 frames, 1.8 / 2.1 / 2.5 MB. Every rebuild equals the stored
+`paper_tone` (0 differing pixels) and the stored scores (difference 0.0); the last frames show soft IoU 0.902 / 0.894 /
+0.932 and r 0.990 / 0.995 / 0.989.
+
 ## Episodes
 
 `SketchEpisodeFactory(cell, planner, builder, replay_ink, rig, optimizer=None).make(job, target)`
 (`sketch_episode.py`) makes the episode of one target:
 
-1. placement: the drawing box of side `job.size` centred on the canvas centre (`GlyphPlacement.centred` at
-   `CanvasMap.ur3_centre_xy`);
-2. `SketchPlanner.plan`; with `job.optimize`, `StrokeOptimizer.optimize` from the planned strokes, whose result is
+1. placement (`placement(size, shape)`): the drawing box of side `job.size`; the target's longer side spans it and
+   its rectangle is centred on `CanvasMap.ur3_centre_xy` (a square target: the box centred, as before);
+2. `planner.plan` through `StrokePlanner` (`stroke_planner.py`: `pencil`, `plan`, `settings_record`), the level
+   planner `SketchPlanner` or the loop planner `LoopPlanner` (section Loop planner); with `job.optimize`, `StrokeOptimizer.optimize` from the planned strokes, whose result is
    drawn (a job with `optimize` set needs a factory with an optimiser, `ValueError` otherwise);
 3. `SketchTargetBuilder.build` of the drawn strokes;
 4. ideal-tracking replay: `PlanInkReplay` on `replay_ink`, a `PencilInk` (the rig's own ink may be passed: the episode
@@ -670,12 +788,15 @@ forces each stroke's largest planned depth equals `depth_for` of its force (larg
    (`BrushEpisodeMeasures.depth_summary`: |executed − planned| over the rows with a planned depth, split at a planned
    depth rate of 0.5 mm per row);
 7. with a rig, the arrays `press_depth_planned`, `stroke_index`, `target_image` and the attributes `target`,
-   `placement`, `sketch_settings`, `optimizer_settings`, `blurred_scores`, `replay_scores` are added to the episode
+   `placement`, `sketch_settings` (`settings_record()`: `planner` "level" or "loop" and the planner's settings),
+   `optimizer_settings`, `blurred_scores`, `replay_scores` are added to the episode
    (`docs/ur3_generator.md` → Pencil sketch episodes).
 
-`SketchBox(cell, pencil, placement)`: the window of the paper raster (the `GraphiteCanvas` grid over the paper, the grid
-of `arrays/paper_tone`) between the rounded raster coordinates of the box corners, raster rows 788–1588 and columns
-440–1240 for the 10 cm box at the canvas centre; `resample(darkness)` is the target bilinear at the window's pixel
+`SketchBox(cell, pencil, placement, shape)`: the window of the paper raster (the `GraphiteCanvas` grid over the
+paper, the grid of `arrays/paper_tone`) between the rounded raster coordinates of the corners of the target's
+rectangle inside the box (`extent`: painter x spans H / max(H, W) of the box side, painter y W / max(H, W)), raster
+rows 788–1588 and columns 440–1240 for a square target in the 10 cm box at the canvas centre (800 × 676 for the
+512 × 432 Vermeer target of `image_copy_v2`, 532 × 800 for a 341 × 512 target); `resample(darkness)` is the target bilinear at the window's pixel
 centres (nearest beyond the outer target pixel centres), clipped to [0, 1]. These are the crop and the resampling of the
 planner and optimiser measurements above: the replay scores (MAE, r, SSIM at 2 / 4 / 8 mm) and rows of the 24 targets at
 the defaults equal the records of the planner measurements (`runs/sketch/deterministic/phase4/default/records.jsonl`)
@@ -683,6 +804,11 @@ exactly, 240 of 240 values, and those of the rule-based and optimised strokes at
 Stroke optimiser → Measurements (`runs/sketch/deterministic/phase5/final/records.jsonl`), 960 of 960.
 
 ### `scripts/write_sketches.py`
+
+`--planner loop` (the default) runs `LoopPlanner` with `LoopSettings.default()` and `--steps`, `--spacing-max`,
+`--spacing-min`, `--edge-epsilon`, `--max-strokes` (its default 4,000 when not given) and the row spacing
+`--spacing`; `--optimize on` needs `--planner level`. The options below are those of `--planner level`. Both log the
+soft IoU at 1 and 2 mm, the missing and excess shares and the dark-interior r and gain with the replay and arm tones.
 
 One run is one planner setting and one pencil; its jobs are the targets of `--target-set` (`--targets` selects names)
 times the optimisation choices `--optimize off`, `on` or `off,on`. The planner setting is `SketchSettings.default()`

@@ -134,7 +134,8 @@ Rules that apply only to this project, in addition to `AGENTS.md`.
   - UR3 MJCF and meshes: BSD-3-Clause (`assets/ur3/LICENSE`, UR ROS2 description). RealSense D435i model: Apache 2.0
     (MuJoCo Menagerie).
   - DH AG-105-145 meshes: no licence stated by the manufacturer download or by the converting package.
-  - Sketch image files (`data/sketch_targets/image_copy_v1`, `runs/sketch/image_copy/make_targets.py`): Vermeer's
+  - Sketch image files (`data/sketch_targets/image_copy_v1` centred squares, `runs/sketch/image_copy/make_targets.py`;
+    `data/sketch_targets/image_copy_v2` whole images, `make_targets_v2.py`): Vermeer's
     Girl with a Pearl Earring, 1280 × 1516 px from Wikimedia Commons, public domain, kept in
     `data/sketch_sources/vermeer/` with its download URL and SHA-256 in `SOURCE.json`; the scikit-image 0.26.0 sample
     photographs are read where the package installs them: chelsea, coffee and camera CC0, astronaut and rocket public
@@ -332,8 +333,15 @@ What a new contributor must read or know before making the first change.
     contour-tied directions and gap spread 0.5 (Contour-tied directions); `data/generated/ur3/sketch_hatchdir2/`
     (8.2 GB) the copies at gap spread 0 with a 3,500-stroke budget (Contour-tied directions → Gap spread with zones);
     `data/generated/ur3/sketch_hatchdir3/` (5.8 GB) the copies before the zone-border rule (→ Budget 1,500 and
-    larger zones); `data/generated/ur3/sketch_hatchdir4/` (5.9 GB) the copies at the current defaults (→ Seams at
-    zone borders).
+    larger zones); `data/generated/ur3/sketch_hatchdir4/` (5.9 GB) the copies of the level planner at its defaults (→
+    Seams at zone borders). `data/generated/ur3/sketch_loop/` holds the arm copies of the loop planner (→ Loop planner):
+    still_life_002, still_life_012 and the whole Vermeer image.
+  - Loop planner (`docs/sketch_planning.md` → Loop planner): the default of `scripts/write_sketches.py`; documented
+    runs of the level planner need `--planner level`. Planning takes 4–9 s per target (16 steps, the planner's own
+    ink fed only the new rows); `--replay-only` of `still_life_v1` and `image_copy_v2` at k = 16 takes about 6–8 s
+    per target. Plans are up to 4,000 strokes and about 71k rows (astronaut), so an arm copy can hold about 28 GiB
+    of RSS at 0.4 GiB per 1,000 rows: run such copies alone. Experiment scripts of its design are in
+    `runs/sketch/{detail,graded,steps}/` (indexed in `runs/sketch/EXPERIMENTS.md`); they are not used by the package.
   - `StrokeOptimizer` (`OptimizerSettings.default()`): about 38 s per target at 450 strokes on one core
     (`OMP_NUM_THREADS=1`); 24 targets × 3 budgets take about 450 s with 12 workers. Its `builder_force` must equal the
     force given to `SketchTargetBuilder`. Phase 5 scratch tools: `runs/sketch/phase5/scripts/`.

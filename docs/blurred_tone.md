@@ -232,3 +232,24 @@ of `BlurredTone` and under zero padding without normalisation:
 process on the 32-thread host (load average 0.35), 10 runs: median 0.462 s (0.460–0.466 s; median 0.464 s in a
 second run). Parts (medians): `blur` of one image 0.032 / 0.061 / 0.118 s at 2 / 4 / 8 mm, so the six blurs take
 0.42 s; one `structural_similarity` call 0.014 s. Rendering a supersampled base image takes 0.02–0.18 s.
+
+## Normalised overlap and dark detail
+
+`draw_metrics/tone_overlap.py` (`ToneOverlap`, `OverlapScores`) and `draw_metrics/dark_detail.py` (`DarkDetail`,
+`DarkScores`) compare relative tone, where the pencil's darkest tone (about 0.7–0.85) and the target's black need not
+match:
+
+- `ToneOverlap(sigma_m, low_pct, high_pct, levels).compare(drawn, target, px_per_m)`: the drawing blurred at sigma
+  (`BlurredTone.blur`), the target not blurred; each image clipped to its own `low_pct`–`high_pct` percentiles and
+  scaled to [0, 1]; soft IoU = Σ min / Σ max of the two (the weighted Jaccard index, equal to the IoU of the dark
+  regions integrated over all thresholds) and the binary IoU at each of `levels`. `residual` is target − drawing
+  after the normalisation, `share(residual, t)` the shares of pixels with residual ≥ t (tone missing) and ≤ −t (tone
+  where the target is light).
+- `DarkDetail(fine_sigma, coarse_sigma, mask_sigma, dark_level, erode).compare(drawn, target, px_per_m)`: the band
+  G(fine) − G(coarse) of both normalised images (folds, creases, strands; hatch texture is below the fine scale),
+  Pearson r and the standard-deviation gain of the drawing's band against the target's inside the dark-area
+  interior (target blurred at `mask_sigma` ≥ `dark_level`, eroded by a disk of `erode`) and over the whole image;
+  `fill_share` is the share of given strokes whose midpoint lies where the target's band is below a threshold.
+
+Recomputed from the 8-bit replay images of the loop experiments (`runs/sketch/steps/out_pressure/work/`), the soft
+IoU at 1 mm and the dark-interior r agree with the values computed on the float drawings to within 0.0006 and 0.002.

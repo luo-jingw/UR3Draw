@@ -2,7 +2,11 @@
 episodes, one target each.
 
 Settings of a run:
-- planner: `SketchSettings.default()` with the first `--levels` tone thresholds and the hatch layers of those levels,
+- planner (`--planner`): `loop` (the default, `LoopPlanner`, `docs/sketch_planning.md` → Loop planner) with
+  `LoopSettings.default()` and the steps `--steps`, the first and last line spacing `--spacing-max`, `--spacing-min`
+  (m), the contours' XDoG threshold `--edge-epsilon`, the budget `--max-strokes` (its default when not given),
+  `--max-mark-diameter` and the row sample spacing `--spacing`; or `level` (`SketchPlanner`), described next.
+- level planner: `SketchSettings.default()` with the first `--levels` tone thresholds and the hatch layers of those levels,
   every layer spacing `--layer-spacing` (m), the stroke budget `--max-strokes`, `--max-mark-diameter` (m), the
   spread of the hatch line gaps `--gap-spread` (`Hatching`), the layers' turns `--turns` (degrees, comma-separated),
   the direction zones `--direction-sigma` (m), `--direction-min-weight` (mm), `--direction-bin` (degrees),
@@ -30,7 +34,10 @@ Measures, one `episodes.jsonl` line per job (`SketchLog`):
 - strokes: count, contours, hatch strokes, spacing scale, dropped contours, drawn lengths, hatch stroke length
   percentiles, mean hatch force (rule-based strokes: the planner's force), largest planned depth;
 - rows: all, in the air (planned depth 0);
-- tone of the replay and of the arm on the drawing box (`ToneSummary`): `BlurredTone` scores at `SIGMAS` against the
+- tone of the replay and of the arm on the drawing box (`ToneSummary`): the soft IoU (`ToneOverlap`, the drawing
+  blurred at each of `OVERLAP_SIGMAS`, percentiles `OVERLAP_PCT`), the missing and excess shares of the residual at
+  the first of them (`SHARE_THRESHOLD`), the dark-interior detail r and gain (`DarkDetail`, `DARK`); `BlurredTone`
+  scores at `SIGMAS` against the
   target resampled to the box, drawn mean darkness, coverage (share of box pixels darker than `COVERED`) and the
   light-ink share: the share of the drawn darkness (sum over pixels) on pixels where the target blurred at
   `LIGHT_SIGMA` is below `LIGHT_TARGET`; the target's own mean and light-ink share (`TargetSummary`) for reference;
@@ -39,7 +46,8 @@ Measures, one `episodes.jsonl` line per job (`SketchLog`):
   shorter one lie within one mark diameter, or within the minimum gap, of the other, and the strokes in such pairs;
   and the outside share: the share of the hatch length (cells of `OUTSIDE_STEP`, at their centres) where the
   target blurred as the planner blurs it (`Hatching.tone`, bilinear) is below the threshold of the stroke's layer
-  level, i.e. drawn outside the tone region the layer was planned for;
+  level, i.e. drawn outside the tone region the layer was planned for (level planner; NaN with the loop planner, and
+  the near-coincident pairs use the mark diameter as the minimum gap);
 - the optimiser's loss before the first and after the last step and its wall time;
 - with the arm: `DepthSummary` (|executed - planned| press depth), the signed executed - planned depth percentiles
   over the pressed rows (`SignedDepth`), `EpisodeMetrics` (tip error, IK, contacts, limits);
@@ -77,6 +85,8 @@ from PIL import Image
 
 from draw_metrics.blurred_tone import BlurredTone, ScaleScores
 from draw_metrics.brush_episode_measures import DepthSummary
+from draw_metrics.dark_detail import DarkDetail
+from draw_metrics.tone_overlap import ToneOverlap
 from scipy.ndimage import map_coordinates
 
 from sketch_targets.target_image import TargetImage
@@ -91,7 +101,9 @@ from ur3_draw.runtime.gpu_sampler import GpuSampler
 from ur3_draw.runtime.pencil_ink import PencilInk
 from ur3_draw.sketch_planning.sketch_episode import (LANGUAGE, SIGMAS, TONE_SCALE, SketchEpisode,
                                                      SketchEpisodeFactory, SketchJob)
+from ur3_draw.sketch_planning.loop_planner import LoopPlanner, LoopSettings
 from ur3_draw.sketch_planning.sketch_planner import HATCH, SketchPlanner, SketchSettings, SketchStrokes
+from ur3_draw.sketch_planning.stroke_planner import StrokePlanner
 from ur3_draw.sketch_planning.sketch_target_builder import SketchTargetBuilder
 from ur3_draw.sketch_planning.stroke_optimizer import OptimizerSettings, StrokeOptimizer
 
@@ -104,6 +116,10 @@ MIN_FREE_MIB: int = 12288  # device memory that stays free (PROJECT.md)
 PROCESS_MIB: int = 512  # GPU memory of one pencil rendering process, rounded up
 OPTIMIZE_CHOICES: dict[str, bool] = {"off": False, "on": True}
 COVERED: float = 0.05  # darkness above which a box pixel counts as covered
+OVERLAP_SIGMAS: tuple[float, ...] = (0.001, 0.002)  # m, drawing blur of the soft IoU (`ToneOverlap`)
+OVERLAP_PCT: tuple[float, float] = (0.5, 99.5)  # normalisation percentiles
+SHARE_THRESHOLD: float = 0.2  # residual of the missing / excess shares
+DARK: DarkDetail = DarkDetail(fine_sigma=0.0006, coarse_sigma=0.0025, mask_sigma=0.003, dark_level=0.7, erode=0.002)
 LIGHT_SIGMA: float = 0.002  # m, blur of the target that defines the light areas
 LIGHT_TARGET: float = 0.15  # blurred target darkness below which a pixel is a light area
 PAIR_ANGLE_DEG: float = 15.0  # hatch pairs of nearly parallel strokes only
@@ -134,6 +150,11 @@ class ToneSummary:
     drawn_mean: float  # mean darkness over the drawing box
     coverage: float  # share of box pixels darker than COVERED
     light_ink_share: float  # share of the drawn darkness on the light areas of the target
+    soft_iou: tuple[float, ...]  # `ToneOverlap` soft IoU per sigma of OVERLAP_SIGMAS
+    missing_share: float  # residual at OVERLAP_SIGMAS[0] >= SHARE_THRESHOLD (tone missing)
+    excess_share: float  # residual <= -SHARE_THRESHOLD (tone where the target is light)
+    dark_r: float  # `DarkDetail` r inside the dark areas (DARK)
+    dark_gain: float
 
 
 @dataclass(frozen=True)
@@ -193,11 +214,13 @@ class SketchLog:
 class SketchMeasures:
     """The `episodes.jsonl` measures of one sketch episode (module docstring)."""
 
-    def __init__(self, planner: SketchPlanner, px_per_m: float) -> None:
-        self.planner = planner
-        self.mark_diameter = planner.mark_diameter
-        self.min_gap = planner.min_gap
-        self.force = planner.settings.force
+    def __init__(self, level_planner: SketchPlanner | None, mark_diameter: float, min_gap: float, force: float,
+                 px_per_m: float) -> None:
+        """`level_planner`: the level planner whose tone regions give the outside share (None: NaN)."""
+        self.planner = level_planner
+        self.mark_diameter = mark_diameter
+        self.min_gap = min_gap
+        self.force = force
         self.px_per_m = px_per_m
 
     def light_mask(self, target_box: np.ndarray) -> np.ndarray:
@@ -207,10 +230,16 @@ class SketchMeasures:
         return TargetSummary(mean=float(target_box.mean()), light_area_share=float(light.mean()),
                              light_ink_share=SketchMeasures._share(target_box, light))
 
-    def tone(self, tone: np.ndarray, scores: tuple[ScaleScores, ...], light: np.ndarray) -> ToneSummary:
+    def tone(self, tone: np.ndarray, scores: tuple[ScaleScores, ...], light: np.ndarray,
+             target_box: np.ndarray) -> ToneSummary:
         drawn = tone.astype(np.float64) / TONE_SCALE
+        overlaps = [ToneOverlap(s, OVERLAP_PCT[0], OVERLAP_PCT[1], ()) for s in OVERLAP_SIGMAS]
+        missing, excess = ToneOverlap.share(overlaps[0].residual(drawn, target_box, self.px_per_m), SHARE_THRESHOLD)
+        dark = DARK.compare(drawn, target_box, self.px_per_m)
         return ToneSummary(scores=scores, drawn_mean=float(drawn.mean()), coverage=float(np.mean(drawn > COVERED)),
-                           light_ink_share=SketchMeasures._share(drawn, light))
+                           light_ink_share=SketchMeasures._share(drawn, light),
+                           soft_iou=tuple(o.compare(drawn, target_box, self.px_per_m).soft_iou for o in overlaps),
+                           missing_share=missing, excess_share=excess, dark_r=dark.r_dark, dark_gain=dark.gain_dark)
 
     def strokes(self, strokes: SketchStrokes, max_depth: float) -> StrokeSummary:
         contours = [s for s in strokes.strokes if s.kind != HATCH]
@@ -235,6 +264,8 @@ class SketchMeasures:
                            outside_share=self._outside_share(strokes, target, placement))
 
     def _outside_share(self, strokes: SketchStrokes, target: TargetImage, placement: GlyphPlacement) -> float:
+        if self.planner is None:
+            return float("nan")
         tone = self.planner.hatching.tone(target, placement)
         side = float(max(target.shape))
         settings = self.planner.settings
@@ -321,11 +352,21 @@ def sketch_settings(args: argparse.Namespace) -> SketchSettings:
     layers = tuple(dataclasses.replace(layer, spacing=args.layer_spacing, turn_deg=turn)
                    for layer, turn in zip(base.layers, turns) if layer.level < args.levels)
     return dataclasses.replace(base, tone_thresholds=base.tone_thresholds[:args.levels], layers=layers,
-                               max_strokes=args.max_strokes, max_mark_diameter=args.max_mark_diameter,
+                               max_strokes=base.max_strokes if args.max_strokes is None else args.max_strokes,
+                               max_mark_diameter=args.max_mark_diameter,
                                hatch_gap_spread=args.gap_spread, direction_sigma=args.direction_sigma,
                                direction_min_weight=args.direction_min_weight,
                                direction_bin_deg=args.direction_bin, background_deg=args.background_deg,
                                min_zone_area=args.min_zone_area,
+                               motion=dataclasses.replace(base.motion, spacing=args.spacing))
+
+
+def loop_settings_of(args: argparse.Namespace) -> LoopSettings:
+    base = LoopSettings.default()
+    return dataclasses.replace(base, steps=args.steps, spacing_max=args.spacing_max, spacing_min=args.spacing_min,
+                               line_map=dataclasses.replace(base.line_map, epsilon=args.edge_epsilon),
+                               max_strokes=base.max_strokes if args.max_strokes is None else args.max_strokes,
+                               max_mark_diameter=args.max_mark_diameter,
                                motion=dataclasses.replace(base.motion, spacing=args.spacing))
 
 
@@ -361,12 +402,19 @@ def save_png(path: Path, tone: np.ndarray) -> None:
 
 def main() -> None:
     defaults = SketchSettings.default()
+    loop_defaults = LoopSettings.default()
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--target-set", default="still_life_v1")
     parser.add_argument("--targets", default="", help="comma-separated target names; all of the set when empty")
     parser.add_argument("--size", type=float, default=0.1, help="m, side of the drawing box")
     parser.add_argument("--levels", type=int, default=len(defaults.tone_thresholds))
-    parser.add_argument("--max-strokes", type=int, default=defaults.max_strokes)
+    parser.add_argument("--planner", default="loop", choices=("loop", "level"))
+    parser.add_argument("--max-strokes", type=int, help="the planner's default when not given")
+    parser.add_argument("--steps", type=int, default=loop_defaults.steps, help="loop planner: k")
+    parser.add_argument("--spacing-max", type=float, default=loop_defaults.spacing_max, help="m, loop planner")
+    parser.add_argument("--spacing-min", type=float, default=loop_defaults.spacing_min, help="m, loop planner")
+    parser.add_argument("--edge-epsilon", type=float, default=loop_defaults.line_map.epsilon,
+                        help="loop planner: XDoG threshold of the contours")
     parser.add_argument("--layer-spacing", type=float, default=defaults.layers[0].spacing, help="m")
     parser.add_argument("--max-mark-diameter", type=float, default=defaults.max_mark_diameter, help="m")
     parser.add_argument("--spacing", type=float, default=defaults.motion.spacing, help="m, row sample spacing")
@@ -409,13 +457,25 @@ def main() -> None:
     pencil = PencilConfig.load(REPOSITORY_ROOT / PENCIL)
     if args.tip_radius is not None:
         pencil = dataclasses.replace(pencil, tip_radius=args.tip_radius)
-    settings = sketch_settings(args)
-    planner = SketchPlanner(settings, pencil)
     cell = Workcell(REPOSITORY_ROOT, BrushConfig.load(REPOSITORY_ROOT / BRUSH), pencil)
-    builder = SketchTargetBuilder(cell.canvas, pencil, settings.motion, settings.force)
+    planner: StrokePlanner
+    if args.planner == "level":
+        settings = sketch_settings(args)
+        level = SketchPlanner(settings, pencil)
+        planner = level
+        builder = SketchTargetBuilder(cell.canvas, pencil, settings.motion, settings.force)
+        measures = SketchMeasures(level, level.mark_diameter, level.min_gap, settings.force, pencil.paper_px_per_m)
+    else:
+        if any(optimize):
+            raise SystemExit("--optimize on needs --planner level")
+        loop_settings = loop_settings_of(args)
+        planner = LoopPlanner(loop_settings, pencil, cell)
+        builder = SketchTargetBuilder(cell.canvas, pencil, loop_settings.motion, loop_settings.contour_force)
+        mark = 2.0 * pencil.tip_radius
+        measures = SketchMeasures(None, mark, mark, loop_settings.contour_force, pencil.paper_px_per_m)
     optimizer = None
     if any(optimize):
-        optimizer = StrokeOptimizer(dataclasses.replace(OptimizerSettings.default(), min_gap=planner.min_gap,
+        optimizer = StrokeOptimizer(dataclasses.replace(OptimizerSettings.default(), min_gap=level.min_gap,
                                                         builder_force=settings.force), pencil)
     if args.replay_only:
         replay_ink = DrawingRig.tool_ink(cell, DrawingRig.tool_scene(cell, 1, "pencil"), "pencil")
@@ -436,7 +496,6 @@ def main() -> None:
     if not isinstance(replay_ink, PencilInk):
         raise TypeError("the pencil rig has no PencilInk")
     factory = SketchEpisodeFactory(cell, planner, builder, replay_ink, rig, optimizer)
-    measures = SketchMeasures(planner, pencil.paper_px_per_m)
     setup_s = time.perf_counter() - t_start
 
     gpu_mib = 0
@@ -449,7 +508,7 @@ def main() -> None:
             drawn = result.plan.strokes
             arm = None
             if result.tone is not None and result.scores is not None:
-                arm = measures.tone(result.tone, result.scores.scales, light)
+                arm = measures.tone(result.tone, result.scores.scales, light, result.target_box)
             signed = None
             if result.episode is not None:
                 signed = SketchMeasures.signed_depth(result.plan.depth, result.episode.arrays["press_depth"])
@@ -460,7 +519,7 @@ def main() -> None:
                                        penalty_end=float(o.penalty[-1]), seconds=o.seconds)
             stroke_summary = measures.strokes(drawn, float(result.plan.depth.max()))
             target_summary = measures.target(result.target_box, light)
-            replay = measures.tone(result.replay_tone, result.replay_scores.scales, light)
+            replay = measures.tone(result.replay_tone, result.replay_scores.scales, light, result.target_box)
             lines = measures.lines(drawn, by_target[job.target], result.placement)
             if job.target not in written_targets:
                 save_png(obs_dir / "png" / f"{job.target}_target.png",
@@ -484,6 +543,8 @@ def main() -> None:
             log.flush()
             print(json.dumps(dict(job=asdict(job), rows=entry.rows, strokes=entry.strokes.strokes,
                                   replay=[(round(s.mae, 4), round(s.correlation, 4)) for s in entry.replay.scores],
+                                  replay_soft_iou=[round(v, 4) for v in entry.replay.soft_iou],
+                                  replay_dark_r=round(entry.replay.dark_r, 3),
                                   arm=None if arm is None else [(round(s.mae, 4), round(s.correlation, 4))
                                                                 for s in arm.scores],
                                   optimize_s=round(result.optimize_s, 1), run_s=round(result.run_s, 1))),
@@ -497,9 +558,9 @@ def main() -> None:
                    max_rss_mib=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024.0, validation=validation,
                    canonical=None if canonical is None else str(canonical.relative_to(REPOSITORY_ROOT)),
                    file_bytes=None if canonical is None else canonical.stat().st_size, episode_bytes=sizes,
-                   sketch_settings=asdict(settings), pencil=asdict(pencil),
+                   sketch_settings=planner.settings_record(), pencil=asdict(pencil),
                    optimizer_settings=None if optimizer is None else asdict(optimizer.settings),
-                   mark_diameter=planner.mark_diameter, min_gap=planner.min_gap, sigmas=list(SIGMAS),
+                   mark_diameter=measures.mark_diameter, min_gap=measures.min_gap, sigmas=list(SIGMAS),
                    args={k: str(v) for k, v in vars(args).items()})
     (obs_dir / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
     print(json.dumps({k: summary[k] for k in ("jobs", "setup_s", "wall_s", "gpu_mib", "max_rss_mib", "validation",

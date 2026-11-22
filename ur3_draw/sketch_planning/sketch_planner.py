@@ -39,7 +39,7 @@ scale used and the contours dropped.
 `SketchSettings.default()` holds the defaults chosen in `docs/sketch_planning.md`.
 """
 
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 
 import numpy as np
 
@@ -56,6 +56,7 @@ from ur3_draw.sketch_planning.stroke_order import StrokeOrder
 CONTOUR: str = "contour"
 HATCH: str = "hatch"
 CONTOUR_LAYER: int = -1
+KIND: str = "level"  # `settings_record` planner kind
 SPACING_SCALE_STEP: float = 1.05  # ratio between consecutive spacing scales tried under the stroke budget
 
 
@@ -144,6 +145,10 @@ class SketchPlanner:
         self.directions = HatchDirections(settings.direction_sigma, settings.direction_min_weight,
                                           settings.background_deg, settings.direction_bin_deg,
                                           settings.min_zone_area, settings.direction_grid_step)
+
+    def settings_record(self) -> dict[str, object]:
+        """The planner's kind ("level") and settings, stored as the episode's `sketch_settings` (`StrokePlanner`)."""
+        return dict(planner=KIND, **asdict(self.settings))
 
     def plan(self, target: TargetImage, placement: GlyphPlacement) -> SketchStrokes:
         budget = self.settings.max_strokes
