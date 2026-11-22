@@ -141,6 +141,17 @@ record, `subject` (`file`, `sha256` of the PNG's bytes); `subject_review.json` a
 when a PNG's checksum differs from `targets.json`. Loaded darkness differs from the rendered float32 darkness by the
 quantisation, at most 0.5 / 255 (measured 0.00193).
 
+## Set `launch_v1`
+
+NASA's photograph of the Apollo 11 launch (GPN-2000-000628, 1969-07-16: the Saturn V climbing through a blue sky
+with its exhaust plume), 1280 × 1600 px from Wikimedia Commons, public domain, in `data/sketch_sources/apollo_11_launch/`
+with `SOURCE.json`; loaded whole with `ImageFileTarget.load(path, 512, "full")` and saved by
+`runs/sketch/image_copy/make_targets_launch.py`; the stored checksum equals the loaded one.
+
+| Target | Shape (H × W px) | Mean darkness | Bands |
+|---|---|---|---|
+| `apollo_11_launch` | 512 × 410 | 0.731 | 0.015, 0.028, 0.089, 0.630, 0.239 |
+
 ## Subjects
 
 `TargetImage.subject` ((H, W) bool or None) is the part of a target the loop planner draws. It is chosen once per
@@ -157,7 +168,9 @@ target and stored with the set, so a plan depends on the stored mask, not on a m
    removed ones, holes filled (`SubjectReview.compose`) → `TargetSet.set_subjects`; `S/proposals/subjects.png` shows
    every subject.
 
-SAM 2 needs `uv sync --extra segment` and the GPU; the drawing code imports neither torch nor sam2.
+SAM 2 needs `uv sync --extra segment`; it runs on the GPU or, with `--device cpu` and `CUDA_VISIBLE_DEVICES=` (SAM 2
+builds its position encoding on a visible GPU), on the CPU: 6 s for one point prompt. The drawing code imports
+neither torch nor sam2.
 
 Subjects recorded (2026-11-22; review by an agent session, `subject_review.json` of each set; sheets in
 `runs/sketch/consolidate/p2/`):
@@ -172,6 +185,7 @@ Subjects recorded (2026-11-22; review by an agent session, `subject_review.json`
 | `image_copy_v2`, camera | 22 | 7 | 8 (tripod head, column, legs, plate, strap) | 0.361 |
 | `image_copy_v2`, astronaut | 39 | 16 | 8 (suit, collar, gloves, helmet kept) | 0.529 |
 | `image_copy_v2`, rocket | 8 | 1 (pad) | 2 (body, fairing) | 0.030 |
+| `launch_v1`, apollo_11_launch | 2 | 1 (exhaust plume) | 1 (rocket body) | 0.199 |
 
 The automatic proposals miss parts that differ little from their surroundings (the camera's tripod merged into the
 grass, the astronaut's orange suit, the coffee cup's wall); the point prompts recover them. Thin parts (tripod cross

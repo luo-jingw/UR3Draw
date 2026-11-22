@@ -144,6 +144,9 @@ Rules that apply only to this project, in addition to `AGENTS.md`.
     `data/sketch_sources/vermeer/` with its download URL and SHA-256 in `SOURCE.json`; the scikit-image 0.26.0 sample
     photographs are read where the package installs them: chelsea, coffee and camera CC0, astronaut and rocket public
     domain.
+  - Sketch launch photograph (`data/sketch_targets/launch_v1`, `runs/sketch/image_copy/make_targets_launch.py`): NASA,
+    Apollo 11 Launch (GPN-2000-000628), 1280 × 1600 px from Wikimedia Commons, public domain, kept in
+    `data/sketch_sources/apollo_11_launch/` with its download URL and SHA-256 in `SOURCE.json`.
 
 ## Onboarding
 

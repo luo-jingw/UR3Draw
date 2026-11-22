@@ -1,6 +1,7 @@
 """Subject masks of a sketch target set: SAM 2 proposals, then the reviewed selection written into the set.
 
-Needs the `segment` dependency group (`uv sync --extra segment`) and the GPU.
+Needs the `segment` dependency group (`uv sync --extra segment`); SAM 2 runs on `--device` (default cuda; cpu when
+the GPU is taken, with `CUDA_VISIBLE_DEVICES=` set empty, since SAM 2 builds its position encoding on a visible GPU).
 
 `propose`: for each target (`--targets`, all of the set when empty) the image SAM 2 sees is the source file in colour
 (an `image_file` target: its crop box resized to the target's shape, Lanczos) or the grey target (paper white);
@@ -66,10 +67,10 @@ def propose(targets: list[TargetImage], out: Path, model: SamProposals) -> None:
         print(f"{target.name}: {len(proposals.masks)} proposals", flush=True)
 
 
-def apply(target_set: TargetSet, set_name: str, targets: list[TargetImage], out: Path) -> None:
+def apply(target_set: TargetSet, set_name: str, targets: list[TargetImage], out: Path, device: str) -> None:
     review = SubjectReview.load(target_set.directory(set_name) / REVIEW_FILE)
     by_name = {t.name: t for t in targets}
-    model = SamProposals(MODEL, "cuda") if any(s.points for s in review.values()) else None
+    model = SamProposals(MODEL, device) if any(s.points for s in review.values()) else None
     subjects = {}
     for name, selection in review.items():
         target = by_name[name]
@@ -107,6 +108,7 @@ def main() -> None:
     parser.add_argument("--target-set", required=True)
     parser.add_argument("--targets", default="", help="comma-separated target names; all of the set when empty")
     parser.add_argument("--root", type=Path, default=REPOSITORY_ROOT / "data/sketch_targets")
+    parser.add_argument("--device", default="cuda", help="torch device of SAM 2: cuda or cpu")
     args = parser.parse_args()
     target_set = TargetSet(args.root)
     targets = target_set.load(args.target_set)
@@ -118,9 +120,9 @@ def main() -> None:
             raise SystemExit(f"unknown targets: {sorted(missing)}")
     out = target_set.directory(args.target_set) / PROPOSALS_DIR
     if args.command == "propose":
-        propose(targets, out, SamProposals(MODEL, "cuda"))
+        propose(targets, out, SamProposals(MODEL, args.device))
     else:
-        apply(target_set, args.target_set, targets, out)
+        apply(target_set, args.target_set, targets, out, args.device)
 
 
 if __name__ == "__main__":
