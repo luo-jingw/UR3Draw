@@ -49,8 +49,13 @@ Measures, one `episodes.jsonl` line per job (`SketchLog`):
   level, i.e. drawn outside the tone region the layer was planned for (level planner; NaN with the loop planner, and
   the near-coincident pairs use the mark diameter as the minimum gap);
 - the optimiser's loss before the first and after the last step and its wall time;
+- loop planner: the backdrop strokes (layer = number of steps) and the hatch layers over the subject's darkest
+  goal pixels (`LayerCount.scores` above the `DARK_LAYER_PCT` percentile of the goal inside the subject:
+  `LayerScores`);
 - with the arm: `DepthSummary` (|executed - planned| press depth), the signed executed - planned depth percentiles
-  over the pressed rows (`SignedDepth`), `EpisodeMetrics` (tip error, IK, contacts, limits);
+  over the pressed rows (`SignedDepth`) and over the in-stroke rows (`in_stroke_depth`: rows whose planned depth
+  differs from a pressed neighbour of the same stroke, i.e. a force change along a stroke, and the
+  `IN_STROKE_AFTER` rows after each; None without such rows), `EpisodeMetrics` (tip error, IK, contacts, limits);
 - wall times: plan, optimise, replay, run, measure, write.
 `summary.json`: jobs, settings, pencil, optimiser settings, setup and wall time, peak GPU memory of the process
 (`GpuSampler`), peak RSS, the canonical file's validation, size and stored bytes per episode. `png/`: per target
@@ -101,6 +106,7 @@ from ur3_draw.runtime.gpu_sampler import GpuSampler
 from ur3_draw.runtime.pencil_ink import PencilInk
 from ur3_draw.sketch_planning.sketch_episode import (LANGUAGE, SIGMAS, TONE_SCALE, SketchEpisode,
                                                      SketchEpisodeFactory, SketchJob)
+from ur3_draw.sketch_planning.layer_count import LayerCount, LayerScores
 from ur3_draw.sketch_planning.loop_planner import LoopPlanner, LoopSettings
 from ur3_draw.sketch_planning.sketch_planner import HATCH, SketchPlanner, SketchSettings, SketchStrokes
 from ur3_draw.sketch_planning.stroke_planner import StrokePlanner
@@ -120,6 +126,8 @@ OVERLAP_SIGMAS: tuple[float, ...] = (0.001, 0.002)  # m, drawing blur of the sof
 OVERLAP_PCT: tuple[float, float] = (0.5, 99.5)  # normalisation percentiles
 SHARE_THRESHOLD: float = 0.2  # residual of the missing / excess shares
 DARK: DarkDetail = DarkDetail(fine_sigma=0.0006, coarse_sigma=0.0025, mask_sigma=0.003, dark_level=0.7, erode=0.002)
+DARK_LAYER_PCT: float = 90.0  # percentile of the goal inside the subject above which the layers are reported
+IN_STROKE_AFTER: int = 2  # rows after an in-stroke force change counted with it (the depth lead is one row)
 LIGHT_SIGMA: float = 0.002  # m, blur of the target that defines the light areas
 LIGHT_TARGET: float = 0.15  # blurred target darkness below which a pixel is a light area
 PAIR_ANGLE_DEG: float = 15.0  # hatch pairs of nearly parallel strokes only
@@ -202,6 +210,9 @@ class SketchLog:
     optimizer: OptimizerSummary | None
     depth: DepthSummary | None
     signed_depth: SignedDepth | None
+    in_stroke_depth: SignedDepth | None
+    backdrop_strokes: int | None
+    layers: LayerScores | None
     metrics: EpisodeMetrics | None
     plan_s: float
     optimize_s: float
@@ -294,6 +305,23 @@ class SketchMeasures:
     @staticmethod
     def signed_depth(planned: np.ndarray, executed: np.ndarray) -> SignedDepth:
         error = 1e3 * (executed - planned)[planned > 0.0]
+        p5, p50, p95 = (float(v) for v in np.percentile(error, (5.0, 50.0, 95.0)))
+        return SignedDepth(mean_mm=float(error.mean()), p5_mm=p5, p50_mm=p50, p95_mm=p95)
+
+    @staticmethod
+    def in_stroke_depth(planned: np.ndarray, stroke: np.ndarray, executed: np.ndarray) -> SignedDepth | None:
+        prev_p, next_p = np.r_[0.0, planned[:-1]], np.r_[planned[1:], 0.0]
+        same_prev = (np.r_[-1, stroke[:-1]] == stroke) & (prev_p > 0.0)
+        same_next = (np.r_[stroke[1:], -1] == stroke) & (next_p > 0.0)
+        pressed = planned > 0.0
+        change = pressed & ((same_prev & (planned != prev_p)) | (same_next & (planned != next_p)))
+        rows = change.copy()
+        for k in range(1, IN_STROKE_AFTER + 1):
+            rows[k:] |= change[:-k]
+        rows &= pressed & same_prev & same_next
+        if not rows.any():
+            return None
+        error = 1e3 * (executed - planned)[rows]
         p5, p50, p95 = (float(v) for v in np.percentile(error, (5.0, 50.0, 95.0)))
         return SignedDepth(mean_mm=float(error.mean()), p5_mm=p5, p50_mm=p50, p95_mm=p95)
 
@@ -511,9 +539,19 @@ def main() -> None:
             arm = None
             if result.tone is not None and result.scores is not None:
                 arm = measures.tone(result.tone, result.scores.scales, light, result.target_box)
-            signed = None
+            signed = in_stroke = None
             if result.episode is not None:
                 signed = SketchMeasures.signed_depth(result.plan.depth, result.episode.arrays["press_depth"])
+                in_stroke = SketchMeasures.in_stroke_depth(result.plan.depth, result.plan.stroke_index,
+                                                           result.episode.arrays["press_depth"])
+            backdrop = layer_scores = None
+            if isinstance(planner, LoopPlanner):
+                target = by_target[job.target]
+                spacings = tuple(step.spacing for step in planner.settings.schedule())
+                backdrop = sum(1 for stroke in drawn.strokes if stroke.layer == len(spacings))
+                goal = planner.tone_goal.goal(target, max(target.shape) / result.placement.size, planner.ceiling())
+                counts = LayerCount.counts(drawn, spacings, target.shape, result.placement)
+                layer_scores = LayerCount.scores(counts, goal, target.subject, DARK_LAYER_PCT)
             opt = None
             if result.optimized is not None:
                 o = result.optimized
@@ -538,7 +576,9 @@ def main() -> None:
             entry = SketchLog(job=job, rows=len(result.plan.depth),
                               air_rows=int(np.count_nonzero(result.plan.depth <= 0.0)), strokes=stroke_summary,
                               target=target_summary, replay=replay, arm=arm, lines=lines, optimizer=opt,
-                              depth=result.depth, signed_depth=signed, metrics=result.metrics, plan_s=result.plan_s,
+                              depth=result.depth, signed_depth=signed, in_stroke_depth=in_stroke,
+                              backdrop_strokes=backdrop, layers=layer_scores, metrics=result.metrics,
+                              plan_s=result.plan_s,
                               optimize_s=result.optimize_s, replay_s=result.replay_s, run_s=result.run_s,
                               measure_s=result.measure_s + (t1 - t0), write_s=t2 - t1)
             log.write(json.dumps(asdict(entry)) + "\n")
@@ -547,6 +587,7 @@ def main() -> None:
                                   replay=[(round(s.mae, 4), round(s.correlation, 4)) for s in entry.replay.scores],
                                   replay_soft_iou=[round(v, 4) for v in entry.replay.soft_iou],
                                   replay_dark_r=round(entry.replay.dark_r, 3),
+                                  backdrop=backdrop, layers=None if layer_scores is None else asdict(layer_scores),
                                   arm=None if arm is None else [(round(s.mae, 4), round(s.correlation, 4))
                                                                 for s in arm.scores],
                                   optimize_s=round(result.optimize_s, 1), run_s=round(result.run_s, 1))),

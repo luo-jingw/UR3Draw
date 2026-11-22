@@ -152,6 +152,15 @@ class LoopPlanner:
         self.replay = PlanInkReplay(cell.canvas, cell.frame)
         self.ink = DrawingRig.tool_ink(cell, DrawingRig.tool_scene(cell, 1, "pencil"), "pencil")
 
+    def ceiling(self) -> float:
+        """The goal's ceiling `top` (step 0): `dark_layers` layers at the largest force / the goal's base gain."""
+        s = self.settings
+        spacings = tuple(step.spacing for step in s.schedule()[:s.dark_layers])
+        top = PencilLayer.stacked(max(s.forces), spacings) / s.goal.base_gain
+        if top > 1.0:
+            raise ValueError(f"ceiling {top:.3f} of {s.dark_layers} layers exceeds darkness 1")
+        return top
+
     def settings_record(self) -> dict[str, object]:
         return dict(planner=KIND, **dataclasses.asdict(self.settings))
 
@@ -161,10 +170,7 @@ class LoopPlanner:
             raise ValueError(f"target {target.name} has no subject")
         px_per_m = max(target.shape) / placement.size
         schedule = s.schedule()
-        top = PencilLayer.stacked(max(s.forces), tuple(step.spacing for step in schedule[:s.dark_layers]))
-        top /= s.goal.base_gain
-        if top > 1.0:
-            raise ValueError(f"ceiling {top:.3f} of {s.dark_layers} layers exceeds darkness 1")
+        top = self.ceiling()
         goal = self.tone_goal.goal(target, px_per_m, top)
         remapped = dataclasses.replace(target, darkness=(top * self.tone_goal.mapped(target)).astype(np.float32))
         contours = self._clipped(self.contours.trace(remapped, placement), target.subject, placement, px_per_m)

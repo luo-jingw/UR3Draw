@@ -763,6 +763,30 @@ tripod) is a third of the image and mostly the dark coat, which now takes four l
 outline a backdrop, including the 1–2 mm tripod legs, put parallel lines on both sides of each leg; parts thinner
 than 3 mm get none (`backdrop_zoom.png`).
 
+Arm (`MUJOCO_GL=egl scripts/write_sketches.py --run sketch_subject --target-set <set> --targets <target> --name
+<name>`, one process at a time; `data/generated/ur3/sketch_subject/`, 2.3 GB; logs `runs/sketch/consolidate/p6/`):
+
+| Target | Strokes (backdrop) | Rows | Episode / wall | Peak RSS | File | Tip error mean / p95 | Layers, darkest 10 % |
+|---|---|---|---|---|---|---|---|
+| still_life_002 | 329 (135) | 8,588 | 26.7 / 35 s | 4.6 GiB | 335 MB | 1.12 / 1.91 mm | 4.09 / 5 |
+| still_life_012 | 328 (116) | 8,666 | 28.0 / 37 s | 4.6 GiB | 338 MB | 1.08 / 1.94 mm | 4.01 / 5 |
+| Vermeer (whole) | 670 (105) | 18,640 | 61.8 / 76 s | 8.4 GiB | 745 MB | 1.19 / 2.09 mm | 4.15 / 7 |
+| camera | 793 (150) | 22,661 | 79.0 / 97 s | 9.9 GiB | 918 MB | 1.26 / 2.16 mm | 4.09 / 6 |
+
+None has IK non-convergence, contacts, speed violations or limit-band entries. Executed − planned depth p5 / median
+/ p95 over all pressed rows −0.50 to −0.56 / −0.01 to −0.03 / +0.05 to +0.12 mm, over the in-stroke rows (`write_sketches.py`
+`in_stroke_depth`) −0.65 to −0.77 / −0.15 to −0.20 / +0.03 to +0.10 mm (ISSUE-046). Arm against ideal replay
+(blurred 2 mm, box raster): r 0.9985–0.9991, MAE 0.0028 (still lifes) and 0.0061–0.0063 (Vermeer, camera), the arm
+lighter by 0.003–0.006 in mean darkness. The soft IoU and r against the whole target in the summaries (0.18–0.28
+soft IoU for the still lifes) measure the white background, not the subject.
+
+Videos (`scripts/sketch_episode_video.py <canonical> ep_0 ... --plain`, `--every` 6 for the still lifes (12×) and 10
+for the Vermeer painting (`--original`) and camera (20×); `runs/sketch/consolidate/p6/video/`): 1,593 / 1,606 / 2,025
+/ 2,427 frames, 1.3 / 1.3 / 2.6 / 2.8 MB; every rebuild equals the stored `paper_tone` (0 differing pixels). The six
+`image_copy_v2` targets at the defaults (replay, `runs/sketch/consolidate/any_image_sheet.py`): Vermeer 670, chelsea
+1,023, coffee 552, camera 793, astronaut 1,171, rocket 71 strokes; darkest-area layers 4.0–4.15, except chelsea 3.72
+and rocket 1.78 (a white rocket on a dark sky: its subject has almost no dark tone).
+
 ### Goal halos
 
 The first goal compressed the guided-filter base instead of the mapped tone and amplified every detail,
