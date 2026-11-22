@@ -5,12 +5,15 @@ Settings of a run:
 - planner (`--planner`): `loop` (the default, `LoopPlanner`, `docs/sketch_planning.md` → Loop planner) with
   `LoopSettings.default()` and the steps `--steps`, the first and last line spacing `--spacing-max`, `--spacing-min`
   (m), the contours' XDoG threshold `--edge-epsilon`, the budget `--max-strokes` (its default when not given),
-  `--max-mark-diameter` and the row sample spacing `--spacing`; or `level` (`SketchPlanner`), described next.
+  `--max-mark-diameter`, and the motion: row sample spacing along a stroke `--spacing`, row step in the air
+  `--travel-step` and of the plunge and rise `--press-step` (m; each the planner's own `LoopSettings` motion when not
+  given); or `level` (`SketchPlanner`), described next.
 - level planner: `SketchSettings.default()` with the first `--levels` tone thresholds and the hatch layers of those levels,
   every layer spacing `--layer-spacing` (m), the stroke budget `--max-strokes`, `--max-mark-diameter` (m), the
   spread of the hatch line gaps `--gap-spread` (`Hatching`), the layers' turns `--turns` (degrees, comma-separated),
   the direction zones `--direction-sigma` (m), `--direction-min-weight` (mm), `--direction-bin` (degrees),
-  `--background-deg` and `--min-zone-area` (m^2) (`HatchDirections`), and the row sample spacing along a stroke `--spacing`
+  `--background-deg` and `--min-zone-area` (m^2) (`HatchDirections`), and the row sample spacing along a stroke
+  `--spacing` (the level planner's when not given; `--travel-step` and `--press-step` apply to the loop planner only)
   (m, `MotionSettings.spacing`); the defaults are those of
   `SketchSettings.default()`. The planner refuses a pencil mark (2 `tip_radius`) above `--max-mark-diameter` and a
   layer spacing below `min_spacing_factor` (2) times the mark (`SketchPlanner`).
@@ -97,6 +100,7 @@ from scipy.ndimage import map_coordinates
 from sketch_targets.target_image import TargetImage
 from sketch_targets.target_set import TargetSet
 from ur3_draw.brush_planning.glyph_placement import GlyphPlacement
+from ur3_draw.brush_planning.target_builder import MotionSettings
 from ur3_draw.config.brush_config import BrushConfig
 from ur3_draw.config.pencil_config import PencilConfig
 from ur3_draw.runtime.canonical_output import UR3CanonicalOutput
@@ -388,7 +392,8 @@ def sketch_settings(args: argparse.Namespace) -> SketchSettings:
                                direction_min_weight=args.direction_min_weight,
                                direction_bin_deg=args.direction_bin, background_deg=args.background_deg,
                                min_zone_area=args.min_zone_area,
-                               motion=dataclasses.replace(base.motion, spacing=args.spacing))
+                               motion=dataclasses.replace(
+                                   base.motion, spacing=base.motion.spacing if args.spacing is None else args.spacing))
 
 
 def loop_settings_of(args: argparse.Namespace) -> LoopSettings:
@@ -396,8 +401,19 @@ def loop_settings_of(args: argparse.Namespace) -> LoopSettings:
     return dataclasses.replace(base, steps=args.steps, spacing_max=args.spacing_max, spacing_min=args.spacing_min,
                                line_map=dataclasses.replace(base.line_map, epsilon=args.edge_epsilon),
                                max_strokes=base.max_strokes if args.max_strokes is None else args.max_strokes,
-                               max_mark_diameter=args.max_mark_diameter,
-                               motion=dataclasses.replace(base.motion, spacing=args.spacing))
+                               max_mark_diameter=args.max_mark_diameter, motion=loop_motion(base.motion, args))
+
+
+def loop_motion(base: MotionSettings, args: argparse.Namespace) -> MotionSettings:
+    """The loop planner's motion with `--spacing`, `--travel-step` and `--press-step` where given."""
+    motion = base
+    if args.spacing is not None:
+        motion = dataclasses.replace(motion, spacing=args.spacing)
+    if args.travel_step is not None:
+        motion = dataclasses.replace(motion, travel_step=args.travel_step)
+    if args.press_step is not None:
+        motion = dataclasses.replace(motion, plunge_step=args.press_step, rise_step=args.press_step)
+    return motion
 
 
 def jobs_of(targets: list[TargetImage], optimize: list[bool], size: float) -> list[SketchJob]:
@@ -447,7 +463,9 @@ def main() -> None:
                         help="loop planner: XDoG threshold of the contours")
     parser.add_argument("--layer-spacing", type=float, default=defaults.layers[0].spacing, help="m")
     parser.add_argument("--max-mark-diameter", type=float, default=defaults.max_mark_diameter, help="m")
-    parser.add_argument("--spacing", type=float, default=defaults.motion.spacing, help="m, row sample spacing")
+    parser.add_argument("--spacing", type=float, help="m, row spacing along a stroke; the planner's when not given")
+    parser.add_argument("--travel-step", type=float, help="m, loop planner: row step in the air")
+    parser.add_argument("--press-step", type=float, help="m, loop planner: row step of the plunge and the rise")
     parser.add_argument("--gap-spread", type=float, default=defaults.hatch_gap_spread,
                         help="hatch line gaps are 1 to 1 + this times the layer spacing")
     parser.add_argument("--turns", default="", help="comma-separated turn_deg of the layers; defaults when empty")

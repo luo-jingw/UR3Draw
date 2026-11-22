@@ -10,8 +10,9 @@ hatch where it is still lighter than the goal, coarse to fine.
    `contour_tolerance`, `min_contour_length`), of which the pieces within `contour_reach` of the subject at least
    `min_contour_length` long are kept (sampled every `CONTOUR_SAMPLE` to cut them, then simplified again with
    Ramer-Douglas-Peucker at `contour_tolerance`, so a piece has the vertices of a traced contour, not one every
-   sample; the longest `max_strokes` when there are more), and the direction zones (`HatchDirections` with the direction settings) from those pieces. Contours are
-   drawn first, in `StrokeOrder`, at `contour_force` (`SketchStroke.forces` None: the row builder's force).
+   sample; the longest `max_strokes` when there are more), and the direction zones (`HatchDirections` with the
+   direction settings) from those pieces. Contours are drawn first, in `StrokeOrder`, at `contour_force`
+   (`SketchStroke.forces` None: the row builder's force).
 1. Steps: `LoopSchedule.geometric(steps, scale_max, scale_min, spacing_max, spacing_min, turns)`. For step s:
    a. drawing: the planner's own `PencilInk` holds the graphite of the strokes so far (fed the rows of each new group
       of strokes, `SketchTargetBuilder` and `PlanInkReplay.tips_world` / `yaws`; the pencil deposits only while
@@ -32,7 +33,8 @@ hatch where it is still lighter than the goal, coarse to fine.
 The plan is a deterministic function of the target, the placement, the settings, the pencil and the workcell.
 `SketchStrokes.spacing_scale` is 1 (spacings are the schedule's); `dropped_contours` as `SketchPlanner`.
 
-`LoopSettings.default()` holds the defaults (`docs/sketch_planning.md` → Loop planner). The pencil's mark diameter
+`LoopSettings.default()` holds the defaults (`docs/sketch_planning.md` → Loop planner); its motion is the level
+planner's with `MOTION_SPACING` along a stroke and `MOTION_TRAVEL_STEP` in the air. The pencil's mark diameter
 (2 `tip_radius`) must not exceed `max_mark_diameter` and the smallest spacing must exceed the mark diameter
 (`ValueError` when the planner is made).
 """
@@ -69,6 +71,8 @@ from ur3_draw.sketch_planning.tone_goal import ToneGoal, ToneGoalSettings
 KIND: str = "loop"
 SAMPLE_SIGMA: float = 0.00025  # m, blur of the drawing before it is sampled on the target grid
 CONTOUR_SAMPLE: float = 0.00025  # m, sample step along a contour when it is clipped to the subject
+MOTION_SPACING: float = 0.002  # m per row along a stroke (4 cm/s at 20 Hz; docs/sketch_planning.md → Arm speed)
+MOTION_TRAVEL_STEP: float = 0.01  # m per row in the air (20 cm/s)
 
 
 @dataclass(frozen=True)
@@ -112,12 +116,14 @@ class LoopSettings:
             line_map=LineMapSettings(epsilon=-0.005), contour_tolerance=level.contour_tolerance,
             min_contour_length=level.min_contour_length, contour_force=level.force, contour_reach=0.001,
             goal=ToneGoalSettings.default(), dark_layers=4, steps=16, scale_max=0.003, scale_min=0.0006,
-            spacing_max=0.0012, spacing_min=0.00084, turns=TURNS, forces=(2.5, 4.0, 6.0), margin=0.03, detail_area=4e-6, detail_delta=0.03, compare_eps=0.0025,
+            spacing_max=0.0012, spacing_min=0.00084, turns=TURNS, forces=(2.5, 4.0, 6.0), margin=0.03,
+            detail_area=4e-6, detail_delta=0.03, compare_eps=0.0025,
             coverage_area=5e-7, min_line=0.002, direction_sigma=level.direction_sigma,
             direction_min_weight=level.direction_min_weight, background_deg=level.background_deg,
             direction_bin_deg=level.direction_bin_deg, min_zone_area=level.min_zone_area,
             direction_grid_step=level.direction_grid_step, max_hatch_gap=level.max_hatch_gap, max_strokes=4000,
-            backdrop=BackdropSettings.default(), max_mark_diameter=level.max_mark_diameter, motion=level.motion)
+            backdrop=BackdropSettings.default(), max_mark_diameter=level.max_mark_diameter,
+            motion=dataclasses.replace(level.motion, spacing=MOTION_SPACING, travel_step=MOTION_TRAVEL_STEP))
 
     def schedule(self) -> tuple[LoopStep, ...]:
         return LoopSchedule.geometric(self.steps, self.scale_max, self.scale_min, self.spacing_max, self.spacing_min,

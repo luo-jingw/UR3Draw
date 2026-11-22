@@ -331,16 +331,19 @@ What a new contributor must read or know before making the first change.
     copies at 450 and 900 strokes, 1,500 strokes with fixed view angles, the contour-tied-direction stages; about
     41 GB) and of the whole-image loop defaults (4.3 GB) were deleted on 2026-11-22; their measurements stay in
     `docs/sketch_level_planner.md`, and the commands of its Reproduction section write them again.
-  - Loop planner (`docs/sketch_planning.md` → Loop planner): the default of `scripts/write_sketches.py`; documented
-    runs of the level planner need `--planner level`. It draws a target's subject, so a target set needs subject
-    masks first (`scripts/segment_subjects.py`, `docs/sketch_targets.md` → Subjects): `still_life_v1` has them for
-    still_life_002 and still_life_012, `image_copy_v2` for all six targets. Planning takes 2–4 s per target; plans of
-    the test targets are 71–1,171 strokes and 2.2k–31k rows, and their arm copies took 27–79 s and 4.6–9.9 GiB peak
-    RSS. Kept arm copies: `data/generated/ur3/sketch_subject/` (2.3 GB: still_002, still_012, vermeer, camera at the
-    subject defaults) and `data/generated/ur3/sketch_consolidate/` (0.9 GB: still_012 with joined lines at the
-    earlier whole-image settings, for the in-stroke depth check). Scratch tools: `runs/sketch/consolidate/`, `runs/sketch/loop/`; design
-    experiments before the loop planner in `runs/sketch/archive/{stages,detail,graded,steps}/` (indexed in
-    `runs/sketch/EXPERIMENTS.md`); none is used by the package.
+  - Loop planner (`docs/sketch_planning.md` → Loop planner): the default of `scripts/write_sketches.py`; documented runs
+    of the level planner need `--planner level`. It draws a target's subject, so a target set needs subject masks first
+    (`scripts/segment_subjects.py`, `docs/sketch_targets.md` → Subjects): `still_life_v1` has them for still_life_002
+    and still_life_012, `image_copy_v2` for all six targets. Planning takes 2–4 s per target. Its motion is 2 mm per row
+    along a stroke and 10 mm in the air (`docs/sketch_planning.md` → Loop planner → Arm speed): the four test targets
+    are 5.4k–13.6k rows (4.5–11.3 min of arm time at 20 Hz); at the earlier 1 mm per row their arm copies took 27–79 s
+    of simulation and 4.6–9.9 GiB peak RSS. `data/generated/ur3/sketch_speed/` (4.1 GB: still_012 and camera at five
+    motions) holds the speed measurements. Kept arm copies: `data/generated/ur3/sketch_subject/` (2.3 GB: still_002,
+    still_012, vermeer, camera at the subject defaults) and `data/generated/ur3/sketch_consolidate/` (0.9 GB: still_012
+    with joined lines at the earlier whole-image settings, for the in-stroke depth check). Scratch tools:
+    `runs/sketch/consolidate/`, `runs/sketch/loop/`; design experiments before the loop planner in
+    `runs/sketch/archive/{stages,detail,graded,steps}/` (indexed in `runs/sketch/EXPERIMENTS.md`); none is used by the
+    package.
   - `StrokeOptimizer` (`OptimizerSettings.default()`): about 38 s per target at 450 strokes on one core
     (`OMP_NUM_THREADS=1`); 24 targets × 3 budgets take about 450 s with 12 workers. Its `builder_force` must equal the
     force given to `SketchTargetBuilder`. Phase 5 scratch tools: `runs/sketch/archive/phase5/scripts/`.

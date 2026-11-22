@@ -227,7 +227,8 @@ The plan is deterministic (two plans of each test target are equal). Planning ta
 | `min_line` | 2 mm |
 | `backdrop` | band 10 mm, parts ≥ 1 % of the image and ≥ 3 mm wide, outline smooth 1.5 px, tolerance 0.8 mm, edges ≥ 2.5 mm, first offset 0.6 mm, gap growth 1.3, shrink 0.92, overhang 0.15, length jitter 0.15, shift jitter 0.1, seed 7, force step 0.5 N |
 | `max_strokes` | 4,000 |
-| zones, gaps, motion | those of `SketchSettings.default()` |
+| `motion` | `SketchSettings.default()`'s with 2 mm per row along a stroke and 10 mm per row in the air (→ Arm speed) |
+| zones, gaps | those of `SketchSettings.default()` |
 
 ### Subject sketch
 
@@ -291,6 +292,31 @@ The plans stay deterministic; the steps see a slightly different drawing after t
 paintings' later steps place some lines differently (the larger pixel differences) at the same mean tone. The level
 planner's and the optimiser's rows are unchanged (`plan_snapshot.py`). The arm measurements of Subject sketch were
 made before this change.
+
+### Arm speed
+
+A row is one 50 ms control step, so rows are arm time. Arm copies of still_life_012 and camera after the vertex
+cleanup at five motions (drawing / air / plunge and rise, mm per row; `write_sketches.py --spacing --travel-step
+--press-step`, `data/generated/ur3/sketch_speed/`, `runs/sketch/consolidate/speed/`, `speed_table.py`; arm against
+replay and against the 1 / 4 / 1 arm copy blurred 2 mm; ink coverage from `EpisodeMetrics`):
+
+| Motion | Rows, still / camera | Arm time at 20 Hz | Tip error mean / p95 | Ink coverage | Depth p5 / median | Arm − replay mean darkness | r against 1 / 4 / 1 |
+|---|---|---|---|---|---|---|---|
+| 1 / 4 / 1 | 7,290 / 19,355 | 6.1 / 16.1 min | 1.28–1.40 / 2.03–2.28 mm | 0.915 / 0.949 | −0.56 / −0.02 to −0.09 mm | −0.003 / −0.007 | 1 |
+| 1 / 10 / 1 | 7,173 / 18,874 | 6.0 / 15.7 min | 1.29–1.43 / 1.98–2.05 mm | 0.920 / 0.953 | −0.56 / −0.02 to −0.09 mm | −0.003 / −0.007 | 1.000 |
+| 2 / 10 / 1 | 5,436 / 13,612 | 4.5 / 11.3 min | 1.66–1.93 / 2.83–3.03 mm | 0.859 / 0.894 | −0.65 to −0.71 / −0.12 to −0.21 mm | −0.006 / −0.012 | 0.9994–0.9995 |
+| 2 / 10 / 2 | 4,701 / 11,945 | 3.9 / 10.0 min | 1.86–2.15 / 2.89–3.21 mm | 0.832 / 0.879 | −0.97 to −1.04 / −0.15 to −0.24 mm | −0.007 / −0.015 | 0.9975–0.9982 |
+| 4 / 10 / 2 | 4,088 / 9,830 | 3.4 / 8.2 min | 2.14–2.57 / 4.64–5.89 mm | 0.793 / 0.842 | −1.05 / −0.26 to −0.35 mm | −0.011 / −0.023 | 0.9931–0.9956 |
+
+No run has IK non-convergence, contacts, speed violations or limit-band entries; the tip reaches 0.20 m/s in the
+air at 10 mm per row. Air travel is short between neighbouring strokes, so 10 mm per row saves 2–3 % of the rows at
+no measurable cost. Drawing at 2 mm per row saves another 24–28 %; the arm then lags behind the faster strokes (tip
+error +0.4–0.5 mm, ink coverage −0.06, the drawing 4–7 % lighter than at 1 mm per row) but the lines stay straight
+and continuous (`speed_sheet.png`). A faster plunge and rise (2 mm per row) presses shallower at the stroke ends
+(depth p5 about −1.0 mm) and beads the lines; 4 mm per row makes them wave. The loop planner's motion is 2 / 10 / 1
+(rows of the four test targets in replay: 5,436 / 5,431 / 12,199 / 13,612 for still_life_012 / 002, Vermeer,
+camera); the level planner keeps 1 / 4 / 1. The arm table of Subject sketch was measured at 1 / 4 / 1 before the
+vertex cleanup.
 
 ### Goal halos
 

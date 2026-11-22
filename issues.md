@@ -1544,8 +1544,10 @@ to +0.45 mm. The rule-based arm drawings are 0.005 lighter than their replays (M
 
 Joined hatch lines (`docs/sketch_planning.md` → Loop planner → Joined lines) change the force within a stroke. On
 still_life_012 at the loop defaults the rows at such a change and the two rows after it are 7,054 of 18,063 pressed
-rows, with executed − planned p5 / median / p95 of −0.63 / −0.18 / +0.39 mm (plunge and rise rows: 862, −0.35 /
-−0.19 / +0.45 mm; steady rows −0.27 / −0.01 / +0.01 mm).
+rows, with executed − planned p5 / median / p95 of −0.63 / −0.18 / +0.39 mm (plunge and rise rows: 862, −0.35 / −0.19 /
++0.45 mm; steady rows −0.27 / −0.01 / +0.01 mm). Faster motion deepens the shortfall: with a 2 mm-per-row plunge and
+rise the p5 over all pressed rows is −0.97 to −1.04 mm against −0.56 mm at 1 mm per row, and drawing at 2 mm per row
+moves the in-stroke median from −0.21 to −0.34 mm (`docs/sketch_planning.md` → Loop planner → Arm speed).
 
 ## Impact
 

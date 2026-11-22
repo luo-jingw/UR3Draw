@@ -667,35 +667,35 @@ Pencil batch generation becomes throughput-bound.
 
 Status: proposed
 
-Area: sketch planning motion (`ur3_draw/sketch_planning/`)
+Area: sketch planning motion (`ur3_draw/sketch_planning/`, arm controller)
 
 ## Observation
 
-A whole copy draws its strokes with rows every 1 mm; graphite is deposited per sliding length, so the replay tone does
-not depend on the row spacing (`docs/sketch_planning.md`, `docs/ur3_pencil.md`). At 2 mm per row the replay tone is
-unchanged (MAE +0.0005 to +0.0019) with 31–38 % fewer rows and about 38 % less arm time, but on the arm (8 targets,
-level planner) the arm − replay MAE gap nearly doubles (+0.0087 against +0.0048), the mean tip error rises from 1.50
-to 2.27 mm and pen-down coverage falls from 0.987 to 0.883 (`docs/sketch_level_planner.md` → Episode measurements
-→ Arm). Subject sketches of the loop planner are 8.6–31k rows (`docs/sketch_planning.md` → Loop planner → Subject
-sketch), and an arm copy holds about 0.4 GiB of RSS per 1,000 rows.
+Rows are control steps at 20 Hz, so arm time is rows / 20. The loop planner draws at 2 mm per row (4 cm/s): against
+1 mm per row its subject sketches need 24–28 % fewer rows, with the tip error up 0.4–0.5 mm, ink coverage down 0.06
+and the drawing 4–7 % lighter; at 4 mm per row the lines wave (tip error p95 4.6–5.9 mm) and a 2 mm plunge and rise
+presses about 1 mm shallow at stroke ends (`docs/sketch_planning.md` → Loop planner → Arm speed). The level planner
+lost coverage the same way at 2 mm per row (`docs/sketch_level_planner.md` → Episode measurements → Arm).
 
 ## Opportunity
 
-Draw at 2 mm per row once the arm's xy tracking keeps up with it. The pieces of one straight hatch line are already
-one stroke; joining different lines into zigzag strokes is not pursued.
+Tighter tracking of the tool tip at speed (controller gains, a lead on xy as on z, or rows that slow down near
+stroke ends), so that 4 mm per row draws as 1 mm per row does. The pieces of one straight hatch line are already one
+stroke; joining different lines into zigzag strokes is not pursued.
 
 ## Expected Mechanism
 
-Hypothesis: the 2 mm loss comes from the arm cutting between sparser targets, so a tighter tracking setting keeps the
-arm tone at half the rows.
+Hypothesis: the lag is the controller following targets that move 2–4 mm per step; a velocity feed-forward or an xy
+lead of one row removes most of the tip error and the lost coverage.
 
 ## Required Evidence
 
-Tip error, coverage and arm − replay soft IoU at 1.5 and 2 mm per row with the tracking change.
+Tip error, ink coverage and arm − replay darkness at 2 and 4 mm per row with the tracking change, on still_life_012
+and camera.
 
 ## Promotion Condition
 
-Episode length or memory limits the sketch task.
+Arm time or episode length limits the sketch task.
 
 # OPT-024
 
