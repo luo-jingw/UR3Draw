@@ -1542,6 +1542,11 @@ the signed p5 is −0.45 to −0.49 mm rule-based and −0.50 mm optimised; at t
 to +0.45 mm. The rule-based arm drawings are 0.005 lighter than their replays (MAE at 2 mm), the optimised ones within
 0.0004.
 
+Joined hatch lines (`docs/sketch_planning.md` → Loop planner → Joined lines) change the force within a stroke. On
+still_life_012 at the loop defaults the rows at such a change and the two rows after it are 7,054 of 18,063 pressed
+rows, with executed − planned p5 / median / p95 of −0.63 / −0.18 / +0.39 mm (plunge and rise rows: 862, −0.35 /
+−0.19 / +0.45 mm; steady rows −0.27 / −0.01 / +0.01 mm).
+
 ## Impact
 
 Stroke ends draw lighter than planned; small at the current settings, larger for short strokes.

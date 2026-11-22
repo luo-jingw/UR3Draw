@@ -30,10 +30,10 @@ be at least the minimum gap `min_spacing_factor` times that mark diameter, so ne
 apart; the spacing scale of step 4 is at least 1, so every gap stays at or above it.
 
 A `SketchStroke` is a polyline drawn with the pencil down from its first to its last point: `kind` "contour" or
-"hatch", `layer` the index into `settings.layers` (-1 for a contour), `points` (N >= 2, 2) painter m, and `force`
-(N) the stroke's own pencil force, or None to draw it with the row builder's force. The planner sets no stroke force:
-every planned stroke is drawn with the one force `settings.force` (`SketchTargetBuilder`); `StrokeOptimizer` gives
-hatch strokes their own forces. `settings.motion` is the row motion. `SketchStrokes` records the budget, the spacing
+"hatch", `layer` the index into `settings.layers` (-1 for a contour), `points` (N >= 2, 2) painter m, and `forces`
+the stroke's own pencil force per segment (N - 1 values, N; the force may change along the stroke), or None to draw
+every segment with the row builder's force. The planner sets no stroke forces: every planned stroke is drawn with the
+one force `settings.force` (`SketchTargetBuilder`); `StrokeOptimizer` gives hatch strokes their own forces. `settings.motion` is the row motion. `SketchStrokes` records the budget, the spacing
 scale used and the contours dropped.
 
 `SketchSettings.default()` holds the defaults chosen in `docs/sketch_planning.md`.
@@ -111,7 +111,7 @@ class SketchStroke:
     kind: str  # CONTOUR or HATCH
     layer: int  # index into `SketchSettings.layers`; CONTOUR_LAYER for a contour
     points: np.ndarray  # (N >= 2, 2) painter m, in drawing order
-    force: float | None = None  # N, the stroke's own pencil force; None: the row builder's force
+    forces: tuple[float, ...] | None = None  # N per segment (len(points) - 1); None: the row builder's force
 
 
 @dataclass(frozen=True)

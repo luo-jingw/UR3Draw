@@ -140,7 +140,7 @@ class StrokeSummary:
     contour_length_m: float
     hatch_length_m: float
     hatch_length_mm: tuple[float, float, float]  # p10, p50, p90 of the hatch stroke lengths
-    hatch_force_mean: float  # N, the stroke's own force or the planner's
+    hatch_force_mean: float  # N, mean over hatch strokes of each stroke's length-weighted force (own or the planner's)
     max_depth_mm: float  # largest planned press depth
 
 
@@ -245,7 +245,9 @@ class SketchMeasures:
         contours = [s for s in strokes.strokes if s.kind != HATCH]
         hatch = [s for s in strokes.strokes if s.kind == HATCH]
         hatch_lengths = np.array([SketchMeasures._length(s.points) for s in hatch])
-        forces = np.array([self.force if s.force is None else s.force for s in hatch])
+        segments = [np.linalg.norm(np.diff(s.points, axis=0), axis=1) for s in hatch]
+        forces = np.array([np.sum(length * (self.force if s.forces is None else np.asarray(s.forces)))
+                           / max(float(np.sum(length)), 1e-12) for s, length in zip(hatch, segments)])
         pct = np.percentile(hatch_lengths * 1e3, PERCENTILES) if len(hatch) else np.full(3, np.nan)
         return StrokeSummary(strokes=len(strokes.strokes), contours=len(contours), hatch=len(hatch),
                              spacing_scale=strokes.spacing_scale, dropped_contours=strokes.dropped_contours,

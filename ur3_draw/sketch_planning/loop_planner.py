@@ -6,7 +6,7 @@ lighter than the goal, coarse to fine.
    T' = top x `ToneGoal.mapped(target)` gives the contours (`ContourLines` with `line_map`, `contour_tolerance`,
    `min_contour_length`; the longest `max_strokes` kept when there are more) and the direction zones
    (`HatchDirections` with the direction settings). Contours are drawn first, in `StrokeOrder`, at
-   `contour_force` (`SketchStroke.force` None: the row builder's force).
+   `contour_force` (`SketchStroke.forces` None: the row builder's force).
 1. Steps: `LoopSchedule.geometric(steps, scale_max, scale_min, spacing_max, spacing_min, turns)`. For step s:
    a. drawing: the planner's own `PencilInk` holds the graphite of the strokes so far (fed the rows of each new group
       of strokes, `SketchTargetBuilder` and `PlanInkReplay.tips_world` / `yaws`; the pencil deposits only while
@@ -15,11 +15,12 @@ lighter than the goal, coarse to fine.
       at the target's pixel centres;
    b. region and force bands: `ForceRegions(forces, margin, detail_area, detail_delta, compare_eps).regions(step,
       goal, drawing)` (the comparison at the step's scale is done there);
-   c. lines: `RegionLines(max_hatch_gap, tip_radius, coverage_area).lines(step, regions, zones, T', placement)`, each
-      line a hatch stroke at its band's force with `layer` = s;
+   c. lines: `RegionLines(max_hatch_gap, tip_radius, coverage_area, min_line).lines(step, regions, zones, T',
+      placement)`, each line a hatch stroke with `layer` = s whose segments take their bands' forces (the force
+      changes along the stroke where the line crosses a band border);
    d. budget: when the step's lines exceed what is left of `max_strokes`, the lines with the largest deficit
       (`StepRegions.deficit` at the line's midpoint) are kept up to the budget and the loop ends after this step;
-   e. the step's strokes in `StrokeOrder` from the last stroke drawn.
+   e. the step's strokes in `StrokeOrder` from the last stroke drawn (a reversed stroke keeps each segment's force).
 The plan is a deterministic function of the target, the placement, the settings, the pencil and the workcell.
 `SketchStrokes.spacing_scale` is 1 (spacings are the schedule's); `dropped_contours` as `SketchPlanner`.
 
@@ -77,6 +78,7 @@ class LoopSettings:
     detail_delta: float  # goal darkness (`ForceRegions`)
     compare_eps: float  # darkness^2, guided-filter regulariser of the comparison (`ForceRegions`)
     coverage_area: float  # m^2 (`RegionLines`)
+    min_line: float  # m, shortest hatch line (`RegionLines`)
     direction_sigma: float  # m (`HatchDirections`)
     direction_min_weight: float  # mm
     background_deg: float
@@ -96,7 +98,7 @@ class LoopSettings:
             min_contour_length=level.min_contour_length, contour_force=level.force, goal=ToneGoalSettings.default(),
             steps=16, scale_max=0.003, scale_min=0.0006, spacing_max=0.001, spacing_min=0.0007, turns=TURNS,
             forces=(2.5, 4.0, 6.0, 9.0, 13.0), margin=0.03, detail_area=4e-6, detail_delta=0.03, compare_eps=0.0025,
-            coverage_area=5e-7, direction_sigma=level.direction_sigma,
+            coverage_area=5e-7, min_line=0.002, direction_sigma=level.direction_sigma,
             direction_min_weight=level.direction_min_weight, background_deg=level.background_deg,
             direction_bin_deg=level.direction_bin_deg, min_zone_area=level.min_zone_area,
             direction_grid_step=level.direction_grid_step, max_hatch_gap=level.max_hatch_gap, max_strokes=4000,
@@ -129,7 +131,7 @@ class LoopPlanner:
                                           settings.direction_grid_step)
         self.regions = ForceRegions(settings.forces, settings.margin, settings.detail_area, settings.detail_delta,
                                     settings.compare_eps)
-        self.lines = RegionLines(settings.max_hatch_gap, pencil.tip_radius, settings.coverage_area)
+        self.lines = RegionLines(settings.max_hatch_gap, pencil.tip_radius, settings.coverage_area, settings.min_line)
         self.builder = SketchTargetBuilder(cell.canvas, pencil, settings.motion, settings.contour_force)
         self.replay = PlanInkReplay(cell.canvas, cell.frame)
         self.ink = DrawingRig.tool_ink(cell, DrawingRig.tool_scene(cell, 1, "pencil"), "pencil")
@@ -167,8 +169,8 @@ class LoopPlanner:
             if full:
                 lines = sorted(lines, key=lambda line: -self._deficit_at(line.points, regions.deficit, placement,
                                                                           px_per_m))[:max(left, 0)]
-            taken = [SketchStroke(kind=HATCH, layer=index, points=line.points, force=regions.forces[line.band])
-                     for line in lines]
+            taken = [SketchStroke(kind=HATCH, layer=index, points=line.points,
+                                  forces=tuple(regions.forces[b] for b in line.bands)) for line in lines]
             ordered = self._ordered(taken, position)
             strokes += ordered
             if ordered:
@@ -209,7 +211,7 @@ class LoopPlanner:
 
     @staticmethod
     def _ordered(strokes: list[SketchStroke], start: np.ndarray | None) -> list[SketchStroke]:
-        """The strokes in `StrokeOrder` order and direction, each keeping its kind, layer and force."""
+        """The strokes in `StrokeOrder` order and direction, each keeping its kind, layer and segment forces."""
         if not strokes:
             return []
         left: dict[tuple[float, ...], list[int]] = {}
@@ -218,8 +220,12 @@ class LoopPlanner:
         out = []
         for points in StrokeOrder.order(tuple(s.points for s in strokes), start):
             key, back = LoopPlanner._ends(points), LoopPlanner._ends(points[::-1])
-            i = (left.get(key) or left[back]).pop()
-            out.append(dataclasses.replace(strokes[i], points=points))
+            forward = bool(left.get(key))
+            i = (left[key] if forward else left[back]).pop()
+            forces = strokes[i].forces
+            if forces is not None and not forward:
+                forces = forces[::-1]
+            out.append(dataclasses.replace(strokes[i], points=points, forces=forces))
         return out
 
     @staticmethod

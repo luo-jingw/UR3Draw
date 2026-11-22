@@ -1,24 +1,26 @@
-"""Hatch lines of one loop step inside its region, each with the force band it lies in.
+"""Hatch lines of one loop step inside its region, each with the force band of every segment.
 
-`RegionLines(max_gap, inset, coverage_area).lines(step, regions, zones, target, placement)` -> tuple of `RegionLine`
-(points (2, 2) painter m [start, end], band index into `regions.forces`); `regions` is the step's `StepRegions`
-(region and force bands on the target grid):
+`RegionLines(max_gap, inset, coverage_area, min_line).lines(step, regions, zones, target, placement)` -> tuple of
+`RegionLine` (points (N >= 2, 2) painter m on one straight line, bands: one index into `regions.forces` per segment);
+`regions` is the step's `StepRegions` (region and force bands on the target grid). The shortest line kept is
+L = max(the step's `min_length`, `min_line`).
 1. Components: the 8-connected components of the region; components smaller than `coverage_area` (m^2) are dropped.
    A component's width is sqrt(12) x the standard deviation of its pixel centres across its long axis (the principal
    axis of their covariance; the width of a uniform strip).
 2. Narrow components (width <= 2 spacings): max(1, round(width / spacing)) lines along the long axis, one spacing
-   apart and centred on the component's centroid.
+   apart and centred on the component's centroid, each the longest stretch of the line inside the component,
+   shortened by `inset` at both ends, kept from L; its one band is the band most of the component's pixels have.
 3. Wide components: the lines of the step's layer (turn, spacing, offset) on each direction zone's lattice, clipped to
    the wide components (`Hatching.lines` with the region as tone and threshold 0.5: runs, gaps up to `max_gap`
-   bridged, runs shorter than the step's `min_length` dropped, ends at the region's border shortened by `inset`).
-   Each (direction zone, force band) pair is passed to `Hatching` as a zone of its own with the zone's angle, so a
-   line is cut where the band changes, without shortening (the zone-border rule of `Hatching`), and continues on
-   the same lattice in the next band: one line, two strokes at two forces. A run's band is the band at its
-   midpoint. A wide component that no run crosses gets one line along its long axis.
-5. Bands of axis lines: the band most of the component's pixels have.
-4. An axis line is the longest stretch of the line inside its component, shortened by `inset` at both ends, kept from
-   the step's `min_length`.
-Every line is one stroke; nothing is joined.
+   bridged, runs shorter than `PIECE_MIN` dropped, ends at the region's border shortened by `inset`). Each
+   (direction zone, force band) pair is passed to `Hatching` as a zone of its own with the zone's angle, so a line
+   is cut where the band changes, without shortening (the zone-border rule of `Hatching`); a piece's band is the band
+   at its midpoint. The pieces of one lattice line (same direction within `SAME_ANGLE`, same offset within
+   `SAME_LINE`, one starting within `JOIN` of where the other ends) are joined into one line whose segments keep
+   their bands: one stroke whose force changes along it. Pieces of one line overlap where a band's run bridges a
+   short stretch of another band (`max_gap`); a piece starts where the line so far ends and a piece inside it is
+   dropped, so no stretch is drawn twice. Joined lines shorter than L are dropped. A wide component
+   that no kept line crosses gets one line along its long axis (as in 2).
 """
 
 from dataclasses import dataclass, replace
@@ -36,12 +38,16 @@ from ur3_draw.sketch_planning.loop_schedule import LoopStep
 EIGHT_CONNECTED: np.ndarray = np.ones((3, 3), dtype=bool)
 SAMPLE_PX: float = 0.5  # px between samples along axis lines and when rasterising runs
 WIDTH_FACTOR: float = float(np.sqrt(12.0))
+PIECE_MIN: float = 1e-5  # m, shortest piece of a line kept inside one band before joining
+JOIN: float = 1.5e-4  # m, largest gap from the end of one piece to the start of the next on the same line
+SAME_ANGLE: float = 1e-6  # rad, pieces within this direction lie on parallel lines
+SAME_LINE: float = 2e-6  # m, parallel pieces within this offset lie on the same line
 
 
 @dataclass(frozen=True)
 class RegionLine:
-    points: np.ndarray  # (2, 2) painter m
-    band: int  # index into the step's forces
+    points: np.ndarray  # (N >= 2, 2) painter m, on one straight line
+    bands: tuple[int, ...]  # index into the step's forces, one per segment
 
 
 class MaskHatching(Hatching):
@@ -56,12 +62,13 @@ class MaskHatching(Hatching):
 
 
 class RegionLines:
-    def __init__(self, max_gap: float, inset: float, coverage_area: float) -> None:
-        if max_gap < 0.0 or inset < 0.0 or coverage_area < 0.0:
-            raise ValueError("max_gap, inset and coverage_area must be non-negative")
+    def __init__(self, max_gap: float, inset: float, coverage_area: float, min_line: float) -> None:
+        if max_gap < 0.0 or inset < 0.0 or coverage_area < 0.0 or min_line < 0.0:
+            raise ValueError("max_gap, inset, coverage_area and min_line must be non-negative")
         self.max_gap = max_gap
         self.inset = inset
         self.coverage_area = coverage_area
+        self.min_line = min_line
 
     def lines(self, step: LoopStep, regions: StepRegions, zones: DirectionZones, target: TargetImage,
               placement: GlyphPlacement) -> tuple[RegionLine, ...]:
@@ -70,7 +77,8 @@ class RegionLines:
         side = float(max(target.shape))
         px_per_m = side / placement.size
         spacing_px = step.spacing * px_per_m
-        min_px = step.min_length * px_per_m
+        shortest = max(step.min_length, self.min_line)
+        min_px = shortest * px_per_m
         inset_px = self.inset * px_per_m
         labels, _ = ndimage.label(region, structure=EIGHT_CONNECTED)
         wide = np.zeros(region.shape, dtype=bool)
@@ -89,7 +97,7 @@ class RegionLines:
                 band = RegionLines._majority(regions.band[box][component], bands)
                 for line in RegionLines._axis_lines(component, origin, axis, centre, count, spacing_px, min_px,
                                                     inset_px):
-                    out.append(RegionLine(points=placement.to_painter(line / side), band=band))
+                    out.append(RegionLine(points=placement.to_painter(line / side), bands=(band,)))
             else:
                 wide[box] |= component
                 wide_parts.append((k, box, axis, centre))
@@ -98,11 +106,13 @@ class RegionLines:
             banded = DirectionZones(labels=zones.labels * bands + np.clip(regions.band, 0, None),
                                     angles_deg=np.repeat(zones.angles_deg, bands),
                                     background=np.repeat(zones.background, bands), weight=zones.weight)
-            runs = list(MaskHatching(wide, layer, step.min_length, self.max_gap, self.inset).lines(
+            pieces = list(MaskHatching(wide, layer, PIECE_MIN, self.max_gap, self.inset).lines(
                 target, placement, 1.0, banded)[0])
-            for run in runs:
-                out.append(RegionLine(points=run, band=RegionLines._band_at(run, banded.labels, bands, placement, side)))
-            crossed = RegionLines._crossed(runs, labels, placement, side)
+            joined = [line for line in RegionLines._joined(
+                [(run, RegionLines._band_at(run, banded.labels, bands, placement, side)) for run in pieces])
+                if float(np.linalg.norm(line.points[-1] - line.points[0])) >= shortest]
+            out += joined
+            crossed = RegionLines._crossed([line.points for line in joined], labels, placement, side)
             for k, box, axis, centre in wide_parts:
                 if k in crossed:
                     continue
@@ -110,8 +120,55 @@ class RegionLines:
                 band = RegionLines._majority(regions.band[box][component], bands)
                 for line in RegionLines._axis_lines(component, (box[0].start, box[1].start), axis, centre, 1,
                                                     spacing_px, min_px, inset_px):
-                    out.append(RegionLine(points=placement.to_painter(line / side), band=band))
+                    out.append(RegionLine(points=placement.to_painter(line / side), bands=(band,)))
         return tuple(out)
+
+    @staticmethod
+    def _joined(pieces: list[tuple[np.ndarray, int]]) -> list[RegionLine]:
+        """Pieces (run (2, 2) painter m, band) of one lattice line, end to start within `JOIN`, as one line."""
+        items = []
+        for run, band in pieces:
+            a, b = np.asarray(run[0], dtype=float), np.asarray(run[-1], dtype=float)
+            u = (b - a) / max(float(np.linalg.norm(b - a)), PIECE_MIN)
+            if u[0] < -SAME_ANGLE or (abs(u[0]) <= SAME_ANGLE and u[1] < 0.0):
+                a, b, u = b, a, -u
+            items.append((float(np.arctan2(u[1], u[0])), float(np.array([-u[1], u[0]]) @ a), float(u @ a),
+                          float(u @ b), a, b, band, u))
+        out: list[RegionLine] = []
+        for direction in RegionLines._clusters(items, 0, SAME_ANGLE):
+            for line in RegionLines._clusters(direction, 1, SAME_LINE):
+                line.sort(key=lambda item: item[2])
+                group = [line[0]]
+                for item in line[1:]:
+                    end = group[-1][3]
+                    if item[3] <= end + PIECE_MIN:
+                        continue  # inside the line so far
+                    if item[2] < end:  # overlaps the line so far: starts where it ends
+                        start = item[4] + (end - item[2]) * item[7]
+                        item = (item[0], item[1], end, item[3], start, item[5], item[6], item[7])
+                    if item[2] - end <= JOIN:
+                        group.append(item)
+                        continue
+                    out.append(RegionLines._line_of(group))
+                    group = [item]
+                out.append(RegionLines._line_of(group))
+        return out
+
+    @staticmethod
+    def _clusters(items: list[tuple], key: int, tolerance: float) -> list[list[tuple]]:
+        """`items` sorted by `items[i][key]` and split where consecutive values differ by more than `tolerance`."""
+        out: list[list[tuple]] = []
+        for item in sorted(items, key=lambda x: x[key]):
+            if out and item[key] - out[-1][-1][key] <= tolerance:
+                out[-1].append(item)
+            else:
+                out.append([item])
+        return out
+
+    @staticmethod
+    def _line_of(group: list[tuple]) -> RegionLine:
+        points = np.array([group[0][4]] + [item[5] for item in group])
+        return RegionLine(points=points, bands=tuple(item[6] for item in group))
 
     @staticmethod
     def _majority(band: np.ndarray, bands: int) -> int:

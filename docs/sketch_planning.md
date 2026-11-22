@@ -206,13 +206,15 @@ stroke as given). At the defaults, 92.4 % of consecutive hatch strokes of one la
 ## Row builder
 
 `SketchTargetBuilder(canvas, pencil, motion, force).build(strokes)`, per stroke in the UR3 painter frame with the
-press depth d = `pencil.depth_for(F)`, F the stroke's own force `SketchStroke.force` or, when it is None, the
-builder's `force` (4 mm at 8 N):
+press depth of segment j d_j = `pencil.depth_for(F_j)`, F_j the stroke's own force of that segment
+(`SketchStroke.forces`, one per segment) or, when they are None, the builder's `force` (4 mm at 8 N):
 
 1. travel at `lift_height` to above the first point, `travel_step` per row;
 2. descend to `approach_height` (`travel_step`), then to the paper top (`approach_step`);
-3. plunge to depth d (`plunge_step`); hold `dwell_steps` rows;
-4. along each polyline segment ceil(length / `spacing`) equal rows, the last on the segment end;
+3. plunge to depth d_0 (`plunge_step`); hold `dwell_steps` rows;
+4. along each polyline segment j: where d_j differs from the last row's depth, first `FORCE_RAMP` (1 mm) along the
+   segment to depth d_j (the depth changes while the pencil moves on, `spacing` per row); then ceil(rest /
+   `spacing`) equal rows at d_j, the last on the segment end; a stroke of one force gets constant-depth rows;
 5. rise to `approach_height` (`rise_step`), then to `lift_height` (`travel_step`).
 
 Each move is split into the fewest equal rows of at most its step. Planned depth = max(0, paper top − z); the stroke
@@ -651,7 +653,7 @@ For `still_life_003` this gives 448 strokes, 26,791 rows, planned depth up to 8 
 
 ### Rule-based plans
 
-`SketchStroke.force` defaults to None and the builder presses such strokes to the depth of its own force as before:
+`SketchStroke.forces` defaults to None and the builder presses such strokes to the depth of its own force as before:
 the strokes and the `SketchPlan` arrays (`targets_burger`, `depth`, `stroke_index`, `yaw`) of the 24 targets at
 budgets 150, 300 and 450 (998,796 rows) are bitwise equal before (`d52d871`) and after the change. With per-stroke
 forces each stroke's largest planned depth equals `depth_for` of its force (largest difference 3.5e−18 m).
@@ -697,9 +699,10 @@ Files: `ur3_draw/sketch_planning/tone_goal.py` (`ToneGoalSettings`, `ToneGoal`),
       Inside it each pixel takes the force (2.5, 4, 6, 9 or 13 N) whose layer darkness is nearest to the need:
       one force per area. A force per line, from the line's own mean deficit, made neighbouring lines differ
       (dark-interior r 0.29 → 0.20 on the Vermeer target in the experiments of `runs/sketch/steps`).
-   c. `RegionLines`: the step's lines on each zone's lattice inside the region; a band border is treated like a zone
-      border (the line is cut without shortening and continues at the other force); narrow components get lines
-      along their long axis. Every line is one stroke; nothing is joined.
+   c. `RegionLines`: the step's lines on each zone's lattice inside the region; a band border cuts the lattice line
+      into pieces without shortening, and the pieces of one straight line are joined again into one stroke whose
+      segments keep their bands' forces (the force changes along the stroke, → Joined lines); lines shorter than
+      `min_line` (2 mm) are dropped; narrow components get lines along their long axis. No stroke turns.
    d. budget: `max_strokes` (4,000) counts all strokes; when a step's lines exceed what is left, its lines with the
       largest deficit are kept and the loop ends. There is no per-step cap: with caps of 2 × (remaining budget /
       steps left), spacings below 1.2 mm were widened up to 9× (experiments), and with half the steps gated to target
@@ -719,6 +722,7 @@ The plan is deterministic (two plans of `still_life_012` and of the Vermeer targ
 | `spacing_max`, `spacing_min` | 1.0 mm, 0.7 mm |
 | `forces`, `contour_force` | 2.5, 4, 6, 9, 13 N; 8 N |
 | `margin`, `detail_area`, `detail_delta`, `compare_eps`, `coverage_area` | 0.03, 4 mm², 0.03, 0.0025, 0.5 mm² |
+| `min_line` | 2 mm |
 | `max_strokes` | 4,000 |
 | zones, gaps, motion | those of `SketchSettings.default()` |
 
@@ -749,6 +753,42 @@ incremental feeding equal to a whole replay) against the old goal's replays of t
 | Vermeer (whole) | 2,272 → 1,814 | 47,554 → 41,534 | 0.925 / 0.918 → 0.924 / 0.908 | 0.612 → 0.511 |
 
 The replay measurements below and the arm copies were made with the old goal.
+
+### Joined lines
+
+A band border used to end a hatch stroke: one lattice line crossing light and dark areas was drawn as several
+strokes, each with its own plunge and rise. `RegionLines` now joins the pieces of one straight line into one stroke
+whose segments keep their forces (`SketchStroke.forces`), and the row builder changes the depth within the first
+1 mm of a segment at another force; pieces that overlap (a band's run bridging a short stretch of another band) are
+trimmed so that no stretch is drawn twice, and lines shorter than 2 mm are dropped. The level planner's and the
+optimiser's rows of still_life_012 are identical before and after the change (44,294 and 49,640 rows,
+`runs/sketch/consolidate/plan_snapshot.py`).
+
+Replays at the loop defaults (current goal), before → after (`check_loop_planner.py`; deterministic, incremental
+feeding equal to a whole replay):
+
+| Target | Strokes | Rows | Soft IoU 1 / 2 mm |
+|---|---|---|---|
+| still_life_012 | 1,338 → 431 | 31,494 → 20,910 | 0.926 / 0.889 → 0.922 / 0.882 |
+| still_life_002 | 793 → 319 | 20,292 → 15,712 | 0.931 / 0.907 → 0.928 / 0.902 |
+| Vermeer (whole) | 1,814 → 908 | 41,534 → 32,145 | 0.924 / 0.908 → 0.916 / 0.903 |
+| camera | 1,707 → 572 | 36,826 → 23,355 | 0.883 / 0.873 → 0.884 / 0.873 |
+
+The white specks where a line used to stop at a band border are gone (`runs/sketch/consolidate/p3/`).
+
+Arm, still_life_012 (`write_sketches.py --run sketch_consolidate --name still_012_p3`): 431 strokes, 20,910 rows,
+episode 71.6 s (87 s wall), peak RSS 9.3 GiB; tip error mean 1.35 mm, p95 1.56 mm; no IK non-convergence, contacts,
+speed or limit events; soft IoU replay 0.922 / 0.882, arm 0.911 / 0.877. Executed − planned depth by row
+(`runs/sketch/consolidate/depth_at_changes.py`; in-stroke rows: rows at a force change within a stroke and the two
+rows after it):
+
+| Rows | Count | p5 / median / p95 |
+|---|---|---|
+| steady (same planned depth as both neighbours) | 11,521 | −0.27 / −0.01 / +0.01 mm |
+| plunge and rise | 862 | −0.35 / −0.19 / +0.45 mm |
+| in-stroke force change | 7,054 | −0.63 / −0.18 / +0.39 mm |
+
+At 2,000 N/m the in-stroke median is −0.36 N and the p5 −1.3 N against the planned force (ISSUE-046).
 
 ### Replay measurements
 

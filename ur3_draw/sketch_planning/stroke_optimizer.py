@@ -185,7 +185,7 @@ class StrokeOptimizer:
         along = (end - start) / np.linalg.norm(end - start, axis=1)[:, None]
         frames = _Frames(origin=0.5 * (start + end), along=along, across=np.stack([-along[:, 1], along[:, 0]], axis=1))
         half = 0.5 * np.linalg.norm(end - start, axis=1)
-        force = np.array([s.builder_force if strokes.strokes[k].force is None else strokes.strokes[k].force
+        force = np.array([s.builder_force if strokes.strokes[k].forces is None else strokes.strokes[k].forces[0]
                           for k in hatch], dtype=float)
         layer_of = np.unique([strokes.strokes[k].layer for k in hatch], return_inverse=True)[1].reshape(-1)
         theta = self._project(np.stack([-half, half, np.zeros(len(hatch)), force], axis=1), frames, n,
@@ -219,7 +219,7 @@ class StrokeOptimizer:
         for row, k in enumerate(hatch):
             old = strokes.strokes[k]
             points = np.array([self._to_painter(q0[row], placement, h), self._to_painter(q1[row], placement, h)])
-            out[k] = SketchStroke(kind=old.kind, layer=old.layer, points=points, force=float(theta[row, 3]))
+            out[k] = SketchStroke(kind=old.kind, layer=old.layer, points=points, forces=(float(theta[row, 3]),))
         result = SketchStrokes(strokes=tuple(out), max_strokes=strokes.max_strokes,
                                spacing_scale=strokes.spacing_scale, dropped_contours=strokes.dropped_contours)
         scale_loss_arr = np.array(scale_losses)
@@ -261,10 +261,10 @@ class StrokeOptimizer:
         starts, ends, forces = [], [], []
         for stroke in strokes:
             q = self._to_px(stroke.points, placement, h).reshape(-1, 2)
-            force = self.settings.builder_force if stroke.force is None else stroke.force
             starts.append(q[:-1])
             ends.append(q[1:])
-            forces.append(np.full(len(q) - 1, force))
+            forces.append(np.full(len(q) - 1, self.settings.builder_force) if stroke.forces is None
+                          else np.asarray(stroke.forces, dtype=float))
         if not starts:
             return np.zeros((0, 2)), np.zeros((0, 2)), np.zeros(0)
         return np.concatenate(starts), np.concatenate(ends), np.concatenate(forces)
