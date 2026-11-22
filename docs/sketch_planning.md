@@ -170,9 +170,9 @@ Files: `ur3_draw/sketch_planning/tone_goal.py` (`ToneGoalSettings`, `ToneGoal`),
    amplified by up to 2 more where the base is dark, the extra gain fading as exp(−(detail / 0.06)²) so that strong
    edges are not amplified (→ Goal halos); times top; blurred 0.25 mm.
 3. Contours: XDoG line map (`epsilon` −0.005; the level planner's −0.01 drops the nose, the lips and strands of
-   hair) of the whole remapped target, traced and simplified as `ContourLines`; the pieces within 1 mm of the subject and
-   at least `min_contour_length` long are kept and drawn first at 8 N; direction zones (`HatchDirections`) from
-   them.
+   hair) of the whole remapped target, traced and simplified as `ContourLines`; the pieces within 1 mm of the
+   subject and at least `min_contour_length` long are kept, simplified again at the contour tolerance (0.5 mm) and
+   drawn first at 8 N; direction zones (`HatchDirections`) from them.
 4. k steps (`LoopSchedule.geometric`): scale from 3 to 0.6 mm (geometric), line spacing from 1.2 to 0.84 mm
    (linear; the mark is 0.625 mm wide), one direction per step (zone angle + 0, 25, −25, 12.5, −12.5, 20, −20, 6
    degrees, cycled), offsets in golden-ratio steps. Each step, the same procedure:
@@ -206,8 +206,9 @@ Files: `ur3_draw/sketch_planning/tone_goal.py` (`ToneGoalSettings`, `ToneGoal`),
    shortened by up to 15 % and shifted along the edge by up to 10 % of its length (seeded); a line is kept where it
    is outside the subject, at about its own offset from it (so lines of neighbouring edges do not run into each
    other at concave corners) and where the background's tone (`ToneGoal.whole`, at most one 6 N layer, fading
-   linearly to 0 at 10 mm) is at least half a 2.5 N layer; its force follows that tone every 1 mm. Thin parts (a
-   tripod's legs) get no lines of their own, and lines stop at them.
+   linearly to 0 at 10 mm) is at least half a 2.5 N layer; its force follows that tone every 1 mm in steps of 0.5 N,
+   with a vertex only where the force changes. Thin parts (a tripod's legs) get no lines of their own, and lines
+   stop at them.
 6. Order: contours, then step by step, then the backdrop, each in `StrokeOrder` from the last stroke.
 
 The plan is deterministic (two plans of each test target are equal). Planning takes 2–4 s per target.
@@ -224,7 +225,7 @@ The plan is deterministic (two plans of each test target are equal). Planning ta
 | `forces`, `contour_force` | 2.5, 4, 6 N; 8 N |
 | `margin`, `detail_area`, `detail_delta`, `compare_eps`, `coverage_area` | 0.03, 4 mm², 0.03, 0.0025, 0.5 mm² |
 | `min_line` | 2 mm |
-| `backdrop` | band 10 mm, parts ≥ 1 % of the image and ≥ 3 mm wide, outline smooth 1.5 px, tolerance 0.8 mm, edges ≥ 2.5 mm, first offset 0.6 mm, gap growth 1.3, shrink 0.92, overhang 0.15, length jitter 0.15, shift jitter 0.1, seed 7 |
+| `backdrop` | band 10 mm, parts ≥ 1 % of the image and ≥ 3 mm wide, outline smooth 1.5 px, tolerance 0.8 mm, edges ≥ 2.5 mm, first offset 0.6 mm, gap growth 1.3, shrink 0.92, overhang 0.15, length jitter 0.15, shift jitter 0.1, seed 7, force step 0.5 N |
 | `max_strokes` | 4,000 |
 | zones, gaps, motion | those of `SketchSettings.default()` |
 
@@ -270,6 +271,26 @@ for the Vermeer painting (`--original`) and camera (20×); `runs/sketch/consolid
 `image_copy_v2` targets at the defaults (replay, `runs/sketch/consolidate/any_image_sheet.py`): Vermeer 670, chelsea
 1,023, coffee 552, camera 793, astronaut 1,171, rocket 71 strokes; darkest-area layers 4.0–4.15, except chelsea 3.72
 and rocket 1.78 (a white rocket on a dark sky: its subject has almost no dark tone).
+
+### Vertices
+
+The row builder gives every polyline vertex at least one row, so vertices the drawing does not need cost arm time.
+Contour pieces were kept at their 0.25 mm clipping samples, backdrop lines had a vertex every 1 mm with continuous
+forces, and joined lines a vertex at every piece border; now contour pieces are simplified again, backdrop forces go
+in 0.5 N steps with equal neighbours merged, and a joined line has a vertex only where its band changes
+(`runs/sketch/consolidate/vertex_count.py`, replay, before → after):
+
+| Target | Vertices | Rows | Strokes | Mean darkness | Mean / largest pixel difference |
+|---|---|---|---|---|---|
+| still_life_012 | 3,124 → 1,164 | 8,666 → 7,290 | 328 → 329 | 0.0382 → 0.0382 | 0.0011 / 0.29 |
+| still_life_002 | 2,841 → 1,149 | 8,588 → 7,435 | 329 → 330 | 0.0412 → 0.0412 | 0.0011 / 0.22 |
+| Vermeer (whole) | 5,636 → 2,223 | 18,640 → 16,478 | 670 → 723 | 0.1129 → 0.1128 | 0.0186 / 0.72 |
+| camera | 6,012 → 2,465 | 22,661 → 19,355 | 793 → 730 | 0.1279 → 0.1279 | 0.0114 / 0.70 |
+
+The plans stay deterministic; the steps see a slightly different drawing after the simplified contours, so the
+paintings' later steps place some lines differently (the larger pixel differences) at the same mean tone. The level
+planner's and the optimiser's rows are unchanged (`plan_snapshot.py`). The arm measurements of Subject sketch were
+made before this change.
 
 ### Goal halos
 
