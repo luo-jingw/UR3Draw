@@ -318,6 +318,22 @@ and continuous (`speed_sheet.png`). A faster plunge and rise (2 mm per row) pres
 camera); the level planner keeps 1 / 4 / 1. The arm table of Subject sketch was measured at 1 / 4 / 1 before the
 vertex cleanup.
 
+Arm copies of the four test targets at the current defaults (`write_sketches.py --run sketch_subject_v2`,
+`data/generated/ur3/sketch_subject_v2/`, 1.5 GB; `runs/sketch/consolidate/p8/`):
+
+| Target | Strokes (backdrop) | Rows / arm time | Episode | Peak RSS | Tip error mean / p95 | Ink coverage | In-stroke depth p5 / median | Arm − replay, r |
+|---|---|---|---|---|---|---|---|---|
+| still_life_002 | 328 (135) | 5,431 / 4.5 min | 15.6 s | 3.4 GiB | 1.71 / 2.94 mm | 0.844 | −0.77 / −0.35 mm | −0.006, 0.996 |
+| still_life_012 | 333 (116) | 5,436 / 4.5 min | 15.3 s | 3.5 GiB | 1.66 / 2.83 mm | 0.859 | −0.77 / −0.34 mm | −0.006, 0.997 |
+| Vermeer (whole) | 727 (105) | 12,199 / 10.2 min | 34.4 s | 5.9 GiB | 1.81 / 3.00 mm | 0.886 | −0.81 / −0.37 mm | −0.014, 0.996 |
+| camera | 728 (150) | 13,612 / 11.3 min | 39.3 s | 6.5 GiB | 1.93 / 3.03 mm | 0.894 | −0.77 / −0.36 mm | −0.012, 0.996 |
+
+None has IK non-convergence, contacts, speed violations or limit-band entries; darkest-area layers 4.01–4.14.
+Videos (`--plain`, `--every` 5 for the still lifes, 10×, and 8 for the Vermeer painting and camera, 16×;
+`runs/sketch/consolidate/p8/video/`): 1,248 / 1,247 / 1,686 / 1,863 frames, 0.96–2.4 MB, every rebuild equal to the
+stored `paper_tone` (0 differing pixels). Replays of the six `image_copy_v2` targets (`any_image_sheet.py`,
+`runs/sketch/consolidate/p8/any_image/`): 67–1,174 strokes, 1,102–19,644 rows.
+
 ### Goal halos
 
 The first goal compressed the guided-filter base instead of the mapped tone and amplified every detail,
