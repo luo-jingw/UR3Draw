@@ -18,7 +18,7 @@ Settings of a run:
   (m, `MotionSettings.spacing`); the defaults are those of
   `SketchSettings.default()`. The planner refuses a pencil mark (2 `tip_radius`) above `--max-mark-diameter` and a
   layer spacing below `min_spacing_factor` (2) times the mark (`SketchPlanner`).
-- pencil: `configs/pencil.json` with `--tip-radius` (m) when given; the canonical file's `generation` attribute
+- pencil: `configs/pencil.json` with `--tip-radius` (m) and `--holder-stiffness` (N/m) when given; the canonical file's `generation` attribute
   records the pencil used.
 - optimisation, per job: `--optimize off` (the default: rule-based strokes, `docs/sketch_level_planner.md` → Chosen
   defaults), `on` or `off,on`. `on` draws the strokes of `StrokeOptimizer` with
@@ -422,6 +422,16 @@ def loop_motion(base: MotionSettings, args: argparse.Namespace) -> MotionSetting
     return motion
 
 
+def pencil_of(args: argparse.Namespace) -> PencilConfig:
+    """`configs/pencil.json` with `--tip-radius` and `--holder-stiffness` where given."""
+    pencil = PencilConfig.load(REPOSITORY_ROOT / PENCIL)
+    if args.tip_radius is not None:
+        pencil = dataclasses.replace(pencil, tip_radius=args.tip_radius)
+    if args.holder_stiffness is not None:
+        pencil = dataclasses.replace(pencil, holder_stiffness=args.holder_stiffness)
+    return pencil
+
+
 def jobs_of(targets: list[TargetImage], optimize: list[bool], size: float) -> list[SketchJob]:
     jobs = []
     for target in targets:
@@ -483,6 +493,7 @@ def main() -> None:
     parser.add_argument("--background-deg", type=float, default=defaults.background_deg)
     parser.add_argument("--min-zone-area", type=float, default=defaults.min_zone_area, help="m^2")
     parser.add_argument("--tip-radius", type=float, help="m; configs/pencil.json when not given")
+    parser.add_argument("--holder-stiffness", type=float, help="N/m; configs/pencil.json when not given")
     parser.add_argument("--optimize", default="off", help="comma-separated choices of off, on")
     parser.add_argument("--replay-only", action="store_true")
     parser.add_argument("--run", help="output run directory (not with --replay-only)")
@@ -510,9 +521,7 @@ def main() -> None:
     jobs = jobs_of(targets, optimize, args.size)
     by_target = {t.name: t for t in targets}
 
-    pencil = PencilConfig.load(REPOSITORY_ROOT / PENCIL)
-    if args.tip_radius is not None:
-        pencil = dataclasses.replace(pencil, tip_radius=args.tip_radius)
+    pencil = pencil_of(args)
     cell = Workcell(REPOSITORY_ROOT, BrushConfig.load(REPOSITORY_ROOT / BRUSH), pencil)
     planner: StrokePlanner
     if args.planner == "level":

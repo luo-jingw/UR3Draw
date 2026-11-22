@@ -368,6 +368,24 @@ row (1 mm, the vertical speed of the stationary plunge) and hops rise at least 1
 touched, up to 0.58 mm, and the hooks are gone. A longer depth lead made it worse (2 rows: up to 1.06 mm; 3 rows:
 1.82 mm).
 
+Without a vertical limit, hops that rise straight up in one row, move across and drop straight down in one row
+(`runs/sketch/consolidate/stiff/`, `hop_marks.py`: contact while moving during hops, along the stroke's line = a
+tail, off it = a hook) give fewer rows but worse drawing and more joint travel, because the arm cannot follow a 4–6 mm
+vertical step in one row:
+
+| still_life_012, arm | Rows | Joint travel | Hop contact along / off the line (largest depth) | Ink coverage | Arm − replay |
+|---|---|---|---|---|---|
+| 1 mm per row in z (default) | 4,686 | 43.0 rad | 0.333 / 0.078 m (0.50 mm) | 0.873 | −0.0042 |
+| no limit, hop 1 mm | 4,069 | 43.2 rad | 0.436 / 0.213 m (1.50 mm) | — | — |
+| no limit, hop 1 mm, one row held before and after | 4,733 | — | 0.405 / 0.131 m (1.24 mm) | — | — |
+| no limit, hop 3 mm | 4,069 | — | 0.074 / 0.107 m (1.02 mm) | — | — |
+| no limit, hop 3 mm, one row held before the landing | 4,401 | 52.9 rad | 0.057 / 0.030 m (0.74 mm) | 0.746 | −0.0076 |
+
+On the camera the last variant took 10,977 rows against 11,810 with 152.3 against 133.4 rad of joint travel, ink
+coverage 0.831 against 0.919 and the drawing 0.016 against 0.008 lighter than its replay (landings pressed up to
+1.22 mm shallow). The 1 mm-per-row limit is the arm's tracking, not a requirement; its cost is the depth the soft
+holder needs (→ the holder stiffness below).
+
 With the tool yaw fixed, wrist 3 turned back exactly as far as the base (20.8 rad each over the camera sketch). The
 pencil is round, so its yaw may follow the base; the base angle of a vertical tool at painter (x, y) is
 atan2(y, x) + asin(d / r) with d the UR3's d4 (fit −0.112 m, residual 0.00014 rad std); with atan2 alone wrist 3 kept
