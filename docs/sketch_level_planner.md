@@ -12,6 +12,9 @@ The arm episodes named below under `data/generated/ur3/sketch_{1500,hatchdir,hat
 image_copy,phase6,video}/` were deleted on 2026-11-22; the measurements stay as recorded, and the commands of the
 Reproduction section write the episodes again. `data/generated/ur3/sketch_deterministic/` is kept.
 
+All measurements here were made with the pencil holder at 2,000 N/m; `configs/pencil.json` now holds 4,000 N/m
+(`docs/ur3_pencil.md`), so rerunning them halves the press depths of the same forces.
+
 ## Planner
 
 ### Geometry

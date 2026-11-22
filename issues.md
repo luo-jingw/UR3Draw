@@ -1550,7 +1550,10 @@ rise the p5 over all pressed rows is −0.97 to −1.04 mm against −0.56 mm at
 moves the in-stroke median from −0.21 to −0.34 mm (`docs/sketch_planning.md` → Loop planner → Arm speed). Strokes that
 land and lift in motion (`GlideTargetBuilder`, at most 1 mm of z per row) press closer to plan: over pressed rows p5
 −0.56 to −0.59 mm, in-stroke median −0.23 to −0.26 mm, arm − replay darkness −0.004 to −0.010 (`docs/sketch_planning.md`
-→ Loop planner → Gliding strokes); rows planned in the air are still touched up to 0.58 mm at the stroke extensions.
+→ Loop planner → Gliding strokes); rows planned in the air are still touched up to 0.58 mm at the stroke extensions. The
+holder at 4,000 N/m (from 2,000) halves the depths but doubles the force a depth error means: on still_life_012 and
+camera the pressed-row p5 is −0.40 / −0.43 mm, i.e. −1.6 / −1.7 N, against −1.1 N at 2,000 N/m
+(`docs/sketch_planning.md` → Loop planner → Holder stiffness).
 
 ## Impact
 

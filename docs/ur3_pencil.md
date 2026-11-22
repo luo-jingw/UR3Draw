@@ -39,8 +39,8 @@ the pencil scene.
 | `diameter` | 0.0075 m | held diameter, a pencil's (about 7–8 mm) |
 | `length` | 0.13 m | visible length back from the tip; the body ends 80 mm behind the pinch site, where the pen and brush bodies end |
 | `rgba` | (0.93, 0.74, 0.16, 1) | yellow pencil body |
-| `holder_stiffness` | 2000 N/m | force F = 2 N per mm of press depth: 2–16 N at depths of 1–8 mm, several times the servo's depth error (section Hatch episode on the arm) |
-| `max_depth` | 0.010 m | depths above it give its force, 20 N |
+| `holder_stiffness` | 4000 N/m | force F = 4 N per mm of press depth: 2–16 N at depths of 0.5–4 mm; stiffer than the 2,000 N/m of the measurements below so that subject sketches spend fewer rows pressing in and out (`docs/sketch_planning.md` → Loop planner → Holder stiffness) |
+| `max_depth` | 0.010 m | depths above it give its force, 40 N |
 | `tip_radius` | 0.0003 m | contact disc radius; lines 0.625 mm wide on the raster |
 | `wear_coefficient` | 2500 per N per m | graphite units deposited per N of force per m of sliding |
 | `min_slide` | 1e−5 m | sliding length counted for a stationary deposit (plunge and rise) |
@@ -48,6 +48,10 @@ the pencil scene.
 | `max_darkness` | 0.85 | darkness of saturated graphite, below black (graphite sheen) |
 | `graphite_rgb` | (0.10, 0.10, 0.11) | texture colour at darkness 1 |
 | `paper_px_per_m` | 8000 | graphite raster: 0.125 mm per pixel, 2376 × 1680 px over the A4 paper |
+
+The measurements in the sections below were made with the holder at 2,000 N/m. The graphite model depends on the
+force, not the depth, so the force calibration holds at any stiffness; the depth of a given force halves at
+4,000 N/m, and a given depth error means twice the force error.
 
 `force(d)` = `holder_stiffness` · clip(d, 0, `max_depth`) (N); `depth_for(F)` = F / `holder_stiffness` for F in
 [0, 20] N.

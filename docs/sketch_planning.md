@@ -123,7 +123,8 @@ For `still_life_003` this gives 448 strokes (budget 450, spacing scale 1.98), 21
 
 `SketchTargetBuilder(canvas, pencil, motion, force).build(strokes)`, per stroke in the UR3 painter frame with the
 press depth of segment j d_j = `pencil.depth_for(F_j)`, F_j the stroke's own force of that segment
-(`SketchStroke.forces`, one per segment) or, when they are None, the builder's `force` (4 mm at 8 N):
+(`SketchStroke.forces`, one per segment) or, when they are None, the builder's `force` (2 mm at 8 N with the
+4,000 N/m holder):
 
 1. travel at `lift_height` to above the first point, `travel_step` per row;
 2. descend to `approach_height` (`travel_step`), then to the paper top (`approach_step`);
@@ -410,6 +411,30 @@ to −0.12 / +0.20 to +0.21 mm, over in-stroke rows −0.57 to −0.69 / −0.23
 layers 3.94–4.10; episodes 18.6–41.6 s, peak RSS 3.1–5.8 GiB. Replays of the six `image_copy_v2` targets
 (`runs/sketch/consolidate/p10/any_image/`): 66–1,129 strokes, 930–16,707 rows. The level planner's rows are
 unchanged (`plan_snapshot.py`).
+
+### Holder stiffness
+
+The pencil holder turns press depth into force (`configs/pencil.json`). At 2,000 N/m the forces 2.5–6 N need
+1.25–3 mm of depth, and at 1 mm of z per row most of the gliding rows only press in and out. Arm copies at the
+defaults with the holder at 2,000, 4,000 and 6,000 N/m (`write_sketches.py --holder-stiffness`,
+`data/generated/ur3/sketch_stiff/*_k*`, `runs/sketch/consolidate/stiff_table.py`, `stiff/stiffness_sheet.png`;
+force error = depth error × stiffness):
+
+| Target, stiffness | Rows / arm time | Joint travel | Depth error p5 / median (force error) | Ink coverage | Arm − replay | Arm against 2,000 N/m: r, mean darkness |
+|---|---|---|---|---|---|---|
+| still_life_012, 2,000 N/m | 4,627 / 3.9 min | 41.3 rad | −0.56 / −0.10 mm (−1.13 / −0.21 N) | 0.873 | −0.0043 | 1, 0 |
+| still_life_012, 4,000 N/m | 3,936 / 3.3 min | 36.0 rad | −0.40 / −0.11 mm (−1.61 / −0.43 N) | 0.795 | −0.0059 | 0.9989, −0.0028 |
+| still_life_012, 6,000 N/m | 3,855 / 3.2 min | 34.9 rad | −0.34 / −0.09 mm (−2.03 / −0.51 N) | 0.768 | −0.0069 | 0.9977, −0.0041 |
+| camera, 2,000 N/m | 11,769 / 9.8 min | 128.4 rad | −0.56 / −0.05 mm (−1.13 / −0.10 N) | 0.917 | −0.0086 | 1, 0 |
+| camera, 4,000 N/m | 10,303 / 8.6 min | 117.4 rad | −0.43 / −0.05 mm (−1.73 / −0.21 N) | 0.863 | −0.0124 | 0.9991, −0.0055 |
+| camera, 6,000 N/m | 10,029 / 8.4 min | 115.2 rad | −0.38 / −0.05 mm (−2.26 / −0.28 N) | 0.842 | −0.0153 | 0.9972, −0.0089 |
+
+No run has IK non-convergence, contacts, speed violations or limit-band entries; tip error 1.6–2.0 / 2.8–3.0 mm
+(mean / p95) at every stiffness. A stiffer holder needs less depth, so fewer rows and less joint travel, but the
+arm's depth error (−0.34 to −0.56 mm p5) becomes a larger force error and the drawing lighter. 4,000 N/m takes
+12–15 % fewer rows and 9–13 % less joint travel than 2,000 N/m for a drawing 5–8 % lighter; 6,000 N/m saves only 2–3
+% more rows at more loss. The holder is 4,000 N/m (`configs/pencil.json`); the level planner's measurements were made
+at 2,000 N/m (`docs/sketch_level_planner.md`).
 
 ### Goal halos
 

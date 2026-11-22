@@ -3,7 +3,7 @@
   "diameter": 0.0075,
   "length": 0.13,
   "rgba": [0.93, 0.74, 0.16, 1.0],
-  "holder_stiffness": 2000.0,
+  "holder_stiffness": 4000.0,
   "max_depth": 0.01,
   "tip_radius": 0.0003,
   "wear_coefficient": 2500.0,
