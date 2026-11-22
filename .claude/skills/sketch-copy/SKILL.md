@@ -1,12 +1,12 @@
 ---
 name: sketch-copy
-description: Copy an image (photo, painting, rendered still life) as a pencil sketch with the simulated UR3 arm and make the video — 临摹素描、铅笔临摹任意图片、出临摹视频。Covers source licence, target set, replay check, arm run, video with the original and the speed badge, and records. Not for changing the sketch planner itself (use plan / work).
+description: Copy an image (photo, painting, rendered still life) as a pencil sketch of its subject with the simulated UR3 arm and make the video — 临摹素描、铅笔临摹任意图片、选主体、出临摹视频。Covers source licence, target set, subject masks (SAM 2 proposals + agent review), replay check, arm run, video, and records. Not for changing the sketch planner itself (use plan / work).
 ---
 
 # Trigger
 
-Use when asked to sketch-copy one or more images with the pencil, re-run a copy at other settings, or make or refresh
-copy videos for a page or report.
+Use when asked to sketch-copy one or more images with the pencil, re-run a copy at other settings, select or redo a
+target's subject, or make or refresh copy videos for a page or report.
 
 Do not use for changes to the planner, the pencil model or the metrics: those are `plan` / `work` tasks. If a copy
 shows a planner problem, record it in `issues.md` and report it.
@@ -14,9 +14,10 @@ shows a planner problem, record it in `issues.md` and report it.
 # Inputs
 
 Read first:
-- `PROJECT.md`: licences, data directories, RAM and GPU notes for sketch runs, the BURGER ffmpeg binary;
-- `docs/sketch_planning.md`: the current defaults (Defaults, Chosen defaults) and the latest measurement section;
-- `docs/sketch_targets.md`: image-file targets and target sets.
+- `PROJECT.md`: licences, data directories, RAM and GPU notes for sketch runs, the `segment` dependency group;
+- `docs/sketch_planning.md` → Loop planner (Flow, Defaults, Subject sketch: the current defaults and the latest
+  measurements);
+- `docs/sketch_targets.md` → Image files, Subjects.
 
 # Procedure
 
@@ -31,29 +32,47 @@ Read first:
 
 ## 2. Target set
 
-- Load with `ImageFileTarget.load(path, 512)` (centred square crop, Pillow luminance) and save a new set with
-  `TargetSet(data/sketch_targets).save(<set>, targets)`; `save` refuses an existing name. Copy
-  `runs/sketch/image_copy/make_targets.py` as the pattern for a new set script; it prints crop box, mean darkness and
-  tone bands.
-- Note the crop: portrait or landscape images lose their top/bottom or sides.
+- Load whole images with `ImageFileTarget.load(path, 512, FULL)` (aspect ratio kept, longer side 512 px, Pillow
+  luminance) and save a new set with `TargetSet(data/sketch_targets).save(<set>, targets)`; `save` refuses an
+  existing name. `runs/sketch/image_copy/make_targets_v2.py` is the pattern for a new set script.
 
-## 3. Replay before the arm
+## 3. Subject masks
+
+The loop planner draws only a target's subject and refuses a target without one.
 
 ```bash
-OMP_NUM_THREADS=2 .venv/bin/python scripts/write_sketches.py --target-set <set> [--targets a,b] --replay-only \
+uv sync --extra segment                     # once: torch, torchvision, sam2 (GPU)
+.venv/bin/python scripts/segment_subjects.py propose --target-set <set> [--targets a,b]
+# review: writes data/sketch_targets/<set>/subject_review.json
+.venv/bin/python scripts/segment_subjects.py apply --target-set <set>
+```
+
+- Review with an agent (a subagent given the overlays `data/sketch_targets/<set>/proposals/<target>.png`, the image
+  sizes and the record format of `docs/sketch_targets.md` → Subjects). Rules to give it: the subject is the main
+  motif with everything attached or held (clothing, hair, a camera with its tripod) and, for still lifes, the cast
+  shadows on the table; sky, ground, walls, distant buildings and backdrops are background; a part no proposal
+  covers gets a label-1 point prompt in image pixels on the part's middle, one per separate part; an unwanted region
+  inside a selected proposal gets a label-0 point.
+- Look at `proposals/subjects.png` after `apply`; redo the review for a target whose subject misses or adds a part.
+
+## 4. Replay before the arm
+
+```bash
+OMP_NUM_THREADS=4 .venv/bin/python scripts/write_sketches.py --target-set <set> [--targets a,b] --replay-only \
     --obs-dir runs/sketch/<run>/replay
 ```
 
 Check per target in `episodes.jsonl` and `png/*_replay.png`:
-- strokes and spacing scale: scale 1.0 means the hatching reached the minimum gap; above 1 the stroke budget
-  binds and the drawing is lighter. Raise `--max-strokes` when a darker copy is wanted;
-- blurred MAE / correlation at 2 mm, drawn mean against the target mean;
-- the replay image itself (look at it): contours present, hatch directions following the outlines, no mesh.
+- strokes, `backdrop_strokes`, rows (an arm copy holds about 0.4 GiB of RSS per 1,000 rows);
+- `layers`: the mean over the subject's darkest goal pixels should be about the planner's `dark_layers` (4);
+- the replay image itself (look at it): subject drawn, background white with backdrop lines along the outline,
+  contours present, no white rims beside shadows.
+- The soft IoU and r in the summary compare with the whole target, background included: they do not measure a
+  subject sketch.
 
-## 4. Arm run
+## 5. Arm run
 
-- Check `nvidia-smi` and free RAM first. Never stop other users' processes. Arm runs hold roughly 0.4 GiB of RSS
-  per 1,000 rows (see `PROJECT.md`); run the largest copies alone.
+- Check `nvidia-smi` and free RAM first. Never stop other users' processes. Run one copy at a time.
 - Run:
 
 ```bash
@@ -61,40 +80,43 @@ MUJOCO_GL=egl OMP_NUM_THREADS=4 .venv/bin/python scripts/write_sketches.py --tar
     --run <run> --name <name> --obs-dir runs/sketch/<run>/arm_<name>
 ```
 
-- Check in `episodes.jsonl`: no IK non-convergence, contacts or limit violations (`metrics`), the arm − replay MAE
-  gap (a few hundredths is expected; larger needs a look), tip error.
+- Check in `episodes.jsonl`: no IK non-convergence, contacts or limit violations (`metrics`), tip error,
+  `in_stroke_depth` (force changes along strokes; ISSUE-046), and arm against replay: blur both `png/*_replay.png`
+  and `png/*_arm.png` by 2 mm (16 px) and compare (r about 0.998 with the arm a few thousandths lighter is the
+  current state).
 - Do not start `pkill -f` with a pattern that also matches the calling shell; stop runs by PID.
 
-## 5. Video
+## 6. Video
 
 ```bash
 MUJOCO_GL=egl .venv/bin/python scripts/sketch_episode_video.py data/generated/ur3/<run>/<name>.canonical.h5 ep_0 \
-    "<title>" "<subtitle: method, strokes used, box size>" runs/sketch/<run>/video/<name>.mp4 --every <k> \
-    [--original <image file of an image-file target>]
-.venv/bin/python scripts/video_speed_badge.py runs/sketch/<run>/video/<name>.mp4 <deck media>/<name>.mp4 <speed>
+    "<title>" "<subtitle: subject sketch, strokes used incl. backdrop, rows>" runs/sketch/<run>/video/<name>.mp4 \
+    --every <k> --plain [--original <image file of an image-file target>]
 ```
 
-- Choose `--every` so the video lasts about 30–50 s; the speed is every × 40 fps / 20 Hz (e.g. 20 → 40×). Put that
-  speed on the badge.
+- Choose `--every` so the video lasts about 30–80 s; the speed is every × 2 (20 Hz recorded, 40 fps), and the
+  script writes it into the header. `scripts/video_speed_badge.py` adds a speed badge where a page needs one.
 - Required checks in the script's JSON line: `rebuilt_vs_stored_differing_px` 0 and `score_gap_to_stored` 0. Look at
   `<name>.last.png`.
-- The subtitle states what the episode used (strokes used, not only the budget).
 
-## 6. Records
+## 7. Records
 
-- Measurements go to `docs/sketch_planning.md` (settings, commands, raw numbers, run directories); new data
-  directories and their sizes to `PROJECT.md`; observed problems to `issues.md`.
+- Measurements go to `docs/sketch_planning.md` → Loop planner (settings, commands, raw numbers, run directories); new
+  data directories and their sizes to `PROJECT.md`; observed problems to `issues.md`; figures for the user into
+  `runs/sketch/<run>/`, indexed in `runs/sketch/EXPERIMENTS.md`.
 - Commit in English, describing what and why; no agent attribution; do not push unless asked.
 
 # Stop Conditions
 
 - The image's licence is unknown or forbids use.
+- What the subject is cannot be decided from the image and the request (e.g. several equal motifs): ask.
 - GPU or RAM is not free enough for the run.
 - The rebuilt video tone differs from the stored episode, or the arm reports IK failures, contacts or limit
   violations: report with the numbers instead of publishing the video.
 
 # Completion
 
-- Target set and source record on disk; replay and arm `episodes.jsonl`; video with badge; records committed.
-- Report per target: strokes, rows, replay and arm MAE / r at 2 mm, drawn mean against target mean, video speed and
-  where the files are.
+- Target set, source record and subject masks with their review on disk; replay and arm `episodes.jsonl`; video;
+  records committed.
+- Report per target: strokes (backdrop), rows, darkest-area layers, arm time and peak RSS, arm against replay,
+  in-stroke depth, video speed and where the files are.

@@ -424,9 +424,9 @@ the largest difference between the rebuilt box scores and the stored `blurred_sc
 
 Per frame the drawing is blurred once (panel and live score); the target is blurred once per video; the live score
 is the MAE and Pearson r of the two blurred images (the formulas of `BlurredTone.compare`, without SSIM). Measured on
-`still_life_002` of `data/generated/ur3/sketch_hatchdir4/` (32,264 rows, `--every 20`, 1,775 frames): 284 s before
-this (three blurs and an SSIM per frame) and 128 s after, with byte-identical video files (same MD5); the remaining
-time is mostly that blur, the panel resizes and the ink rebuild (`runs/sketch/profile/video_after.prof`).
+`still_life_002` of the level planner's arm copies at its defaults (32,264 rows, `--every 20`, 1,775 frames): 284 s
+before this (three blurs and an SSIM per frame) and 128 s after, with byte-identical video files (same MD5); the
+remaining time is mostly that blur, the panel resizes and the ink rebuild (`runs/sketch/profile/video_after.prof`).
 
 `--plain` drops the blurred row and the live score and shows the drawing and the target (or original) as two 520 px
 panels: 79–86 s for the three `sketch_hatchdir4` copies, three processes at once

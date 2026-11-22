@@ -8,6 +8,10 @@ the loop planner (`docs/sketch_planning.md` → Loop planner), which uses the co
 Planner section below. Interfaces, the row builder and the episode scripts are in `docs/sketch_planning.md`; this file
 holds the level planner's design, defaults and measurements.
 
+The arm episodes named below under `data/generated/ur3/sketch_{1500,hatchdir,hatchdir2,hatchdir3,hatchdir4,
+image_copy,phase6,video}/` were deleted on 2026-11-22; the measurements stay as recorded, and the commands of the
+Reproduction section write the episodes again. `data/generated/ur3/sketch_deterministic/` is kept.
+
 ## Planner
 
 ### Geometry
