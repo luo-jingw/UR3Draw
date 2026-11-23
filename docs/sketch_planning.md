@@ -444,19 +444,23 @@ at 2,000 N/m (`docs/sketch_level_planner.md`).
 
 The loop planner of commit 6fdc38e drew the whole image (no subject masks, forces up to 13 N, spacing 1.0 → 0.7 mm,
 1 mm per row, stationary plunge). Arm copies of the same targets with that commit (a worktree at 6fdc38e run with
-`PYTHONPATH` set to it, `--planner loop`, `data/generated/ur3/sketch_presam/`, 2.7 GB) and at the current defaults
-(`sketch_subject_v5`; logs, videos with speed badges in `runs/sketch/consolidate/p11/launch/` and `p11/rocket/`):
+`PYTHONPATH` set to it, `--planner loop`, `data/generated/ur3/sketch_presam/`, 6.7 GB) and at the current defaults
+(`sketch_subject_v5`; logs, videos with speed badges in `runs/sketch/consolidate/p11/{launch,rocket,museum}/`):
 
 | Target, version | Strokes | Rows / arm time | Joint travel | Tip error mean | Arm − replay, r | Episode / peak RSS |
 |---|---|---|---|---|---|---|
 | `launch_v1` apollo_11_launch, whole image | 1,034 | 31,462 / 26.2 min | 276.5 rad | 1.38 mm | −0.0108, 0.9924 | 295 s / 13.2 GiB |
 | `launch_v1` apollo_11_launch, subject (plume and rocket, 20 % of the image) | 287 (58 backdrop) | 3,721 / 3.1 min | 39.4 rad | 1.89 mm | −0.0065, 0.9962 | 30 s / 2.8 GiB |
+| `museum_v2` gemini_capsule, whole image | 2,221 | 44,431 / 37.0 min | 389.2 rad | 1.33 mm | −0.0232, 0.9950 | 139 s / 18.1 GiB |
+| `museum_v2` gemini_capsule, subject (19 % of the image) | 380 (106 backdrop) | 4,176 / 3.5 min | 38.7 rad | 1.65 mm | −0.0091, 0.9960 | 23 s / 2.9 GiB |
+| `museum_v1` apollo_capsule, whole image | 2,654 | 51,565 / 43.0 min | 444.1 rad | 1.31 mm | −0.0252, 0.9947 | 161 s / 20.8 GiB |
+| `museum_v1` apollo_capsule, subject (23 % of the image) | 424 (129 backdrop) | 4,754 / 4.0 min | 43.9 rad | 1.69 mm | −0.0100, 0.9953 | 27 s / 3.1 GiB |
 | `image_copy_v2` rocket, whole image | 1,462 | 34,378 / 28.6 min | — | — | — | — |
 | `image_copy_v2` rocket, subject (3 % of the image) | 69 (42 backdrop) | 774 / 0.6 min | — | — | — | — |
 
 No run has IK non-convergence, contacts, speed violations or limit-band entries; every video rebuild equals the
 stored `paper_tone`. A dark sky fills the whole-image copies with layered hatching; the subject sketches leave it
-white.
+white. Drawing the subject takes 9–17 % of the whole-image rows and joint travel on the two museum photographs.
 
 ### Goal halos
 
