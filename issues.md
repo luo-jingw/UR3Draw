@@ -1617,3 +1617,36 @@ Light steps at wider spacing or a lighter force (2 N, with the arm's force error
 per goal bin and the arm's pen-down coverage at that force.
 
 ## Resolution
+
+# ISSUE-050
+
+Status: open
+
+Area: pencil layer model (`ur3_draw/sketch_planning/pencil_layer.py`, `configs/pencil_layers.json`)
+
+## Observation
+
+The planner's layer model scales the single-line cross integrals to the 8 N hatch calibration. One 6 N layer at 1.2 mm
+matches the single-line integral to 0.6 %, but the 8 N layers at 1–4 mm come out 3.4 % (HB), 4.2 % (2B) and 5.7 %
+(4B) below the 8 N single-line integral, so the scaled table reads 3–5 % low for one layer and 2–3 % low for four
+(`docs/ur3_pencil.md` → Grades; `runs/sketch/grades/logs/grade_report.log`). The constant `LINE_INTEGRAL_8N` = 0.1975
+mm in `pencil_layer.py` has no recorded derivation; the probe gives 0.19791 mm.
+
+## Impact
+
+The goal's ceiling and the force bands are set from slightly low layer darkness; larger for the softer grades.
+
+## Evidence
+
+`scripts/probe_pencil.py --grade {HB,2B,4B}` stack and hatch outputs under `runs/sketch/grades/`.
+
+## Hypotheses
+
+Neighbouring lines of a field overlap their soft edges, so a field saturates sooner than separate lines.
+
+## Next Experiment
+
+Compare the field darkness against the sum of its lines' integrals as a function of spacing, per grade.
+
+## Resolution
+

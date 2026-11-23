@@ -114,7 +114,7 @@ Constraints checked against the goal:
   `PencilTip` and `PencilTray`.
 - Station placement: `configs/stations.json`.
 - Photometric calibration of each camera mode: `configs/paper_view.json`.
-- Episode rows across segments: `SegmentRunner` (`ur3_draw/runtime/segment_runner.py`).
+- Episode rows across segments: `SegmentRunner` (`ur3_draw/runtime/episode_runner.py`).
 - Glyph adjustment records: `<run>/adjustments/<font>_<char>_r<round>.json`, written by the agent or `AutoCorrection`,
   read by `GlyphPlanner`.
 
@@ -200,11 +200,11 @@ class ToolEvent:
     after_stroke: int; kind: str  # "sharpen" | "exchange"
     grade: str | None             # the grade taken at an exchange
 
-# ur3_draw/runtime/segment_runner.py
+# ur3_draw/runtime/episode_runner.py
 class SegmentRunner:
-    def start(self, first_target_world: np.ndarray, yaw: float) -> None: ...
-    def run(self, targets_world: np.ndarray, yaw: np.ndarray) -> SegmentMetrics: ...
-    def episode(self) -> tuple[Episode, EpisodeMetrics]: ...
+    def run(self, targets: np.ndarray, yaw_offset: np.ndarray) -> None: ...  # BURGER frame, the next segment
+    def rows(self) -> int: ...
+    def finish(self, source: TargetSource, index: int) -> tuple[Episode, EpisodeMetrics]: ...
 
 # ur3_draw/runtime/paper_view.py
 class PaperView:
@@ -252,9 +252,9 @@ layer darkness is nearest to the need) → lines grouped by grade → `ToolEvent
 tool event into a hop to the station, `dwell_rows` at it and a hop back. At run time `PencilInk` sees the dwell and
 sharpens or swaps; the tip site moves with the length, so IK keeps the tip on the paper.
 
-Camera loop: `ArmCameraSource.add(strokes)` → rows → `SegmentRunner.run` → survey rows (to the survey pose, settle) →
-render the feedback camera → `PaperView.darkness` → `drawn` returns it at the next step. After the plan,
-`SegmentRunner.episode()` is the episode; with `ReplaySource` the flow is today's.
+Camera loop: `ArmCameraSource.add(plan)` → `SegmentRunner.run` of the plan's rows → survey rows (to the survey pose,
+settle) → render the feedback camera → `PaperView.darkness` → `drawn` returns it at the next step. After the plan,
+`SegmentRunner.finish` gives the episode; with `ReplaySource` the flow is today's.
 
 # Code Mapping
 
@@ -277,7 +277,7 @@ render the feedback camera → `PaperView.darkness` → `drawn` returns it at th
 | loop planner | `ur3_draw/sketch_planning/loop_planner.py`, `ur3_draw/sketch_planning/force_regions.py` |
 | tool events | `ur3_draw/sketch_planning/tool_events.py` (new), `ur3_draw/sketch_planning/sketch_planner.py` (`SketchStrokes.events`) |
 | rows | `ur3_draw/sketch_planning/glide_target_builder.py` |
-| segmented runner | `ur3_draw/runtime/segment_runner.py` (new) |
+| segmented runner | `ur3_draw/runtime/episode_runner.py` |
 | paper view | `ur3_draw/runtime/paper_view.py` (new), `configs/paper_view.json` (new), `scripts/check_paper_view.py` (new), `docs/paper_view.md` (new) |
 | camera source | `ur3_draw/sketch_planning/camera_source.py` (new) |
 | episode script | `scripts/write_sketches.py`, `ur3_draw/sketch_planning/sketch_episode.py` |
@@ -304,11 +304,12 @@ Segmented episode runner.
 
 ### Files
 
-`ur3_draw/runtime/segment_runner.py`, `docs/ur3_generator.md`.
+`ur3_draw/runtime/episode_runner.py` (`SegmentRunner` beside `EpisodeRunner`, which becomes one segment),
+`docs/ur3_generator.md`.
 
 ### Structures
 
-`SegmentRunner`, `SegmentMetrics`.
+`SegmentRunner`; `EpisodeRecord` with growing buffers.
 
 ### Affected Modules
 
@@ -325,7 +326,7 @@ observation arrays, ink arrays and metrics (max |difference|).
 
 ## Phase 2
 
-Phase Status: active
+Phase Status: completed
 
 Round: 1
 
@@ -335,8 +336,8 @@ Pencil grades HB, 2B, 4B: parameters with provenance, deposit per grade, layer t
 
 ### Files
 
-`ur3_draw/config/pencil_grade.py`, `configs/pencil_grades.json`, `ur3_draw/pencil/graphite_canvas.py`,
-`ur3_draw/runtime/pencil_ink.py`, `configs/pencil_layers.json`, `scripts/probe_pencil.py`, `docs/ur3_pencil.md`.
+`ur3_draw/config/pencil_grade.py` (`PencilGrade.apply` turns today's pencil config into a grade's),
+`configs/pencil_grades.json`, `configs/pencil_layers.json`, `scripts/probe_pencil.py`, `docs/ur3_pencil.md`.
 
 ### Structures
 
