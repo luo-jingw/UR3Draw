@@ -19,8 +19,9 @@ Plan Status: approved
 - Loop feedback: each loop step reads the drawing from the planner's own `PencilInk` replay of the planned rows
   (`LoopPlanner._feed`, `_drawn_on_grid`): ideal tracking and the exact graphite raster, before any arm motion. The arm
   runs only after the plan is complete; `EpisodeRunner.run` takes the whole row sequence at once.
-- Cameras: `cam_high` (D435i, recorded at 640 × 360 on the real rig, vertical FOV 42.6°, about 0.73 m from the paper:
-  about 1.6 mm of paper per pixel) and the right wrist D405 (`right/wrist_cam`, vertical FOV 70.9°, on the tool).
+- Cameras: `cam_high` (D435i, recorded at 640 × 360 on the real rig, vertical FOV 42.6°, its lens 0.97 m from the
+  drawing box: 2.9 × 2.0 mm of paper per pixel at 640 × 360, 0.96 × 0.66 mm at 1920 × 1080) and the right wrist D405
+  (`right/wrist_cam`, vertical FOV 70.9°, on the tool).
   The paper is A4 (297 × 210 mm) centred at painter (0.295, 0) m; sketches use a 10 cm box at its centre.
 
 ## Problem
@@ -39,8 +40,8 @@ Plan Status: approved
 - G1, brush planning assisted by an agent: a per-stroke adjustment record (entry and exit technique, offsets of the
   median along its normal, width scale, head and tail extension) that an agent session writes after viewing a glyph's
   ink and diagnostics and the style of its font, applied by code, so that each stroke gets the brush technique of the
-  style. Fonts: 瘦金体 (Slender Gold) and 正楷 (regular Kai, the `makemeahanzi` source, Arphic Kai). Observed per round
-  on a small character set per font: IoU, precision, recall, width error and the entry / exit kinds against the
+  style. Font: 正楷 (regular Kai, the `makemeahanzi` source, Arphic Kai). Observed per round on a small character
+  set: IoU, precision, recall, width error and the entry / exit kinds against the
   font's outline, for the agent, the unrefined plan and an automatic correction from the same diagnostics; rounds under
   ideal replay, the last round on the arm.
 - G2, pencil grades: HB, 2B and 4B as graphite parameter sets with stated provenance, per-grade layer tables from
@@ -75,8 +76,7 @@ Constraints checked against the goal:
 2. Wear rate (G3): a stated parameter (`dull_rate`), an assumption until measured.
 3. Feedback camera (G4): `cam_high` (the top D435i) at 1920 × 1080, a mode of the real camera; the arm leaves its view
    before each image.
-4. Fonts of G1: 瘦金体 from a font with an open licence found by a search (none is among the sources yet) and 正楷 from
-   `makemeahanzi`; a small character set per font.
+4. Font of G1: 正楷 from `makemeahanzi`. 瘦金体 is left out: no font with an open licence exists (ISSUE-051).
 5. Flow first: each part first runs end to end with simple choices; optimisation follows separately.
 
 # Structure
@@ -85,7 +85,6 @@ Constraints checked against the goal:
 
 - Brush refinement: stroke adjustment (record and application), glyph diagnostics (per-stroke errors and the overlay
   the agent reads), refinement script (rounds, agent and automatic modes).
-- Glyph sources: a 瘦金体 font source registered against the Make Me a Hanzi strokes like the other fonts.
 - Pencil grades: grade parameter sets, graphite deposit per grade, per-grade layer tables, probe per grade.
 - Pencil tip and stations: tip state (grade, radius, length), wear and sharpening rules, scene stations (tray slots
   with pencils lying beside the paper, sharpening area), dwell detection at the stations in the runtime ink.
@@ -208,8 +207,10 @@ class SegmentRunner:
 
 # ur3_draw/runtime/paper_view.py
 class PaperView:
-    def __init__(self, camera: str, size: tuple[int, int], calibration: PhotometricMap) -> None: ...
+    def __init__(self, camera: str, size: tuple[int, int], calibration: PhotometricMap,
+                 paper_shape: tuple[int, int]) -> None: ...
     def corners(self, image: np.ndarray) -> np.ndarray: ...        # (4, 2) px, detected
+    def homography(self, corners: np.ndarray) -> ProjectiveTransform: ...
     def rectify(self, image: np.ndarray, box: SketchBox) -> np.ndarray: ...  # grey on the box grid
     def darkness(self, image: np.ndarray, box: SketchBox) -> np.ndarray: ...
 
@@ -219,7 +220,7 @@ class ArmCameraSource:  # DrawingSource: rows of the new strokes and tool events
 
 ## Inputs
 
-- Brush: glyphs of `makemeahanzi` and of the 瘦金体 source, the brush configs, adjustment records.
+- Brush: glyphs of `makemeahanzi`, the brush configs, adjustment records.
 - Pencil: `configs/pencil.json` (holder, geometry), `configs/pencil_grades.json`, `configs/pencil_layers.json`,
   `configs/stations.json`, `configs/paper_view.json`; the sketch target sets.
 
@@ -266,7 +267,6 @@ settle) → render the feedback camera → `PaperView.darkness` → `drawn` retu
 | glyph planner | `ur3_draw/brush_planning/glyph_planner.py` |
 | glyph diagnostics, automatic correction | `draw_metrics/glyph_diagnostics.py` (new) |
 | refinement rounds | `scripts/refine_glyphs.py` (new) |
-| 瘦金体 source | `glyph_sources/font_catalog.py`, `docs/glyph_sources.md` |
 | grades | `ur3_draw/config/pencil_grade.py` (new), `configs/pencil_grades.json` (new) |
 | graphite deposit | `ur3_draw/pencil/graphite_canvas.py` |
 | tip state | `ur3_draw/pencil/pencil_tip.py` (new) |
@@ -390,7 +390,7 @@ IoU, precision, recall, width error per round; the overlays.
 
 ## Phase 4
 
-Phase Status: active
+Phase Status: completed
 
 Round: 1
 
@@ -492,8 +492,8 @@ Round: 2
 
 ### Goal
 
-Agent-assisted rounds on 瘦金体 and 正楷 characters (technique and geometry per stroke) and the arm run of the
-last round.
+Agent-assisted rounds on 正楷 characters (technique and geometry per stroke) and the arm run of the last round;
+the stroke index passed explicitly from `BrushTargetBuilder` to the adjustment (ISSUE-052).
 
 ### Files
 
@@ -509,7 +509,7 @@ Brush refinement.
 
 ### Dependencies
 
-Phases 3 and 11.
+Phase 3.
 
 ### Observation
 
@@ -580,7 +580,10 @@ Phases 1, 4, 5, 8 (`scripts/write_sketches.py`).
 
 ### Observation
 
-Closed-loop arm copies of the four test targets against replay-fed copies: rows including survey moves, strokes, tone
+The feedback view needs its own 1920 × 1080 context (the base scene's offscreen buffer is 1280 × 720; about 350 MiB),
+a texture upload before each survey render, and the survey pose of `docs/paper_view.md` (corner detection fails when
+the arm touches the paper outline in the image). Closed-loop arm copies of the four test targets against replay-fed
+copies: rows including survey moves, strokes, tone
 (blurred r and mean darkness against the target's goal), and the darkness the loop saw against `paper_tone` per step.
 
 ## Phase 10
@@ -612,34 +615,3 @@ Phases 7, 9.
 ### Observation
 
 Docs hold the measured tables of every phase; open problems in `issues.md`.
-
-## Phase 11
-
-Phase Status: blocked
-
-Round: 1
-
-### Goal
-
-A 瘦金体 glyph source: an open-licence font found by a search, registered against the Make Me a Hanzi strokes.
-
-### Files
-
-`glyph_sources/font_catalog.py`, `docs/glyph_sources.md`.
-
-### Structures
-
-None new (a `FontSpec` entry).
-
-### Affected Modules
-
-Glyph sources.
-
-### Dependencies
-
-None. Stops if no font with an open licence is found.
-
-### Observation
-
-Licence and SHA-256 of the font; registration report (glyphs registered, flagged) on the 3,755 common characters; an
-overlay sheet of a few characters.
