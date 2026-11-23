@@ -36,11 +36,13 @@ from ur3_draw.config.brush_config import BrushConfig
 from ur3_draw.config.canvas_config import CanvasConfig
 from ur3_draw.config.pen_config import PenConfig
 from ur3_draw.config.pencil_config import PencilConfig
+from ur3_draw.config.station_config import StationLayout
 from ur3_draw.pencil.graphite_canvas import GraphiteCanvas
 from ur3_draw.scene.arm_index import ArmIndex, build_arm_index
 from ur3_draw.scene.brush_spec import BrushSpecBuilder, tuft_geom_name
 from ur3_draw.scene.pen_spec import PenSpecBuilder
 from ur3_draw.scene.sheet_spec import PAPER_TEXTURE, SheetSpecBuilder, paper_texture_size
+from ur3_draw.scene.station_spec import StationSpecBuilder
 from ur3_draw.scene.workcell_layout import WorkcellLayout
 from ur3_draw.scene.workcell_spec import WorkcellSpecBuilder
 
@@ -67,6 +69,7 @@ class DrawingScene:
     paper_texture_id: int  # texture "paper_ink"; -1 in the pen scene
     tuft_geom_id: int  # geom "<arm>/brush_tuft"; -1 in the pen and pencil scenes
     pencil_geom_id: int  # geom "<arm>/pen" of the pencil scene; -1 in the pen and brush scenes
+    slot_geom_ids: tuple[int, ...] = ()  # pencil scene with stations: geoms "station_slot_<i>" in slot order
 
 
 class SceneFactory:
@@ -112,8 +115,9 @@ class SceneFactory:
                             paper_texture_id=model.texture(PAPER_TEXTURE).id,
                             tuft_geom_id=model.geom(tuft_geom_name(DRAWING_ARM)).id, pencil_geom_id=-1)
 
-    def pencil_scene(self, canvas: CanvasConfig, pencil: PencilConfig) -> DrawingScene:
-        """Pencil tool; the paper texture size follows the `GraphiteCanvas` over the paper."""
+    def pencil_scene(self, canvas: CanvasConfig, pencil: PencilConfig, stations: StationLayout | None) -> DrawingScene:
+        """Pencil tool; the paper texture size follows the `GraphiteCanvas` over the paper; with `stations`, the tray
+        and the sharpening area beside the paper (`StationSpecBuilder`)."""
         self._check_arm(canvas)
         spec = self._workcell_spec()
         PenSpecBuilder(DRAWING_ARM, PenConfig(tip_offset=pencil.tip_offset, diameter=pencil.diameter,
@@ -122,10 +126,15 @@ class SceneFactory:
         graphite = GraphiteCanvas(base[:2] + np.asarray(canvas.paper.centre_xy), np.asarray(canvas.paper.size_xy),
                                   pencil.paper_px_per_m, pencil)
         SheetSpecBuilder(canvas, base).add_textured_paper(spec, paper_texture_size(graphite.shape))
+        slot_names: tuple[str, ...] = ()
+        if stations is not None:
+            table_top = float(base[2]) + canvas.canvas_map.paper_top_z - canvas.paper.thickness
+            slot_names = StationSpecBuilder(stations, base, table_top, pencil).apply(spec)
         model = self._compile_drawing(spec)
         return DrawingScene(arm_scene=self._index(model, pencil.diameter), ink_geom_ids=np.zeros(0, dtype=np.int64),
                             canvas=canvas, paper_texture_id=model.texture(PAPER_TEXTURE).id, tuft_geom_id=-1,
-                            pencil_geom_id=model.geom(PENCIL_GEOM).id)
+                            pencil_geom_id=model.geom(PENCIL_GEOM).id,
+                            slot_geom_ids=tuple(model.geom(name).id for name in slot_names))
 
     @staticmethod
     def _check_arm(canvas: CanvasConfig) -> None:

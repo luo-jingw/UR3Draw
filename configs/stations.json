@@ -1,0 +1,14 @@
+{
+  "slots": [
+    {"centre_xy": [0.255, 0.15], "grade": "HB", "rgba": [0.93, 0.74, 0.16, 1.0]},
+    {"centre_xy": [0.295, 0.15], "grade": "2B", "rgba": [0.2, 0.45, 0.75, 1.0]},
+    {"centre_xy": [0.335, 0.15], "grade": "4B", "rgba": [0.15, 0.15, 0.17, 1.0]}
+  ],
+  "slot_radius": 0.008,
+  "tray_top_z": -0.0185,
+  "sharpener_xy": [0.295, -0.15],
+  "sharpener_radius": 0.015,
+  "sharpener_top_z": -0.0105,
+  "z_tolerance": 0.003,
+  "dwell_rows": 5
+}

@@ -10,7 +10,8 @@ the post-step tip (the yaw is not used: the pencil is round and vertical):
    at a step boundary).
 2. Each pressed sub-step deposits at its tip xy (`GraphiteCanvas.deposit`) with F = `force(sub-step depth)` and
    slide = |xy - xy_prev| / `INK_SUBSTEPS`, the xy length of each sub-step (0 for the first update after `reset`,
-   so its deposit counts `min_slide`).
+   so its deposit counts `min_slide`), with the held tip's grade and contact radius (`PencilTip`); with
+   `setup.wear` the held tip then wears by the graphite that left it (`PencilTip.wear`).
 3. The texels over the touched pixels' bounding box are written into the paper texture, `model.tex_data` of
    `texture_id`: each texel shows the raster pixel under its centre (texel columns along world +x, rows along world
    -y, `SheetSpecBuilder.add_textured_paper`, the mapping of `BrushInk`), with T = `GraphiteCanvas.tone_uint8` of that
@@ -20,11 +21,22 @@ the post-step tip (the yaw is not used: the pencil is round and vertical):
 4. The pencil geom moves back along its axis (from the tip towards the gripper) by the step's depth clipped to
    [0, `max_depth`], so its visible tip stays at the paper top while the tip site lies below it, as the pencil sliding
    into its compliant holder. `InkChange.kinematics` is set when it moved.
-5. Recorded: d after the step (0 in the air).
+5. Stations (`setup.stations`, `StationLayout`, painter frame): the tip touches the sharpening area or a tray slot
+   when its xy lies within the station's radius and its height within `z_tolerance` of the station's top. After
+   `dwell_rows` consecutive updates touching the sharpening area the held tip is sharpened (`PencilTip.sharpen`);
+   after `dwell_rows` touching a slot that holds a pencil, the held pencil and the slot's change places (tip state
+   and body colour). A station acts once per visit: the tip must leave it before it acts again.
+6. Pencil length: the pencil is held at the same place, so a tip shortened by s (from `config.length`) lies s closer
+   to the gripper: the tip site `model.site_pos` moves back along the pencil axis by s, and the pencil geom keeps its
+   gripper end (half-length tip length / 2, centre moved back by s / 2). IK follows the moved site.
+7. Recorded: d after the step (0 in the air).
 
-`PencilInk` owns the sub-step state, the graphite canvas, the paper texture pixels, the pencil geom's
-`model.geom_pos`, the step records and the inking count (updates with at least one pressed sub-step). Coverage is the
-share of target points on raster pixels holding graphite; points off the paper are not covered.
+`PencilInk(model, texture_id, pencil_geom_id, tip_site_id, slot_geom_ids, canvas, frame, config, setup)`
+(`PencilSetup`; `PencilSetup.plain()` draws as before tip state existed) owns the sub-step state, the graphite canvas,
+the paper texture pixels, the held tip and the tray's tips, the pencil geom's `model.geom_pos` / `geom_size`, the
+tip site's `model.site_pos`, the slot geoms' `model.geom_rgba`, the step records and the inking count (updates with at
+least one pressed sub-step). `tip()` is the held tip. `reset` restores the setup's tips. Coverage is the share of
+target points on raster pixels holding graphite; points off the paper are not covered.
 """
 
 import mujoco
@@ -32,19 +44,34 @@ import numpy as np
 
 from ur3_draw.config.canvas_config import CanvasConfig
 from ur3_draw.config.pencil_config import PencilConfig
+from ur3_draw.config.station_config import StationLayout
 from ur3_draw.kinematics.painter_frame import PainterFrame
 from ur3_draw.pencil.graphite_canvas import GraphiteCanvas
+from ur3_draw.pencil.pencil_tip import PencilTip
 from ur3_draw.runtime.brush_ink import INK_SUBSTEPS, RGB_CHANNELS
 from ur3_draw.runtime.ink_model import InkChange, InkRecord
+from ur3_draw.runtime.pencil_setup import PencilSetup
 
 TONE_SCALE: float = 255.0  # uint8 tone of darkness 1
 
 
 class PencilInk:
-    def __init__(self, model: mujoco.MjModel, texture_id: int, pencil_geom_id: int, canvas: CanvasConfig,
-                 frame: PainterFrame, config: PencilConfig) -> None:
+    def __init__(self, model: mujoco.MjModel, texture_id: int, pencil_geom_id: int, tip_site_id: int,
+                 slot_geom_ids: tuple[int, ...], canvas: CanvasConfig, frame: PainterFrame, config: PencilConfig,
+                 setup: PencilSetup) -> None:
+        stations = setup.stations
+        if len(slot_geom_ids) != (0 if stations is None else len(stations.slots)):
+            raise ValueError(f"{len(slot_geom_ids)} slot geoms for the stations' slots")
         self._model = model
         self._config = config
+        self._setup = setup
+        self._frame = frame
+        self._site = tip_site_id
+        self._slot_geoms = tuple(slot_geom_ids)
+        self._site_pos = model.site_pos[tip_site_id].copy()
+        self._geom_half = float(model.geom_size[pencil_geom_id][1])
+        self._held_rgba = model.geom_rgba[pencil_geom_id].copy()
+        self._slot_rgba = [model.geom_rgba[g].copy() for g in self._slot_geoms]
         self._texture_id = texture_id
         self._geom = pencil_geom_id
         origin = np.asarray(frame.origin_world, dtype=float)
@@ -63,7 +90,8 @@ class PencilInk:
         self._texels = model.tex_data[start:start + height * width * RGB_CHANNELS].reshape(height, width, RGB_CHANNELS)
         self._paper_texels = self._texels.copy()
         self._graphite_rgb = TONE_SCALE * np.asarray(config.graphite_rgb, dtype=float)
-        self._geom_pos = model.geom_pos[pencil_geom_id].copy()
+        self._geom_pos0 = model.geom_pos[pencil_geom_id].copy()
+        self._geom_pos = self._geom_pos0.copy()
         rotation = np.zeros(9)
         mujoco.mju_quat2Mat(rotation, model.geom_quat[pencil_geom_id])
         self._axis = rotation.reshape(3, 3)[:, 2]  # body frame, along the pencil towards the tip
@@ -72,11 +100,27 @@ class PencilInk:
         self._last_depth = 0.0
         self._count = 0
         self._depth: list[float] = []
+        self._tip = setup.held_tip(config)
+        self._tray: list[PencilTip | None] = list(setup.tray_tips(config))
+        self._tray_rgba = [g.copy() for g in self._slot_rgba]
+        self._body_rgba = self._held_rgba.copy()
+        self._dwell = 0
+        self._at: int | None = None  # station touched: -1 the sharpening area, i >= 0 slot i
+        self._acted = False
+
+    def tip(self) -> PencilTip:
+        return self._tip
 
     def reset(self) -> InkChange:
         self._canvas.reset()
         self._texels[:] = self._paper_texels
-        self._set_pencil(0.0)
+        self._tip = self._setup.held_tip(self._config)
+        self._tray = list(self._setup.tray_tips(self._config))
+        self._body_rgba = self._held_rgba.copy()
+        self._tray_rgba = [g.copy() for g in self._slot_rgba]
+        self._dwell, self._at, self._acted = 0, None, False
+        self._show()
+        self._set_pencil(0.0, force=True)
         self._last_xy = None
         self._last_depth = 0.0
         self._count = 0
@@ -95,7 +139,11 @@ class PencilInk:
             if sub_depth <= 0.0:
                 continue
             pressed = True
-            rows, cols = self._canvas.deposit(sub_xy, self._config.force(sub_depth), slide)
+            deposit = self._canvas.deposit(sub_xy, self._config.force(sub_depth), slide, self._tip.grade,
+                                           self._tip.radius)
+            if self._setup.wear:
+                self._tip.wear(deposit.graphite)
+            rows, cols = deposit.rows, deposit.cols
             if rows.stop > rows.start and cols.stop > cols.start:
                 box_lo = [min(box_lo[0], rows.start), min(box_lo[1], cols.start)]
                 box_hi = [max(box_hi[0], rows.stop), max(box_hi[1], cols.stop)]
@@ -106,8 +154,9 @@ class PencilInk:
         if touched:
             self._write_texels(slice(box_lo[0], box_hi[0]), slice(box_lo[1], box_hi[1]))
         self._depth.append(max(0.0, depth))
-        moved = self._set_pencil(min(max(depth, 0.0), self._config.max_depth))
-        return InkChange(kinematics=moved, texture_id=self._texture_id if touched else None)
+        changed = self._stations(np.asarray(tip_world, dtype=float))
+        moved = self._set_pencil(min(max(depth, 0.0), self._config.max_depth), force=changed)
+        return InkChange(kinematics=moved or changed, texture_id=self._texture_id if touched else None)
 
     def count(self) -> int:
         """Updates with at least one pressed sub-step."""
@@ -161,10 +210,61 @@ class PencilInk:
         paper = self._paper_texels[r0:r1, c0:c1].astype(np.float64)
         self._texels[r0:r1, c0:c1] = np.rint(paper * (1.0 - a) + self._graphite_rgb * a).astype(np.uint8)
 
-    def _set_pencil(self, depth: float) -> bool:
-        """Pencil geom moved back along its axis by `depth` in [0, max_depth]; True when it moved."""
-        if depth == self._geom_depth:
+    def _set_pencil(self, depth: float, force: bool = False) -> bool:
+        """Pencil geom moved back along its axis by `depth` in [0, max_depth] from its place for the held pencil's
+        length, and the tip site to that length (module docstring, steps 4 and 6); True when it moved."""
+        if depth == self._geom_depth and not force:
             return False
+        shortened = self._config.length - self._tip.length
+        self._geom_pos = self._geom_pos0 - 0.5 * shortened * self._axis
         self._model.geom_pos[self._geom] = self._geom_pos - depth * self._axis
+        self._model.geom_size[self._geom][1] = self._geom_half - 0.5 * shortened
+        self._model.site_pos[self._site] = self._site_pos - shortened * self._axis
         self._geom_depth = depth
         return True
+
+    def _stations(self, tip_world: np.ndarray) -> bool:
+        """Dwell at a station and its action (module docstring, step 5); True when the held pencil changed."""
+        stations = self._setup.stations
+        if stations is None:
+            return False
+        at = self._touched(self._frame.to_painter(tip_world), stations)
+        if at != self._at:
+            self._at, self._dwell, self._acted = at, 0, False
+        if at is None or self._acted:
+            return False
+        self._dwell += 1
+        if self._dwell < stations.dwell_rows:
+            return False
+        self._acted = True
+        if at < 0:
+            self._tip.sharpen()
+            return True
+        lying = self._tray[at]
+        if lying is None:
+            return False
+        self._tray[at], self._tip = self._tip, lying
+        self._tray_rgba[at], self._body_rgba = self._body_rgba, self._tray_rgba[at]
+        self._show()
+        return True
+
+    @staticmethod
+    def _touched(p: np.ndarray, stations: StationLayout) -> int | None:
+        """-1 for the sharpening area, the slot index for a tray slot, None for no station."""
+        sharpener = np.asarray(stations.sharpener_xy, dtype=float)
+        if (np.linalg.norm(p[:2] - sharpener) <= stations.sharpener_radius and
+                abs(p[2] - stations.sharpener_top_z) <= stations.z_tolerance):
+            return -1
+        if abs(p[2] - stations.tray_top_z) <= stations.z_tolerance:
+            for i, slot in enumerate(stations.slots):
+                if np.linalg.norm(p[:2] - np.asarray(slot.centre_xy, dtype=float)) <= stations.slot_radius:
+                    return i
+        return None
+
+    def _show(self) -> None:
+        """Body colours of the held pencil and of the pencils lying in the tray (empty slots transparent)."""
+        self._model.geom_rgba[self._geom] = self._body_rgba
+        for i, geom in enumerate(self._slot_geoms):
+            rgba = self._tray_rgba[i].copy()
+            rgba[3] = rgba[3] if self._tray[i] is not None else 0.0
+            self._model.geom_rgba[geom] = rgba
