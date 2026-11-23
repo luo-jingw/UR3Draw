@@ -453,7 +453,7 @@ Plans of the four test targets identical to today's (`plan_snapshot.py`).
 
 ## Phase 6
 
-Phase Status: pending
+Phase Status: active
 
 Round: 2
 
@@ -486,7 +486,7 @@ reachability (`scripts/scan_reachability.py`) and the rows of one sharpening and
 
 ## Phase 7
 
-Phase Status: pending
+Phase Status: active
 
 Round: 2
 
