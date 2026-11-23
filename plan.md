@@ -294,7 +294,7 @@ As in State Ownership.
 
 ## Phase 1
 
-Phase Status: pending
+Phase Status: active
 
 Round: 1
 
@@ -325,7 +325,7 @@ observation arrays, ink arrays and metrics (max |difference|).
 
 ## Phase 2
 
-Phase Status: pending
+Phase Status: active
 
 Round: 1
 
@@ -357,7 +357,7 @@ today's pencil reproduces today's probe tables and today's plans exactly.
 
 ## Phase 3
 
-Phase Status: pending
+Phase Status: active
 
 Round: 1
 
@@ -389,7 +389,7 @@ IoU, precision, recall, width error per round; the overlays.
 
 ## Phase 4
 
-Phase Status: pending
+Phase Status: active
 
 Round: 1
 
@@ -421,7 +421,7 @@ against `paper_tone` blurred 2 and 4 mm (r, MAE).
 
 ## Phase 5
 
-Phase Status: pending
+Phase Status: active
 
 Round: 1
 
@@ -613,7 +613,7 @@ Docs hold the measured tables of every phase; open problems in `issues.md`.
 
 ## Phase 11
 
-Phase Status: pending
+Phase Status: active
 
 Round: 1
 
