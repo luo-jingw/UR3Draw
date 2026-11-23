@@ -453,7 +453,7 @@ Plans of the four test targets identical to today's (`plan_snapshot.py`).
 
 ## Phase 6
 
-Phase Status: active
+Phase Status: completed
 
 Round: 2
 
@@ -464,6 +464,7 @@ Tip wear, the tray of pencils beside the paper and the sharpening area.
 ### Files
 
 `ur3_draw/pencil/pencil_tip.py`, `ur3_draw/pencil/graphite_canvas.py`, `ur3_draw/runtime/pencil_ink.py`,
+`ur3_draw/runtime/pencil_setup.py`, `ur3_draw/runtime/drawing_rig.py`, `ur3_draw/config/station_config.py`,
 `ur3_draw/scene/station_spec.py`, `ur3_draw/scene/scene_factory.py`, `configs/stations.json`, `docs/ur3_pencil.md`.
 
 ### Structures
