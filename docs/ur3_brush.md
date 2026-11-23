@@ -617,10 +617,11 @@ character each.
 
 Files: `ur3_draw/brush_planning/` (`glyph_placement.py`, `stroke_profile.py`, `press_planner.py`,
 `stroke_ends.py`, `stroke_technique.py`, `contact_path.py`, `target_builder.py`, `plan_replay.py`, `glyph_planner.py`,
-`glyph_episode.py`), `draw_metrics/glyph_overlap.py`, `draw_metrics/stroke_width.py`,
-`draw_metrics/stroke_end_overlap.py`, `draw_metrics/brush_episode_measures.py`, `ur3_draw/runtime/drawing_rig.py`
-(`Workcell`, `DrawingRig`, `docs/ur3_generator.md`), `scripts/write_glyphs.py`, `scripts/report_stroke_ends.py`,
-`scripts/report_planning.py`, `scripts/brush_episode_video.py`. The episode of one glyph (`GlyphEpisodeFactory`) is
+`glyph_episode.py`, `stroke_adjustment.py`), `draw_metrics/glyph_overlap.py`, `draw_metrics/stroke_width.py`,
+`draw_metrics/stroke_end_overlap.py`, `draw_metrics/brush_episode_measures.py`, `draw_metrics/glyph_diagnostics.py`,
+`ur3_draw/runtime/drawing_rig.py` (`Workcell`, `DrawingRig`, `docs/ur3_generator.md`), `scripts/write_glyphs.py`,
+`scripts/report_stroke_ends.py`, `scripts/report_planning.py`, `scripts/brush_episode_video.py`,
+`scripts/refine_glyphs.py`. The episode of one glyph (`GlyphEpisodeFactory`) is
 shared with the batch generator (`docs/glyph_batch.md`).
 
 ### Placement
@@ -979,6 +980,86 @@ the last step is not stored, so the last update is not rebuilt; the script print
 step, the count of pixels where the rebuilt mask differs from `arrays/paper_mask`, both inked pixel counts and the
 largest difference between the rebuilt and stored press depth per step.
 
+### Adjustments, diagnostics and refinement rounds
+
+A plan can be revised per stroke after its ink is seen: an adjustment record edits the samples of each stroke before
+the press planner inverts their widths and may override the entry and exit kinds; diagnostics measure each stroke's
+ink against its target; an agent session or the automatic correction writes the next round's record.
+
+Adjustment (`ur3_draw/brush_planning/stroke_adjustment.py`). `StrokeAdjustment` of one stroke holds K >= 1 station
+values of a normal offset (mm) and a width scale, a head and a tail extension (mm) and optional entry and exit kinds.
+The stations lie at the arc-length fractions j / (K − 1) of the samples (j = 0 at the head; one value applies to the
+whole stroke); between them the values are linear in arc length. `StrokeAdjustment.apply(samples, spacing)`:
+1. each sample moves by its offset along the unit normal n = (−t_y, t_x) of the samples' central-difference tangent
+   t; in the top-down view n points to the left of the writing direction (up for a stroke written left to right,
+   right for one written top to bottom). With every offset 0 the samples do not move;
+2. each half-width is multiplied by its width scale;
+3. a head or tail extension e continues the samples straight along the end segment by e (e > 0, half-width of the end
+   sample) or cuts them short by |e| (e < 0), and the samples are resampled at most `spacing` apart (N = max(2,
+   ⌈length / spacing⌉ + 1)); with both extensions 0 they are not resampled.
+`GlyphAdjustment.ends` replaces the analyser's entry and exit kinds of a stroke where the adjustment sets them; they
+act only with technique `ends`. Bounds, checked on construction (`ValueError`): width scale in [0.5, 1.5], |offset| <=
+3 mm, extensions in [−3, 3] mm, as many offsets as scales. `GlyphAdjustment` (font, char, round, author "agent" |
+"auto", strokes, note) is saved as JSON with one line per stroke (`save`, `load`; a stroke absent from the record is
+not adjusted). `GlyphAdjustment.neutral` gives every stroke offsets 0, scales 1, no extension and no kind override.
+
+Planning with a record: `GlyphPlanner.plan(glyph, placement, adjustment)` builds the plan with a `BrushTargetBuilder`
+of the same components except `AdjustedProfiler` and `AdjustedEndAnalyzer` (`glyph_planner.py`): the profiler returns
+`GlyphAdjustment.apply` of each stroke's samples (with technique `ends`, the samples over the extended median), the
+analyser `GlyphAdjustment.ends` of its `StrokeEnds`. The builder hands them each stroke as a `GlyphStroke` with the
+glyph stroke's own outline array; the adapters find the stroke index by the identity of that array among the glyph's
+strokes and raise `ValueError` unless it is exactly one. A record of another glyph or with a stroke index beyond the
+glyph's strokes raises `ValueError`. Without a record the plan is that of the builder as before; a record without
+strokes or with neutral adjustments gives the same arrays (Measurements → Refinement rounds).
+
+Diagnostics (`draw_metrics/glyph_diagnostics.py`). `GlyphDiagnostics(cell, brush, stations)` on the grid of the paper
+raster; `measure(ink_mask, glyph, placement, plan)` → one `StrokeDiagnostics` per glyph stroke:
+- Probe lines across each stroke's own median, at most 0.5 mm apart in arc length, normal to the chord over ±0.5 mm
+  (the sign convention of the adjustment's normal). `StrokeWidthProbe` (0.05 mm steps, 10 mm reach) gives the nearest
+  run of the stroke's own outline mask, of the whole glyph mask and of the ink on each line.
+- A line counts when it crosses the own outline and the whole glyph's run is at most 0.3 mm longer than the own run
+  (not at a crossing). The ink lies on the stroke when its run overlaps the own run; its width is then that run's
+  length, otherwise 0.
+- Per station (K stations at the arc fractions j / (K − 1) of the median, each line to the nearest one): target width
+  (mean own run), width error (mean ink width − own run) and offset (mean centre of the ink run − centre of the own
+  run along n, over the lines with ink on the stroke); NaN where no line counts. `abs_width_error_mm` is the mean
+  |ink width − own run| over the stroke's counted lines.
+- Missing ink: own-outline pixels without ink (a pixel of several strokes counts for each). Excess ink: ink pixels
+  outside the glyph mask, each attributed to the stroke whose planned samples are nearest.
+- Head and tail overlap: `stroke_end_overlap` IoU against the whole glyph in a disc of 0.04 em around the first and
+  last point of the stroke's own median.
+
+`overlay(ink_mask, glyph, placement, title)` → an RGB image of the em box (margin 0.06 em), each raster pixel
+enlarged so that the box spans at least 720 px (3 × 3 at a 7 cm box): ink on the glyph dark grey, missing ink orange,
+excess ink blue, each stroke's own outline green, its median a thin red line with a dot per station, its number
+(1-based, writing order) in red at the head; a header with the title, the legend and the offset sign.
+
+Automatic correction: `AutoCorrection(width_gain, offset_gain).adjust(previous, diagnostics)` → the record of the next
+round (author "auto"): per stroke and station with a measure, width scale s ← s (1 − g_w e / W) (e the width error,
+W the target width) and offset o_adj ← o_adj − g_o o (o the measured offset), clipped to the bounds and rounded to
+4 decimals; stations without a measure, the extensions and the kinds are kept. `refine_glyphs.py` uses g_w = g_o =
+0.5.
+
+`scripts/refine_glyphs.py` runs rounds under ideal tracking (`PlanInkReplay` on `BrushInk`, no arm) for characters ×
+sources of one run directory `--out-dir` (under `runs/brush_refine/`), one record per glyph and round,
+`adjustments/<font>_<char>_r<round>.json`. Round r plans with record r (em box `--size`, default 7 cm, centred on the
+canvas centre; brush `--brush`, default `configs/brush.json`; `--planner`, default direction; technique `ends` with
+`TechniqueSettings.default()`; `ADOPTED_MOTION`; no contact path), replays the plan, and writes under
+`rounds/r<r>/` the overlay `<font>_<char>_overlay.png`, the diagnostics `<font>_<char>_diagnostics.json` and a
+Markdown table `<font>_<char>_diagnostics.md` (glyph measures; per stroke the entry and exit kinds of
+`StrokeEndAnalyzer(StrokeEndSettings.default())` and of the record, head and tail IoU, missing and excess pixels; per
+station target width, width error, offset and the record's scale and offset; the fields and bounds of the next
+record), and one line per glyph in `measures.jsonl`: IoU, precision, recall, mean |width error| (over the counted
+lines of all strokes), mean |offset| (station offsets weighted by their inked lines), missing and excess pixels, rows.
+Modes:
+- `auto --rounds N`: round 0 with a neutral record (the unrefined plan), then rounds 1 … N with the
+  `AutoCorrection` of the previous record and its diagnostics.
+- `prepare --round R`: round R with record R (round 0: a neutral record with author "agent" is written first), then
+  the template of round R + 1 (record R with round R + 1, author "agent", empty note) for an agent session to edit.
+- `next --round R`: round R + 1 with the edited record R + 1, then the template of round R + 2.
+An existing record is never overwritten; `invocations.jsonl` holds each invocation's arguments and the brush, planner
+and motion records.
+
 ### Interfaces
 
 ```python
@@ -1058,7 +1139,40 @@ class GlyphPlanner:
     planner_record: dict[str, str | int]  # the `planner` episode attribute
     motion_record: dict[str, object]  # the `motion` episode attribute
     def placement(self, size: float) -> GlyphPlacement: ...
-    def plan(self, glyph: Glyph, placement: GlyphPlacement) -> BrushPlan: ...
+    def plan(self, glyph: Glyph, placement: GlyphPlacement,
+             adjustment: GlyphAdjustment | None = None) -> BrushPlan: ...
+class AdjustedProfiler(StrokeProfiler):  # samples adjusted by GlyphAdjustment.apply
+    def __init__(self, glyph: Glyph, adjustment: GlyphAdjustment) -> None: ...
+class AdjustedEndAnalyzer(StrokeEndAnalyzer):  # kinds overridden by GlyphAdjustment.ends
+    def __init__(self, settings: StrokeEndSettings, glyph: Glyph, adjustment: GlyphAdjustment) -> None: ...
+
+# ur3_draw/brush_planning/stroke_adjustment.py
+@dataclass(frozen=True)
+class StrokeAdjustment:
+    stroke: int                          # index in the glyph's stroke order
+    normal_offset_mm: tuple[float, ...]  # per station, + to the left of the writing direction, |v| <= 3
+    width_scale: tuple[float, ...]       # per station, multiplies the half-width, in [0.5, 1.5]
+    head_extend_mm: float                # in [-3, 3]
+    tail_extend_mm: float                # in [-3, 3]
+    entry: EntryKind | None              # None keeps the analyser's kind
+    exit: ExitKind | None
+    @staticmethod
+    def neutral(stroke: int, stations: int) -> "StrokeAdjustment": ...
+    def apply(self, samples: StrokeSamples, spacing: float) -> StrokeSamples: ...
+@dataclass(frozen=True)
+class GlyphAdjustment:
+    font: str; char: str; round: int; author: str  # "agent" | "auto"
+    strokes: tuple[StrokeAdjustment, ...]; note: str
+    @staticmethod
+    def neutral(font: str, char: str, round_: int, author: str, stroke_count: int,
+                stations: int) -> "GlyphAdjustment": ...
+    @staticmethod
+    def load(path: Path) -> "GlyphAdjustment": ...
+    def save(self, path: Path) -> None: ...
+    def stroke(self, index: int) -> StrokeAdjustment | None: ...
+    def apply(self, stroke: int, samples: StrokeSamples, spacing: float) -> StrokeSamples: ...
+    def ends(self, stroke: int, stroke_ends: StrokeEnds) -> StrokeEnds: ...
+    def check_glyph(self, font: str, char: str, stroke_count: int) -> None: ...
 
 # ur3_draw/brush_planning/plan_replay.py
 class PlanInkReplay:
@@ -1080,10 +1194,30 @@ BandRuns(width: np.ndarray, offset: np.ndarray)  # (N,) m, NaN without ink withi
 class StrokeWidthProbe:
     def __init__(self, raster: PaperRaster, step: float, reach: float) -> None: ...
     def runs(self, mask: np.ndarray, points_xy: np.ndarray, normals: np.ndarray) -> BandRuns: ...
+
+# draw_metrics/glyph_diagnostics.py
+@dataclass(frozen=True)
+class StrokeDiagnostics:
+    stroke: int
+    target_width_mm: np.ndarray; width_error_mm: np.ndarray; offset_mm: np.ndarray  # (K,) per station, NaN: none
+    lines: np.ndarray; inked_lines: np.ndarray  # (K,) int
+    abs_width_error_mm: float; missing_px: int; excess_px: int; head_overlap: float; tail_overlap: float
+    def to_record(self) -> dict[str, object]: ...
+class GlyphDiagnostics:
+    def __init__(self, cell: Workcell, brush: BrushConfig, stations: int) -> None: ...
+    def masks(self, glyph: Glyph, placement: GlyphPlacement) -> tuple[np.ndarray, list[np.ndarray]]: ...
+    def measure(self, ink_mask: np.ndarray, glyph: Glyph, placement: GlyphPlacement,
+                plan: BrushPlan) -> tuple[StrokeDiagnostics, ...]: ...
+    def overlay(self, ink_mask: np.ndarray, glyph: Glyph, placement: GlyphPlacement, title: str) -> np.ndarray: ...
+class AutoCorrection:
+    def __init__(self, width_gain: float, offset_gain: float) -> None: ...  # gains in (0, 1]
+    def adjust(self, previous: GlyphAdjustment, diagnostics: tuple[StrokeDiagnostics, ...]) -> GlyphAdjustment: ...
 ```
 
 State ownership: `BrushPlan` owns the planned depth and yaw offset per row and is written only by
-`BrushTargetBuilder.build`.
+`BrushTargetBuilder.build`. An adjustment record (`<run>/adjustments/<font>_<char>_r<round>.json`) is written once, by
+an agent session or by `refine_glyphs.py` (`AutoCorrection`, neutral round-0 records and templates), and read by
+`GlyphPlanner.plan`; `GlyphPlanner` applies a record and never chooses its values.
 With the direction term, `PressPlanner` resets the footprint model it is given before and after the simulation.
 The planning footprint model is `GlyphPlanner`'s own instance (`build_footprint_model(cell.brush, INK_SUBSTEP_DT)`),
 separate from the one `BrushInk` stamps with.
@@ -2340,6 +2474,60 @@ replay of the same plan in parentheses):
 - Runtime: 20–24 s per arm process with 7 at once; the canonical file takes 43.7 KB per row (466 MB). The video's
   ink rebuilt from the stored tip path and yaw matches `arrays/paper_mask` (0 differing px).
 
+#### Refinement rounds under ideal tracking
+
+Measured on 2026-11-23 with the code described above. Raw output: `runs/brush_refine/` (`identity/`,
+`auto_makemeahanzi_7cm/`, `agent_makemeahanzi_7cm/`). Setup of every run: `configs/brush.json` (kinematic), direction
+planner, technique `ends` with `TechniqueSettings.default()`, `ADOPTED_MOTION`, no contact path, em box 7 cm centred
+on the canvas centre, 5 stations; ideal tracking (`PlanInkReplay`, no arm); source `makemeahanzi`.
+
+Plans without a record are unchanged: `runs/brush_model_eval/phase5/scripts/plan_arrays.py save` with the code of the
+main checkout at `e6e0068` (brush planning as before this section) wrote the baselines, and
+`runs/brush_refine/identity/scripts/plan_arrays_records.py` (the same arrays, planned with `--record none`, `empty` or
+`neutral`) compared this code bitwise against them, 永你好世界 × 4 sources × 6 / 15 cm × naive / direction ×
+technique `none` / `ends`:
+
+| Brush | Plans | Arrays | Bitwise equal (no record / empty record / neutral record) |
+|---|---|---|---|
+| `configs/brush.json` | 160 | 10,728 | 10,728 / 10,728 / 10,728 |
+| `configs/brush_dragged.json`, with and without the contact path | 320 | 21,456 | 21,456 / 21,456 / 21,456 |
+
+`refine_glyphs.py auto --rounds 3` on 永我心天风大 (round 0 is the unrefined plan; its IoU equals the
+`write_glyphs.py --replay-only` replay overlap of the same characters). Per character, IoU / precision / recall /
+mean |width error| (mm):
+
+| Char | Round 0 | Round 1 | Round 2 | Round 3 |
+|---|---|---|---|---|
+| 永 | 0.836 / 0.946 / 0.878 / 0.359 | 0.882 / 0.964 / 0.912 / 0.280 | 0.899 / 0.964 / 0.930 / 0.221 | 0.906 / 0.963 / 0.939 / 0.216 |
+| 我 | 0.845 / 0.953 / 0.882 / 0.372 | 0.887 / 0.964 / 0.917 / 0.274 | 0.905 / 0.962 / 0.938 / 0.258 | 0.910 / 0.961 / 0.944 / 0.252 |
+| 心 | 0.852 / 0.954 / 0.888 / 0.319 | 0.889 / 0.962 / 0.921 / 0.222 | 0.904 / 0.962 / 0.938 / 0.209 | 0.909 / 0.958 / 0.947 / 0.196 |
+| 天 | 0.896 / 0.970 / 0.922 / 0.253 | 0.930 / 0.977 / 0.951 / 0.196 | 0.947 / 0.980 / 0.966 / 0.141 | 0.960 / 0.980 / 0.979 / 0.111 |
+| 风 | 0.871 / 0.963 / 0.901 / 0.274 | 0.913 / 0.973 / 0.937 / 0.212 | 0.928 / 0.974 / 0.951 / 0.177 | 0.934 / 0.974 / 0.958 / 0.160 |
+| 大 | 0.904 / 0.969 / 0.931 / 0.208 | 0.938 / 0.979 / 0.957 / 0.165 | 0.952 / 0.983 / 0.968 / 0.116 | 0.961 / 0.983 / 0.977 / 0.127 |
+
+Mean over the six characters (pixel counts and rows summed):
+
+| Round | IoU | Precision | Recall | Mean \|width error\| mm | Mean \|offset\| mm | Missing px | Excess px | Rows |
+|---|---|---|---|---|---|---|---|---|
+| 0 | 0.867 | 0.959 | 0.900 | 0.297 | 0.230 | 6,223 | 2,363 | 2,046 |
+| 1 | 0.906 | 0.970 | 0.933 | 0.225 | 0.115 | 4,203 | 1,780 | 2,047 |
+| 2 | 0.922 | 0.971 | 0.948 | 0.187 | 0.067 | 3,207 | 1,761 | 2,047 |
+| 3 | 0.930 | 0.970 | 0.957 | 0.177 | 0.045 | 2,659 | 1,829 | 2,048 |
+
+- The correction raises recall more than precision: the unrefined ink is narrower than the target and offset from
+  its centre on curved and slanted strokes (永 strokes 2–4, round 0 station offsets up to −0.85 mm).
+- Width scales of the records range 0.71–1.19 in round 1 and 0.60–1.50 in round 3 (one station at the 1.5 bound);
+  offsets −0.68 to +0.89 mm in round 3.
+- Left after round 3: missing ink where the median does not reach the target's outer contour, e.g. the outer corner
+  of 心's 卧钩 (stroke 2) and the foot of 永's 横折钩 (stroke 2); width and offset per station do not move ink there.
+- Entry and exit kinds under ideal tracking: flipping every stroke's entry kind (or every exit kind) through the
+  record changes the rows (entry: −10 to +8 per character) and leaves the IoU (to 4 decimals) and the mean head and
+  tail disc IoU (to 3 decimals) of each of the six characters unchanged, because `TechniqueSettings.default()`
+  (reverse and return 0 b, head factor 1.0) turns the kinds into held rows only, which do not change the ink under
+  ideal tracking.
+- Runtime: 7.5 s for the 24 rounds (one process, 4 threads); `prepare` of the six characters 3.2 s. 1.2 MB per run of
+  six characters × 4 rounds.
+
 ## Reproduction
 
 From the repository root (worktree: add `PYTHONPATH=<worktree>`):
@@ -2586,3 +2774,22 @@ MUJOCO_GL=egl .venv/bin/python scripts/brush_episode_video.py data/generated/ur3
 
 `run_small.sh`, `run_zero.sh` and `run_twist.sh` write `data/generated/ur3/phase6_twist/`; those files were removed
 after measuring.
+
+Refinement rounds (`P=runs/brush_refine`; the baselines from the main checkout's code at `e6e0068`):
+
+```bash
+CODE_ROOT=$PWD .venv/bin/python runs/brush_model_eval/phase5/scripts/plan_arrays.py save \
+    $P/identity/baseline_kinematic_main.npz
+CODE_ROOT=$PWD .venv/bin/python runs/brush_model_eval/phase5/scripts/plan_arrays.py save \
+    $P/identity/baseline_dragged_main.npz --brush configs/brush_dragged.json --contact-path
+CODE_ROOT=<worktree> .venv/bin/python $P/identity/scripts/plan_arrays_records.py \
+    $P/identity/baseline_kinematic_main.npz --record neutral
+CODE_ROOT=<worktree> .venv/bin/python $P/identity/scripts/plan_arrays_records.py \
+    $P/identity/baseline_dragged_main.npz --record neutral --brush configs/brush_dragged.json --contact-path
+.venv/bin/python scripts/refine_glyphs.py auto --chars 永我心天风大 --fonts makemeahanzi --rounds 3 \
+    --out-dir $P/auto_makemeahanzi_7cm
+.venv/bin/python scripts/refine_glyphs.py prepare --chars 永我心天风大 --fonts makemeahanzi --round 0 \
+    --out-dir $P/agent_makemeahanzi_7cm
+```
+
+The compare runs were made for `--record none`, `empty` and `neutral` each (`$P/identity/compare_*.txt`).
