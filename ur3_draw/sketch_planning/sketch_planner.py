@@ -52,6 +52,7 @@ from ur3_draw.sketch_planning.contour_lines import ContourLines
 from ur3_draw.sketch_planning.hatch_directions import DirectionZones, HatchDirections
 from ur3_draw.sketch_planning.hatching import HatchLayer, Hatching
 from ur3_draw.sketch_planning.stroke_order import StrokeOrder
+from ur3_draw.sketch_planning.tool_events import ToolEvent
 
 CONTOUR: str = "contour"
 HATCH: str = "hatch"
@@ -112,6 +113,7 @@ class SketchStroke:
     layer: int  # index into `SketchSettings.layers`; CONTOUR_LAYER for a contour
     points: np.ndarray  # (N >= 2, 2) painter m, in drawing order
     forces: tuple[float, ...] | None = None  # N per segment (len(points) - 1); None: the row builder's force
+    grade: str | None = None  # pencil grade the stroke is planned for; None: the held pencil, no grades
 
 
 @dataclass(frozen=True)
@@ -120,6 +122,7 @@ class SketchStrokes:
     max_strokes: int  # the stroke budget of the plan
     spacing_scale: float  # factor applied to every layer spacing to fit the budget (1: as set)
     dropped_contours: int  # contour polylines dropped, shortest first, to fit the budget
+    events: tuple[ToolEvent, ...] = ()  # station visits between strokes (`ToolEvent.after_stroke`)
 
 
 class SketchPlanner:

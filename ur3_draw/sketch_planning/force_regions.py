@@ -1,15 +1,15 @@
 """The hatch region of one loop step: where the drawing still lacks tone, and the force each part of it takes.
 
-`ForceRegions(forces, margin, detail_area, detail_delta, compare_eps).regions(step, goal, drawn, px_per_m)` ->
-`StepRegions`; maps (H, W) on the target grid, darkness 0 paper: `goal` the goal darkness (`ToneGoal`), `drawn` the
+`ForceRegions(forces, margin, detail_area, detail_delta, compare_eps).regions(step, goal, drawn, px_per_m, layer)` ->
+`StepRegions`, for the pencil grade of `layer` (`PencilLayer`); maps (H, W) on the target grid, darkness 0 paper: `goal` the goal darkness (`ToneGoal`), `drawn` the
 drawing's darkness (hatch texture included).
 1. Comparison at the step's scale without crossing the goal's edges: S(x) = `GuidedFilter.smooth(x, goal, scale px,
    compare_eps)` for x = goal and x = drawn, so that each side of a goal edge is averaged only with itself (a Gaussian
    of the drawing alone lets the dark side of an edge count as tone on the light side, which is then left light; a
    Gaussian of both lets the light side near an edge count as lacking tone, which is then drawn dark). Deficit =
-   max(S(goal) - S(drawn), 0); need n = deficit / max(1 - S(drawn) / SATURATION, `MIN_HEADROOM`), the darkness a
-   layer must add on fresh paper to close it (`PencilLayer.darkness`).
-2. Layer darkness of each force at the step's spacing: d_k = `PencilLayer.line_integral(forces[k])` / spacing.
+   max(S(goal) - S(drawn), 0); need n = deficit / max(1 - S(drawn) / `layer.saturation`, `MIN_HEADROOM`), the
+   darkness a layer must add on fresh paper to close it (`PencilLayer.darkness`).
+2. Layer darkness of each force at the step's spacing: d_k = `layer.line_integral(forces[k])` / spacing.
 3. Region: n smoothed with sigma = scale / 4 at least d_0 / 2 + `margin` (the lightest layer brings the drawing closer
    to the goal by more than the margin), opened with a disk of scale / 2 and closed with a disk of scale / 4
    (`RegionMask`, px = m x px_per_m). An 8-connected component smaller than `detail_area` (m^2) is kept only when
@@ -27,10 +27,10 @@ from scipy import ndimage
 from draw_metrics.blurred_tone import BlurredTone
 from ur3_draw.sketch_planning.guided_filter import GuidedFilter
 from ur3_draw.sketch_planning.loop_schedule import LoopStep
-from ur3_draw.sketch_planning.pencil_layer import SATURATION, PencilLayer
+from ur3_draw.sketch_planning.pencil_layer import PencilLayer
 from ur3_draw.sketch_planning.region_mask import RegionMask
 
-MIN_HEADROOM: float = 0.05  # smallest 1 - drawn / SATURATION in the need of step 1
+MIN_HEADROOM: float = 0.05  # smallest 1 - drawn / saturation in the need of step 1
 EIGHT_CONNECTED: np.ndarray = np.ones((3, 3), dtype=bool)
 
 
@@ -47,8 +47,6 @@ class ForceRegions:
                  compare_eps: float) -> None:
         if not forces or any(b <= a for a, b in zip(forces, forces[1:])):
             raise ValueError(f"forces {forces} must be non-empty and ascending")
-        for f in forces:
-            PencilLayer.line_integral(f)  # raises outside the calibration
         if margin < 0.0 or detail_area < 0.0:
             raise ValueError("margin and detail_area must be non-negative")
         self.forces = forces
@@ -57,12 +55,13 @@ class ForceRegions:
         self.detail_delta = detail_delta
         self.compare_eps = compare_eps
 
-    def regions(self, step: LoopStep, goal: np.ndarray, drawn: np.ndarray, px_per_m: float) -> StepRegions:
+    def regions(self, step: LoopStep, goal: np.ndarray, drawn: np.ndarray, px_per_m: float,
+                layer: PencilLayer) -> StepRegions:
         radius = step.scale * px_per_m
         drawn_s = GuidedFilter.smooth(drawn, goal, radius, self.compare_eps)
         deficit = np.clip(GuidedFilter.smooth(goal, goal, radius, self.compare_eps) - drawn_s, 0.0, None)
-        need = deficit / np.maximum(1.0 - drawn_s / SATURATION, MIN_HEADROOM)
-        layers = np.array([PencilLayer.line_integral(f) / step.spacing for f in self.forces])
+        need = deficit / np.maximum(1.0 - drawn_s / layer.saturation, MIN_HEADROOM)
+        layers = np.array([layer.line_integral(f) / step.spacing for f in self.forces])
         region = BlurredTone.blur(need, step.scale / 4.0, px_per_m) >= 0.5 * layers[0] + self.margin
         region = RegionMask.open(region, 0.5 * step.scale * px_per_m)
         region = RegionMask.close(region, 0.25 * step.scale * px_per_m)

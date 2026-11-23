@@ -51,7 +51,7 @@ from sketch_targets.target_image import TargetImage
 from ur3_draw.brush_planning.glyph_placement import GlyphPlacement
 from ur3_draw.brush_planning.target_builder import MotionSettings
 from ur3_draw.config.pencil_config import PencilConfig
-from ur3_draw.runtime.drawing_rig import Workcell
+from ur3_draw.runtime.drawing_rig import PENCIL_LAYERS, Workcell
 from ur3_draw.sketch_planning.backdrop_hatching import BackdropHatching, BackdropSettings
 from ur3_draw.sketch_planning.glide_target_builder import GlideSettings, GlideTargetBuilder
 from ur3_draw.sketch_planning.contour_lines import ContourLines
@@ -59,12 +59,13 @@ from ur3_draw.sketch_planning.drawing_source import DrawingSource
 from ur3_draw.sketch_planning.force_regions import ForceRegions
 from ur3_draw.sketch_planning.hatch_directions import HatchDirections
 from ur3_draw.sketch_planning.loop_schedule import TURNS, LoopSchedule, LoopStep
-from ur3_draw.sketch_planning.pencil_layer import PencilLayer
+from ur3_draw.sketch_planning.pencil_layer import LayerTable, PencilLayer
 from ur3_draw.sketch_planning.region_lines import RegionLines
 from ur3_draw.sketch_planning.sketch_episode import SketchBox
 from ur3_draw.sketch_planning.sketch_planner import (CONTOUR, CONTOUR_LAYER, HATCH, SketchSettings, SketchStroke,
                                                      SketchStrokes)
 from ur3_draw.sketch_planning.stroke_order import StrokeOrder
+from ur3_draw.sketch_planning.tool_events import EXCHANGE, SHARPEN, ToolEvent
 from ur3_draw.sketch_planning.tone_goal import ToneGoal, ToneGoalSettings
 
 KIND: str = "loop"
@@ -107,6 +108,8 @@ class LoopSettings:
     glide: GlideSettings  # rows: landing and lifting in motion, arc hops (`GlideTargetBuilder`)
     max_mark_diameter: float  # m
     motion: MotionSettings
+    grades: tuple[str, ...]  # pencil grades a step may take (`configs/pencil_layers.json`); () one pencil, no visits
+    sharpen_radius: float  # m, the held tip is sharpened before a group when its radius exceeds this; 0: never
 
     @staticmethod
     def default() -> "LoopSettings":
@@ -123,7 +126,8 @@ class LoopSettings:
             direction_grid_step=level.direction_grid_step, max_hatch_gap=level.max_hatch_gap, max_strokes=4000,
             backdrop=BackdropSettings.default(), glide=GlideSettings.default(),
             max_mark_diameter=level.max_mark_diameter,
-            motion=dataclasses.replace(level.motion, spacing=MOTION_SPACING, travel_step=MOTION_TRAVEL_STEP))
+            motion=dataclasses.replace(level.motion, spacing=MOTION_SPACING, travel_step=MOTION_TRAVEL_STEP),
+            grades=(), sharpen_radius=0.0)
 
     def schedule(self) -> tuple[LoopStep, ...]:
         return LoopSchedule.geometric(self.steps, self.scale_max, self.scale_min, self.spacing_max, self.spacing_min,
@@ -158,12 +162,25 @@ class LoopPlanner:
         self.backdrop = BackdropHatching(settings.backdrop)
         self.builder = GlideTargetBuilder(cell.canvas, pencil, settings.motion, settings.contour_force, settings.glide)
         self.source = source
+        self.reference = PencilLayer(LayerTable.reference())
+        self.layers: dict[str, PencilLayer] = {}
+        if settings.grades:
+            tables = LayerTable.load_all(cell.root / PENCIL_LAYERS)
+            missing = set(settings.grades) - set(tables)
+            if missing:
+                raise ValueError(f"grades {sorted(missing)} have no layer table in {PENCIL_LAYERS}")
+            self.layers = {g: PencilLayer(tables[g]) for g in settings.grades}
+        if settings.sharpen_radius < 0.0:
+            raise ValueError("sharpen_radius must be non-negative")
+        self.stations = cell.pencil_setup.stations
+        if (settings.grades or settings.sharpen_radius > 0.0) and self.stations is None:
+            raise ValueError("grades or sharpening need the pencil setup's stations")
 
     def ceiling(self) -> float:
         """The goal's ceiling `top` (step 0): `dark_layers` layers at the largest force / the goal's base gain."""
         s = self.settings
         spacings = tuple(step.spacing for step in s.schedule()[:s.dark_layers])
-        top = PencilLayer.stacked(max(s.forces), spacings) / s.goal.base_gain
+        top = self.reference.stacked(max(s.forces), spacings) / s.goal.base_gain
         if top > 1.0:
             raise ValueError(f"ceiling {top:.3f} of {s.dark_layers} layers exceeds darkness 1")
         return top
@@ -189,16 +206,20 @@ class LoopPlanner:
         zones = self.directions.zones(contours, remapped, placement)
         box = SketchBox(self.cell, self.pencil, placement, target.shape)
         strokes: list[SketchStroke] = []
+        events: list[ToolEvent] = []
         position: np.ndarray | None = None
-        for stroke in self._ordered([SketchStroke(kind=CONTOUR, layer=CONTOUR_LAYER, points=c) for c in contours],
-                                    position):
+        first = s.grades[0] if s.grades else None
+        for stroke in self._ordered([SketchStroke(kind=CONTOUR, layer=CONTOUR_LAYER, points=c, grade=first)
+                                     for c in contours], position):
             strokes.append(stroke)
             position = stroke.points[-1]
         self.source.reset()
-        self._feed(strokes)
+        self._feed(strokes, self._visits(first), -1, events)
         for index, step in enumerate(schedule):
             drawn = self.source.drawn(box, target.shape)
-            regions = self.regions.regions(step, goal, drawn, px_per_m)
+            grade = self._grade(step, goal, drawn, px_per_m)
+            layer = self.reference if grade is None else self.layers[grade]
+            regions = self.regions.regions(step, goal, drawn, px_per_m, layer)
             lines = list(self.lines.lines(step, regions, zones, remapped, placement)) if regions.region.any() else []
             left = s.max_strokes - len(strokes)
             full = len(lines) > left
@@ -206,19 +227,25 @@ class LoopPlanner:
                 lines = sorted(lines, key=lambda line: -self._deficit_at(line.points, regions.deficit, placement,
                                                                           px_per_m))[:max(left, 0)]
             taken = [SketchStroke(kind=HATCH, layer=index, points=line.points,
-                                  forces=tuple(regions.forces[b] for b in line.bands)) for line in lines]
+                                  forces=tuple(regions.forces[b] for b in line.bands), grade=grade) for line in lines]
             ordered = self._ordered(taken, position)
-            strokes += ordered
             if ordered:
+                self._feed(ordered, self._visits(grade), len(strokes) - 1, events)
                 position = ordered[-1].points[-1]
-            self._feed(ordered)
+            strokes += ordered
             if full:
                 break
-        backdrop = self.backdrop.strokes(target.subject, self.tone_goal.whole(target, px_per_m, top),
-                                         schedule[0].spacing, s.forces, s.min_line, placement, len(schedule))
-        strokes += self._ordered(list(backdrop), position)[:max(0, s.max_strokes - len(strokes))]
+        backdrop_layer = self.reference if first is None else self.layers[first]
+        backdrop = [dataclasses.replace(b, grade=first) for b in self.backdrop.strokes(
+            target.subject, self.tone_goal.whole(target, px_per_m, top), schedule[0].spacing, s.forces, s.min_line,
+            placement, len(schedule), backdrop_layer)]
+        backdrop = self._ordered(backdrop, position)[:max(0, s.max_strokes - len(strokes))]
+        if backdrop:
+            for visit in self._visits(first):
+                events.append(dataclasses.replace(visit, after_stroke=len(strokes) - 1))
+        strokes += backdrop
         return SketchStrokes(strokes=tuple(strokes), max_strokes=s.max_strokes, spacing_scale=1.0,
-                             dropped_contours=dropped)
+                             dropped_contours=dropped, events=tuple(events))
 
     def _clipped(self, contours: tuple[np.ndarray, ...], subject: np.ndarray, placement: GlyphPlacement,
                  px_per_m: float) -> tuple[np.ndarray, ...]:
@@ -245,12 +272,56 @@ class LoopPlanner:
                     out.append(approximate_polygon(piece, self.settings.contour_tolerance))
         return tuple(out)
 
-    def _feed(self, strokes: list[SketchStroke]) -> None:
-        """Hands the rows of `strokes` to the drawing source (step 1a)."""
+    def _feed(self, strokes: list[SketchStroke], visits: list[ToolEvent], after: int,
+              events: list[ToolEvent]) -> None:
+        """Hands the rows of `strokes`, preceded by the station `visits`, to the drawing source (step 1a), and records
+        the visits in `events` after stroke `after` of the whole plan."""
         if not strokes:
             return
         self.source.add(self.builder.build(SketchStrokes(strokes=tuple(strokes), max_strokes=len(strokes),
-                                                         spacing_scale=1.0, dropped_contours=0)))
+                                                         spacing_scale=1.0, dropped_contours=0,
+                                                         events=tuple(visits))))
+        events += [dataclasses.replace(visit, after_stroke=after) for visit in visits]
+
+    def _grade(self, step: LoopStep, goal: np.ndarray, drawn: np.ndarray, px_per_m: float) -> str | None:
+        """The step's grade (step 1, grades): the grade whose middle-force layer at the step's spacing is nearest to
+        the median deficit of the step's region compared with today's pencil; the held grade when that region is
+        empty; None without grades."""
+        s = self.settings
+        if not s.grades:
+            return None
+        held = self.source.held().grade
+        regions = self.regions.regions(step, goal, drawn, px_per_m, self.reference)
+        if not regions.region.any():
+            return held if held in self.layers else s.grades[0]
+        need = float(np.median(regions.deficit[regions.region]))
+        middle = s.forces[len(s.forces) // 2]
+        darkness = [self.layers[g].line_integral(middle) / step.spacing for g in s.grades]
+        return s.grades[int(np.argmin([abs(d - need) for d in darkness]))]
+
+    def _visits(self, grade: str | None) -> list[ToolEvent]:
+        """Station visits before a group drawn with `grade`: an exchange when the held pencil is of another grade, then
+        a sharpening when the pencil to draw with is blunter than `sharpen_radius` (after_stroke set by the caller)."""
+        stations = self.stations
+        if stations is None:
+            return []
+        held = self.source.held()
+        radius = held.radius
+        visits = []
+        if grade is not None and held.grade != grade:
+            tray = self.source.tray()
+            slot = next((i for i, t in enumerate(tray) if t is not None and t.grade == grade), None)
+            if slot is None:
+                raise ValueError(f"no pencil of grade {grade} in the tray")
+            x, y = stations.slots[slot].centre_xy
+            visits.append(ToolEvent(after_stroke=-1, kind=EXCHANGE, touch=(x, y, stations.tray_top_z),
+                                    dwell_rows=stations.dwell_rows, grade=grade))
+            radius = tray[slot].radius
+        if self.settings.sharpen_radius > 0.0 and radius > self.settings.sharpen_radius:
+            x, y = stations.sharpener_xy
+            visits.append(ToolEvent(after_stroke=-1, kind=SHARPEN, touch=(x, y, stations.sharpener_top_z),
+                                    dwell_rows=stations.dwell_rows, grade=None))
+        return visits
 
     @staticmethod
     def _deficit_at(points: np.ndarray, deficit: np.ndarray, placement: GlyphPlacement, px_per_m: float) -> float:

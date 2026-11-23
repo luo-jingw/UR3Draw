@@ -104,8 +104,11 @@ from ur3_draw.brush_planning.glyph_placement import GlyphPlacement
 from ur3_draw.brush_planning.target_builder import MotionSettings
 from ur3_draw.config.brush_config import BrushConfig
 from ur3_draw.config.pencil_config import PencilConfig
+from ur3_draw.config.pencil_grade import PencilGrade
+from ur3_draw.config.station_config import StationLayout
 from ur3_draw.runtime.canonical_output import UR3CanonicalOutput
-from ur3_draw.runtime.drawing_rig import BRUSH, PENCIL, DrawingRig, Workcell
+from ur3_draw.runtime.drawing_rig import BRUSH, PENCIL, PENCIL_GRADES, STATIONS, DrawingRig, Workcell
+from ur3_draw.runtime.pencil_setup import PencilSetup
 from ur3_draw.runtime.episode_runner import EpisodeMetrics
 from ur3_draw.runtime.gpu_sampler import GpuSampler
 from ur3_draw.runtime.pencil_ink import PencilInk
@@ -119,6 +122,7 @@ from ur3_draw.sketch_planning.stroke_planner import StrokePlanner
 from ur3_draw.sketch_planning.sketch_target_builder import SketchTargetBuilder
 from ur3_draw.sketch_planning.stroke_optimizer import OptimizerSettings, StrokeOptimizer
 from ur3_draw.sketch_planning.drawing_source import ReplaySource
+from ur3_draw.sketch_planning.tool_events import EXCHANGE, SHARPEN
 
 REPOSITORY_ROOT: Path = Path(__file__).resolve().parents[1]
 TARGET_ROOT: Path = REPOSITORY_ROOT / "data/sketch_targets"
@@ -227,6 +231,9 @@ class SketchLog:
     run_s: float
     measure_s: float
     write_s: float
+    exchanges: int  # tool events of the plan (loop planner with grades)
+    sharpenings: int
+    grade_strokes: tuple[tuple[str, int], ...]  # strokes per grade, in the order of `--grades`
 
 
 class SketchMeasures:
@@ -406,7 +413,24 @@ def loop_settings_of(args: argparse.Namespace) -> LoopSettings:
                                max_strokes=base.max_strokes if args.max_strokes is None else args.max_strokes,
                                max_mark_diameter=args.max_mark_diameter, motion=loop_motion(base.motion, args),
                                glide=base.glide if args.follow_base is None else dataclasses.replace(
-                                   base.glide, follow_base=args.follow_base == "on"))
+                                   base.glide, follow_base=args.follow_base == "on"),
+                               grades=grades_of(args), sharpen_radius=args.sharpen_radius)
+
+
+def grades_of(args: argparse.Namespace) -> tuple[str, ...]:
+    return tuple(g for g in args.grades.split(",") if g)
+
+
+def pencil_setup_of(args: argparse.Namespace) -> PencilSetup:
+    """`--grades` (the first is held at the start), `--wear` and `--stations` (on by default with grades or sharpening);
+    `PencilSetup.plain()` without any of them."""
+    grades = grades_of(args)
+    stations = args.stations == "on" or (args.stations is None and (bool(grades) or args.sharpen_radius > 0.0))
+    if not grades and args.wear == "off" and not stations:
+        return PencilSetup.plain()
+    return PencilSetup(held=grades[0] if grades else None, wear=args.wear == "on",
+                       stations=StationLayout.load(REPOSITORY_ROOT / STATIONS) if stations else None,
+                       grades=PencilGrade.load_all(REPOSITORY_ROOT / PENCIL_GRADES))
 
 
 def loop_motion(base: MotionSettings, args: argparse.Namespace) -> MotionSettings:
@@ -495,6 +519,10 @@ def main() -> None:
     parser.add_argument("--min-zone-area", type=float, default=defaults.min_zone_area, help="m^2")
     parser.add_argument("--tip-radius", type=float, help="m; configs/pencil.json when not given")
     parser.add_argument("--holder-stiffness", type=float, help="N/m; configs/pencil.json when not given")
+    parser.add_argument("--grades", default="", help="loop planner: comma-separated pencil grades (first held); none")
+    parser.add_argument("--wear", choices=("on", "off"), default="off", help="pencil tips dull as they deposit")
+    parser.add_argument("--stations", choices=("on", "off"), help="tray and sharpening pad (on with grades or sharpening)")
+    parser.add_argument("--sharpen-radius", type=float, default=0.0, help="m, loop planner: sharpen above it; 0 never")
     parser.add_argument("--optimize", default="off", help="comma-separated choices of off, on")
     parser.add_argument("--replay-only", action="store_true")
     parser.add_argument("--run", help="output run directory (not with --replay-only)")
@@ -523,7 +551,7 @@ def main() -> None:
     by_target = {t.name: t for t in targets}
 
     pencil = pencil_of(args)
-    cell = Workcell(REPOSITORY_ROOT, BrushConfig.load(REPOSITORY_ROOT / BRUSH), pencil)
+    cell = Workcell(REPOSITORY_ROOT, BrushConfig.load(REPOSITORY_ROOT / BRUSH), pencil, pencil_setup_of(args))
     planner: StrokePlanner
     if args.planner == "level":
         settings = sketch_settings(args)
@@ -617,7 +645,11 @@ def main() -> None:
                               backdrop_strokes=backdrop, layers=layer_scores, metrics=result.metrics,
                               plan_s=result.plan_s,
                               optimize_s=result.optimize_s, replay_s=result.replay_s, run_s=result.run_s,
-                              measure_s=result.measure_s + (t1 - t0), write_s=t2 - t1)
+                              measure_s=result.measure_s + (t1 - t0), write_s=t2 - t1,
+                              exchanges=sum(1 for e in drawn.events if e.kind == EXCHANGE),
+                              sharpenings=sum(1 for e in drawn.events if e.kind == SHARPEN),
+                              grade_strokes=tuple((g, sum(1 for st in drawn.strokes if st.grade == g))
+                                                  for g in grades_of(args)))
             log.write(json.dumps(asdict(entry)) + "\n")
             log.flush()
             print(json.dumps(dict(job=asdict(job), rows=entry.rows, strokes=entry.strokes.strokes,
@@ -625,6 +657,8 @@ def main() -> None:
                                   replay_soft_iou=[round(v, 4) for v in entry.replay.soft_iou],
                                   replay_dark_r=round(entry.replay.dark_r, 3),
                                   backdrop=backdrop, layers=None if layer_scores is None else asdict(layer_scores),
+                                  exchanges=entry.exchanges, sharpenings=entry.sharpenings,
+                                  grade_strokes=entry.grade_strokes,
                                   arm=None if arm is None else [(round(s.mae, 4), round(s.correlation, 4))
                                                                 for s in arm.scores],
                                   optimize_s=round(result.optimize_s, 1), run_s=round(result.run_s, 1))),

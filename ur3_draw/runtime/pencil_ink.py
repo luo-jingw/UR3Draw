@@ -35,7 +35,8 @@ the post-step tip (the yaw is not used: the pencil is round and vertical):
 (`PencilSetup`; `PencilSetup.plain()` draws as before tip state existed) owns the sub-step state, the graphite canvas,
 the paper texture pixels, the held tip and the tray's tips, the pencil geom's `model.geom_pos` / `geom_size`, the
 tip site's `model.site_pos`, the slot geoms' `model.geom_rgba`, the step records and the inking count (updates with at
-least one pressed sub-step). `tip()` is the held tip. `reset` restores the setup's tips. Coverage is the share of
+least one pressed sub-step). `tip()` is the held tip; `held()` and `tray()` are read-only `TipState` copies of the
+held tip and of the tips lying in the tray (None for an empty slot). `reset` restores the setup's tips. Coverage is the share of
 target points on raster pixels holding graphite; points off the paper are not covered.
 """
 
@@ -47,7 +48,7 @@ from ur3_draw.config.pencil_config import PencilConfig
 from ur3_draw.config.station_config import StationLayout
 from ur3_draw.kinematics.painter_frame import PainterFrame
 from ur3_draw.pencil.graphite_canvas import GraphiteCanvas
-from ur3_draw.pencil.pencil_tip import PencilTip
+from ur3_draw.pencil.pencil_tip import PencilTip, TipState
 from ur3_draw.runtime.brush_ink import INK_SUBSTEPS, RGB_CHANNELS
 from ur3_draw.runtime.ink_model import InkChange, InkRecord
 from ur3_draw.runtime.pencil_setup import PencilSetup
@@ -110,6 +111,12 @@ class PencilInk:
 
     def tip(self) -> PencilTip:
         return self._tip
+
+    def held(self) -> TipState:
+        return self._tip.state()
+
+    def tray(self) -> tuple[TipState | None, ...]:
+        return tuple(None if t is None else t.state() for t in self._tray)
 
     def reset(self) -> InkChange:
         self._canvas.reset()

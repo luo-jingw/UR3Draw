@@ -6,15 +6,26 @@
 - `sharpen()`: the radius returns to `sharp_tip_radius` and the pencil loses `grade.sharpen_shortening` of its
   length (`ValueError` when nothing would be left).
 
+`state()` -> `TipState`: a read-only copy (grade name, radius, length) for readers that do not own the tip.
+
 `PencilTip.fixed(config)`: the tip of a pencil config that never wears: a grade made of the config's graphite fields
 with `dull_rate` 0, `sharp_tip_radius` = `max_tip_radius` = `config.tip_radius` and no shortening, length
 `config.length`. A scene with this tip and no stations draws exactly as one without tip state.
 """
 
+from dataclasses import dataclass
+
 from ur3_draw.config.pencil_config import PencilConfig
 from ur3_draw.config.pencil_grade import PencilGrade
 
 FIXED_GRADE: str = "fixed"  # name of the grade `fixed` builds from a pencil config
+
+
+@dataclass(frozen=True)
+class TipState:
+    grade: str
+    radius: float  # m
+    length: float  # m
 
 
 class PencilTip:
@@ -33,6 +44,9 @@ class PencilTip:
                             graphite_rgb=config.graphite_rgb, sharp_tip_radius=config.tip_radius, dull_rate=0.0,
                             max_tip_radius=config.tip_radius, sharpen_shortening=0.0)
         return PencilTip(grade, config.length)
+
+    def state(self) -> TipState:
+        return TipState(grade=self.grade.name, radius=self.radius, length=self.length)
 
     def wear(self, graphite: float) -> None:
         if graphite < 0.0:

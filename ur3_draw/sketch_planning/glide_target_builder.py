@@ -19,7 +19,13 @@ but without stationary vertical moves:
 3. from a stroke's end (at the paper top) to the next start (at the paper top) the tip passes the apex above the hop's
    middle at height h = clip(`hop_ratio` x hop length, `hop_min`, `hop_max`): two straight moves, each in
    max(ceil(xy distance / `travel_step`), ceil(h / z step)) rows (z step `rise_step` up, `approach_step` down);
-4. after the last stroke the tip goes straight up to `lift_height`, `travel_step` per row.
+4. after the last stroke the tip goes straight up to `lift_height`, `travel_step` per row;
+5. station visits (`SketchStrokes.events`, `ToolEvent`): after stroke `after_stroke` (before the first stroke for -1)
+   the tip rises straight up to `VISIT_CLEARANCE` above the higher of where it is and the event's touch point, moves
+   across at that height, goes straight down onto the touch point, stays there `dwell_rows` + `EXTRA_DWELL` rows (the
+   arm settles before the ink counts the dwell) and rises straight up again, each move at most `travel_step` in xy and
+   the z steps; the next stroke's hop starts there. A plan that begins with a visit starts above its touch point at
+   `lift_height`. Without events the rows are those of steps 1–4.
 Planned depth, stroke index (the stroke whose knots a row interpolates while its depth is positive, `AIR` otherwise)
 and the depth lead are as in `SketchTargetBuilder`. Yaw offsets: zeros, or with `follow_base` the base joint angle
 of each row's tip minus that of the canvas centre, so that the round pencil turns with the base and the last wrist
@@ -40,6 +46,10 @@ from ur3_draw.config.pencil_config import PencilConfig
 from ur3_draw.sketch_planning.sketch_planner import SketchStrokes
 from ur3_draw.sketch_planning.sketch_target_builder import (AIR, FORCE_RAMP, ROW_EPS, SAME_POINT, SketchPlan,
                                                             SketchTargetBuilder)
+from ur3_draw.sketch_planning.tool_events import ToolEvent
+
+VISIT_CLEARANCE: float = 0.01  # m above the higher of the tip and the touch point while moving to a station
+EXTRA_DWELL: int = 3  # rows on a station beyond the event's dwell rows
 
 
 @dataclass(frozen=True)
@@ -75,17 +85,34 @@ class GlideTargetBuilder(SketchTargetBuilder):
             raise ValueError("no strokes to plan")
         m = self.motion
         top = self.canvas.canvas_map.paper_top_z
+        visits: dict[int, list[ToolEvent]] = {}
+        for event in strokes.events:
+            if event.after_stroke >= len(strokes.strokes):
+                raise ValueError(f"event after stroke {event.after_stroke} of {len(strokes.strokes)}")
+            visits.setdefault(event.after_stroke, []).append(event)
         first = self._extended(np.asarray(strokes.strokes[0].points, dtype=float))[0]
-        rows: list[np.ndarray] = [np.array([first[0], first[1], top + m.lift_height])]
+        rows: list[np.ndarray]
         owner: list[int] = [AIR]
-        self._go(rows, owner, AIR, np.array([first[0], first[1], top]), m.approach_step)
+        if -1 in visits:
+            touch = np.asarray(visits[-1][0].touch, dtype=float)
+            rows = [np.array([touch[0], touch[1], touch[2] + m.lift_height])]
+            for event in visits[-1]:
+                self._visit(rows, owner, event)
+            self._hop(rows, owner, np.array([first[0], first[1], top]))
+        else:
+            rows = [np.array([first[0], first[1], top + m.lift_height])]
+            self._go(rows, owner, AIR, np.array([first[0], first[1], top]), m.approach_step)
         for n, stroke in enumerate(strokes.strokes):
             xy = self._extended(np.asarray(stroke.points, dtype=float))
             if n > 0:
                 self._hop(rows, owner, np.array([xy[0][0], xy[0][1], top]))
             for point, depth in self._knots(xy, stroke.forces)[1:]:
                 self._glide_to(rows, owner, n, np.array([point[0], point[1], top - depth]))
+            for event in visits.get(n, []):
+                self._visit(rows, owner, event)
         end = self._extended(np.asarray(strokes.strokes[-1].points, dtype=float))[-1]
+        if len(strokes.strokes) - 1 in visits:
+            end = rows[-1][:2]
         self._go(rows, owner, AIR, np.array([end[0], end[1], top + m.lift_height]), m.travel_step)
         painter = np.array(rows)
         depth = np.maximum(0.0, top - painter[:, 2])
@@ -100,6 +127,20 @@ class GlideTargetBuilder(SketchTargetBuilder):
             yaw = self._base_angle(painter[:, 0], painter[:, 1]) - self._base_angle(np.array([cx]), np.array([cy]))[0]
         return SketchPlan(targets_burger=self.canvas.canvas_map.to_burger(commanded), depth=depth,
                           stroke_index=stroke_index, yaw=yaw, strokes=strokes)
+
+    def _visit(self, rows: list[np.ndarray], owner: list[int], event: ToolEvent) -> None:
+        """Rows of one station visit (module docstring, step 5)."""
+        m = self.motion
+        touch = np.asarray(event.touch, dtype=float)
+        start = rows[-1]
+        clear = max(float(start[2]), float(touch[2])) + VISIT_CLEARANCE
+        for target in (np.array([start[0], start[1], clear]), np.array([touch[0], touch[1], clear]), touch):
+            self._move(rows, owner, AIR, target, m.travel_step, m.approach_step, m.rise_step)
+        for _ in range(event.dwell_rows + EXTRA_DWELL):
+            rows.append(touch.copy())
+            owner.append(AIR)
+        self._move(rows, owner, AIR, np.array([touch[0], touch[1], clear]), m.travel_step, m.approach_step,
+                   m.rise_step)
 
     def _base_angle(self, x: np.ndarray, y: np.ndarray) -> np.ndarray:
         """Base joint angle (up to a constant) of tips at painter (x, y) with the tool vertical."""

@@ -1,9 +1,10 @@
 """Backdrop hatching around a sketch's subject: straight lines along the subject's outline, outside it, stepping
 outwards with growing gaps, shorter and lighter outwards.
 
-`BackdropHatching(settings).strokes(subject, whole_goal, spacing, forces, min_line, placement, layer)` -> tuple of
-hatch `SketchStroke` (kind HATCH, `layer`), on the target grid of `subject` ((H, W) bool) and `whole_goal` (the
-goal darkness of the whole image, `ToneGoal.whole`):
+`BackdropHatching(settings).strokes(subject, whole_goal, spacing, forces, min_line, placement, layer, pencil_layer)`
+-> tuple of hatch `SketchStroke` (kind HATCH, `layer`), on the target grid of `subject` ((H, W) bool) and
+`whole_goal` (the goal darkness of the whole image, `ToneGoal.whole`), with the forces of the grade of
+`pencil_layer` (`PencilLayer`):
 1. Outline: the subject opened with a disk of diameter `min_width` (`RegionMask.open`: parts thinner than that,
    such as a tripod's legs, get no backdrop of their own, but lines still stop at them), its components of at least
    `min_part` of the image, their outer boundary (level 0.5 of the mask blurred `outline_smooth` px,
@@ -19,7 +20,7 @@ goal darkness of the whole image, `ToneGoal.whole`):
    `spacing`, and |d - o_j| <= o_j - o_{j-1} (o_{-1} = 0): where its distance to the subject is about its own
    offset, so lines of neighbouring edges do not run into each other's band at concave corners. Each kept run of at
    least `min_line` is one straight stroke: sampled every `SAMPLE`, each sample segment takes the force whose layer
-   at `spacing` has the darkness n at the segment's middle (`PencilLayer.force_for`), rounded to a multiple of
+   at `spacing` has the darkness n at the segment's middle (`pencil_layer.force_for`), rounded to a multiple of
    `force_step` and clipped to [min, max] of `forces`; neighbouring segments of equal force are one segment, so the
    stroke has a vertex only where its force changes.
 """
@@ -72,7 +73,8 @@ class BackdropHatching:
         self.settings = settings
 
     def strokes(self, subject: np.ndarray, whole_goal: np.ndarray, spacing: float, forces: tuple[float, ...],
-                min_line: float, placement: GlyphPlacement, layer: int) -> tuple[SketchStroke, ...]:
+                min_line: float, placement: GlyphPlacement, layer: int,
+                pencil_layer: PencilLayer) -> tuple[SketchStroke, ...]:
         s = self.settings
         height, width = subject.shape
         side = float(max(subject.shape))
@@ -82,8 +84,8 @@ class BackdropHatching:
         sizes = ndimage.sum(body, labels, np.arange(1, count + 1))
         backed = np.isin(labels, 1 + np.flatnonzero(sizes >= s.min_part * subject.size))
         distance = distance_transform_edt(~backed) / px_per_m
-        layer_max = PencilLayer.line_integral(max(forces)) / spacing
-        threshold = 0.5 * PencilLayer.line_integral(min(forces)) / spacing
+        layer_max = pencil_layer.line_integral(max(forces)) / spacing
+        threshold = 0.5 * pencil_layer.line_integral(min(forces)) / spacing
         need = np.minimum(whole_goal, layer_max) * np.clip(1.0 - distance / s.band, 0.0, None) * ~subject
         rng = np.random.default_rng(s.seed)
         out: list[SketchStroke] = []
@@ -107,7 +109,7 @@ class BackdropHatching:
                               + offset * px_per_m * normal)
                     out += self._runs(centre, u, line_length, offset, offset - previous, need, distance, subject,
                                       spacing, forces, threshold, min_line, placement, px_per_m, side, layer,
-                                      s.force_step)
+                                      s.force_step, pencil_layer)
                     previous = offset
                     gap *= s.gap_growth
                     offset += gap
@@ -118,7 +120,7 @@ class BackdropHatching:
     def _runs(centre: np.ndarray, u: np.ndarray, length: float, offset: float, tolerance: float, need: np.ndarray,
               distance: np.ndarray, subject: np.ndarray, spacing: float, forces: tuple[float, ...],
               threshold: float, min_line: float, placement: GlyphPlacement, px_per_m: float, side: float,
-              layer: int, force_step: float) -> list[SketchStroke]:
+              layer: int, force_step: float, pencil_layer: PencilLayer) -> list[SketchStroke]:
         """The kept runs of one line (step 3)."""
         height, width = subject.shape
         t = np.arange(-0.5 * length, 0.5 * length, FINE * px_per_m)
@@ -140,7 +142,7 @@ class BackdropHatching:
             mid = 0.5 * (run[:-1] + run[1:])
             segment_need = map_coordinates(need, np.vstack([mid[:, 1] - 0.5, mid[:, 0] - 0.5]), order=1,
                                            mode="nearest")
-            sampled = [float(np.clip(force_step * round(PencilLayer.force_for(n * spacing) / force_step), min(forces),
+            sampled = [float(np.clip(force_step * round(pencil_layer.force_for(n * spacing) / force_step), min(forces),
                                      max(forces))) for n in segment_need]
             points, segment_forces = [run[0]], []
             for end, force in zip(run[1:], sampled):

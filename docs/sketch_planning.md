@@ -241,6 +241,7 @@ The plan is deterministic (two plans of each test target are equal). Planning ta
 | `motion` | `SketchSettings.default()`'s with 2 mm per row along a stroke and 10 mm per row in the air (→ Arm speed) |
 | `glide` | entry and exit 1 mm, strokes extended 1 mm, hop height 0.25 × hop length in [1, 3] mm, z at most 1 mm per row, yaw following the base (`base_offset` −0.11235 m) |
 | pencil holder | 4,000 N/m (`configs/pencil.json`, → Holder stiffness) |
+| `grades`, `sharpen_radius` | () (one pencil, today's layer calibration), 0 (no sharpening) (→ Grades, tip wear and stations) |
 | zones, gaps | those of `SketchSettings.default()` |
 
 ### Subject sketch
@@ -418,6 +419,34 @@ line and 0.06–0.14 m off it, at most 0.41 mm deep. Wrist 2 moves 0.1 rad in ev
 non-convergence, contacts, speed violations or limit-band entries; darkest-area layers 4.01–4.10; episodes
 12.7–33.5 s, peak RSS 2.8–5.2 GiB. Replays of the six `image_copy_v2` targets
 (`runs/sketch/consolidate/p11/any_image/`): 69–1,164 strokes, 774–14,316 rows. The level planner's order is unchanged (`plan_snapshot.py`).
+
+### Grades, tip wear and stations
+
+With `grades` (e.g. HB, 2B, 4B; `configs/pencil_layers.json`, `docs/ur3_pencil.md` → Grades) each step takes one
+grade: the grade whose 4 N layer at the step's spacing is nearest to the median deficit of the step's region measured
+with today's calibration (the held grade when the region is empty); its layer table sets the step's force bands
+(`ForceRegions.regions(..., layer)`). Contours and backdrop take the first grade. The goal and its ceiling stay those
+of today's calibration. Before a group whose grade differs from the held pencil's the plan visits the tray slot that
+holds that grade (`ToolEvent` EXCHANGE); with `sharpen_radius` > 0 it visits the sharpening pad before a group whose
+pencil is blunter than that radius (SHARPEN). The planner reads the held pencil and the tray from its drawing source
+(`DrawingSource.held()`, `tray()`), whose pencil ink performs the visits from the tip's dwell (`docs/ur3_pencil.md`
+→ Tip wear and stations). A visit is rows of `GlideTargetBuilder`: up 10 mm above the higher of the tip and the
+station, across, down onto the station, `dwell_rows` + 3 rows there, up again. `write_sketches.py --grades HB,2B,4B
+--wear on --sharpen-radius 0.00045` sets the pencil setup (the first grade held, the tray and pad of
+`configs/stations.json`) and the planner together. With no grades and no sharpening the plans equal those before
+grades existed (still_life_012, camera, gemini_capsule: level, optimised and loop rows identical, `plan_snapshot.py`).
+
+Replays of still_life_012 (`runs/sketch/grades_loop/`, `replays.png`; first pass, not tuned):
+
+| Setting | Strokes | Rows | Exchanges | Sharpenings | Strokes HB / 2B / 4B | Darkest-area layers |
+|---|---|---|---|---|---|---|
+| default | 328 | 3,936 | 0 | 0 | — | 4.01 |
+| grades HB, 2B, 4B | 365 | 4,530 | 3 | 0 | 203 / 59 / 103 | 4.00 |
+| grades, wear, sharpen above 0.45 mm | 359 | 5,653 | 3 | 11 | 200 / 56 / 103 | 4.00 |
+| HB only, wear, sharpen above 0.45 mm | 322 | 5,148 | 0 | 12 | 322 / 0 / 0 | 4.01 |
+
+A station visit costs about 100 rows: the stations stand 12–20 mm above the paper and the rows move at most 1 mm of z
+per row. Worn tips draw wider, lighter lines (the replays look softer).
 
 ### Holder stiffness
 
