@@ -39,6 +39,7 @@ strokes, rows and tones it returns are new objects.
 import json
 import time
 from dataclasses import asdict, dataclass
+from typing import Protocol
 
 import numpy as np
 from burger.data.canonical import Episode
@@ -137,9 +138,17 @@ class SketchBox:
         return np.clip(values, 0.0, 1.0)
 
 
+class ExecutedEpisode(Protocol):
+    """A drawing source that ran the episode on the arm while the planner planned (`ArmCameraSource`)."""
+
+    def finish(self, source: TargetSource, index: int,
+               strokes: SketchStrokes) -> tuple[Episode, EpisodeMetrics, SketchPlan]: ...
+
+
 class SketchEpisodeFactory:
     def __init__(self, cell: Workcell, planner: StrokePlanner, builder: SketchTargetBuilder, replay_ink: PencilInk,
-                 rig: DrawingRig | None, optimizer: StrokeOptimizer | None = None) -> None:
+                 rig: DrawingRig | None, optimizer: StrokeOptimizer | None = None,
+                 executed: ExecutedEpisode | None = None) -> None:
         self.cell = cell
         self.planner = planner
         self.builder = builder
@@ -147,6 +156,7 @@ class SketchEpisodeFactory:
         self.replay_ink = replay_ink
         self.rig = rig
         self.optimizer = optimizer
+        self.executed = executed
         self.metric = BlurredTone(SIGMAS)
 
     def placement(self, size: float, shape: tuple[int, int]) -> GlyphPlacement:
@@ -171,17 +181,19 @@ class SketchEpisodeFactory:
             optimized = self.optimizer.optimize(planned, target, placement)
             drawn = optimized.strokes
         t2 = time.perf_counter()
-        plan = self.builder.build(drawn)
+        source = TargetSource(kind="svg", path=f"sketch:{target.name}", episode_index=-1, trimmed_rows=0)
+        episode = metrics = None
+        if self.executed is not None:
+            episode, metrics, plan = self.executed.finish(source, job.index, drawn)
+        else:
+            plan = self.builder.build(drawn)
         t3 = time.perf_counter()
         replay = self.replay.replay(plan, self.replay_ink).paper_tone
         if replay is None:
             raise TypeError("the replay ink records no paper tone")
         t4 = time.perf_counter()
-        episode = metrics = None
-        if self.rig is not None:
-            sequence = TargetSequence(targets=plan.targets_burger, language=LANGUAGE,
-                                      source=TargetSource(kind="svg", path=f"sketch:{target.name}", episode_index=-1,
-                                                          trimmed_rows=0))
+        if self.rig is not None and self.executed is None:
+            sequence = TargetSequence(targets=plan.targets_burger, language=LANGUAGE, source=source)
             episode, metrics = self.rig.runner.run(sequence, job.index, plan.yaw)
         t5 = time.perf_counter()
         box = SketchBox(self.cell, self.planner.pencil, placement, target.shape)

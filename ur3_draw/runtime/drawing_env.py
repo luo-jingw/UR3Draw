@@ -109,6 +109,11 @@ class UR3DrawingEnv:
         c_right = self._gripper_ctrl / self._closure_scale[self._right.gripper_actuator_id]
         return np.concatenate([self._left_home, [c_left], np.asarray(q_target_right, dtype=float), [c_right]])
 
+    @property
+    def data(self) -> mujoco.MjData:
+        """The simulation state, for rendering it from another camera; callers do not write it."""
+        return self._data
+
     def observe(self) -> StepObservation:
         d = self._data
         pinch = self._right.pinch_site_id

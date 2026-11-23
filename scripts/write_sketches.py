@@ -121,7 +121,10 @@ from ur3_draw.sketch_planning.sketch_planner import HATCH, SketchPlanner, Sketch
 from ur3_draw.sketch_planning.stroke_planner import StrokePlanner
 from ur3_draw.sketch_planning.sketch_target_builder import SketchTargetBuilder
 from ur3_draw.sketch_planning.stroke_optimizer import OptimizerSettings, StrokeOptimizer
-from ur3_draw.sketch_planning.drawing_source import ReplaySource
+from ur3_draw.runtime.drawing_env import CAM_HIGH
+from ur3_draw.runtime.paper_view import PaperView, PhotometricMap
+from ur3_draw.sketch_planning.camera_source import FEEDBACK_SIZE, ArmCameraSource
+from ur3_draw.sketch_planning.drawing_source import DrawingSource, ReplaySource
 from ur3_draw.sketch_planning.tool_events import EXCHANGE, SHARPEN
 
 REPOSITORY_ROOT: Path = Path(__file__).resolve().parents[1]
@@ -130,7 +133,10 @@ OUTPUT_ROOT: Path = REPOSITORY_ROOT / "data/generated/ur3"
 CAM_HIGH_SIZE: tuple[int, int] = (180, 320)  # as scripts/generate_ur3.py
 WRIST_SIZE: tuple[int, int] = (240, 320)
 MIN_FREE_MIB: int = 12288  # device memory that stays free (PROJECT.md)
+PAPER_VIEW: str = "configs/paper_view.json"  # photometric calibration of the feedback camera
+CAMERA_CAPACITY: int = 20000  # rows the camera-fed episode reserves at the start
 PROCESS_MIB: int = 512  # GPU memory of one pencil rendering process, rounded up
+FEEDBACK_MIB: int = 384  # GPU memory of the 1080 x 1920 feedback renderer (`docs/paper_view.md`), rounded up
 OPTIMIZE_CHOICES: dict[str, bool] = {"off": False, "on": True}
 COVERED: float = 0.05  # darkness above which a box pixel counts as covered
 OVERLAP_SIGMAS: tuple[float, ...] = (0.001, 0.002)  # m, drawing blur of the soft IoU (`ToneOverlap`)
@@ -231,6 +237,8 @@ class SketchLog:
     run_s: float
     measure_s: float
     write_s: float
+    feedback_images: int  # camera feedback: images taken
+    feedback_rows: int  # camera feedback: rows of transits to and from the survey pose and of settling
     exchanges: int  # tool events of the plan (loop planner with grades)
     sharpenings: int
     grade_strokes: tuple[tuple[str, int], ...]  # strokes per grade, in the order of `--grades`
@@ -523,6 +531,8 @@ def main() -> None:
     parser.add_argument("--wear", choices=("on", "off"), default="off", help="pencil tips dull as they deposit")
     parser.add_argument("--stations", choices=("on", "off"), help="tray and sharpening pad (on with grades or sharpening)")
     parser.add_argument("--sharpen-radius", type=float, default=0.0, help="m, loop planner: sharpen above it; 0 never")
+    parser.add_argument("--feedback", choices=("replay", "camera"), default="replay",
+                        help="loop planner: drawing read from an ideal replay, or drawn on the arm and read by cam_high")
     parser.add_argument("--optimize", default="off", help="comma-separated choices of off, on")
     parser.add_argument("--replay-only", action="store_true")
     parser.add_argument("--run", help="output run directory (not with --replay-only)")
@@ -563,7 +573,6 @@ def main() -> None:
         if any(optimize):
             raise SystemExit("--optimize on needs --planner level")
         loop_settings = loop_settings_of(args)
-        planner = LoopPlanner(loop_settings, pencil, cell, ReplaySource(cell))
         builder = GlideTargetBuilder(cell.canvas, pencil, loop_settings.motion, loop_settings.contour_force,
                                      loop_settings.glide)
         mark = 2.0 * pencil.tip_radius
@@ -579,8 +588,9 @@ def main() -> None:
         canonical = None
     else:
         used, total, _ = GpuSampler.sample(set())
-        if total - used < MIN_FREE_MIB + PROCESS_MIB:
-            raise SystemExit(f"GPU: {total - used} MiB free, {MIN_FREE_MIB} + {PROCESS_MIB} MiB needed")
+        process = PROCESS_MIB + (FEEDBACK_MIB if args.feedback == "camera" else 0)
+        if total - used < MIN_FREE_MIB + process:
+            raise SystemExit(f"GPU: {total - used} MiB free, {MIN_FREE_MIB} + {process} MiB needed")
         backend = cell.backend_config(CAM_HIGH_SIZE, WRIST_SIZE)
         rig = DrawingRig.build(cell, 1, backend, "pencil")
         replay_ink = rig.ink
@@ -590,7 +600,22 @@ def main() -> None:
         output = UR3CanonicalOutput(canonical, LANGUAGE, backend, None, pencil=pencil)
     if not isinstance(replay_ink, PencilInk):
         raise TypeError("the pencil rig has no PencilInk")
-    factory = SketchEpisodeFactory(cell, planner, builder, replay_ink, rig, optimizer)
+    camera: ArmCameraSource | None = None
+    if args.planner == "loop":
+        source: DrawingSource
+        if args.feedback == "camera":
+            if rig is None:
+                raise SystemExit("--feedback camera needs the arm (not --replay-only)")
+            view = PaperView(CAM_HIGH, FEEDBACK_SIZE, PhotometricMap.load(REPOSITORY_ROOT / PAPER_VIEW, CAM_HIGH,
+                                                                         FEEDBACK_SIZE), replay_ink.raster_shape())
+            camera = ArmCameraSource(rig, cell, builder, view, CAMERA_CAPACITY)
+            source = camera
+        else:
+            source = ReplaySource(cell)
+        planner = LoopPlanner(loop_settings, pencil, cell, source)
+    elif args.feedback == "camera":
+        raise SystemExit("--feedback camera needs --planner loop")
+    factory = SketchEpisodeFactory(cell, planner, builder, replay_ink, rig, optimizer, camera)
     setup_s = time.perf_counter() - t_start
 
     gpu_mib = 0
@@ -646,6 +671,8 @@ def main() -> None:
                               plan_s=result.plan_s,
                               optimize_s=result.optimize_s, replay_s=result.replay_s, run_s=result.run_s,
                               measure_s=result.measure_s + (t1 - t0), write_s=t2 - t1,
+                              feedback_images=0 if camera is None else camera.images(),
+                              feedback_rows=0 if camera is None else camera.transit_rows(),
                               exchanges=sum(1 for e in drawn.events if e.kind == EXCHANGE),
                               sharpenings=sum(1 for e in drawn.events if e.kind == SHARPEN),
                               grade_strokes=tuple((g, sum(1 for st in drawn.strokes if st.grade == g))
@@ -658,6 +685,7 @@ def main() -> None:
                                   replay_dark_r=round(entry.replay.dark_r, 3),
                                   backdrop=backdrop, layers=None if layer_scores is None else asdict(layer_scores),
                                   exchanges=entry.exchanges, sharpenings=entry.sharpenings,
+                                  feedback_images=entry.feedback_images, feedback_rows=entry.feedback_rows,
                                   grade_strokes=entry.grade_strokes,
                                   arm=None if arm is None else [(round(s.mae, 4), round(s.correlation, 4))
                                                                 for s in arm.scores],

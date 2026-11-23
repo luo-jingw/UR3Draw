@@ -1,0 +1,143 @@
+"""Drawing source that draws on the arm and reads the drawing back from the top camera (`DrawingSource`).
+
+`ArmCameraSource(rig, cell, builder, view, capacity)`:
+- `reset()`: a new episode on the rig (`EpisodeRunner.segments(capacity)`); no rows yet.
+- `add(plan)`: the arm runs, as one more segment of the episode (`SegmentRunner.run`): the transit from where the
+  tip is to the plan's first row (after the first plan), the plan's rows, the transit to the survey pose (the tip
+  `SURVEY_HEIGHT` above the paper top at painter `SURVEY_XY`, where the arm leaves the camera's view of the paper,
+  `docs/paper_view.md`) and `SETTLE_ROWS` rows held there. Transits are `GlideTargetBuilder.transit` rows with its
+  yaw (`yaw_of`). Then `cam_high` is rendered at `FEEDBACK_SIZE` (1080 x 1920, a mode of the real D435i) by a
+  renderer of its own after uploading the paper texture (the model's offscreen buffer is enlarged to that size).
+- `drawn(box, shape)`: `PaperView.darkness` of the last image on the box grid, blurred and sampled on the target's
+  grid like `ReplaySource` (`sample_on_grid`); zeros before the first image.
+- `held()` / `tray()`: the rig's pencil ink (`PencilInk`).
+- `finish(source, index, strokes)` -> (`Episode`, `EpisodeMetrics`, `SketchPlan`): the episode of every row run and
+  those rows as a plan of `strokes` (the planner's strokes): BURGER-frame targets, planned depth, stroke index (the
+  plans' indices offset by the strokes of the plans before; -1 in the air and on transits) and yaw.
+- `images()`: the number of images taken; `transit_rows()`: rows of transits and settling.
+"""
+
+from dataclasses import dataclass
+
+import numpy as np
+from burger.data.canonical import Episode
+
+from burger_repro.target_sequence import TargetSource
+from ur3_draw.pencil.pencil_tip import TipState
+from ur3_draw.runtime.camera_renderer import CameraRenderer
+from ur3_draw.runtime.drawing_env import CAM_HIGH
+from ur3_draw.runtime.drawing_rig import DrawingRig, Workcell
+from ur3_draw.runtime.episode_runner import EpisodeMetrics, SegmentRunner
+from ur3_draw.runtime.paper_view import PaperView
+from ur3_draw.runtime.pencil_ink import PencilInk
+from ur3_draw.sketch_planning.drawing_source import sample_on_grid
+from ur3_draw.sketch_planning.glide_target_builder import GlideTargetBuilder
+from ur3_draw.sketch_planning.sketch_episode import SketchBox
+from ur3_draw.sketch_planning.sketch_planner import SketchStrokes
+from ur3_draw.sketch_planning.sketch_target_builder import AIR, SketchPlan
+
+SURVEY_XY: tuple[float, float] = (0.25, -0.19)  # m, painter frame (`docs/paper_view.md` → Survey pose)
+SURVEY_HEIGHT: float = 0.10  # m above the paper top
+SETTLE_ROWS: int = 10  # rows held at the survey pose before the image
+FEEDBACK_SIZE: tuple[int, int] = (1080, 1920)  # height, width
+
+
+@dataclass(frozen=True)
+class _Rows:
+    targets_burger: np.ndarray  # (T, 3)
+    depth: np.ndarray  # (T,) m, planned
+    stroke_index: np.ndarray  # (T,) int, -1 in the air
+    yaw: np.ndarray  # (T,) rad
+
+
+class ArmCameraSource:
+    def __init__(self, rig: DrawingRig, cell: Workcell, builder: GlideTargetBuilder, view: PaperView,
+                 capacity: int) -> None:
+        if not isinstance(rig.ink, PencilInk):
+            raise TypeError("the camera source needs a pencil rig")
+        self.ink: PencilInk = rig.ink
+        self.rig = rig
+        self.cell = cell
+        self.builder = builder
+        self.view = view
+        self.capacity = capacity
+        model = rig.scene.arm_scene.model
+        model.vis.global_.offwidth = max(int(model.vis.global_.offwidth), FEEDBACK_SIZE[1])
+        model.vis.global_.offheight = max(int(model.vis.global_.offheight), FEEDBACK_SIZE[0])
+        self.renderer = CameraRenderer(model, {CAM_HIGH: FEEDBACK_SIZE})
+        self.survey = np.array([*SURVEY_XY, cell.canvas.canvas_map.paper_top_z + SURVEY_HEIGHT])
+        self._runner: SegmentRunner | None = None
+        self._image: np.ndarray | None = None
+        self._tip: np.ndarray | None = None
+        self._parts: list[_Rows] = []
+        self._strokes = 0
+        self._images = 0
+        self._transit = 0
+
+    def reset(self) -> None:
+        self._runner = self.rig.runner.segments(self.capacity)
+        self._image = None
+        self._tip = None
+        self._parts = []
+        self._strokes = 0
+        self._images = 0
+        self._transit = 0
+
+    def add(self, plan: SketchPlan) -> None:
+        if self._runner is None:
+            raise ValueError("reset the source first")
+        canvas_map = self.cell.canvas.canvas_map
+        rows = canvas_map.to_ur3(plan.targets_burger)
+        if self._tip is not None:
+            self._run_air(self.builder.transit(self._tip, rows[0]))
+        index = np.where(plan.stroke_index >= 0, plan.stroke_index + self._strokes, AIR)
+        self._runner.run(plan.targets_burger, plan.yaw)
+        self._parts.append(_Rows(targets_burger=plan.targets_burger, depth=plan.depth, stroke_index=index,
+                                        yaw=plan.yaw))
+        self._strokes += len(plan.strokes.strokes)
+        to_survey = self.builder.transit(rows[-1], self.survey)
+        self._run_air(np.vstack([to_survey, np.repeat(self.survey[None, :], SETTLE_ROWS, axis=0)]))
+        self._tip = self.survey
+        self.renderer.upload_texture(self.rig.scene.paper_texture_id)
+        self._image = self.renderer.render(self.rig.env.data, CAM_HIGH)
+        self._images += 1
+
+    def drawn(self, box: SketchBox, shape: tuple[int, int]) -> np.ndarray:
+        if self._image is None:
+            return np.zeros(shape)
+        return sample_on_grid(self.view.darkness(self._image, box), box.px_per_m, shape)
+
+    def held(self) -> TipState:
+        return self.ink.held()
+
+    def tray(self) -> tuple[TipState | None, ...]:
+        return self.ink.tray()
+
+    def images(self) -> int:
+        return self._images
+
+    def transit_rows(self) -> int:
+        return self._transit
+
+    def finish(self, source: TargetSource, index: int,
+               strokes: SketchStrokes) -> tuple[Episode, EpisodeMetrics, SketchPlan]:
+        if self._runner is None:
+            raise ValueError("no episode has run")
+        episode, metrics = self._runner.finish(source, index)
+        plan = SketchPlan(targets_burger=np.concatenate([p.targets_burger for p in self._parts]),
+                          depth=np.concatenate([p.depth for p in self._parts]),
+                          stroke_index=np.concatenate([p.stroke_index for p in self._parts]),
+                          yaw=np.concatenate([p.yaw for p in self._parts]), strokes=strokes)
+        return episode, metrics, plan
+
+    def _run_air(self, painter: np.ndarray) -> None:
+        """Runs rows in the air (transits and settling) and records them."""
+        if len(painter) == 0 or self._runner is None:
+            return
+        targets = self.cell.canvas.canvas_map.to_burger(painter)
+        yaw = self.builder.yaw_of(painter)
+        self._runner.run(targets, yaw)
+        self._parts.append(_Rows(targets_burger=targets, depth=np.zeros(len(painter)),
+                                        stroke_index=np.full(len(painter), AIR, dtype=np.int64), yaw=yaw))
+        self._transit += len(painter)
+        self._tip = np.asarray(painter[-1], dtype=float)

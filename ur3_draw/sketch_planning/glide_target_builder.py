@@ -121,12 +121,32 @@ class GlideTargetBuilder(SketchTargetBuilder):
         if m.depth_lead_steps > 0:
             lead = np.minimum(np.arange(len(painter)) + m.depth_lead_steps, len(painter) - 1)
             commanded[:, 2] = painter[lead, 2]
-        yaw = np.zeros(len(painter))
-        if self.glide.follow_base:
-            cx, cy = self.canvas.canvas_map.ur3_centre_xy
-            yaw = self._base_angle(painter[:, 0], painter[:, 1]) - self._base_angle(np.array([cx]), np.array([cy]))[0]
+        yaw = self.yaw_of(painter)
         return SketchPlan(targets_burger=self.canvas.canvas_map.to_burger(commanded), depth=depth,
                           stroke_index=stroke_index, yaw=yaw, strokes=strokes)
+
+    def yaw_of(self, painter: np.ndarray) -> np.ndarray:
+        """(T,) yaw offsets of rows at painter positions (T, 3): zeros, or with `follow_base` the base angle of each
+        row's tip minus that of the canvas centre."""
+        painter = np.asarray(painter, dtype=float).reshape(-1, 3)
+        if not self.glide.follow_base:
+            return np.zeros(len(painter))
+        cx, cy = self.canvas.canvas_map.ur3_centre_xy
+        return self._base_angle(painter[:, 0], painter[:, 1]) - self._base_angle(np.array([cx]), np.array([cy]))[0]
+
+    def transit(self, start: np.ndarray, target: np.ndarray) -> np.ndarray:
+        """(n, 3) painter rows in the air from `start` (not included) to `target` (3,): straight up or down to the
+        higher of the two heights, across, then straight to `target`, each row at most `travel_step` in xy and the z
+        steps of the motion settings."""
+        m = self.motion
+        start = np.asarray(start, dtype=float)
+        target = np.asarray(target, dtype=float)
+        high = max(float(start[2]), float(target[2]))
+        rows: list[np.ndarray] = [start]
+        owner: list[int] = [AIR]
+        for point in (np.array([start[0], start[1], high]), np.array([target[0], target[1], high]), target):
+            self._move(rows, owner, AIR, point, m.travel_step, m.approach_step, m.rise_step)
+        return np.array(rows[1:]).reshape(-1, 3)
 
     def _visit(self, rows: list[np.ndarray], owner: list[int], event: ToolEvent) -> None:
         """Rows of one station visit (module docstring, step 5)."""
