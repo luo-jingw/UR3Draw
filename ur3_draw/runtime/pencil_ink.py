@@ -115,6 +115,10 @@ class PencilInk:
     def held(self) -> TipState:
         return self._tip.state()
 
+    def raster_shape(self) -> tuple[int, int]:
+        """(rows, columns) of the graphite raster over the paper (`GraphiteCanvas.shape`)."""
+        return self._canvas.shape
+
     def tray(self) -> tuple[TipState | None, ...]:
         return tuple(None if t is None else t.state() for t in self._tray)
 
