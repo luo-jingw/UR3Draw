@@ -29,29 +29,16 @@ layout matches the real rig. The literature context is the `vla-drawing-writing`
 
 ## Environment
 
-- Platform / hardware: Linux host `<workstation>`, 32 CPU threads, 60 GB RAM, one RTX 5090 (32.6 GB), 812 GB free on
-  `/` (2026-11-18). NVIDIA Vulkan ICD at `/usr/share/vulkan/icd.d/nvidia_icd.json`; headless MuJoCo rendering uses
-  `MUJOCO_GL=egl`. uv 0.13.6.
-- Shared with (other users or projects on the same account or machine): Linux users `<user>`, `<user>`, `<user>`, `<user>`,
-  `<user>`; the same account also runs `~/workspace/ur3_cloth_sim`.
-- Remote GPU host: `<remote GPU host>`, one RTX 5090 (32 GB), also the host of the real UR3 (its 30 Hz arm control runs
-  there).
-  - Connection: `ssh <ssh alias>` (alias in `~/.ssh/config`: user `<user>`, tailnet address <tailnet address>, key login,
-    no password); non-interactive commands take `< /dev/null`, e.g. `ssh <ssh alias> 'nvidia-smi' < /dev/null`.
-  - Directories under `~/workspace/pi05_learner/`: `third_party/openpi` (its own `.venv`, JAX), `third_party/VLA_AGENT`;
-    `code/` (`pi05_mimic` and `scripts` of `ur3_cloth_sim`); `checkpoints/` (14999, pi05_base, pi05_uniform); `runs/`
-    (training and serving output); `pg_style/` (PromptGeneralization `scripts`, `style`, `alignment`); `tmp/`
-    (temporary files).
-  - Use: code is synced from this host (e.g. `rsync -a scripts style alignment <ssh alias>:workspace/pi05_learner/pg_style/`);
-    jobs start with `setsid nohup`, logs go under `runs/` or `pg_style/`; Python is `third_party/openpi/.venv/bin/python`
-    with `PYTHONPATH=third_party/openpi/scripts:third_party/VLA_AGENT/src:code` (plus `pg_style` for
-    PromptGeneralization tasks); results are pulled back with `rsync`. The remote host runs JAX jobs only (training,
-    solving, policy serving); simulation loops run on this host.
-  - Rules: nothing that drives a robot is started from there. `nvidia-smi` is checked first and the GPU used only when
-    idle; own jobs stop at once when the real arm is to be run. Processes are stopped by PID only, never by name or
-    pattern; processes of other users (sessions of `<user>`, `<user>`) are never touched. No sudo (it needs the user's
-    password); password files are not read or printed. The disk is 81 % used (about 685 GB free): no large files,
-    temporary files in `tmp/`.
+- Platform / hardware: a Linux workstation (host name in `PROJECT.local.md`), 32 CPU threads, 60 GB RAM, one RTX
+  5090 (32.6 GB), 812 GB free on `/` (2026-11-18). NVIDIA Vulkan ICD at `/usr/share/vulkan/icd.d/nvidia_icd.json`;
+  headless MuJoCo rendering uses `MUJOCO_GL=egl`. uv 0.13.6.
+- Shared with (other users or projects on the same account or machine): five other Linux users (`PROJECT.local.md`);
+  the same account also runs `~/workspace/ur3_cloth_sim`.
+- Remote GPU host: a second RTX 5090 on the host of the real UR3 (its 30 Hz arm control runs there), reached by SSH
+  (connection, directories and usage in `PROJECT.local.md`). It runs JAX jobs only (training, solving, policy
+  serving); simulation loops run on this workstation. Nothing that drives a robot is started there, the GPU is used
+  only when idle, own jobs stop at once when the real arm is to be run, and processes of other users are never
+  touched.
 - Constraints imposed by the environment:
   - GPU budget: this project's GPU jobs have no fixed memory cap (from 2026-11-20). `nvidia-smi` is checked before a
     GPU job starts, processes are attributed with `ps -o user= -p <pid>`, and processes of other users are never
@@ -97,7 +84,7 @@ layout matches the real rig. The literature context is the `vla-drawing-writing`
     - Newton native tufts 600–640 MiB at 1 world and 864–962 MiB at 256 worlds;
     - Isaac Sim 2,892–4,342 MiB per tuft process, of which Kit holds 2,784 MiB before physics;
     - Isaac Sim 6.x requires a GPU with at least 16 GB and 32 GB of RAM.
-  - Linux user `<user>` runs GPU jobs of about 2.3–4.8 GB on this machine.
+  - Another Linux user runs GPU jobs of about 2.3–4.8 GB on this machine.
 
 ## Credentials
 
@@ -106,9 +93,10 @@ package registries, model hubs, cloud APIs).
 
 | Service | Scope | Source | Notes |
 |---|---|---|---|
-| Git identity | repository-local | not configured | no global identity exists on this account; a repository-local `user.name` / `user.email` is required before the first commit |
-| Git remote | — | — | the repository has no remote |
-| SSH to the remote GPU host `<remote GPU host>` | account `<user>` on that host | `~/.ssh/config` alias `<ssh alias>`, key login | → Environment → Remote GPU host; JAX jobs only |
+| Git identity | repository-local | set by the repository owner | no global identity exists on this account; the address appears in the public commit metadata |
+| Git remote `origin` | https://github.com/luo-jingw/UR3Draw.git, public | — | data/, runs/ and third_party/ are ignored; machine-specific notes stay in the ignored `PROJECT.local.md` |
+| GitHub push (`luo-jingw/UR3Draw`) | this repository's `origin` | token file outside the repository (path in `PROJECT.local.md`), read once per push through `-c credential.helper` | the token is not written to `.git/config` or the remote URL |
+| SSH to the remote GPU host | the owner's account on that host | `~/.ssh/config` alias with key login (`PROJECT.local.md`) | → Environment → Remote GPU host; JAX jobs only |
 | GitHub (BURGER clone) | public, anonymous | — | `https://github.com/Qxjyqzw/BURGER.git` |
 | Hugging Face Hub (BURGER dataset) | public, anonymous | — | `Zhaosying66/BURGER` is not gated; downloads run with `HF_HUB_DISABLE_IMPLICIT_TOKEN=1` and `token=False` (`huggingface_hub`); unauthenticated requests only raise a rate-limit warning |
 
