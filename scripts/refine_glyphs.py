@@ -1,16 +1,18 @@
-"""Refinement rounds of brush glyph plans under ideal tracking (no arm): plan -> ink -> diagnostics -> next record.
+"""Refinement rounds of brush glyph plans: plan -> ink -> diagnostics -> next record; under ideal tracking (no arm),
+and on the arm for one round.
 
 Every (font, character) of a run directory (`--out-dir`) has one adjustment record per round,
 `<out-dir>/adjustments/<font>_<char>_r<round>.json` (`GlyphAdjustment`, `ur3_draw/brush_planning/
 stroke_adjustment.py`). Round r of a glyph:
 1. `GlyphPlanner.plan(glyph, placement, record_r)`: placement centred on the canvas centre with an em box of `--size`;
-2. the ink under ideal tracking: `PlanInkReplay` on the brush's `BrushInk` (no arm), its paper mask;
+2. the ink under ideal tracking: `PlanInkReplay` on the brush's `BrushInk` (no arm), its paper mask (mode `arm`: the
+   episode's `arrays/paper_mask` on the brush rig);
 3. measures: `glyph_overlap` of the ink against the glyph raster (IoU, precision, recall) and
    `GlyphDiagnostics.measure` (`draw_metrics/glyph_diagnostics.py`, `DEFAULT_STATIONS` stations per stroke);
-4. under `<out-dir>/rounds/r<r>/`: `<font>_<char>_overlay.png` (`GlyphDiagnostics.overlay`),
-   `<font>_<char>_diagnostics.json` and `<font>_<char>_diagnostics.md` (the per-stroke table, with the entry and exit
-   kinds of `StrokeEndAnalyzer(StrokeEndSettings.default())` and those of the record); one line per glyph and round
-   in `<out-dir>/measures.jsonl`.
+4. under `<out-dir>/rounds/r<r>/` (mode `arm`: `rounds/r<r>_arm/`): `<font>_<char>_overlay.png`
+   (`GlyphDiagnostics.overlay`), `<font>_<char>_diagnostics.json` and `<font>_<char>_diagnostics.md` (the record's
+   note, the per-stroke table with the entry and exit kinds of `StrokeEndAnalyzer(StrokeEndSettings.default())` and
+   those of the record); one line per glyph and round in `<out-dir>/measures.jsonl`.
 
 Modes:
 - `auto --rounds N`: round 0 with a neutral record (author "auto": the unrefined plan), then rounds 1 ... N, record
@@ -19,15 +21,24 @@ Modes:
   the template of round R + 1: record R with round R + 1, author "agent" and an empty note, for an agent session to
   edit after reading the overlay and the table.
 - `next --round R`: round R + 1 with the edited record R + 1, then the template of round R + 2.
+- `arm --round R --name NAME`: record R of every glyph on the brush rig (`DrawingRig` and its `EpisodeRunner`, the rig
+  path of `scripts/write_glyphs.py`: `MUJOCO_GL=egl`, and `MIN_FREE_MIB` + `PROCESS_MIB` of free GPU memory at the
+  start), one episode per glyph in `data/generated/ur3/brush_refine/<NAME>.canonical.h5` with
+  `arrays/press_depth_planned`, `arrays/yaw_planned`, `arrays/stroke_index` and the attributes `char`, `font`,
+  `placement`, `planner`, `motion`, `adjustment` (the record as saved) and `glyph_overlap`; its paper mask is measured
+  as round R's ink with `ink` "arm" (step 4). No template is written.
 An existing record is never overwritten: a mode that would write one stops instead.
 
 Planner: brush `--brush` (default `configs/brush.json`, as `scripts/write_glyphs.py`), planner mode `--planner`
-(default "direction"), technique "ends" with `TechniqueSettings.default()`, `ADOPTED_MOTION`, no contact path.
+(default "direction"), technique "ends" with `TechniqueSettings.default()` except `--reverse-length`,
+`--return-length` and `--head-factor` (defaults those of `TechniqueSettings.default()`), `ADOPTED_MOTION`, and with
+`--contact-path` (dragged brush only) the contact path with `ContactPathSettings.default()`, else none.
 Each invocation appends its arguments, the brush, planner and motion records to `<out-dir>/invocations.jsonl`.
 
-Measures per line of `measures.jsonl`: `iou`, `precision`, `recall`; `abs_width_error_mm`, the mean |ink width -
-own outline run| over the counted probe lines of all strokes (`GlyphDiagnostics`); `abs_offset_mm`, the mean over
-stations with ink of |station offset| weighted by their inked lines; `missing_px`, `excess_px` summed over the
+Measures per line of `measures.jsonl`: `ink` ("replay" | "arm"); `iou`, `precision`, `recall`; `abs_width_error_mm`,
+the mean |ink width - own outline run| over the counted probe lines of all strokes (`GlyphDiagnostics`);
+`abs_offset_mm`, the mean over stations with ink of |station offset| weighted by their inked lines; `head_overlap`,
+`tail_overlap`, the mean over the strokes of the head and tail disc IoU; `missing_px`, `excess_px` summed over the
 strokes; `rows` of the plan.
 
 Usage (repository root; worktree: add `PYTHONPATH=<worktree>`):
@@ -37,36 +48,51 @@ Usage (repository root; worktree: add `PYTHONPATH=<worktree>`):
       --out-dir runs/brush_refine/agent_7cm
   .venv/bin/python scripts/refine_glyphs.py next --chars 永 --fonts makemeahanzi --round 0 \
       --out-dir runs/brush_refine/agent_7cm
+  MUJOCO_GL=egl .venv/bin/python scripts/refine_glyphs.py arm --chars 永 --fonts makemeahanzi --round 1 \
+      --name agent_7cm_r1 --out-dir runs/brush_refine/agent_7cm
 """
 
 import argparse
 import json
-from dataclasses import asdict, dataclass
+import os
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
 import numpy as np
+from burger.data.canonical import Episode
 from PIL import Image
 
+from burger_repro.target_sequence import TargetSequence, TargetSource
 from draw_metrics.glyph_diagnostics import AutoCorrection, GlyphDiagnostics, StrokeDiagnostics
 from draw_metrics.glyph_overlap import GlyphOverlap, glyph_overlap
 from glyph_sources.glyph import Glyph
 from glyph_sources.source_set import GlyphSourceSet
+from ur3_draw.brush_planning.contact_path import ContactPathSettings
+from ur3_draw.brush_planning.glyph_episode import LANGUAGE
+from ur3_draw.brush_planning.glyph_placement import GlyphPlacement
 from ur3_draw.brush_planning.glyph_planner import ADOPTED_MOTION, GlyphPlanner
 from ur3_draw.brush_planning.plan_replay import PlanInkReplay
 from ur3_draw.brush_planning.stroke_adjustment import (DEFAULT_STATIONS, EXTEND_BOUNDS_MM, OFFSET_BOUND_MM,
                                                        WIDTH_SCALE_BOUNDS, GlyphAdjustment, StrokeAdjustment)
 from ur3_draw.brush_planning.stroke_ends import StrokeEndAnalyzer, StrokeEnds, StrokeEndSettings
 from ur3_draw.brush_planning.stroke_technique import TechniqueSettings
+from ur3_draw.brush_planning.target_builder import BrushPlan
 from ur3_draw.config.brush_config import BrushConfig
 from ur3_draw.runtime.brush_ink import BrushInk
 from ur3_draw.runtime.canonical_output import UR3CanonicalOutput
 from ur3_draw.runtime.drawing_rig import BRUSH, DrawingRig, Workcell
+from ur3_draw.runtime.gpu_sampler import GpuSampler
 
 REPOSITORY_ROOT: Path = Path(__file__).resolve().parents[1]
 GLYPH_ROOT: Path = REPOSITORY_ROOT / "data/glyph_sources"
+ARM_OUTPUT: Path = REPOSITORY_ROOT / "data/generated/ur3/brush_refine"
 WIDTH_GAIN: float = 0.5
 OFFSET_GAIN: float = 0.5
-MODES: tuple[str, str, str] = ("auto", "prepare", "next")
+MODES: tuple[str, str, str, str] = ("auto", "prepare", "next", "arm")
+CAM_HIGH_SIZE: tuple[int, int] = (180, 320)  # as scripts/write_glyphs.py
+WRIST_SIZE: tuple[int, int] = (240, 320)
+MIN_FREE_MIB: int = 12288  # device memory that stays free (PROJECT.md), as scripts/write_glyphs.py
+PROCESS_MIB: int = 512  # GPU memory of one rendering process, rounded up
 
 
 @dataclass(frozen=True)
@@ -75,11 +101,14 @@ class RoundMeasures:
     char: str
     round: int
     author: str
+    ink: str  # "replay" (ideal tracking) | "arm"
     iou: float
     precision: float
     recall: float
     abs_width_error_mm: float
     abs_offset_mm: float
+    head_overlap: float  # mean over the strokes of the head disc IoU
+    tail_overlap: float  # mean over the strokes of the tail disc IoU
     missing_px: int
     excess_px: int
     strokes: int
@@ -95,14 +124,16 @@ class RoundResult:
 class RefinementRun:
     """The planner, ink replay and diagnostics of one run directory, and its files."""
 
-    def __init__(self, out_dir: Path, brush_path: Path, planner_mode: str, size: float, fonts: list[str],
+    def __init__(self, out_dir: Path, brush_path: Path, planner_mode: str, technique: TechniqueSettings,
+                 contact_path: ContactPathSettings | None, size: float, fonts: list[str],
                  cache_dir: Path | None) -> None:
         self.out_dir = out_dir
         self.size = size
         brush = BrushConfig.load(brush_path)
         self.brush = brush
         cell = Workcell(REPOSITORY_ROOT, brush)
-        self.planner = GlyphPlanner(cell, ADOPTED_MOTION, planner_mode, TechniqueSettings.default())
+        self.cell = cell
+        self.planner = GlyphPlanner(cell, ADOPTED_MOTION, planner_mode, technique, contact_path)
         self.sources = GlyphSourceSet(GLYPH_ROOT, fonts, cache_dir)
         scene = DrawingRig.tool_scene(cell, 1, "brush")
         ink = DrawingRig.tool_ink(cell, scene, "brush")
@@ -117,8 +148,8 @@ class RefinementRun:
     def record_path(self, font: str, char: str, round_: int) -> Path:
         return self.out_dir / "adjustments" / f"{font}_{char}_r{round_}.json"
 
-    def round_dir(self, round_: int) -> Path:
-        path = self.out_dir / "rounds" / f"r{round_}"
+    def round_dir(self, round_: int, ink: str) -> Path:
+        path = self.out_dir / "rounds" / (f"r{round_}" if ink == "replay" else f"r{round_}_{ink}")
         path.mkdir(parents=True, exist_ok=True)
         return path
 
@@ -140,19 +171,51 @@ class RefinementRun:
             log.write(json.dumps(line, ensure_ascii=False) + "\n")
 
     def run_round(self, glyph: Glyph, record: GlyphAdjustment) -> RoundResult:
+        """Round `record.round` under ideal tracking."""
         placement = self.planner.placement(self.size)
         plan = self.planner.plan(glyph, placement, record)
         ink_mask = self.replay.replay(plan, self.ink).paper_mask
         if ink_mask is None:
             raise ValueError("the brush ink record has no paper mask")
+        return self.measure_round(glyph, record, placement, plan, ink_mask, "replay")
+
+    def run_arm(self, glyph: Glyph, record: GlyphAdjustment, rig: DrawingRig,
+                index: int) -> tuple[RoundResult, Episode]:
+        """Round `record.round` on the rig: the measures of the episode's paper mask and the episode with the glyph
+        arrays and attributes."""
+        placement = self.planner.placement(self.size)
+        plan = self.planner.plan(glyph, placement, record)
+        sequence = TargetSequence(targets=plan.targets_burger, language=LANGUAGE,
+                                  source=TargetSource(kind="svg", path=f"glyph:{glyph.font}:{glyph.char}",
+                                                      episode_index=-1, trimmed_rows=0))
+        episode, metrics = rig.runner.run(sequence, index, plan.yaw)
+        result = self.measure_round(glyph, record, placement, plan, episode.arrays["paper_mask"], "arm")
+        m = result.measures
+        episode.arrays["press_depth_planned"] = plan.depth
+        episode.arrays["yaw_planned"] = self.replay.yaws(plan)
+        episode.arrays["stroke_index"] = plan.stroke_index
+        record_text = self.record_path(record.font, record.char, record.round).read_text(encoding="utf-8")
+        episode.meta.update(char=glyph.char, font=glyph.font,
+                            placement=dict(top_left_xy=placement.top_left_xy.tolist(), size=placement.size),
+                            planner=self.planner.planner_record, motion=self.planner.motion_record,
+                            adjustment=json.loads(record_text),
+                            glyph_overlap=dict(iou=m.iou, precision=m.precision, recall=m.recall))
+        line = dict(font=glyph.font, char=glyph.char, round=record.round, metrics=asdict(metrics))
+        with open(self.round_dir(record.round, "arm") / "episodes.jsonl", "a", encoding="utf-8") as log:
+            log.write(json.dumps(line, ensure_ascii=False) + "\n")
+        return result, episode
+
+    def measure_round(self, glyph: Glyph, record: GlyphAdjustment, placement: GlyphPlacement, plan: BrushPlan,
+                      ink_mask: np.ndarray, ink: str) -> RoundResult:
+        """Measures, overlay and tables of one round's ink (`ink`: "replay" | "arm")."""
         glyph_mask, _ = self.diagnostics.masks(glyph, placement)
         overlap = glyph_overlap(ink_mask, glyph_mask)
         diagnostics = self.diagnostics.measure(ink_mask, glyph, placement, plan)
-        measures = RefinementRun.summarise(record, overlap, diagnostics, len(plan.depth))
+        measures = RefinementRun.summarise(record, ink, overlap, diagnostics, len(plan.depth))
         stem = f"{glyph.font}_{glyph.char}"
-        out = self.round_dir(record.round)
-        title = (f"{glyph.font} U+{ord(glyph.char):04X} round {record.round} ({record.author}): IoU {overlap.iou:.3f} "
-                 f"precision {overlap.precision:.3f} recall {overlap.recall:.3f} "
+        out = self.round_dir(record.round, ink)
+        title = (f"{glyph.font} U+{ord(glyph.char):04X} round {record.round} ({record.author}, {ink}): "
+                 f"IoU {overlap.iou:.3f} precision {overlap.precision:.3f} recall {overlap.recall:.3f} "
                  f"|width error| {measures.abs_width_error_mm:.2f} mm")
         Image.fromarray(self.diagnostics.overlay(ink_mask, glyph, placement, title)).save(out / f"{stem}_overlay.png")
         kinds = [self.analyzer.analyze(stroke) for stroke in glyph.strokes]
@@ -169,8 +232,8 @@ class RefinementRun:
         return RoundResult(measures=measures, diagnostics=diagnostics)
 
     @staticmethod
-    def summarise(record: GlyphAdjustment, overlap: GlyphOverlap, diagnostics: tuple[StrokeDiagnostics, ...],
-                  rows: int) -> RoundMeasures:
+    def summarise(record: GlyphAdjustment, ink: str, overlap: GlyphOverlap,
+                  diagnostics: tuple[StrokeDiagnostics, ...], rows: int) -> RoundMeasures:
         lines = np.array([d.lines.sum() for d in diagnostics], dtype=float)
         error = np.array([d.abs_width_error_mm for d in diagnostics])
         counted = lines > 0
@@ -178,12 +241,14 @@ class RefinementRun:
         weights = np.concatenate([d.inked_lines for d in diagnostics]).astype(float)
         inked = np.isfinite(offsets) & (weights > 0)
         return RoundMeasures(
-            font=record.font, char=record.char, round=record.round, author=record.author, iou=overlap.iou,
+            font=record.font, char=record.char, round=record.round, author=record.author, ink=ink, iou=overlap.iou,
             precision=overlap.precision, recall=overlap.recall,
             abs_width_error_mm=float(np.sum(error[counted] * lines[counted]) / np.sum(lines[counted]))
             if counted.any() else float("nan"),
             abs_offset_mm=float(np.sum(offsets[inked] * weights[inked]) / np.sum(weights[inked]))
             if inked.any() else float("nan"),
+            head_overlap=float(np.mean([d.head_overlap for d in diagnostics])),
+            tail_overlap=float(np.mean([d.tail_overlap for d in diagnostics])),
             missing_px=int(sum(d.missing_px for d in diagnostics)),
             excess_px=int(sum(d.excess_px for d in diagnostics)), strokes=len(diagnostics), rows=rows)
 
@@ -196,15 +261,20 @@ class RefinementRun:
 
         low, high = WIDTH_SCALE_BOUNDS
         lines = [
-            f"# {glyph.char} ({glyph.font}), round {record.round}, record by {record.author}",
+            f"# {glyph.char} ({glyph.font}), round {record.round}, record by {record.author}, ink {measures.ink}",
             "",
             f"IoU {measures.iou:.3f}, precision {measures.precision:.3f}, recall {measures.recall:.3f}, "
             f"mean |width error| {measures.abs_width_error_mm:.3f} mm, mean |offset| {measures.abs_offset_mm:.3f} mm, "
+            f"mean head / tail disc IoU {measures.head_overlap:.3f} / {measures.tail_overlap:.3f}, "
             f"missing {measures.missing_px} px, excess {measures.excess_px} px (1 px = "
             f"{1e3 / self.brush.paper_px_per_m:.2f} mm), {measures.rows} rows. Em box {self.size * 1e3:.0f} mm.",
             "",
             f"Overlay: `{stem}_overlay.png` (dark grey ink on the target, orange missing ink, blue excess ink, green "
             "target outline, red median with the stations as dots and the stroke number at the head).",
+            "",
+            "Record note:",
+            "",
+            *[f"> {line}" for line in (record.note.splitlines() or ["(empty)"])],
             "",
             f"Stations: {DEFAULT_STATIONS} per stroke, evenly spaced along the median, station 1 at the head. Widths "
             "across the median; width error = ink - target; offset = centre of the ink - centre of the target, "
@@ -238,7 +308,8 @@ class RefinementRun:
             f"planner inverts), `normal_offset_mm` per station within ±{OFFSET_BOUND_MM} mm (moves the brush path, + "
             f"to the left of the writing direction), `head_extend_mm` / `tail_extend_mm` in [{low_e}, {high_e}] "
             "(+ continues the stroke beyond its end, - cuts it short), `entry` \"exposed\" | \"hidden\" | null, "
-            "`exit` \"tapered\" | \"returning\" | null (null keeps the planner's kind); `note`: the reason.",
+            "`exit` \"tapered\" | \"returning\" | null (null keeps the planner's kind); `note`: the reasons, one line "
+            "per stroke.",
             "",
         ]
         return "\n".join(lines)
@@ -257,18 +328,34 @@ def main() -> None:
     parser.add_argument("--fonts", required=True, help="comma-separated source ids")
     parser.add_argument("--out-dir", type=Path, required=True)
     parser.add_argument("--rounds", type=int, help="auto: rounds after round 0")
-    parser.add_argument("--round", type=int, help="prepare: the round to plan; next: the round before it")
+    parser.add_argument("--round", type=int, help="prepare, arm: the round to plan; next: the round before it")
+    parser.add_argument("--name", help="arm: canonical file name under data/generated/ur3/brush_refine/")
     parser.add_argument("--size", type=float, default=0.07, help="em box side, m")
     parser.add_argument("--planner", choices=("naive", "direction"), default="direction")
     parser.add_argument("--brush", type=Path, default=REPOSITORY_ROOT / BRUSH)
+    technique_default = TechniqueSettings.default()
+    parser.add_argument("--reverse-length", type=float, default=technique_default.reverse_length)
+    parser.add_argument("--return-length", type=float, default=technique_default.return_length)
+    parser.add_argument("--head-factor", type=float, default=technique_default.head_factor)
+    parser.add_argument("--contact-path", action="store_true", help="dragged brush: handle rows leading the contact")
     parser.add_argument("--cache-dir", type=Path, help="registration cache root; registers anew without it")
     args = parser.parse_args()
     if (args.mode == "auto") != (args.rounds is not None) or (args.mode != "auto") != (args.round is not None):
-        raise SystemExit("auto takes --rounds, prepare and next take --round")
+        raise SystemExit("auto takes --rounds, prepare, next and arm take --round")
+    if (args.mode == "arm") != (args.name is not None):
+        raise SystemExit("arm takes --name, the other modes do not")
+    if args.mode == "arm" and os.environ.get("MUJOCO_GL") != "egl":
+        raise SystemExit("arm needs MUJOCO_GL=egl")
     fonts = [f for f in args.fonts.split(",") if f]
-    run = RefinementRun(args.out_dir.resolve(), args.brush, args.planner, args.size, fonts,
+    technique = replace(TechniqueSettings.default(), reverse_length=args.reverse_length,
+                        return_length=args.return_length, head_factor=args.head_factor)
+    run = RefinementRun(args.out_dir.resolve(), args.brush, args.planner, technique,
+                        ContactPathSettings.default() if args.contact_path else None, args.size, fonts,
                         args.cache_dir.resolve() if args.cache_dir else None)
     run.log_invocation(args)
+    if args.mode == "arm":
+        arm(run, fonts, args.chars, args.round, args.name)
+        return
     for font in fonts:
         for char in args.chars:
             glyph = run.glyph(font, char)
@@ -287,12 +374,42 @@ def main() -> None:
             path = run.record_path(font, char, current)
             if args.mode == "prepare" and current == 0 and not path.exists():
                 run.save_new(GlyphAdjustment.neutral(font, char, 0, "agent", len(glyph.strokes), DEFAULT_STATIONS))
-            record = GlyphAdjustment.load(path)
-            if record.round != current:
-                raise SystemExit(f"{path}: round {record.round}, expected {current}")
+            record = load_round(path, current)
             result = run.run_round(glyph, record)
             print(json.dumps(asdict(result.measures), ensure_ascii=False))
             print(f"template: {run.save_new(template(record))}")
+
+
+def load_round(path: Path, round_: int) -> GlyphAdjustment:
+    record = GlyphAdjustment.load(path)
+    if record.round != round_:
+        raise SystemExit(f"{path}: round {record.round}, expected {round_}")
+    return record
+
+
+def arm(run: RefinementRun, fonts: list[str], chars: str, round_: int, name: str) -> None:
+    """Mode `arm`: record `round_` of every glyph on the brush rig, one canonical file `name`."""
+    used, total, _ = GpuSampler.sample(set())
+    if total - used < MIN_FREE_MIB + PROCESS_MIB:
+        raise SystemExit(f"GPU: {total - used} MiB free, {MIN_FREE_MIB} + {PROCESS_MIB} MiB needed")
+    path = ARM_OUTPUT / f"{name}.canonical.h5"
+    if path.exists():
+        raise SystemExit(f"{path} exists; canonical files are not overwritten")
+    ARM_OUTPUT.mkdir(parents=True, exist_ok=True)
+    backend = run.cell.backend_config(CAM_HIGH_SIZE, WRIST_SIZE)
+    rig = DrawingRig.build(run.cell, 1, backend, "brush")
+    output = UR3CanonicalOutput(path, LANGUAGE, backend, run.brush)
+    index = 0
+    for font in fonts:
+        for char in chars:
+            glyph = run.glyph(font, char)
+            record = load_round(run.record_path(font, char, round_), round_)
+            result, episode = run.run_arm(glyph, record, rig, index)
+            output.add(episode)
+            index += 1
+            print(json.dumps(asdict(result.measures), ensure_ascii=False))
+    print(json.dumps(dict(file=str(path), validation=output.close()), ensure_ascii=False))
+    rig.close()
 
 
 if __name__ == "__main__":
