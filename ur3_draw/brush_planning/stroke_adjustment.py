@@ -3,7 +3,8 @@
 A `StrokeAdjustment` edits one stroke's samples (`StrokeSamples`, UR3 painter frame) before the press planner inverts
 their widths, and may override the entry and exit kinds of the stroke-end analysis. `GlyphAdjustment` holds the
 adjustments of one glyph and one refinement round; an agent or `AutoCorrection` (`draw_metrics/glyph_diagnostics.py`)
-writes it, `GlyphPlanner.plan` applies it.
+writes it, `GlyphPlanner.plan` passes it to `BrushTargetBuilder.build`, which applies the adjustment of each stroke by
+the stroke's index in the glyph's stroke order (`apply`, `ends`).
 
 Stations: K >= 1 values per stroke, at the arc-length fractions j / (K - 1) (j = 0 at the head, K - 1 at the tail; one
 value applies to the whole stroke) of the samples the adjustment is applied to; between stations the values are
