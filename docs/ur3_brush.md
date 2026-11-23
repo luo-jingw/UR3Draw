@@ -760,8 +760,10 @@ the settings.
 
 ### Target rows
 
-`BrushTargetBuilder(profiler, planner, model, canvas, motion).build([(glyph, placement), ...])` → `BrushPlan`. Per
-stroke, one row per control step in the UR3 painter frame (z = paper top − depth):
+`BrushTargetBuilder(profiler, planner, model, canvas, motion).build([(glyph, placement), ...], adjustments)` →
+`BrushPlan`, with `adjustments` one `GlyphAdjustment` or None per glyph, or None for no adjustment (section
+Adjustments, diagnostics and refinement rounds). Per stroke, one row per control step in the UR3 painter frame (z =
+paper top − depth):
 
 | Segment | `MotionSettings` field | `write_glyphs.py` value |
 |---|---|---|
@@ -1003,14 +1005,16 @@ act only with technique `ends`. Bounds, checked on construction (`ValueError`): 
 "auto", strokes, note) is saved as JSON with one line per stroke (`save`, `load`; a stroke absent from the record is
 not adjusted). `GlyphAdjustment.neutral` gives every stroke offsets 0, scales 1, no extension and no kind override.
 
-Planning with a record: `GlyphPlanner.plan(glyph, placement, adjustment)` builds the plan with a `BrushTargetBuilder`
-of the same components except `AdjustedProfiler` and `AdjustedEndAnalyzer` (`glyph_planner.py`): the profiler returns
-`GlyphAdjustment.apply` of each stroke's samples (with technique `ends`, the samples over the extended median), the
-analyser `GlyphAdjustment.ends` of its `StrokeEnds`. The builder hands them each stroke as a `GlyphStroke` with the
-glyph stroke's own outline array; the adapters find the stroke index by the identity of that array among the glyph's
-strokes and raise `ValueError` unless it is exactly one. A record of another glyph or with a stroke index beyond the
-glyph's strokes raises `ValueError`. Without a record the plan is that of the builder as before; a record without
-strokes or with neutral adjustments gives the same arrays (Measurements → Refinement rounds).
+Planning with a record: `GlyphPlanner.plan(glyph, placement, adjustment)` passes the record to its builder,
+`BrushTargetBuilder.build([(glyph, placement)], [adjustment])` (`target_builder.py`). The builder checks each record
+against its glyph (`check_glyph`: a record of another glyph or with a stroke index beyond the glyph's strokes raises
+`ValueError`) and plans stroke s of the glyph with the record's adjustment of index s, the stroke's position in the
+glyph's stroke order: its `StrokeEnds` are `GlyphAdjustment.ends(s, ...)` of the analyser's, so the technique plans the
+record's kinds, and its samples (with technique `ends` the samples over the extended median) are
+`GlyphAdjustment.apply(s, ...)` of the profiler's, before the press planner inverts their widths. Without a record the
+plan is that of the builder without adjustments; a record without strokes or with neutral adjustments gives the same
+arrays, and records with edits give the same arrays as the earlier lookup of the stroke by the identity of its
+outline array (Measurements → Refinement rounds).
 
 Diagnostics (`draw_metrics/glyph_diagnostics.py`). `GlyphDiagnostics(cell, brush, stations)` on the grid of the paper
 raster; `measure(ink_mask, glyph, placement, plan)` → one `StrokeDiagnostics` per glyph stroke:
@@ -1042,21 +1046,33 @@ W the target width) and offset o_adj ← o_adj − g_o o (o the measured offset)
 
 `scripts/refine_glyphs.py` runs rounds under ideal tracking (`PlanInkReplay` on `BrushInk`, no arm) for characters ×
 sources of one run directory `--out-dir` (under `runs/brush_refine/`), one record per glyph and round,
-`adjustments/<font>_<char>_r<round>.json`. Round r plans with record r (em box `--size`, default 7 cm, centred on the
-canvas centre; brush `--brush`, default `configs/brush.json`; `--planner`, default direction; technique `ends` with
-`TechniqueSettings.default()`; `ADOPTED_MOTION`; no contact path), replays the plan, and writes under
+`adjustments/<font>_<char>_r<round>.json`, and one round on the arm (mode `arm`). Round r plans with record r (em box
+`--size`, default 7 cm, centred on the canvas centre; brush `--brush`, default `configs/brush.json`; `--planner`,
+default direction; technique `ends` with `TechniqueSettings.default()` except `--reverse-length`, `--return-length`
+and `--head-factor`, defaults those of `TechniqueSettings.default()`; `ADOPTED_MOTION`; with `--contact-path`, dragged
+brush only, the contact path with `ContactPathSettings.default()`, else none), replays the plan, and writes under
 `rounds/r<r>/` the overlay `<font>_<char>_overlay.png`, the diagnostics `<font>_<char>_diagnostics.json` and a
-Markdown table `<font>_<char>_diagnostics.md` (glyph measures; per stroke the entry and exit kinds of
-`StrokeEndAnalyzer(StrokeEndSettings.default())` and of the record, head and tail IoU, missing and excess pixels; per
-station target width, width error, offset and the record's scale and offset; the fields and bounds of the next
-record), and one line per glyph in `measures.jsonl`: IoU, precision, recall, mean |width error| (over the counted
-lines of all strokes), mean |offset| (station offsets weighted by their inked lines), missing and excess pixels, rows.
+Markdown table `<font>_<char>_diagnostics.md` (glyph measures; the record's note; per stroke the entry and exit kinds
+of `StrokeEndAnalyzer(StrokeEndSettings.default())` and of the record, head and tail IoU, missing and excess pixels;
+per station target width, width error, offset and the record's scale and offset; the fields and bounds of the next
+record), and one line per glyph in `measures.jsonl`: the ink (`replay` or `arm`), IoU, precision, recall, mean |width
+error| (over the counted lines of all strokes), mean |offset| (station offsets weighted by their inked lines), mean
+head and tail disc IoU over the strokes, missing and excess pixels, rows. An agent writes one line per stroke into the
+record's note: the stroke's number and name, the kinds it chose and the reason of its edits.
 Modes:
 - `auto --rounds N`: round 0 with a neutral record (the unrefined plan), then rounds 1 … N with the
   `AutoCorrection` of the previous record and its diagnostics.
 - `prepare --round R`: round R with record R (round 0: a neutral record with author "agent" is written first), then
   the template of round R + 1 (record R with round R + 1, author "agent", empty note) for an agent session to edit.
 - `next --round R`: round R + 1 with the edited record R + 1, then the template of round R + 2.
+- `arm --round R --name NAME`: record R of every glyph on the brush rig (`DrawingRig` and its `EpisodeRunner`, the rig
+  of `write_glyphs.py`: `MUJOCO_GL=egl`, cameras at 180 × 320 and 240 × 320, and 12,288 + 512 MiB of free GPU memory
+  at the start, else it stops). One canonical file `data/generated/ur3/brush_refine/<NAME>.canonical.h5` (never
+  overwritten) with one episode per glyph, carrying `arrays/press_depth_planned`, `arrays/yaw_planned`,
+  `arrays/stroke_index` and the attributes `char`, `font`, `placement`, `planner`, `motion`, `adjustment` (the record
+  as saved) and `glyph_overlap`. The episode's `arrays/paper_mask` is measured as round R's ink: overlay and tables
+  under `rounds/r<R>_arm/`, the episode metrics (tip error, IK, contacts, limits) in `rounds/r<R>_arm/episodes.jsonl`,
+  and a `measures.jsonl` line with ink `arm`. No template is written.
 An existing record is never overwritten; `invocations.jsonl` holds each invocation's arguments and the brush, planner
 and motion records.
 
@@ -1129,7 +1145,8 @@ class BrushTargetBuilder:
                  canvas: CanvasConfig, motion: MotionSettings, technique: StrokeTechniquePlanner | None = None,
                  ends: StrokeEndAnalyzer | None = None,
                  contact_path: ContactPathPlanner | None = None) -> None: ...  # contact_path: planner.config.dragged set
-    def build(self, glyphs: list[tuple[Glyph, GlyphPlacement]]) -> BrushPlan: ...
+    def build(self, glyphs: list[tuple[Glyph, GlyphPlacement]],
+              adjustments: list[GlyphAdjustment | None] | None = None) -> BrushPlan: ...  # one record per glyph
 
 # ur3_draw/brush_planning/glyph_planner.py
 class GlyphPlanner:
@@ -1140,11 +1157,7 @@ class GlyphPlanner:
     motion_record: dict[str, object]  # the `motion` episode attribute
     def placement(self, size: float) -> GlyphPlacement: ...
     def plan(self, glyph: Glyph, placement: GlyphPlacement,
-             adjustment: GlyphAdjustment | None = None) -> BrushPlan: ...
-class AdjustedProfiler(StrokeProfiler):  # samples adjusted by GlyphAdjustment.apply
-    def __init__(self, glyph: Glyph, adjustment: GlyphAdjustment) -> None: ...
-class AdjustedEndAnalyzer(StrokeEndAnalyzer):  # kinds overridden by GlyphAdjustment.ends
-    def __init__(self, settings: StrokeEndSettings, glyph: Glyph, adjustment: GlyphAdjustment) -> None: ...
+             adjustment: GlyphAdjustment | None = None) -> BrushPlan: ...  # builder.build([...], [adjustment])
 
 # ur3_draw/brush_planning/stroke_adjustment.py
 @dataclass(frozen=True)
@@ -2482,15 +2495,22 @@ planner, technique `ends` with `TechniqueSettings.default()`, `ADOPTED_MOTION`, 
 on the canvas centre, 5 stations; ideal tracking (`PlanInkReplay`, no arm); source `makemeahanzi`.
 
 Plans without a record are unchanged: `runs/brush_model_eval/phase5/scripts/plan_arrays.py save` with the code of the
-main checkout at `e6e0068` (brush planning as before this section) wrote the baselines, and
+main checkout at `e6e0068` (brush planning before adjustments existed) wrote the baselines, and
 `runs/brush_refine/identity/scripts/plan_arrays_records.py` (the same arrays, planned with `--record none`, `empty` or
-`neutral`) compared this code bitwise against them, 永你好世界 × 4 sources × 6 / 15 cm × naive / direction ×
-technique `none` / `ends`:
+`neutral`) compared the current code (the builder passes each stroke's index to the adjustment) bitwise against them,
+永你好世界 × 4 sources × 6 / 15 cm × naive / direction × technique `none` / `ends`
+(`runs/brush_refine/phase7/identity/compare_*.txt`):
 
 | Brush | Plans | Arrays | Bitwise equal (no record / empty record / neutral record) |
 |---|---|---|---|
 | `configs/brush.json` | 160 | 10,728 | 10,728 / 10,728 / 10,728 |
 | `configs/brush_dragged.json`, with and without the contact path | 320 | 21,456 | 21,456 / 21,456 / 21,456 |
+
+Plans with edits are unchanged by the explicit stroke index: `runs/brush_refine/phase7/identity/scripts/
+adjusted_plans.py` planned 永我心天风大 (7 cm, direction, `ends`, kinematic brush and dragged brush with the contact path)
+with the automatic records of rounds 1–3 below and with records that flip every entry or every exit kind, with the
+code that looked the stroke up by the identity of its outline array (main checkout at `3b09366`) and with the current
+code: 1,260 arrays of 60 plans, all bitwise equal.
 
 `refine_glyphs.py auto --rounds 3` on 永我心天风大 (round 0 is the unrefined plan; its IoU equals the
 `write_glyphs.py --replay-only` replay overlap of the same characters). Per character, IoU / precision / recall /
@@ -2520,13 +2540,161 @@ Mean over the six characters (pixel counts and rows summed):
   offsets −0.68 to +0.89 mm in round 3.
 - Left after round 3: missing ink where the median does not reach the target's outer contour, e.g. the outer corner
   of 心's 卧钩 (stroke 2) and the foot of 永's 横折钩 (stroke 2); width and offset per station do not move ink there.
-- Entry and exit kinds under ideal tracking: flipping every stroke's entry kind (or every exit kind) through the
-  record changes the rows (entry: −10 to +8 per character) and leaves the IoU (to 4 decimals) and the mean head and
-  tail disc IoU (to 3 decimals) of each of the six characters unchanged, because `TechniqueSettings.default()`
-  (reverse and return 0 b, head factor 1.0) turns the kinds into held rows only, which do not change the ink under
-  ideal tracking.
+- Entry and exit kinds do not change the ink in this setup (next section).
 - Runtime: 7.5 s for the 24 rounds (one process, 4 threads); `prepare` of the six characters 3.2 s. 1.2 MB per run of
   six characters × 4 rounds.
+
+#### Entry and exit kinds in the ink
+
+Measured on 2026-11-23. Raw output: `runs/brush_refine/phase7/technique_visibility/` (`rows.json`, `out.txt`), script
+`runs/brush_refine/phase7/scripts/technique_visibility.py`. 永我心天风大, `makemeahanzi`, em box 7 cm, direction
+planner, technique `ends`, `ADOPTED_MOTION`, ideal tracking. Records: none; every stroke's entry kind flipped against
+`StrokeEndAnalyzer` (exposed ↔ hidden); every exit kind flipped (tapered ↔ returning). Settings `default`:
+`TechniqueSettings.default()`; `moves`: the default with `reverse_length` 1 b, `return_length` 1 b and `head_factor`
+1.2. Means over the six characters; rows and pixels summed; changed px: ink pixels that differ from the ink of the same
+brush and settings without a record.
+
+| Brush | Settings | Record | IoU | Precision | Recall | Head disc IoU | Tail disc IoU | Rows | Changed px (share of the ink) |
+|---|---|---|---|---|---|---|---|---|---|
+| kinematic | default | none | 0.8674 | 0.9592 | 0.9003 | 0.805 | 0.766 | 2,046 | – |
+| kinematic | default | entries flipped | 0.8674 | 0.9592 | 0.9003 | 0.805 | 0.766 | 2,052 | 0 |
+| kinematic | default | exits flipped | 0.8674 | 0.9592 | 0.9003 | 0.805 | 0.766 | 2,046 | 0 |
+| kinematic | moves | none | 0.8647 | 0.9567 | 0.8996 | 0.790 | 0.766 | 2,055 | – |
+| kinematic | moves | entries flipped | 0.8641 | 0.9552 | 0.9003 | 0.775 | 0.766 | 2,069 | 951 (1.6 %) |
+| kinematic | moves | exits flipped | 0.8647 | 0.9567 | 0.8996 | 0.790 | 0.766 | 2,054 | 0 |
+| dragged | default | none | 0.6761 | 0.8507 | 0.7647 | 0.509 | 0.377 | 2,046 | – |
+| dragged | default | entries flipped | 0.6767 | 0.8524 | 0.7642 | 0.507 | 0.377 | 2,052 | 614 (1.1 %) |
+| dragged | default | exits flipped | 0.6736 | 0.8502 | 0.7619 | 0.509 | 0.376 | 2,046 | 249 (0.5 %) |
+| dragged | moves | none | 0.6740 | 0.8437 | 0.7684 | 0.508 | 0.377 | 2,058 | – |
+| dragged | moves | entries flipped | 0.6676 | 0.8427 | 0.7599 | 0.472 | 0.371 | 2,069 | 3,765 (6.8 %) |
+| dragged | moves | exits flipped | 0.6716 | 0.8433 | 0.7656 | 0.508 | 0.376 | 2,057 | 251 (0.5 %) |
+| dragged + contact path | default | none | 0.8910 | 0.9659 | 0.9193 | 0.841 | 0.792 | 2,142 | – |
+| dragged + contact path | default | entries flipped | 0.8911 | 0.9659 | 0.9194 | 0.843 | 0.792 | 2,148 | 80 (0.1 %) |
+| dragged + contact path | default | exits flipped | 0.8921 | 0.9683 | 0.9183 | 0.841 | 0.803 | 2,142 | 259 (0.4 %) |
+| dragged + contact path | moves | none | 0.8851 | 0.9588 | 0.9195 | 0.797 | 0.780 | 2,238 | – |
+| dragged + contact path | moves | entries flipped | 0.8869 | 0.9599 | 0.9203 | 0.814 | 0.780 | 2,273 | 1,082 (1.8 %) |
+| dragged + contact path | moves | exits flipped | 0.8845 | 0.9591 | 0.9185 | 0.798 | 0.746 | 2,271 | 527 (0.9 %) |
+
+- Kinematic brush: with the default settings the kinds only add or remove held rows and the ink is identical; with
+  `moves` the entry kinds change the ink (the reverse move and the deeper head press), the exit kinds do not (the
+  return move at falling depth stays inside the ink of the body).
+- Dragged brush: held rows grow the press level (`press_time` 0.9 s), so the dwell and hold rows of the default
+  settings already change the ink. Without the contact path its IoU is 0.676 (the contact trails the handle).
+- Dragged brush with the contact path and `moves`: both kinds change the ink, entries by 94–360 px and exits by
+  54–131 px per character, at an IoU of 0.885. This is the setting of the agent rounds below.
+
+#### Agent rounds in regular Kai
+
+Measured on 2026-11-23. Raw output: `runs/brush_refine/phase7/` (`agent_dragged_path_moves_7cm/` with the records of
+rounds 0–3 and the unused round-4 templates, `auto_dragged_path_moves_7cm/`, `agent_specs/round{1,2,3}.json` (the
+decisions of each round, written into the records by `scripts/write_agent_record.py` there), `tables.md`,
+`arm_*.log`);
+arm episodes `data/generated/ur3/brush_refine/{agent_dragged_path_moves_7cm_r0,agent_dragged_path_moves_7cm_r3,
+auto_dragged_path_moves_7cm_r3}.canonical.h5` (96–97 MB each). Setup: `configs/brush_dragged.json`, contact path
+(`ContactPathSettings.default()`), technique `ends` with `reverse_length` 1 b, `return_length` 1 b, `head_factor` 1.2
+and the other fields of `TechniqueSettings.default()`, direction planner, `ADOPTED_MOTION`, em box 7 cm centred on the
+canvas centre, 5 stations; source `makemeahanzi` (Arphic Kai, 正楷); 永我心天风大, 27 strokes.
+
+The agent is an agent session of this workspace. Each round it read every character's overlay and Markdown table and
+wrote the next record: per stroke the entry and exit kinds, the station widths and offsets, the head and tail
+extensions, and one note line. Kinds follow regular Kai: hidden heads (藏锋) for 横 and 竖 and for the pressed heads
+(顿笔) of 撇 and 提; exposed heads (露锋) for 点, 捺 and 卧钩; returning tails (回锋) for 横 and 点; tapered tails
+(出锋) for 撇, 提, 捺 and hooks (钩). Widths and offsets come from the station table read against the overlay (a corner
+or crossing where the probe and the image disagree follows the image); cuts of the head or tail answer excess ink
+beyond an end. Round 1 corrected the round-0 table with gains of about 0.8; round 3 started from a gain-0.7
+correction of the round-2 table and reverted edits that round 2 had made worse. Between rounds 1 and 2 the agent
+replayed 26 single-stroke variants of 永 strokes 2–4 (cuts, widths, offsets, kinds) to see how the `HIDDEN` head
+press responds; no other plan was replayed outside the rounds. Examples of note lines (round 3):
+
+- 永 4: "短撇 (啄): pressed head (顿笔, hidden), tapered tail (出锋); head press still wide (+1.38 mm), body narrow
+  (-0.61): narrow the head, widen station 3; keep the 1.5 mm cut (a 2 mm cut gave a large press blob)"
+- 天 1: "横: hidden entry (藏锋, analyser exposed), returning exit (回锋); head IoU back to 0.79 with the cut: narrow
+  the head a little more"
+- 我 5: "斜钩: hidden head (藏锋), tapered hook (出锋); the wider, right-moved hook lowered the tail IoU (0.70 -> 0.52):
+  back to the round-1 hook, keep the narrower corner"
+- 风 2: "横斜钩: hidden 横 head (藏锋), tapered hook (出锋); the round-2 offsets moved the vertical right of its outline
+  (excess 706 px): back to near zero, widen the vertical where both edges were missing; the foot stays short of its
+  outline"
+
+Ideal replay, per character, IoU / precision / recall / mean |width error| (mm) / head / tail disc IoU (round 0 is the
+unrefined plan, the same for both; rows per character: round 0 and auto 398 / 587–588 / 287–288 / 342 / 365–366 / 258,
+agent round 3 407 / 581 / 287 / 351 / 371 / 268):
+
+| Char | Round 0 | Auto round 3 | Agent round 1 | Agent round 2 | Agent round 3 |
+|---|---|---|---|---|---|
+| 永 | 0.844 / 0.943 / 0.889 / 0.482 / 0.806 / 0.773 | 0.861 / 0.920 / 0.931 / 0.447 / 0.808 / 0.800 | 0.840 / 0.896 / 0.931 / 0.560 / 0.743 / 0.798 | 0.842 / 0.931 / 0.898 / 0.468 / 0.832 / 0.801 | 0.869 / 0.932 / 0.928 / 0.409 / 0.854 / 0.807 |
+| 我 | 0.846 / 0.926 / 0.907 / 0.426 / 0.762 / 0.749 | 0.864 / 0.923 / 0.932 / 0.379 / 0.773 / 0.761 | 0.855 / 0.928 / 0.915 / 0.388 / 0.766 / 0.790 | 0.855 / 0.924 / 0.919 / 0.390 / 0.764 / 0.754 | 0.862 / 0.931 / 0.921 / 0.380 / 0.792 / 0.766 |
+| 心 | 0.876 / 0.964 / 0.906 / 0.334 / 0.786 / 0.788 | 0.912 / 0.956 / 0.952 / 0.205 / 0.837 / 0.821 | 0.890 / 0.928 / 0.955 / 0.326 / 0.815 / 0.815 | 0.900 / 0.941 / 0.954 / 0.300 / 0.832 / 0.830 | 0.914 / 0.955 / 0.954 / 0.225 / 0.839 / 0.851 |
+| 天 | 0.925 / 0.980 / 0.942 / 0.233 / 0.851 / 0.795 | 0.954 / 0.976 / 0.977 / 0.144 / 0.872 / 0.819 | 0.939 / 0.972 / 0.965 / 0.213 / 0.838 / 0.804 | 0.937 / 0.973 / 0.962 / 0.224 / 0.851 / 0.805 | 0.946 / 0.974 / 0.971 / 0.179 / 0.863 / 0.832 |
+| 风 | 0.878 / 0.957 / 0.914 / 0.349 / 0.766 / 0.773 | 0.891 / 0.941 / 0.944 / 0.284 / 0.803 / 0.825 | 0.885 / 0.943 / 0.935 / 0.311 / 0.785 / 0.793 | 0.866 / 0.925 / 0.932 / 0.349 / 0.804 / 0.795 | 0.888 / 0.938 / 0.943 / 0.320 / 0.815 / 0.825 |
+| 大 | 0.941 / 0.982 / 0.958 / 0.149 / 0.809 / 0.803 | 0.955 / 0.977 / 0.977 / 0.102 / 0.811 / 0.837 | 0.942 / 0.977 / 0.964 / 0.141 / 0.787 / 0.811 | 0.946 / 0.975 / 0.969 / 0.131 / 0.819 / 0.811 | 0.953 / 0.976 / 0.977 / 0.120 / 0.826 / 0.844 |
+
+Ideal replay, mean over the six characters (pixels and rows summed; per-character values of the automatic rounds 1
+and 2 in `runs/brush_refine/phase7/tables.md`):
+
+| Plan | IoU | Precision | Recall | Mean \|width error\| mm | Head disc IoU | Tail disc IoU | Missing px | Excess px | Rows |
+|---|---|---|---|---|---|---|---|---|---|
+| round 0 (unrefined) | 0.885 | 0.959 | 0.919 | 0.329 | 0.797 | 0.780 | 5,040 | 2,584 | 2,238 |
+| auto round 1 | 0.899 | 0.955 | 0.939 | 0.284 | 0.809 | 0.796 | 3,885 | 2,889 | 2,238 |
+| auto round 2 | 0.904 | 0.952 | 0.947 | 0.265 | 0.813 | 0.804 | 3,366 | 3,112 | 2,239 |
+| auto round 3 | 0.906 | 0.949 | 0.952 | 0.260 | 0.817 | 0.810 | 3,091 | 3,329 | 2,240 |
+| agent round 1 | 0.892 | 0.941 | 0.944 | 0.323 | 0.789 | 0.802 | 3,609 | 3,747 | 2,270 |
+| agent round 2 | 0.891 | 0.945 | 0.939 | 0.310 | 0.817 | 0.799 | 3,953 | 3,495 | 2,266 |
+| agent round 3 | 0.905 | 0.951 | 0.949 | 0.272 | 0.832 | 0.821 | 3,314 | 3,137 | 2,265 |
+
+Entry and exit kinds of the agent against `StrokeEndAnalyzer(StrokeEndSettings.default())`: 5 of the 27 entries
+differ, the same in all three rounds, all exposed → hidden on 横 heads the analyser reads as plain (head / body ≤
+1.15): 永 2 (横折钩) and 3 (横撇), 天 1, 风 2 (横斜钩), 大 1. No exit differs: the analyser's exits already follow the
+convention on these characters. The agent's round-3 records replanned with the analyser's kinds (geometry kept) give
+IoU 0.905, precision 0.952, recall 0.948, head / tail disc IoU 0.829 / 0.821 and 2,226 rows (agent round 3: 0.905,
+0.951, 0.949, 0.832 / 0.821, 2,265 rows).
+
+Arm (`refine_glyphs.py arm`; the replay of the same plans for reference):
+
+| Plan | IoU | Precision | Recall | Mean \|width error\| mm | Head disc IoU | Tail disc IoU | Missing px | Excess px | Rows |
+|---|---|---|---|---|---|---|---|---|---|
+| round 0 (unrefined), arm | 0.812 | 0.957 | 0.843 | 0.488 | 0.647 | 0.803 | 9,648 | 2,371 | 2,238 |
+| round 0 (unrefined), replay | 0.885 | 0.959 | 0.919 | 0.329 | 0.797 | 0.780 | 5,040 | 2,584 | 2,238 |
+| auto round 3, arm | 0.839 | 0.952 | 0.875 | 0.421 | 0.687 | 0.820 | 7,711 | 2,779 | 2,240 |
+| auto round 3, replay | 0.906 | 0.949 | 0.952 | 0.260 | 0.817 | 0.810 | 3,091 | 3,329 | 2,240 |
+| agent round 3, arm | 0.835 | 0.950 | 0.873 | 0.425 | 0.715 | 0.807 | 7,900 | 2,855 | 2,265 |
+| agent round 3, replay | 0.905 | 0.951 | 0.949 | 0.272 | 0.832 | 0.821 | 3,314 | 3,137 | 2,265 |
+
+Arm, per character, IoU / precision / recall / mean |width error| (mm) / head / tail disc IoU:
+
+| Char | Round 0 | Auto round 3 | Agent round 3 |
+|---|---|---|---|
+| 永 | 0.767 / 0.951 / 0.799 / 0.682 / 0.639 / 0.750 | 0.795 / 0.937 / 0.839 / 0.631 / 0.640 / 0.779 | 0.795 / 0.937 / 0.840 / 0.613 / 0.690 / 0.784 |
+| 我 | 0.805 / 0.945 / 0.845 / 0.503 / 0.734 / 0.811 | 0.816 / 0.939 / 0.861 / 0.452 / 0.746 / 0.757 | 0.805 / 0.942 / 0.847 / 0.481 / 0.763 / 0.742 |
+| 心 | 0.761 / 0.954 / 0.790 / 0.612 / 0.570 / 0.841 | 0.807 / 0.957 / 0.837 / 0.492 / 0.693 / 0.870 | 0.797 / 0.951 / 0.831 / 0.522 / 0.629 / 0.837 |
+| 天 | 0.859 / 0.968 / 0.884 / 0.373 / 0.731 / 0.828 | 0.891 / 0.967 / 0.919 / 0.289 / 0.754 / 0.848 | 0.890 / 0.964 / 0.920 / 0.247 / 0.800 / 0.826 |
+| 风 | 0.812 / 0.955 / 0.845 / 0.439 / 0.563 / 0.784 | 0.834 / 0.944 / 0.877 / 0.386 / 0.596 / 0.803 | 0.830 / 0.943 / 0.874 / 0.431 / 0.630 / 0.827 |
+| 大 | 0.869 / 0.969 / 0.894 / 0.317 / 0.642 / 0.802 | 0.891 / 0.969 / 0.917 / 0.279 / 0.693 / 0.864 | 0.893 / 0.965 / 0.923 / 0.258 / 0.779 / 0.825 |
+
+- Under ideal replay the agent's third round reaches the automatic correction's IoU (0.905 against 0.906) with higher
+  head and tail disc IoU (0.832 / 0.821 against 0.817 / 0.810), higher precision and a larger width error. Its first
+  two rounds stayed below the automatic ones: round 1 moved 永's 短撇 head along the wrong side of the normal (excess
+  of that stroke 186 → 492 px), round 2 moved 风's vertical right of its outline (excess of that stroke 456 → 706 px).
+  The characters where the two differ most are 永 (agent +0.008 IoU, +0.046 head disc IoU) and 天 (agent −0.008).
+- The hidden 横 heads first lowered the head disc IoU of three of the five strokes (round 1: 天 1 0.82 → 0.72, 大 1
+  0.80 → 0.73, 永 3 0.83 → 0.68; 风 2 rose 0.80 → 0.89): the reverse move and the press add ink the font's plain head
+  does not have. A 0.5 mm head cut and a narrower head station brought the five to 0.79–0.89 in round 3 (unrefined
+  0.80–0.83). With the round-3 geometry the kinds hardly change the glyph measures (IoU equal, head disc IoU +0.003)
+  and add 39 rows.
+- The `HIDDEN` head press under the dragged model depends steeply on the press depth: 永's 短撇 (stroke 4, round-0
+  geometry) has 186 px excess, 107 / 96 / 112 px with head cuts of 1 / 1.5 / 1.75 mm, 561 px with a 2 mm cut and 42 px
+  with 2.5 mm. At 2 mm the press sample falls on a wider part of the stroke and the press depth (head factor × the
+  inverted depth there) rises from 4.9 to 6.5 mm; the belly grows during the two dwell rows.
+- Neither correction fixes the outer corners and feet of hooks (永 横折钩, 我 竖钩 and 斜钩, 风 横斜钩, 心 卧钩):
+  excess ink on the outer side behind the corner, where the corner arc sweeps the bristle tip, and missing ink in the
+  foot beyond the median. Station widths and offsets act on the whole neighbourhood of the corner.
+- On the arm every plan loses about 0.07 IoU against its replay, mostly recall (0.843 against 0.919 for round 0):
+  strokes are narrower and shifted to the inside of curves. The refinement under replay carries over: +0.027 IoU
+  (auto) and +0.023 (agent) on the arm against +0.021 and +0.020 under replay; the agent's head disc IoU stays the
+  highest (0.715 against 0.687 and 0.647). Tip error 2.8 mm mean (1.9 mm pressed), at most 6.1 mm; no unconverged IK,
+  contact or limit violation in the 18 episodes.
+- Runtime: a replay round of the six characters takes a few seconds; an arm run of the six characters 13 s
+  (2,238–2,265 steps, 1.7 GB resident memory).
 
 ## Reproduction
 
@@ -2793,3 +2961,33 @@ CODE_ROOT=<worktree> .venv/bin/python $P/identity/scripts/plan_arrays_records.py
 ```
 
 The compare runs were made for `--record none`, `empty` and `neutral` each (`$P/identity/compare_*.txt`).
+
+Stroke index, kinds in the ink, agent rounds and the arm (`Q=runs/brush_refine/phase7`; worktree code through
+`PYTHONPATH`; the identity scripts read the code from `CODE_ROOT`; `S` the setting of the rounds):
+
+```bash
+S="--brush configs/brush_dragged.json --contact-path --reverse-length 1 --return-length 1 --head-factor 1.2"
+CODE_ROOT=<worktree> .venv/bin/python $P/identity/scripts/plan_arrays_records.py \
+    $P/identity/baseline_kinematic_main.npz --record neutral > $Q/identity/compare_kinematic_neutral.txt
+CODE_ROOT=<worktree> .venv/bin/python $P/identity/scripts/plan_arrays_records.py \
+    $P/identity/baseline_dragged_main.npz --record neutral --brush configs/brush_dragged.json --contact-path \
+    > $Q/identity/compare_dragged_neutral.txt
+CODE_ROOT=$PWD .venv/bin/python $Q/identity/scripts/adjusted_plans.py save $Q/identity/adjusted_main.npz
+CODE_ROOT=<worktree> .venv/bin/python $Q/identity/scripts/adjusted_plans.py save $Q/identity/adjusted_worktree.npz
+.venv/bin/python $Q/identity/scripts/adjusted_plans.py compare $Q/identity/adjusted_{main,worktree}.npz
+.venv/bin/python $Q/scripts/technique_visibility.py $Q/technique_visibility/rows.json
+.venv/bin/python scripts/refine_glyphs.py auto --chars 永我心天风大 --fonts makemeahanzi --rounds 3 $S \
+    --out-dir $Q/auto_dragged_path_moves_7cm
+.venv/bin/python scripts/refine_glyphs.py prepare --chars 永我心天风大 --fonts makemeahanzi --round 0 $S \
+    --out-dir $Q/agent_dragged_path_moves_7cm
+.venv/bin/python $Q/scripts/write_agent_record.py $Q/agent_specs/round1.json $Q/agent_dragged_path_moves_7cm
+.venv/bin/python scripts/refine_glyphs.py next --chars 永我心天风大 --fonts makemeahanzi --round 0 $S \
+    --out-dir $Q/agent_dragged_path_moves_7cm
+bash $Q/scripts/run_arm.sh $PWD
+.venv/bin/python $Q/scripts/compare_rounds.py > $Q/tables.md
+```
+
+Rounds 2 and 3 repeat the record and `next` steps with `round2.json` / `--round 1` and `round3.json` / `--round 2`.
+The compare runs were made for `--record none`, `empty` and `neutral` and both brushes (`$Q/identity/compare_*.txt`).
+`run_arm.sh` runs `refine_glyphs.py arm` for agent round 3, agent round 0 and auto round 3, one process at a time,
+each after the GPU shows 12,800 MiB free.
