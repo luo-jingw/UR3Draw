@@ -487,3 +487,20 @@ Checked on 2026-11-20 through the repositories' README and license files; nothin
 | KanjiVG (github.com/KanjiVG/kanjivg) | `9d7220df` | one SVG per Japanese kanji; each stroke a centreline path (`fill:none`, `stroke-width:3`) with a stroke-type attribute (e.g. ㇔, ㇏); no outlines | CC BY-SA 3.0 | centrelines only, Japanese character set |
 | CCSE (github.com/lizhaoliu-Lec/CCSE) | `5bd299cd` | handwritten and Kaiti stroke-extraction datasets (instance segmentation, COCO format) on Google Drive | no license file or license statement in the repository | not usable under the open-license constraint |
 | CASIA-OLHWDB online handwriting | — | not verified: `nlpr.ia.ac.cn/databases/handwriting/Download.html` did not respond from this host | not verified | — |
+
+## 瘦金体 (Slender Gold) fonts
+
+Checked on 2026-11-23 for a 瘦金体 font whose licence allows use and redistribution in a public repository (SIL OFL,
+Apache-2.0, public domain or similar). None was found; no 瘦金体 font is a glyph source, and nothing below is
+downloaded or used.
+
+| Font | Where found | Licence evidence | Use for this project |
+|---|---|---|---|
+| 宋徽宗瘦金体 (`SJshoujin-Regular`, Version 0.000) | `fontModel/瘦金简体.TTF` (12.6 MB) in github.com/caicaibuchicai/textFont, an iOS demo app | the font's `name` table (read from the file's header and name table only) gives the vendor URL www.sjtype.com and no copyright or licence string; the repository's MIT licence is its author's licence for the app code | not usable: no licence from the font's vendor |
+| 汉仪瘦金书繁 (Hanyi) | the jaywcjlove/free-font catalogue (`docs/index.html`) | listed as 个人免费 (free for personal use); not checked at the foundry | not usable under the open-licence constraint |
+
+Searched without a 瘦金体 font under an open licence: the open-source list of jaywcjlove/free-font
+(`docs/open-source.html`, no 瘦金 entry) and its full list (`docs/index.html`, whose one 瘦金 entry is 汉仪瘦金书繁
+above); the 80 fonts of KonghaYao/chinese-free-web-font-storage (`index.json`, `packages/`); the GitHub repository
+search for 瘦金, 瘦金体, 瘦金书, 瘦金書, shoujin, shoujinti and "ShouJin font" (one font-related result, the textFont
+repository above); the Gitee repository search for 瘦金 (no result).
