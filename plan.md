@@ -487,7 +487,7 @@ reachability (`scripts/scan_reachability.py`) and the rows of one sharpening and
 
 ## Phase 7
 
-Phase Status: active
+Phase Status: completed
 
 Round: 2
 
@@ -498,11 +498,12 @@ the stroke index passed explicitly from `BrushTargetBuilder` to the adjustment (
 
 ### Files
 
-`scripts/refine_glyphs.py`, `docs/ur3_brush.md`.
+`ur3_draw/brush_planning/target_builder.py`, `ur3_draw/brush_planning/glyph_planner.py`,
+`ur3_draw/brush_planning/stroke_adjustment.py`, `scripts/refine_glyphs.py`, `docs/ur3_brush.md`.
 
 ### Structures
 
-None new.
+None new (the stroke index passed explicitly to the adjustment).
 
 ### Affected Modules
 
@@ -520,7 +521,7 @@ agent and the automatic correction differ most.
 
 ## Phase 8
 
-Phase Status: pending
+Phase Status: active
 
 Round: 3
 

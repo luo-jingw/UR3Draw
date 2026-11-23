@@ -975,3 +975,31 @@ ink coverage, hop contact (`runs/sketch/consolidate/hop_marks.py`).
 ## Promotion Condition
 
 The arm copies' tone against their replays matters for a result, or the holder is made stiffer again.
+
+# OPT-033
+
+Status: proposed
+
+Area: brush refinement records (`ur3_draw/brush_planning/stroke_adjustment.py`)
+
+## Observation
+
+The agent rounds write one reason per stroke into the glyph-level note, because the record has no per-stroke note;
+the agent also tried 26 single-stroke variants between rounds outside the recorded rounds.
+
+## Opportunity
+
+A per-stroke note field and a recorded trial mode, so every replay an agent uses is part of the record.
+
+## Expected Mechanism
+
+Hypothesis: complete records make agent rounds comparable with the automatic ones and reusable as examples.
+
+## Required Evidence
+
+Records of a full agent run with every trial kept; the comparison table rebuilt from them.
+
+## Promotion Condition
+
+Agent rounds are run on more characters or compared across agents.
+

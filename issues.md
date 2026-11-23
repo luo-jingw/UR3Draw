@@ -1718,3 +1718,42 @@ The same overrides with the dragged model and with reverse / return moves enable
 
 ## Resolution
 
+The stroke index is passed explicitly from `BrushTargetBuilder.build` to the adjustment (no outline lookup). The entry
+and exit kinds change the ink with the dragged model, the contact path and reverse / return moves (reverse 1 b,
+return 1 b, head factor 1.2): flipping every entry changes 1,082 px and every exit 527 px over 永我心天风大; with the
+kinematic model and the default settings they still change nothing (`docs/ur3_brush.md` → Agent rounds).
+
+# ISSUE-053
+
+Status: open
+
+Area: brush writing on the arm against ideal replay (`docs/ur3_brush.md` → Agent rounds)
+
+## Observation
+
+With the dragged model, contact path and reverse / return moves, 正楷 永我心天风大 at 7 cm reach IoU 0.885–0.906 under
+ideal replay but 0.812–0.839 on the arm, mostly in recall: the strokes come out thinner and shifted towards the inside
+of bends. Hook outer corners and hook feet (永 横折钩, 我 竖钩 and 斜钩, 风 横斜钩, 心 卧钩) stay wrong under both the automatic
+and the agent corrections: the corner arc sweeps the tip outside (excess ink) and the foot beyond the median is
+missing; per-station width and offset change a whole stretch, not the corner. A HIDDEN head press responds
+non-monotonically to the head cut (永 stroke 4: 112 / 561 / 42 px of excess ink at 1.75 / 2 / 2.5 mm).
+
+## Impact
+
+Gains found under replay carry over only in part (+0.023 to +0.027 IoU on the arm); corner and foot errors remain.
+
+## Evidence
+
+`runs/brush_refine/phase7/tables.md`; `data/generated/ur3/brush_refine/`.
+
+## Hypotheses
+
+The arm lags and cuts inside on bends at the brush's speed; the corner needs local edits (a corner offset or a
+pivot) rather than station-wide ones.
+
+## Next Experiment
+
+Rounds driven by the arm's ink instead of the replay's; a local corner adjustment in the record.
+
+## Resolution
+
