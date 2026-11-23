@@ -1,0 +1,104 @@
+{
+  "HB": {
+    "wear_coefficient": {
+      "value": 2500.0,
+      "source": "configs/pencil.json wear_coefficient: the reference grade (docs/ur3_pencil.md -> Configuration)"
+    },
+    "saturation_graphite": {
+      "value": 1.0,
+      "source": "configs/pencil.json saturation_graphite: the reference grade"
+    },
+    "max_darkness": {
+      "value": 0.85,
+      "source": "configs/pencil.json max_darkness: the reference grade"
+    },
+    "graphite_rgb": {
+      "value": [0.1, 0.1, 0.11],
+      "source": "configs/pencil.json graphite_rgb: the reference grade"
+    },
+    "sharp_tip_radius": {
+      "value": 0.0003,
+      "source": "configs/pencil.json tip_radius: the reference grade"
+    },
+    "dull_rate": {
+      "value": 1e-08,
+      "source": "assumption: HB at 6 N doubles the sharp radius (0.3 -> 0.6 mm) over 2 m of line; 0.0003 m / (2500 * 6 N * 2 m) = 1e-8 m per graphite unit; not measured"
+    },
+    "max_tip_radius": {
+      "value": 0.001,
+      "source": "assumption: radius of a 2 mm wood-pencil lead; a tip worn flat to the full lead stops widening"
+    },
+    "sharpen_shortening": {
+      "value": 0.0005,
+      "source": "assumption: fixed length taken off per sharpening, the same for every grade; not measured"
+    }
+  },
+  "2B": {
+    "wear_coefficient": {
+      "value": 2847.2,
+      "source": "assumption: lead transferred per N per m inversely proportional to the lead's clay share; 2500 * 28.7 / 25.2 with the clay shares of HB (28.7 %) and 2B (25.2 %) measured by thermogravimetry, https://catas.com/uploads/media/catas-pencil-test-study-eng.pdf (Table 1)"
+    },
+    "saturation_graphite": {
+      "value": 1.0,
+      "source": "assumption: graphite units count lead coverage of the paper, whose capacity is a property of the paper (https://graphicsinterface.org/wp-content/uploads/gi1999-21.pdf section 2.3, TotalLead), so the same for every grade"
+    },
+    "max_darkness": {
+      "value": 0.892,
+      "source": "assumption: darkness limit proportional to the lead's graphite share (graphite black, clay and wax optically neutral: https://graphicsinterface.org/wp-content/uploads/gi1999-21.pdf section 2.3), scaled so that HB keeps 0.85; 0.85 * 62.2 / 59.3 with the graphite shares of 2B (62.2 %) and HB (59.3 %) from https://catas.com/uploads/media/catas-pencil-test-study-eng.pdf (Table 1)"
+    },
+    "graphite_rgb": {
+      "value": [0.1, 0.1, 0.11],
+      "source": "assumption: the same graphite colour for every grade; the grade changes the graphite share, carried by max_darkness (https://graphicsinterface.org/wp-content/uploads/gi1999-21.pdf section 2.3)"
+    },
+    "sharp_tip_radius": {
+      "value": 0.0003,
+      "source": "assumption: the same sharpening for every grade, HB's 0.3 mm"
+    },
+    "dull_rate": {
+      "value": 1e-08,
+      "source": "assumption: the same tip growth per graphite unit as HB; a softer grade deposits more units per N per m and so dulls faster per metre of line, as softer pencils need sharpening more often (https://www.gentlemanstationer.com/blog/2022/3/23/join-the-dark-side-grades-of-graphite-from-hb-to-4b)"
+    },
+    "max_tip_radius": {
+      "value": 0.001,
+      "source": "assumption: radius of a 2 mm wood-pencil lead, as HB"
+    },
+    "sharpen_shortening": {
+      "value": 0.0005,
+      "source": "assumption: as HB"
+    }
+  },
+  "4B": {
+    "wear_coefficient": {
+      "value": 3878.4,
+      "source": "assumption: lead transferred per N per m inversely proportional to the lead's clay share; 2500 * 28.7 / 18.5; HB 28.7 % from https://catas.com/uploads/media/catas-pencil-test-study-eng.pdf (Table 1); 4B 18.5 % extrapolated from its 2B value (25.2 %) by two grade steps of the least-squares slope over its six grades 2H-2B (-3.35 % per step); 4B itself was not measured"
+    },
+    "saturation_graphite": {
+      "value": 1.0,
+      "source": "assumption: graphite units count lead coverage of the paper, whose capacity is a property of the paper (https://graphicsinterface.org/wp-content/uploads/gi1999-21.pdf section 2.3, TotalLead), so the same for every grade"
+    },
+    "max_darkness": {
+      "value": 0.973,
+      "source": "assumption: darkness limit proportional to the lead's graphite share (https://graphicsinterface.org/wp-content/uploads/gi1999-21.pdf section 2.3), scaled so that HB keeps 0.85; 0.85 * 67.9 / 59.3; HB 59.3 % from https://catas.com/uploads/media/catas-pencil-test-study-eng.pdf (Table 1); 4B 67.9 % extrapolated from its 2B value (62.2 %) by two grade steps of the least-squares slope over its six grades 2H-2B (+2.83 % per step)"
+    },
+    "graphite_rgb": {
+      "value": [0.1, 0.1, 0.11],
+      "source": "assumption: the same graphite colour for every grade; the grade changes the graphite share, carried by max_darkness (https://graphicsinterface.org/wp-content/uploads/gi1999-21.pdf section 2.3)"
+    },
+    "sharp_tip_radius": {
+      "value": 0.0003,
+      "source": "assumption: the same sharpening for every grade, HB's 0.3 mm"
+    },
+    "dull_rate": {
+      "value": 1e-08,
+      "source": "assumption: the same tip growth per graphite unit as HB; a softer grade deposits more units per N per m and so dulls faster per metre of line, as softer pencils need sharpening more often (https://www.gentlemanstationer.com/blog/2022/3/23/join-the-dark-side-grades-of-graphite-from-hb-to-4b)"
+    },
+    "max_tip_radius": {
+      "value": 0.001,
+      "source": "assumption: radius of a 2 mm wood-pencil lead, as HB"
+    },
+    "sharpen_shortening": {
+      "value": 0.0005,
+      "source": "assumption: as HB"
+    }
+  }
+}

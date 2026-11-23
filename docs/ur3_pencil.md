@@ -6,7 +6,8 @@ normal force and the sliding length. The graphite of each paper pixel turns into
 darkness is shown through the paper texture that `cam_high` and the right wrist camera render. The arm, IK, rig
 limits and canvas fit are those of the pen: the pencil tip is the same site at the same offset.
 
-Files: `configs/pencil.json`, `ur3_draw/config/pencil_config.py`, `ur3_draw/pencil/graphite_canvas.py`,
+Files: `configs/pencil.json`, `ur3_draw/config/pencil_config.py`, `configs/pencil_grades.json`,
+`ur3_draw/config/pencil_grade.py`, `configs/pencil_layers.json`, `ur3_draw/pencil/graphite_canvas.py`,
 `ur3_draw/runtime/pencil_ink.py`, `ur3_draw/scene/scene_factory.py` (`pencil_scene`),
 `ur3_draw/runtime/drawing_rig.py` (tool `"pencil"`), `ur3_draw/runtime/ink_model.py` (`InkRecord.paper_tone`),
 `ur3_draw/runtime/episode_runner.py`, `ur3_draw/runtime/canonical_output.py`, `scripts/probe_pencil.py`.
@@ -141,6 +142,16 @@ PencilConfig(tip_offset, diameter, length, rgba, holder_stiffness, max_depth, ti
     def load(path: Path) -> "PencilConfig": ...
     def save(self, path: Path) -> None: ...
 
+# ur3_draw/config/pencil_grade.py
+@dataclass(frozen=True)
+class PencilGrade:
+    name: str; wear_coefficient: float; saturation_graphite: float; max_darkness: float
+    graphite_rgb: tuple[float, float, float]; sharp_tip_radius: float; dull_rate: float; max_tip_radius: float
+    sharpen_shortening: float
+    def apply(self, config: PencilConfig) -> PencilConfig: ...  # graphite fields, tip_radius = sharp_tip_radius
+    @staticmethod
+    def load_all(path: Path) -> dict[str, "PencilGrade"]: ...
+
 # ur3_draw/pencil/graphite_canvas.py
 class GraphiteCanvas:
     def __init__(self, centre_xy: np.ndarray, size_xy: np.ndarray, px_per_m: float, config: PencilConfig) -> None: ...
@@ -172,7 +183,9 @@ class UR3CanonicalOutput:
 ```
 
 State ownership: `GraphiteCanvas` owns the graphite field. `PencilInk` owns its canvas, the sub-step state, the paper
-texture's `model.tex_data`, the pencil geom's `geom_pos` and the step records.
+texture's `model.tex_data`, the pencil geom's `geom_pos` and the step records. The grade parameters live in
+`configs/pencil_grades.json`; the per-grade layer tables in `configs/pencil_layers.json`, written by
+`scripts/probe_pencil.py` (section Grades).
 
 ## Measurements
 
@@ -355,11 +368,196 @@ differences; the brush runs' `samples.npz`, `rows.npz` and `ends.npz` are equal 
 (`runs/sketch/phase1/regression/compare_*.log`). A control comparison of a brush file with the pencil file reports
 90 differences. The canonical files were removed after the comparison.
 
+## Grades
+
+HB, 2B and 4B are parameter sets in `configs/pencil_grades.json` (`PencilGrade`, `ur3_draw/config/pencil_grade.py`).
+`apply(config)` puts a grade's graphite fields (`wear_coefficient`, `saturation_graphite`, `max_darkness`,
+`graphite_rgb`) and `tip_radius` = `sharp_tip_radius` into a `PencilConfig`; holder, geometry and raster stay. HB is
+the reference grade: its values are those of `configs/pencil.json`, and `apply` with HB returns that config unchanged.
+`dull_rate`, `max_tip_radius` and `sharpen_shortening` belong to the tip-wear model; the graphite model does not read
+them. Every value in the file carries a `source` string, a URL or "assumption: …" with its reasoning; `load_all`
+requires exactly the eight fields per grade, each as {"value", "source"} with a non-empty source.
+
+### Parameters
+
+| Field | HB | 2B | 4B | Rule |
+|---|---|---|---|---|
+| `wear_coefficient` (per N per m) | 2500 | 2847.2 | 3878.4 | 2500 · clay(HB) / clay(grade) |
+| `saturation_graphite` | 1.0 | 1.0 | 1.0 | property of the paper |
+| `max_darkness` | 0.85 | 0.892 | 0.973 | 0.85 · graphite(grade) / graphite(HB) |
+| `graphite_rgb` | (0.10, 0.10, 0.11) | (0.10, 0.10, 0.11) | (0.10, 0.10, 0.11) | one graphite colour |
+| `sharp_tip_radius` | 0.3 mm | 0.3 mm | 0.3 mm | one sharpening |
+| `dull_rate` (m per graphite unit) | 1.0e−8 | 1.0e−8 | 1.0e−8 | HB at 6 N reaches 0.6 mm after 2 m of line |
+| `max_tip_radius` | 1.0 mm | 1.0 mm | 1.0 mm | radius of a 2 mm lead |
+| `sharpen_shortening` | 0.5 mm | 0.5 mm | 0.5 mm | fixed length per sharpening |
+
+Lead composition (% by mass) behind the 2B and 4B rules:
+
+| Grade | Graphite | Clay | Source |
+|---|---|---|---|
+| HB | 59.3 | 28.7 | [1] Table 1 |
+| 2B | 62.2 | 25.2 | [1] Table 1 |
+| 4B | 67.9 | 18.5 | [1]'s 2B plus two grade steps of the least-squares slope over its six grades 2H–2B (graphite +2.83 %, clay −3.35 % per step) |
+
+Rules (assumptions built on the measured composition; no source measured the darkness or wear of grades at a
+controlled force):
+
+- Deposit: graphite units count lead coverage of the paper. The lead left per N per m is inversely proportional to the
+  lead's clay share (clay is the hard binder, and the clay/graphite ratio sets the grade [1]):
+  `wear_coefficient` = 2500 · clay(HB) / clay(grade), a factor 1.139 (2B) and 1.551 (4B).
+- Darkness limit: graphite particles are black and clay and wax optically neutral [2], so saturated lead is as dark as
+  its graphite share, scaled so that HB keeps 0.85: factors 1.049 (2B) and 1.145 (4B).
+- `saturation_graphite`: the coverage a paper location holds is a property of the paper ([2], TotalLead), the same
+  for every grade.
+- The darkness one pass adds at low coverage scales as `max_darkness` · `wear_coefficient` / `saturation_graphite`,
+  the lead's graphite-to-clay ratio: 1.195 (2B) and 1.775 (4B) times HB.
+- `dull_rate`: the tip radius grows by `dull_rate` per graphite unit the tip deposits (a deposit adds
+  `wear_coefficient` · F · slide units). HB at 6 N doubles its sharp radius (0.3 → 0.6 mm) over 2 m of line:
+  0.3 mm / (2500 · 6 N · 2 m) = 1.0e−8 m per unit. With the same value per unit, a softer grade, which deposits more
+  units per N per m, dulls faster per metre of line: 0.6 mm at 6 N after 2.0 m (HB), 1.76 m (2B), 1.29 m (4B).
+  Softer pencils needing sharpening more often is reported without numbers in [5].
+- `max_tip_radius`: a tip worn flat to the full radius of a 2 mm lead stops widening.
+- `sharpen_shortening`: 0.5 mm per sharpening, independent of the worn radius.
+
+Spread the sources leave open:
+
+- 4B is extrapolated: [1] stops at 2B, and its author notes that the linear trend may not be significant. The HB → 2B
+  change per step alone (clay −1.75 % per step, 4B 21.7 %) gives a 4B deposit factor of 1.32; the clay shares of
+  Sousa & Buchanan 2000 quoted in [7] (2B 20 %, 6B 10 %, about 15 % for 4B between them) give 1.91; the file uses 1.55.
+- Grades are not standardised: two pencils of one grade from different makers need not make the same tone, and the
+  graphitic carbon of pencils of one designation ranges from about 30 to about 65 ([6], Petroski 1990, p. 229),
+  wider than the steps between HB, 2B and 4B in [1].
+- [3] and [4] give only the direction: softer leads leave darker traces, and a B pencil pressed at 16 N by a robot
+  leaves a near-black shade.
+
+Sources (read 2026-11-23):
+
+| | Source | Measured or stated |
+|---|---|---|
+| [1] | F. Bulian, "Catas study on the composition of pencil leads", CATAS, November 2020, <https://catas.com/uploads/media/catas-pencil-test-study-eng.pdf> | Thermogravimetry (Perkin-Elmer TGA 7, 25–900 °C, about 15 mg, one sample per lead) of the six leads of one lot used by the laboratory, maker not named. Additives / graphite / clay (%): 2H 10.1 / 49.3 / 40.6, H 10.6 / 52.2 / 37.2, F 9.7 / 53.8 / 36.5, HB 12 / 59.3 / 28.7, B 11.7 / 61.9 / 26.4, 2B 12.6 / 62.2 / 25.2. The clay/graphite ratio sets the hardness; the mark darkens as the hardness decreases. |
+| [2] | M. C. Sousa, J. W. Buchanan, "Observational Model of Blenders and Erasers in Computer-Generated Pencil Rendering", Graphics Interface 1999, <https://graphicsinterface.org/wp-content/uploads/gi1999-21.pdf> | §2.3, a model without measurement: the lead left depends on tip shape, pressure and hardness; graphite particles are black, clay and wax optically neutral; reflected intensity 1 − Gt / TotalLead, TotalLead the lead that covers a paper location (about 1000 units), set by the paper. |
+| [3] | C.-W. Lin, Z. Zhao, J. Kim, J. Huang, "Pencil Drawn Strain Gauges and Chemiresistors on Paper", Scientific Reports 4, 3812 (2014), <https://doi.org/10.1038/srep03812> | EDS of six leads: harder leads hold more clay, softer more graphite; under similar writing conditions 9H leaves the lightest trace and 9B the darkest; base resistance of hand-drawn traces (Blick studio pencils): 9B 200 kΩ, 6B 500 kΩ, 2B 2 MΩ, HB 20 MΩ, with HB near the percolation threshold, so resistance does not scale with the graphite left. |
+| [4] | J. Csempesz, T. Cserteg, K. Abai, J. Nacsa, "Programming and Control Challenges of the Portrait Drawing Piktor-o-bot", XXIV IMEKO World Congress 2024, <https://eprints.sztaki.hu/10844/1/Csempesz_1_35472126_ny.pdf> | Force-controlled UR5 shading: the lighter intensities with an H pencil tilted 60° at 2–8 N, the darker with a B pencil held perpendicular at 8–16 N; four grey intensities robust; "A type B pencil pushed with 16N force leaves a near black shade on paper." |
+| [5] | The Gentleman Stationer, "Join the Dark Side: Grades of Pencil Graphite from HB to 4B", 2022-03-23, <https://www.gentlemanstationer.com/blog/2022/3/23/join-the-dark-side-grades-of-graphite-from-hb-to-4b> | Writing comparison without numbers: the darkness rises from HB to 4B; softer pencils need sharpening more often; 3B and 4B smear a little. |
+| [6] | Wikipedia, "Pencil", <https://en.wikipedia.org/wiki/Pencil> | No common grading standard; pencils of one grade from different makers need not make a mark of identical tone; graphitic carbon from about 30 to about 65 in pencils of one designation (Petroski 1990, p. 229). |
+| [7] | A. Majumder, S. K. Pradhan, K. Saha, S. Tallur, "Low cost passive pH sensor fabricated on scotch tape", arXiv 2001.04291, <https://arxiv.org/abs/2001.04291> | Quotes Sousa & Buchanan, Computer Graphics Forum 19: 27–49 (2000): clay 20 % in 2B and 10 % in 6B pencils. |
+
+### Layer tables
+
+`scripts/probe_pencil.py --grade <name>` (default HB) runs the probe of section Measurements on `configs/pencil.json`
+with the grade applied, then a stack check, and writes the grade's entry of `configs/pencil_layers.json`; a run
+replaces its own grade's entry and keeps the others. An entry (`LayerTable` in the probe) holds:
+
+| Key | Content |
+|---|---|
+| `grade` | the grade parameters the table was probed with |
+| `max_darkness` | the darkness limit (as `SATURATION` of `PencilLayer`) |
+| `force_integral_m` | (N, m) single-line cross integral of one pass at 1, 2, 4, 6, 8, 10, 12, 14, 16 N (as `FORCE_INTEGRAL`) |
+| `line_integral_8n_m` | m, blurred darkness × spacing of one 8 N layer, mean over the spacings 1–4 mm (as `LINE_INTEGRAL_8N`) |
+| `line_integral_spacings_mm` | the spacings of that mean |
+
+`LayerTable.estimate(force, spacing, layers)` is the layer model of `PencilLayer` with a table: a line integral linear
+in force between the table forces, scaled so that 8 N gives `line_integral_8n_m`; each layer adds
+(integral / spacing)(1 − d / `max_darkness`) to the darkness d so far. `PencilLayer` keeps its own constants and does
+not read the tables.
+
+Measured on 2026-11-23 with MuJoCo 3.17.0 (`.venv`), CPU only, code at the commit of this section. Raw output:
+`runs/sketch/grades/<grade>/` (`lines.json`, `hatch_calibration.json`, `stack.json`, `layer_table.json`, the PNGs);
+`runs/sketch/grades/scripts/grade_report.py` prints the tables below. One probe run takes 27–35 s (68,604 ink
+updates, 0.10–0.19 ms each) with a load average of 17–26 from other processes on the machine.
+
+Single-line cross integral, one pass (mm), and its ratio to HB:
+
+| Force (N) | HB | 2B | 4B | 2B / HB | 4B / HB |
+|---|---|---|---|---|---|
+| 1 | 0.0319 | 0.0373 | 0.0559 | 1.169 | 1.754 |
+| 2 | 0.0623 | 0.0735 | 0.1064 | 1.181 | 1.709 |
+| 4 | 0.1167 | 0.1368 | 0.1922 | 1.172 | 1.647 |
+| 6 | 0.1637 | 0.1907 | 0.2627 | 1.165 | 1.605 |
+| 8 | 0.2049 | 0.2373 | 0.3201 | 1.158 | 1.562 |
+| 10 | 0.2417 | 0.2770 | 0.3672 | 1.146 | 1.519 |
+| 12 | 0.2735 | 0.3123 | 0.4049 | 1.142 | 1.480 |
+| 14 | 0.3010 | 0.3417 | 0.4377 | 1.135 | 1.454 |
+| 16 | 0.3265 | 0.3681 | 0.4632 | 1.128 | 1.419 |
+
+Core darkness of a single line, one pass / six passes over the same path:
+
+| Force (N) | HB | 2B | 4B |
+|---|---|---|---|
+| 1 | 0.067 / 0.329 | 0.078 / 0.384 | 0.118 / 0.522 |
+| 2 | 0.129 / 0.533 | 0.153 / 0.604 | 0.220 / 0.761 |
+| 4 | 0.239 / 0.733 | 0.278 / 0.796 | 0.388 / 0.929 |
+| 6 | 0.329 / 0.808 | 0.384 / 0.863 | 0.522 / 0.965 |
+| 8 | 0.408 / 0.835 | 0.471 / 0.882 | 0.624 / 0.973 |
+| 10 | 0.478 / 0.843 | 0.541 / 0.890 | 0.702 / 0.973 |
+| 12 | 0.533 / 0.847 | 0.604 / 0.890 | 0.761 / 0.973 |
+| 14 | 0.580 / 0.851 | 0.651 / 0.890 | 0.812 / 0.973 |
+| 16 | 0.624 / 0.851 | 0.694 / 0.890 | 0.847 / 0.973 |
+
+- The ratio to HB falls with force, from about the low-coverage factor (1.195, 1.775) at 1 N, because the line core
+  saturates towards each grade's limit.
+- Line width: 0.625 mm with graphite for every grade and force (one tip radius); at half maximum 0.500 mm up to 8 N
+  (HB, 2B) or 6 N (4B) and 0.625 mm above.
+- Caps at 8 N, one pass (start / end): HB 0.424 / 0.475, 2B 0.486 / 0.537, 4B 0.639 / 0.698.
+
+Hatch line integral (one 8 N layer, blurred darkness × spacing) and darkness limit:
+
+| Grade | `line_integral_8n_m` (mm) | Range over 1–4 mm | Ratio to HB | `max_darkness` |
+|---|---|---|---|---|
+| HB | 0.1979 | 0.1977–0.1982 | 1 | 0.85 |
+| 2B | 0.2273 | 0.2271–0.2277 | 1.149 | 0.892 |
+| 4B | 0.3018 | 0.3015–0.3023 | 1.525 | 0.973 |
+
+Blurred darkness of 8 N hatch fields at 1 mm spacing, layers 1–4 (0°, 90°, 45°, 135°):
+
+| Grade | 1 layer | 2 layers | 3 layers | 4 layers |
+|---|---|---|---|---|
+| HB | 0.198 | 0.350 | 0.469 | 0.560 |
+| 2B | 0.227 | 0.397 | 0.526 | 0.622 |
+| 4B | 0.302 | 0.509 | 0.659 | 0.761 |
+
+Stack check: layers at 6 N and 1.2 mm spacing (0°, 90°, 45°, 135°), blurred darkness measured / `estimate` of the
+grade's table:
+
+| Grade | 1 layer | 2 layers | 3 layers | 4 layers |
+|---|---|---|---|---|
+| HB | 0.1358 / 0.1318 | 0.2500 / 0.2431 | 0.3451 / 0.3372 | 0.4253 / 0.4167 |
+| 2B | 0.1580 / 0.1522 | 0.2878 / 0.2785 | 0.3941 / 0.3832 | 0.4819 / 0.4701 |
+| 4B | 0.2176 / 0.2064 | 0.3865 / 0.3690 | 0.5161 / 0.4972 | 0.6175 / 0.5981 |
+
+- The estimate is low by 3.0 % (HB), 3.7 % (2B) and 5.1 % (4B) at one layer and by 2.0 %, 2.4 % and 3.1 % at four.
+  One 6 N layer at 1.2 mm gives a blurred darkness × spacing 0.5–0.6 % below the 6 N single-line cross integral
+  (HB 0.1630 against 0.1637 mm), while the 8 N layers at 1–4 mm give 3.4 % (HB), 4.2 % (2B) and 5.7 % (4B) less
+  than the 8 N single-line integral; the table's scaling to the 8 N layers carries that gap to every force.
+
+### Reference grade check
+
+- `PencilGrade` HB `.apply(configs/pencil.json)` equals the loaded config (dataclass equality: every field).
+- The HB probe and the probe of the commit before the grades (run from the main checkout into
+  `runs/sketch/grades/today/`) give equal `lines.json` measures (54), `hatch_calibration.json` entries (108) and
+  angle checks (16), and an equal `texture.json`; the PNGs are byte-identical.
+- HB table against the constants of `ur3_draw/sketch_planning/pencil_layer.py`:
+
+| Constant | Constant value | HB table | Relative difference |
+|---|---|---|---|
+| `FORCE_INTEGRAL` (9 forces) | 0.032 … 0.326 mm | 0.03186 … 0.32647 mm | at most 0.43 % (1 N) |
+| `LINE_INTEGRAL_8N` | 0.1975 mm | 0.19791 mm | 0.21 % |
+| `SATURATION` | 0.85 | 0.85 | 0 |
+| `PencilLayer.line_integral(F)`, the scaled integral the planner uses | | | at most 0.67 % |
+| `PencilLayer.stacked(6 N, 1.2 mm × 1–4)` | 0.1317, 0.2429, 0.3370, 0.4164 | estimate 0.1318, 0.2431, 0.3372, 0.4167 | at most 0.09 % |
+
+  `FORCE_INTEGRAL` holds the probe values rounded to 3 decimals in mm. The planner reads neither the grades nor the tables, so its plans are those of the reference
+  pencil.
+
 ## Reproduction
 
 From the repository root (worktree: add `PYTHONPATH=<worktree>`):
 
 ```bash
+.venv/bin/python scripts/probe_pencil.py --grade HB --out-dir runs/sketch/grades/HB
+.venv/bin/python scripts/probe_pencil.py --grade 2B --out-dir runs/sketch/grades/2B
+.venv/bin/python scripts/probe_pencil.py --grade 4B --out-dir runs/sketch/grades/4B
+.venv/bin/python runs/sketch/grades/scripts/grade_report.py --root . --runs runs/sketch/grades
 .venv/bin/python scripts/probe_pencil.py --out-dir runs/sketch/phase1/probe
 MUJOCO_GL=egl .venv/bin/python runs/sketch/phase1/scripts/arm_hatch.py --root . \
     --h5 data/generated/ur3/sketch_phase1/pencil_hatch.canonical.h5 --out-dir runs/sketch/phase1/arm

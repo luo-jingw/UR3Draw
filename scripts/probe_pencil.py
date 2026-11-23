@@ -1,7 +1,9 @@
 """Pencil probe on the CPU, without the arm: single lines against force and passes, the hatch calibration, and the
-paper texture against the graphite raster.
+paper texture against the graphite raster, for one pencil grade; writes the grade's layer table.
 
-The ink is the episodes' own `PencilInk` (`DrawingRig.tool_ink` on the pencil scene, `configs/pencil.json`), driven
+The pencil is `configs/pencil.json` with the graphite fields and tip radius of the grade `--grade`
+(`PencilGrade.apply`, grades from `configs/pencil_grades.json`); the reference grade HB leaves the config unchanged.
+The ink is the episodes' own `PencilInk` (`DrawingRig.tool_ink` on the pencil scene with that config), driven
 with ideal tips: each row's tip is fed to `PencilInk.update` as the post-step tip of a control step (no arm, no IK).
 A line from a to b at press depth d = `PencilConfig.depth_for(F)` is the rows (`ProbeMotion`):
 1. at the paper top above a (depth 0, not pressed);
@@ -37,14 +39,29 @@ Sections (all run, in this order):
   floor) with a = tone / 255 and equals round(paper * (1 - a) + 255 * graphite_rgb * a). Then the pencil geom: the
   arm placed by `PenIK` with the tip at the paper centre at each depth of `GEOM_DEPTHS`, `PencilInk.update`,
   `mj_kinematics`, and the height of the pencil's lower end above the paper top.
+- `stack`: one hatch field (as `hatch`) at `STACK_FORCE` and `STACK_SPACING`, layers 1-4, the blurred mean after
+  each layer, beside the estimate of the layer table (`LayerTable.estimate`).
+
+Layer table of the grade (`LayerTable`), written into `--layers` (`configs/pencil_layers.json`: one entry per grade
+name; the run replaces its grade's entry and keeps the others):
+- `force_integral_m`: (N, m) per force of `LINE_FORCES`, the single-line cross integral of one pass (`lines`,
+  `cross_integral_mm` in m);
+- `line_integral_8n_m`: the blurred darkness times the spacing of one layer at `INTEGRAL_FORCE`, mean over the
+  spacings `INTEGRAL_SPACINGS` (`hatch`);
+- `max_darkness`: the grade's darkness limit; `grade`: the grade parameters the table was probed with.
+`LayerTable.estimate(force, spacing, layers)` is the darkness after each of `layers` layers laid on fresh paper, by
+the layer model of `PencilLayer` with this table: a line integral I(F), linear in F between the table forces and scaled
+so that `INTEGRAL_FORCE` gives `line_integral_8n_m`; each layer adds (I(F) / spacing)(1 - d / `max_darkness`) to the
+darkness d so far.
 
 Outputs under `--out-dir`: `lines.json`, `hatch_calibration.json` (the calibration table: per force, spacing and
-layer count the blurred darkness; the single-layer angle check), `texture.json`, `summary.json` (timings),
-`lines.png` (rows: forces, columns: passes), `hatch_<F>N.png` and `hatch_<F>N_blurred.png` (rows: spacings, columns:
-layers), `calibration.png` (blurred darkness against spacing, one curve per layer count, one panel per force).
+layer count the blurred darkness; the single-layer angle check), `texture.json`, `stack.json` (the stack check),
+`layer_table.json` (the grade's layer table), `summary.json` (timings), `lines.png` (rows: forces, columns: passes),
+`hatch_<F>N.png` and `hatch_<F>N_blurred.png` (rows: spacings, columns: layers), `calibration.png` (blurred
+darkness against spacing, one curve per layer count, one panel per force).
 
 Usage (repository root):
-  .venv/bin/python scripts/probe_pencil.py --out-dir runs/sketch/phase1/probe
+  .venv/bin/python scripts/probe_pencil.py --grade 2B --out-dir runs/sketch/grades/2B
 """
 
 import argparse
@@ -61,6 +78,7 @@ from scipy.ndimage import gaussian_filter
 
 from ur3_draw.config.brush_config import BrushConfig
 from ur3_draw.config.pencil_config import PencilConfig
+from ur3_draw.config.pencil_grade import PencilGrade
 from ur3_draw.kinematics.pen_ik import PenIK
 from ur3_draw.runtime.drawing_rig import (BRUSH, IK_DAMPING, IK_ITERATIONS, IK_MAX_STEP, IK_TOL_POS, IK_TOL_ROT,
                                           PENCIL, DrawingRig, Workcell)
@@ -68,6 +86,8 @@ from ur3_draw.runtime.pencil_ink import PencilInk
 from ur3_draw.scene.scene_factory import DrawingScene
 
 REPOSITORY_ROOT: Path = Path(__file__).resolve().parents[1]
+GRADES: str = "configs/pencil_grades.json"
+LAYERS: str = "configs/pencil_layers.json"
 MM: float = 1e-3
 LINE_LENGTH: float = 0.030  # m
 LINE_FORCES: tuple[float, ...] = (1.0, 2.0, 4.0, 6.0, 8.0, 10.0, 12.0, 14.0, 16.0)  # N
@@ -86,6 +106,10 @@ BLUR_PAD: float = 0.008  # m around the field in the blurred crop
 MIN_LINE: float = 0.0005  # m
 ANGLE_FORCE: float = 8.0  # N
 ANGLE_SPACINGS: tuple[float, ...] = (0.0006, 0.001, 0.002, 0.004)  # m
+INTEGRAL_FORCE: float = 8.0  # N, force of the layer table's hatch line integral
+INTEGRAL_SPACINGS: tuple[float, ...] = (0.001, 0.00125, 0.0015, 0.002, 0.0025, 0.003, 0.004)  # m, of SPACINGS
+STACK_FORCE: float = 6.0  # N
+STACK_SPACING: float = 0.0012  # m
 TEXTURE_PITCH: float = 0.004  # m between the texture section's line centres
 GEOM_DEPTHS: tuple[float, ...] = (0.0, 0.002, 0.004, 0.008, 0.010, 0.012)  # m
 TONE_SCALE: float = 255.0
@@ -157,6 +181,56 @@ class TextureMeasure:
     texels_with_graphite: int  # texels whose pixel has a non-zero tone
     texel_mismatches: int  # texels that differ from the texture computed from paper_tone
     geom: list[GeomMeasure]
+
+
+@dataclass(frozen=True)
+class StackMeasure:
+    force_n: float
+    spacing_mm: float
+    layers: int
+    blurred_mean: float  # probe, as HatchMeasure
+    table_estimate: float  # LayerTable.estimate
+
+
+@dataclass(frozen=True)
+class LayerTable:
+    """Layer table of one grade (module docstring)."""
+    grade: PencilGrade  # parameters the table was probed with
+    max_darkness: float  # darkness limit of the grade
+    force_integral_m: tuple[tuple[float, float], ...]  # (N, m) single-line cross integral, one pass
+    line_integral_8n_m: float  # m, blurred darkness x spacing of one INTEGRAL_FORCE layer, mean over spacings
+    line_integral_spacings_mm: tuple[float, ...]  # the spacings of that mean
+
+    @staticmethod
+    def measure(grade: PencilGrade, lines: list[LineMeasure], hatch: list[HatchMeasure]) -> "LayerTable":
+        integrals = tuple((m.force_n, m.cross_integral_mm * MM) for m in lines if m.passes == 1)
+        spacings_mm = tuple(s / MM for s in INTEGRAL_SPACINGS)
+        products = [m.blurred_mean * m.spacing_mm * MM for m in hatch
+                    if m.force_n == INTEGRAL_FORCE and m.layers == 1
+                    and any(math.isclose(m.spacing_mm, s) for s in spacings_mm)]
+        if len(products) != len(INTEGRAL_SPACINGS):
+            raise ValueError(f"{len(products)} single-layer {INTEGRAL_FORCE:g} N fields, expected "
+                             f"{len(INTEGRAL_SPACINGS)}")
+        return LayerTable(grade=grade, max_darkness=grade.max_darkness, force_integral_m=integrals,
+                          line_integral_8n_m=float(np.mean(products)), line_integral_spacings_mm=spacings_mm)
+
+    def estimate(self, force: float, spacing: float, layers: int) -> list[float]:
+        """Darkness after each of `layers` layers at `force` (N) and `spacing` (m) on fresh paper."""
+        forces = np.array([f for f, _ in self.force_integral_m])
+        integrals = np.array([v for _, v in self.force_integral_m])
+        scale = self.line_integral_8n_m / float(np.interp(INTEGRAL_FORCE, forces, integrals))
+        gain = float(np.interp(force, forces, integrals)) * scale / spacing
+        darkness = [0.0]
+        for _ in range(layers):
+            d = darkness[-1]
+            darkness.append(d + gain * min(max(1.0 - d / self.max_darkness, 0.0), 1.0))
+        return darkness[1:]
+
+    def write(self, path: Path) -> None:
+        """Replaces this grade's entry in the per-grade tables at `path` (created when missing)."""
+        tables = json.loads(path.read_text()) if path.exists() else {}
+        tables[self.grade.name] = asdict(self)
+        path.write_text(json.dumps(tables, indent=2) + "\n")
 
 
 class PencilBench:
@@ -273,30 +347,41 @@ class HatchProbe:
         self.px_size = 1.0 / bench.pencil.paper_px_per_m
 
     def run(self) -> tuple[list[HatchMeasure], dict[tuple[float, float, int], tuple[np.ndarray, np.ndarray]]]:
-        bench = self.bench
         measures: list[HatchMeasure] = []
         crops: dict[tuple[float, float, int], tuple[np.ndarray, np.ndarray]] = {}
-        centre = bench.cell.paper_centre
         for force in HATCH_FORCES:
             for spacing in SPACINGS:
-                bench.reset()
-                rows_before = bench.rows_fed
-                lines = 0
-                length = 0.0
-                for layer, angle in enumerate(LAYER_ANGLES, start=1):
-                    for a, b in HatchProbe.layer_lines(centre, angle, spacing):
-                        length += bench.line(a, b, force)
-                        lines += 1
-                    raw, blurred = self._field(bench.tone())
-                    window = self._window(raw.shape)
-                    inner = blurred[window]
-                    measures.append(HatchMeasure(
-                        force_n=force, spacing_mm=spacing / MM, layers=layer, angles_deg=list(LAYER_ANGLES[:layer]),
-                        blurred_mean=float(inner.mean()), blurred_std=float(inner.std()),
-                        blurred_min=float(inner.min()), blurred_max=float(inner.max()),
-                        raw_mean=float(raw[window].mean()), lines=lines, drawn_length_mm=length / MM,
-                        rows=bench.rows_fed - rows_before))
-                    crops[(force, spacing, layer)] = (self._unpad(raw), self._unpad(blurred))
+                field_measures, field_crops = self.field(force, spacing)
+                measures += field_measures
+                for layer, crop in enumerate(field_crops, start=1):
+                    crops[(force, spacing, layer)] = crop
+        return measures, crops
+
+    def field(self, force: float, spacing: float) -> tuple[list[HatchMeasure], list[tuple[np.ndarray, np.ndarray]]]:
+        """One field on fresh paper, layers 1-4 at `force` (N) and `spacing` (m): the measures and the (raw, blurred)
+        crops after each layer."""
+        bench = self.bench
+        centre = bench.cell.paper_centre
+        measures: list[HatchMeasure] = []
+        crops: list[tuple[np.ndarray, np.ndarray]] = []
+        bench.reset()
+        rows_before = bench.rows_fed
+        lines = 0
+        length = 0.0
+        for layer, angle in enumerate(LAYER_ANGLES, start=1):
+            for a, b in HatchProbe.layer_lines(centre, angle, spacing):
+                length += bench.line(a, b, force)
+                lines += 1
+            raw, blurred = self._field(bench.tone())
+            window = self._window(raw.shape)
+            inner = blurred[window]
+            measures.append(HatchMeasure(
+                force_n=force, spacing_mm=spacing / MM, layers=layer, angles_deg=list(LAYER_ANGLES[:layer]),
+                blurred_mean=float(inner.mean()), blurred_std=float(inner.std()),
+                blurred_min=float(inner.min()), blurred_max=float(inner.max()),
+                raw_mean=float(raw[window].mean()), lines=lines, drawn_length_mm=length / MM,
+                rows=bench.rows_fed - rows_before))
+            crops.append((self._unpad(raw), self._unpad(blurred)))
         return measures, crops
 
     def angles(self) -> list[AngleMeasure]:
@@ -508,11 +593,18 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--out-dir", type=Path, required=True)
     parser.add_argument("--pencil", type=Path, default=REPOSITORY_ROOT / PENCIL)
+    parser.add_argument("--grades", type=Path, default=REPOSITORY_ROOT / GRADES)
+    parser.add_argument("--grade", type=str, default="HB")
+    parser.add_argument("--layers", type=Path, default=REPOSITORY_ROOT / LAYERS)
     args = parser.parse_args()
     out = args.out_dir.resolve()
     out.mkdir(parents=True, exist_ok=True)
     t0 = time.perf_counter()
-    pencil = PencilConfig.load(args.pencil)
+    grades = PencilGrade.load_all(args.grades)
+    if args.grade not in grades:
+        raise ValueError(f"grade {args.grade} not in {args.grades}: {sorted(grades)}")
+    grade = grades[args.grade]
+    pencil = grade.apply(PencilConfig.load(args.pencil))
     cell = Workcell(REPOSITORY_ROOT, BrushConfig.load(REPOSITORY_ROOT / BRUSH), pencil)
     bench = PencilBench(cell, PROBE_MOTION)
     images = ProbeImages(pencil)
@@ -520,7 +612,7 @@ def main() -> None:
 
     line_measures, line_crops = LineProbe(bench).run()
     (out / "lines.json").write_text(json.dumps(dict(
-        pencil=asdict(pencil), motion=asdict(PROBE_MOTION), line_length_mm=LINE_LENGTH / MM,
+        grade=asdict(grade), pencil=asdict(pencil), motion=asdict(PROBE_MOTION), line_length_mm=LINE_LENGTH / MM,
         line_phase_px=LINE_PHASE, margin_mm=LINE_MARGIN / MM, cap_length_mm=CAP_LENGTH / MM,
         direction="view right (world +y)", measures=[asdict(m) for m in line_measures]), indent=2) + "\n")
     images.grid([[line_crops[(f, p)] for p in range(1, PASSES + 1)] for f in LINE_FORCES],
@@ -536,7 +628,8 @@ def main() -> None:
     hatch_measures, hatch_crops = hatch.run()
     angle_measures = hatch.angles()
     (out / "hatch_calibration.json").write_text(json.dumps(dict(
-        pencil=asdict(pencil), motion=asdict(PROBE_MOTION), blur_sigma_mm=BLUR_SIGMA / MM, field_mm=FIELD / MM,
+        grade=asdict(grade), pencil=asdict(pencil), motion=asdict(PROBE_MOTION), blur_sigma_mm=BLUR_SIGMA / MM,
+        field_mm=FIELD / MM,
         window_mm=WINDOW / MM, layer_angles_deg=list(LAYER_ANGLES),
         angle_convention="top-down view angle, counter-clockwise from view right (world +y); view up = world -x",
         line_offsets="k * spacing from the field centre across the lines, k integer",
@@ -553,8 +646,21 @@ def main() -> None:
     images.calibration(hatch_measures, out / "calibration.png")
     t4 = time.perf_counter()
 
-    summary = dict(setup_s=t1 - t0, lines_s=t2 - t1, texture_s=t3 - t2, hatch_s=t4 - t3, total_s=t4 - t0,
-                   rows_fed=bench.rows_fed, update_ms_mean=1e3 * bench.update_s / bench.rows_fed)
+    table = LayerTable.measure(grade, line_measures, hatch_measures)
+    stack_measures, _ = hatch.field(STACK_FORCE, STACK_SPACING)
+    estimate = table.estimate(STACK_FORCE, STACK_SPACING, len(LAYER_ANGLES))
+    stack = [StackMeasure(force_n=m.force_n, spacing_mm=m.spacing_mm, layers=m.layers, blurred_mean=m.blurred_mean,
+                          table_estimate=e) for m, e in zip(stack_measures, estimate)]
+    (out / "stack.json").write_text(json.dumps(dict(
+        grade=asdict(grade), layer_angles_deg=list(LAYER_ANGLES), measures=[asdict(m) for m in stack]),
+        indent=2) + "\n")
+    (out / "layer_table.json").write_text(json.dumps(asdict(table), indent=2) + "\n")
+    table.write(args.layers.resolve())
+    t5 = time.perf_counter()
+
+    summary = dict(grade=grade.name, setup_s=t1 - t0, lines_s=t2 - t1, texture_s=t3 - t2, hatch_s=t4 - t3,
+                   stack_s=t5 - t4, total_s=t5 - t0, rows_fed=bench.rows_fed,
+                   update_ms_mean=1e3 * bench.update_s / bench.rows_fed)
     (out / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
     print(json.dumps(summary, indent=2))
 
