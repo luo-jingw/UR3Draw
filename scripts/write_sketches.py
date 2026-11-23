@@ -118,6 +118,7 @@ from ur3_draw.sketch_planning.sketch_planner import HATCH, SketchPlanner, Sketch
 from ur3_draw.sketch_planning.stroke_planner import StrokePlanner
 from ur3_draw.sketch_planning.sketch_target_builder import SketchTargetBuilder
 from ur3_draw.sketch_planning.stroke_optimizer import OptimizerSettings, StrokeOptimizer
+from ur3_draw.sketch_planning.drawing_source import ReplaySource
 
 REPOSITORY_ROOT: Path = Path(__file__).resolve().parents[1]
 TARGET_ROOT: Path = REPOSITORY_ROOT / "data/sketch_targets"
@@ -534,7 +535,7 @@ def main() -> None:
         if any(optimize):
             raise SystemExit("--optimize on needs --planner level")
         loop_settings = loop_settings_of(args)
-        planner = LoopPlanner(loop_settings, pencil, cell)
+        planner = LoopPlanner(loop_settings, pencil, cell, ReplaySource(cell))
         builder = GlideTargetBuilder(cell.canvas, pencil, loop_settings.motion, loop_settings.contour_force,
                                      loop_settings.glide)
         mark = 2.0 * pencil.tip_radius

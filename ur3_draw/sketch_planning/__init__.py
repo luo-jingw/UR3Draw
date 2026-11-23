@@ -6,6 +6,7 @@ from ur3_draw.sketch_planning.guided_filter import GuidedFilter
 from ur3_draw.sketch_planning.hatch_directions import DirectionZones, HatchDirections
 from ur3_draw.sketch_planning.hatching import HatchLayer, Hatching
 from ur3_draw.sketch_planning.layer_count import LayerCount, LayerScores
+from ur3_draw.sketch_planning.drawing_source import DrawingSource, ReplaySource
 from ur3_draw.sketch_planning.loop_planner import LoopPlanner, LoopSettings
 from ur3_draw.sketch_planning.loop_schedule import LoopSchedule, LoopStep
 from ur3_draw.sketch_planning.pencil_layer import PencilLayer
@@ -33,9 +34,11 @@ __all__ = [
     "Hatching",
     "LayerCount",
     "LayerScores",
+    "DrawingSource",
     "LoopPlanner",
     "LoopSchedule",
     "LoopSettings",
+    "ReplaySource",
     "LoopStep",
     "OptimizedStrokes",
     "OptimizerSettings",

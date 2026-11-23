@@ -1,7 +1,7 @@
 """Loop planner: a pencil sketch of a target's subject built in k steps that each look at the drawing so far and
 hatch where it is still lighter than the goal, coarse to fine.
 
-`LoopPlanner(settings, pencil, cell).plan(target, placement)` -> `SketchStrokes`; the target must have a subject
+`LoopPlanner(settings, pencil, cell, source).plan(target, placement)` -> `SketchStrokes`; the target must have a subject
 (`TargetImage.subject`, `ValueError` otherwise):
 0. Ceiling and goal: top = `PencilLayer.stacked(max(forces), spacings of the first dark_layers steps)` / the goal's
    `base_gain`, so that the goal's flat darkest areas (`base_gain` x top) take `dark_layers` layers at the largest
@@ -14,11 +14,10 @@ hatch where it is still lighter than the goal, coarse to fine.
    direction settings) from those pieces. Contours are drawn first, in `StrokeOrder` order improved by 2-opt, at
    `contour_force` (`SketchStroke.forces` None: the row builder's force).
 1. Steps: `LoopSchedule.geometric(steps, scale_max, scale_min, spacing_max, spacing_min, turns)`. For step s:
-   a. drawing: the planner's own `PencilInk` holds the graphite of the strokes so far (fed the rows of each new group
-      of strokes, `GlideTargetBuilder` with `glide` and `PlanInkReplay.tips_world` / `yaws`; the pencil deposits only
-      while pressed, so feeding the groups one after the other gives the graphite of replaying them together); its paper
-      tone on the target's window (`SketchBox`), blurred with `SAMPLE_SIGMA` against aliasing and sampled bilinearly
-      at the target's pixel centres;
+   a. drawing: the planner hands each new group of strokes to its `DrawingSource` as rows (`GlideTargetBuilder`
+      with `glide`) and reads the drawing back on the target's grid (`DrawingSource.drawn`: the darkness on the
+      target's window, blurred with `SAMPLE_SIGMA` against aliasing and sampled bilinearly at the target's pixel
+      centres); `ReplaySource` replays the rows with ideal tracking (`drawing_source.py`);
    b. region and force bands: `ForceRegions(forces, margin, detail_area, detail_delta, compare_eps).regions(step,
       goal, drawing)` (the comparison at the step's scale is done there);
    c. lines: `RegionLines(max_hatch_gap, tip_radius, coverage_area, min_line).lines(step, regions, zones, T',
@@ -44,33 +43,31 @@ import dataclasses
 from dataclasses import dataclass
 
 import numpy as np
-from scipy.ndimage import distance_transform_edt, map_coordinates
+from scipy.ndimage import distance_transform_edt
 from skimage.measure import approximate_polygon
 
-from draw_metrics.blurred_tone import BlurredTone
 from sketch_targets.line_map import LineMapSettings
 from sketch_targets.target_image import TargetImage
 from ur3_draw.brush_planning.glyph_placement import GlyphPlacement
-from ur3_draw.brush_planning.plan_replay import PlanInkReplay
 from ur3_draw.brush_planning.target_builder import MotionSettings
 from ur3_draw.config.pencil_config import PencilConfig
-from ur3_draw.runtime.drawing_rig import DrawingRig, Workcell
+from ur3_draw.runtime.drawing_rig import Workcell
 from ur3_draw.sketch_planning.backdrop_hatching import BackdropHatching, BackdropSettings
 from ur3_draw.sketch_planning.glide_target_builder import GlideSettings, GlideTargetBuilder
 from ur3_draw.sketch_planning.contour_lines import ContourLines
+from ur3_draw.sketch_planning.drawing_source import DrawingSource
 from ur3_draw.sketch_planning.force_regions import ForceRegions
 from ur3_draw.sketch_planning.hatch_directions import HatchDirections
 from ur3_draw.sketch_planning.loop_schedule import TURNS, LoopSchedule, LoopStep
 from ur3_draw.sketch_planning.pencil_layer import PencilLayer
 from ur3_draw.sketch_planning.region_lines import RegionLines
-from ur3_draw.sketch_planning.sketch_episode import TONE_SCALE, SketchBox
+from ur3_draw.sketch_planning.sketch_episode import SketchBox
 from ur3_draw.sketch_planning.sketch_planner import (CONTOUR, CONTOUR_LAYER, HATCH, SketchSettings, SketchStroke,
                                                      SketchStrokes)
 from ur3_draw.sketch_planning.stroke_order import StrokeOrder
 from ur3_draw.sketch_planning.tone_goal import ToneGoal, ToneGoalSettings
 
 KIND: str = "loop"
-SAMPLE_SIGMA: float = 0.00025  # m, blur of the drawing before it is sampled on the target grid
 CONTOUR_SAMPLE: float = 0.00025  # m, sample step along a contour when it is clipped to the subject
 MOTION_SPACING: float = 0.002  # m per row along a stroke (4 cm/s at 20 Hz; docs/sketch_planning.md → Arm speed)
 MOTION_TRAVEL_STEP: float = 0.01  # m per row in the air (20 cm/s)
@@ -134,7 +131,7 @@ class LoopSettings:
 
 
 class LoopPlanner:
-    def __init__(self, settings: LoopSettings, pencil: PencilConfig, cell: Workcell) -> None:
+    def __init__(self, settings: LoopSettings, pencil: PencilConfig, cell: Workcell, source: DrawingSource) -> None:
         mark = 2.0 * pencil.tip_radius
         if mark > settings.max_mark_diameter:
             raise ValueError(f"pencil mark diameter {mark} m exceeds max_mark_diameter {settings.max_mark_diameter} m")
@@ -160,8 +157,7 @@ class LoopPlanner:
         self.lines = RegionLines(settings.max_hatch_gap, pencil.tip_radius, settings.coverage_area, settings.min_line)
         self.backdrop = BackdropHatching(settings.backdrop)
         self.builder = GlideTargetBuilder(cell.canvas, pencil, settings.motion, settings.contour_force, settings.glide)
-        self.replay = PlanInkReplay(cell.canvas, cell.frame)
-        self.ink = DrawingRig.tool_ink(cell, DrawingRig.tool_scene(cell, 1, "pencil"), "pencil")
+        self.source = source
 
     def ceiling(self) -> float:
         """The goal's ceiling `top` (step 0): `dark_layers` layers at the largest force / the goal's base gain."""
@@ -198,10 +194,10 @@ class LoopPlanner:
                                     position):
             strokes.append(stroke)
             position = stroke.points[-1]
-        self.ink.reset()
+        self.source.reset()
         self._feed(strokes)
         for index, step in enumerate(schedule):
-            drawn = self._drawn_on_grid(box, target.shape)
+            drawn = self.source.drawn(box, target.shape)
             regions = self.regions.regions(step, goal, drawn, px_per_m)
             lines = list(self.lines.lines(step, regions, zones, remapped, placement)) if regions.region.any() else []
             left = s.max_strokes - len(strokes)
@@ -250,25 +246,11 @@ class LoopPlanner:
         return tuple(out)
 
     def _feed(self, strokes: list[SketchStroke]) -> None:
-        """Updates the planner's ink with the rows of `strokes` (step 1a)."""
+        """Hands the rows of `strokes` to the drawing source (step 1a)."""
         if not strokes:
             return
-        plan = self.builder.build(SketchStrokes(strokes=tuple(strokes), max_strokes=len(strokes), spacing_scale=1.0,
-                                                dropped_contours=0))
-        for tip, yaw in zip(self.replay.tips_world(plan), self.replay.yaws(plan)):
-            self.ink.update(tip, float(yaw))
-
-    def _drawn_on_grid(self, box: SketchBox, shape: tuple[int, int]) -> np.ndarray:
-        """The drawing's darkness on the target's window, blurred at `SAMPLE_SIGMA`, at the target's pixel centres."""
-        tone = self.ink.record().paper_tone
-        if tone is None:
-            raise TypeError("the planner's ink records no paper tone")
-        window = box.crop(tone).astype(np.float64) / TONE_SCALE
-        blurred = BlurredTone.blur(window, SAMPLE_SIGMA, box.px_per_m)
-        rows = (np.arange(shape[0]) + 0.5) * window.shape[0] / shape[0] - 0.5
-        cols = (np.arange(shape[1]) + 0.5) * window.shape[1] / shape[1] - 0.5
-        rr, cc = np.meshgrid(rows, cols, indexing="ij")
-        return map_coordinates(blurred, [rr, cc], order=1, mode="nearest")
+        self.source.add(self.builder.build(SketchStrokes(strokes=tuple(strokes), max_strokes=len(strokes),
+                                                         spacing_scale=1.0, dropped_contours=0)))
 
     @staticmethod
     def _deficit_at(points: np.ndarray, deficit: np.ndarray, placement: GlyphPlacement, px_per_m: float) -> float:

@@ -421,7 +421,7 @@ against `paper_tone` blurred 2 and 4 mm (r, MAE).
 
 ## Phase 5
 
-Phase Status: active
+Phase Status: completed
 
 Round: 1
 
@@ -431,7 +431,8 @@ Drawing source boundary in the loop planner, with today's replay as `ReplaySourc
 
 ### Files
 
-`ur3_draw/sketch_planning/drawing_source.py`, `ur3_draw/sketch_planning/loop_planner.py`.
+`ur3_draw/sketch_planning/drawing_source.py`, `ur3_draw/sketch_planning/loop_planner.py`,
+`ur3_draw/sketch_planning/__init__.py`, `scripts/write_sketches.py` (passes the source), `docs/sketch_planning.md`.
 
 ### Structures
 

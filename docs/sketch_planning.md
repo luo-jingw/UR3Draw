@@ -177,9 +177,12 @@ Files: `ur3_draw/sketch_planning/tone_goal.py` (`ToneGoalSettings`, `ToneGoal`),
 4. k steps (`LoopSchedule.geometric`): scale from 3 to 0.6 mm (geometric), line spacing from 1.2 to 0.84 mm
    (linear; the mark is 0.625 mm wide), one direction per step (zone angle + 0, 25, −25, 12.5, −12.5, 20, −20, 6
    degrees, cycled), offsets in golden-ratio steps. Each step, the same procedure:
-   a. the drawing so far from the planner's own `PencilInk`, fed only the rows of the new strokes (the pencil
-      deposits only while pressed, so this equals replaying all strokes: 0 differing raster pixels on the targets
-      below);
+   a. the drawing so far from the planner's `DrawingSource` (`drawing_source.py`), which is handed the rows of each new
+      group of strokes and returns the darkness on the target's grid. `ReplaySource` replays the rows on a
+      `PencilInk` of its own with ideal tracking (the pencil deposits only while pressed, so this equals replaying all
+      strokes: 0 differing raster pixels on the targets below); the plans of still_life_012, camera and
+      gemini_capsule through `ReplaySource` equal those of the planner before the source boundary (level, optimised
+      and loop rows identical, `plan_snapshot.py`);
    b. `ForceRegions`: goal and drawing smoothed at the step's scale by a guided filter whose guide is the goal
       (`GuidedFilter`, eps 0.0025): each side of a goal edge is averaged only with itself. A Gaussian of the drawing
       alone made the contour lines and shadows count as tone on the light side, which stayed light (white halos of
