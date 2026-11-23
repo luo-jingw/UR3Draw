@@ -358,7 +358,7 @@ today's pencil reproduces today's probe tables and today's plans exactly.
 
 ## Phase 3
 
-Phase Status: active
+Phase Status: completed
 
 Round: 1
 
@@ -615,7 +615,7 @@ Docs hold the measured tables of every phase; open problems in `issues.md`.
 
 ## Phase 11
 
-Phase Status: active
+Phase Status: blocked
 
 Round: 1
 

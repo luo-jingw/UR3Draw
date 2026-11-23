@@ -1650,3 +1650,71 @@ Compare the field darkness against the sum of its lines' integrals as a function
 
 ## Resolution
 
+
+# ISSUE-051
+
+Status: open
+
+Area: glyph sources (瘦金体, plan Phase 11)
+
+## Observation
+
+No 瘦金体 (Slender Gold) font with a licence that allows use and redistribution was found: 宋徽宗瘦金体
+(`SJshoujin-Regular`, in an iOS demo repository whose MIT licence covers its own code, no licence in the font),
+汉仪瘦金书繁 (listed as free for personal use only), 南构吴佩振瘦金 (sold under personal and commercial licences); the open
+font catalogues, GitHub and Gitee searches gave no open-licence 瘦金 font (`docs/glyph_sources.md` → 瘦金体 (Slender
+Gold) fonts).
+
+## Impact
+
+Plan Goal G1 has no 瘦金体 source; Phase 11 is blocked and Phase 7 depends on it.
+
+## Evidence
+
+Search record in `docs/glyph_sources.md`.
+
+## Hypotheses
+
+A source could come from public-domain scans of Huizong's own 瘦金体 calligraphy (12th century) instead of a font, or
+from a font the project owner holds a licence for, kept out of the public repository.
+
+## Next Experiment
+
+Decision by the project owner.
+
+## Resolution
+
+
+# ISSUE-052
+
+Status: open
+
+Area: brush stroke-end technique under ideal replay (`ur3_draw/brush_planning/stroke_technique.py`)
+
+## Observation
+
+With the kinematic brush and `TechniqueSettings.default()`, overriding every stroke's entry kind (or every exit kind)
+changes the rows (entry: −10 to +8 per character) but leaves the glyph IoU and the head / tail disc IoU unchanged
+under ideal replay: the kinds only add held rows. The planner's adjustment adapters find a stroke by the identity of
+its outline array, because `BrushTargetBuilder` does not pass the stroke index to the profiler or the end analyser.
+
+## Impact
+
+Per-stroke technique (the 笔法 an agent would choose) cannot be judged from ideal replays with the default settings.
+
+## Evidence
+
+`docs/ur3_brush.md` → Adjustments, diagnostics and refinement rounds; `runs/brush_refine/`.
+
+## Hypotheses
+
+The dragged brush model, the arm, or technique settings with reverse / return moves and a head factor above 1 make
+the entry and exit kinds visible in the ink.
+
+## Next Experiment
+
+The same overrides with the dragged model and with reverse / return moves enabled; an explicit stroke index from
+`BrushTargetBuilder.build` to the adjustment.
+
+## Resolution
+
