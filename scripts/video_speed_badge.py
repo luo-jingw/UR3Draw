@@ -1,4 +1,4 @@
-"""Burns a playback-speed badge ("<factor>× 加速") into the top-right corner of a video.
+"""Burns a playback-speed badge ("<factor>× speed") into the top-right corner of a video.
 
 Usage (repository root):
   .venv/bin/python scripts/video_speed_badge.py <in.mp4> <out.mp4> <factor>
@@ -50,7 +50,7 @@ def frame_size(video: Path) -> tuple[int, int]:
 
 def badge_image(factor: str, height: int) -> Image.Image:
     font = ImageFont.truetype(str(BADGE_FONT), round(height * TEXT_HEIGHT_SHARE), index=BADGE_FONT_INDEX)
-    text = f"{factor}× 加速"
+    text = f"{factor}× speed"
     pad = round(height * PAD_SHARE)
     badge = Image.new("RGBA", (font.getbbox(text)[2] + 2 * pad, height), (0, 0, 0, 0))
     draw = ImageDraw.Draw(badge)

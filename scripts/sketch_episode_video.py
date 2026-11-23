@@ -220,10 +220,10 @@ def main() -> None:
     panel = PLAIN_PANEL if args.plain else PANEL
     painter = PanelPainter(pencil, panel, window)
     target_panel = painter.image(target)
-    target_label, target_blur_label = "目标图", "目标图模糊后"
+    target_label, target_blur_label = "Target", "Target, blurred"
     if args.original is not None:
         target_panel = painter.fit(OriginalPanel.image(args.original, stored.target_image))
-        target_label, target_blur_label = "原图", "原图转灰度后模糊"
+        target_label, target_blur_label = "Original", "Original in grey, blurred"
     target_blurred = BlurredTone.blur(target, args.sigma, pencil.paper_px_per_m)
     target_blur_panel = painter.image(target_blurred)
     live = LiveScore(target_blurred)
@@ -270,25 +270,25 @@ def main() -> None:
         image.paste(drawn_panel, (x0, y0))
         image.paste(target_panel, (x0 + panel + PANEL_GAP, y0))
         draw = ImageDraw.Draw(image)
-        draw.text((x0, y0 - 24), "机械臂画出的（红圈落笔，蓝圈抬笔）", fill=LABEL_RGB, font=small)
+        draw.text((x0, y0 - 24), "Arm drawing (red: down, blue: up)", fill=LABEL_RGB, font=small)
         draw.text((x0 + panel + PANEL_GAP, y0 - 24), target_label, fill=LABEL_RGB, font=small)
         if not args.plain:
             drawn_blurred = BlurredTone.blur(drawn, args.sigma, pencil.paper_px_per_m)
             image.paste(painter.image(drawn_blurred), (x0, y0 + PANEL + LABEL_H))
             image.paste(target_blur_panel, (x0 + PANEL + PANEL_GAP, y0 + PANEL + LABEL_H))
-            draw.text((x0, y0 + PANEL + 12), f"模糊后（σ = {args.sigma * 1e3:g} mm）", fill=LABEL_RGB, font=small)
+            draw.text((x0, y0 + PANEL + 12), f"Blurred (σ = {args.sigma * 1e3:g} mm)", fill=LABEL_RGB, font=small)
             draw.text((x0 + PANEL + PANEL_GAP, y0 + PANEL + 12), target_blur_label, fill=LABEL_RGB, font=small)
             mae, correlation = live.scores(drawn_blurred)
-            score_text = f"模糊后平均误差 {mae:.3f}　相关系数 {correlation:.3f}"
+            score_text = f"Blurred MAE {mae:.3f}   r {correlation:.3f}"
             if args.overlap:
                 iou = overlap.compare(drawn, target, pencil.paper_px_per_m).soft_iou
-                score_text = f"归一化 IoU {iou:.3f}　相关系数 {correlation:.3f}"
+                score_text = f"Normalised IoU {iou:.3f}   r {correlation:.3f}"
             draw.text((x0, y0 + 2 * PANEL + LABEL_H + 10), score_text, fill=SCORE_RGB, font=font)
         draw.text((12, 6), args.title, fill=TEXT_RGB, font=font)
-        draw.text((12, 36), f"{args.subtitle}   step {t + 1}/{steps}   {stored.control_freq:.0f} Hz 录制，{speed:g} 倍速",
+        draw.text((12, 36), f"{args.subtitle}   step {t + 1}/{steps}   recorded at {stored.control_freq:.0f} Hz, {speed:g}× speed",
                   fill=SUBTITLE_RGB, font=small)
         draw.text((10, HEADER + 6), "cam_high", fill=CAMERA_LABEL_RGB, font=small)
-        draw.text(((LEFT_W - WRIST_PX[0]) // 2 + 8, HEADER + CAM_HIGH_PX[1] + 6), "右腕相机", fill=CAMERA_LABEL_RGB,
+        draw.text(((LEFT_W - WRIST_PX[0]) // 2 + 8, HEADER + CAM_HIGH_PX[1] + 6), "right wrist camera", fill=CAMERA_LABEL_RGB,
                   font=small)
         frame = np.asarray(image).tobytes()
         encoder.stdin.write(frame)

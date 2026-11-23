@@ -625,8 +625,10 @@ panels: 79–86 s for the three `sketch_hatchdir4` copies, three processes at on
 
 `--original <image file>` (targets loaded with `ImageFileTarget`): the script loads the file again at the stored
 target's side and requires its `darkness_uint8()` to equal `arrays/target_image` (`ValueError` otherwise); the upper
-right panel then shows the file's colour pixels in the same centred square crop, labelled 原图, and the lower right
-panel the blurred target, labelled 原图转灰度后模糊.
+right panel then shows the file's colour pixels in the same centred square crop, labelled "Original", and the lower
+right panel the blurred target, labelled "Original in grey, blurred". The panel labels, the live score ("Blurred MAE
+… r …", or "Normalised IoU … r …" with `--overlap`), the camera labels and the header's "recorded at 20 Hz, k×
+speed" are English; the title and subtitle are drawn as given.
 
 ## Reproduction
 

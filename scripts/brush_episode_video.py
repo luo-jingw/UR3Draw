@@ -21,7 +21,7 @@ The tip after the last step is not stored, so the last step's update is not rebu
 `arrays/paper_mask`: the count of differing pixels, the inked pixel counts, and the largest difference between the
 rebuilt and stored press depth per step are printed.
 
-The header reads "UR3 毛笔 <title> step i/N" and the recording rate; the video runs at twice the control rate
+The header reads "UR3 brush <title> step i/N" and the recording rate; the video runs at twice the control rate
 (`control_freq` file attribute, 20 Hz: 40 fps) and holds the last frame for `FINAL_HOLD_S`. Frames are 1520 x 450
 (header 50, panels 400), encoded as H.264 yuv420p with `+faststart` by the ffmpeg binary of the BURGER LeRobot export
 environment (`FFMPEG`).
@@ -145,11 +145,11 @@ class FrameComposer:
         frame.paste(Image.fromarray(wrist).resize(WRIST_PX, Image.BILINEAR), (CAM_HIGH_PX[0], top))
         frame.paste(panel, (CAM_HIGH_PX[0] + WRIST_PX[0], HEADER))
         draw = ImageDraw.Draw(frame)
-        draw.text((12, 12), f"UR3 毛笔  {self.title}   step {step}/{steps}   {self.rate_text}", fill=TEXT_RGB,
+        draw.text((12, 12), f"UR3 brush  {self.title}   step {step}/{steps}   {self.rate_text}", fill=TEXT_RGB,
                   font=self.font)
         draw.text((12, PANEL + 26), "cam_high", fill=LABEL_RGB, font=self.small)
-        draw.text((CAM_HIGH_PX[0] + 12, PANEL + 26), "右腕相机", fill=LABEL_RGB, font=self.small)
-        draw.text((CAM_HIGH_PX[0] + WRIST_PX[0] + 8, PANEL + 26), "纸面俯视（红框：当前笔触，蓝点：笔杆轴）",
+        draw.text((CAM_HIGH_PX[0] + 12, PANEL + 26), "right wrist camera", fill=LABEL_RGB, font=self.small)
+        draw.text((CAM_HIGH_PX[0] + WRIST_PX[0] + 8, PANEL + 26), "Paper (red: footprint, blue: handle axis)",
                   fill=LABEL_RGB, font=self.small)
         return np.asarray(frame).tobytes()
 
@@ -169,7 +169,7 @@ def main() -> None:
     raster = PaperRaster(cell.paper_centre, np.asarray(cell.canvas.paper.size_xy), stored.brush.paper_px_per_m)
     panel = TopDownPanel(raster, cell.frame.origin_world[:2], stored.top_left_xy, stored.size)
     fps = SPEED * stored.control_freq
-    composer = FrameComposer(args.title, f"{stored.control_freq:.0f} Hz 录制，{SPEED:.0f} 倍速")
+    composer = FrameComposer(args.title, f"recorded at {stored.control_freq:.0f} Hz, {SPEED:.0f}× speed")
     args.out.parent.mkdir(parents=True, exist_ok=True)
     encoder = subprocess.Popen(
         [str(FFMPEG), "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "rgb24", "-s",

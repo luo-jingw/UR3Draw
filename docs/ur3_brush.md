@@ -964,7 +964,7 @@ the entry and exit kinds, the extensions and the head, body and tail half-widths
 ### `scripts/brush_episode_video.py`
 
 `brush_episode_video.py <canonical.h5> <episode> <title> <out.mp4>` renders one stored brush episode (`<episode>` a
-group under `episodes`, e.g. `ep_0`) as 1520 × 450 frames: header "UR3 毛笔 <title> step i/N" with the recording rate,
+group under `episodes`, e.g. `ep_0`) as 1520 × 450 frames: header "UR3 brush <title> step i/N" with the recording rate,
 then `cam_high` (scaled 2×), the wrist camera (1.5×) and a 400 px top-down panel of the paper around the em box (1 cm
 margin). Frame t is observation row t, the state before step t. The top-down ink is the episode's own ink model:
 `BrushInk` of the brush scene with the file's generation brush (the footprint model of the recorded brush, section
