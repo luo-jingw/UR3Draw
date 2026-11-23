@@ -460,7 +460,7 @@ The loop planner of commit 6fdc38e drew the whole image (no subject masks, force
 
 No run has IK non-convergence, contacts, speed violations or limit-band entries; every video rebuild equals the
 stored `paper_tone`. A dark sky fills the whole-image copies with layered hatching; the subject sketches leave it
-white. Drawing the subject takes 9–17 % of the whole-image rows and joint travel on the two museum photographs.
+white. Drawing the subject takes 9–10 % of the whole-image rows and joint travel on the two museum photographs.
 
 ### Goal halos
 
