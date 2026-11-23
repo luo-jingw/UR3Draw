@@ -1,6 +1,14 @@
-"""One UR3 drawing episode from a pen-tip target sequence in BURGER's painter frame.
+"""One UR3 drawing episode from a pen-tip target sequence in BURGER's painter frame, run at once or in segments.
 
-Flow of `EpisodeRunner.run(sequence, index, yaw_offset)` for T targets and T yaw offsets (rad):
+`SegmentRunner(env, ik, monitor, canvas, frame, ink, capacity)` runs an episode in segments: `run(targets, yaw_offset)`
+executes the next segment's targets (BURGER painter frame, (n, 3)) and yaw offsets ((n,) rad) on the state the previous
+segment left, so a caller can look at the scene between segments (and add rows of its own, e.g. moves that clear a
+camera's view); `rows()` is the number of rows run so far; `finish(source, index)` takes the observation after the last
+step and returns the episode of all rows and its metrics. The observation rows are kept in buffers of `capacity` rows
+that double when full. Running the rows in one segment or split into several gives the same episode, row for row.
+`EpisodeRunner.run(sequence, index, yaw_offset)` is one segment of all T targets (capacity T).
+
+Flow over the T rows of all segments (T yaw offsets):
 1. `CanvasMap.to_ur3` -> UR3 painter frame (`arrays/waypoints_painter`) -> `PainterFrame.to_world`
    (`arrays/targets_world`). Orientation target of step t: `PenIK.pen_down_quat(pen_yaw + yaw_offset[t])`, the tool
    vertical and turned about its own axis by the offset from `CanvasConfig.pen_yaw`.
@@ -28,7 +36,7 @@ import numpy as np
 from burger.data.canonical import Episode
 from burger.pipeline.svg_trajectory import TOUCH_Z_THRESHOLD
 
-from burger_repro.target_sequence import TargetSequence
+from burger_repro.target_sequence import TargetSequence, TargetSource
 from ur3_draw.config.canvas_config import CanvasConfig
 from ur3_draw.kinematics.painter_frame import PainterFrame
 from ur3_draw.kinematics.pen_ik import PenIK
@@ -52,6 +60,93 @@ class EpisodeMetrics:
     ink_coverage: float  # InkModel.coverage of the pen-down targets
 
 
+class SegmentRunner:
+    def __init__(self, env: UR3DrawingEnv, ik: PenIK, monitor: LimitMonitor, canvas: CanvasConfig,
+                 frame: PainterFrame, ink: InkModel, capacity: int) -> None:
+        self._env = env
+        self._ik = ik
+        self._monitor = monitor
+        self._canvas = canvas
+        self._frame = frame
+        self._ink = ink
+        self._capacity = capacity
+        self._record: EpisodeRecord | None = None
+        self._warm = np.zeros(6)
+        self._burger: list[np.ndarray] = []
+        self._painter: list[np.ndarray] = []
+        self._world: list[np.ndarray] = []
+        self._q_cmd: list[np.ndarray] = []
+        self._actions: list[np.ndarray] = []
+        self._tip_after: list[np.ndarray] = []
+        self._nonconverged = 0
+        self._contact_steps = 0
+
+    def rows(self) -> int:
+        return len(self._q_cmd)
+
+    def run(self, targets: np.ndarray, yaw_offset: np.ndarray) -> None:
+        """Runs the next segment: `targets` (n, 3) in BURGER's painter frame, `yaw_offset` (n,) rad."""
+        env = self._env
+        burger = np.asarray(targets, dtype=float)
+        painter = self._canvas.canvas_map.to_ur3(burger)
+        world = self._frame.to_world(painter)
+        offsets = np.asarray(yaw_offset, dtype=float)
+        if offsets.shape != (len(world),):
+            raise ValueError(f"yaw offsets of shape {offsets.shape}, expected ({len(world)},)")
+        quats = [PenIK.pen_down_quat(self._canvas.pen_yaw + float(offset)) for offset in offsets]
+        if self._record is None:
+            first = self._ik.solve_from_seeds(world[0], quats[0])
+            env.reset(first.q)
+            self._warm = first.q
+            self._record = EpisodeRecord(self._capacity, env.observe())
+        for i in range(len(world)):
+            t = self.rows()
+            if t > 0:
+                observation = env.observe()
+                self._record.add(t, observation)
+                self._tip_after.append(observation.pen_tip_world)
+            result = self._ik.solve(world[i], quats[i], self._warm)
+            self._warm = result.q
+            self._nonconverged += int(not result.converged)
+            self._q_cmd.append(result.q)
+            self._actions.append(env.command(result.q))
+            env.step(result.q)
+            self._contact_steps += int(env.arm_contacts() > 0)
+        self._burger.append(burger)
+        self._painter.append(painter)
+        self._world.append(world)
+
+    def finish(self, source: TargetSource, index: int) -> tuple[Episode, EpisodeMetrics]:
+        """The episode of all rows run and its metrics; the last observation gives the error of the last step."""
+        if self._record is None:
+            raise ValueError("no segment has run")
+        self._tip_after.append(self._env.observe().pen_tip_world)
+        burger = np.concatenate(self._burger)
+        painter = np.concatenate(self._painter)
+        world = np.concatenate(self._world)
+        q_cmd = np.array(self._q_cmd)
+        tip_after = np.array(self._tip_after)
+        error = np.linalg.norm(tip_after - world, axis=1)
+        pen_down = burger[:, 2] < TOUCH_Z_THRESHOLD
+        metrics = EpisodeMetrics(
+            tip_error_mean=float(error.mean()),
+            tip_error_p95=float(np.percentile(error, 95)),
+            tip_error_max=float(error.max()),
+            tip_error_pen_down_mean=float(error[pen_down].mean()) if pen_down.any() else 0.0,
+            ik_nonconverged=self._nonconverged,
+            contact_steps=self._contact_steps,
+            limits=self._monitor.measure(q_cmd, world, 1.0 / CONTROL_FREQ),
+            ink_count=self._ink.count(),
+            ink_coverage=self._ink.coverage(world[pen_down, :2]),
+        )
+        meta = dict(source=asdict(source), svg_index=int(index), canvas_map=asdict(self._canvas.canvas_map),
+                    pen_yaw=float(self._canvas.pen_yaw), **asdict(metrics))
+        obs = self._record.obs(self._frame)
+        arrays = dict(targets_world=world, waypoints_painter=painter, burger_targets_painter=burger,
+                      **EpisodeRunner._ink_arrays(self._ink.record()))
+        return Episode(obs=obs, actions=np.array(self._actions), meta=meta, arrays=arrays), metrics
+
+
 class EpisodeRunner:
     def __init__(self, env: UR3DrawingEnv, ik: PenIK, monitor: LimitMonitor, canvas: CanvasConfig,
                  frame: PainterFrame, ink: InkModel) -> None:
@@ -64,56 +159,13 @@ class EpisodeRunner:
 
     def run(self, sequence: TargetSequence, index: int, yaw_offset: np.ndarray) -> tuple[Episode, EpisodeMetrics]:
         """`yaw_offset` (T,) rad: the tool yaw of each step relative to `CanvasConfig.pen_yaw`."""
-        env = self._env
-        painter = self._canvas.canvas_map.to_ur3(sequence.targets)
-        world = self._frame.to_world(painter)
-        steps = len(world)
-        offsets = np.asarray(yaw_offset, dtype=float)
-        if offsets.shape != (steps,):
-            raise ValueError(f"yaw offsets of shape {offsets.shape}, expected ({steps},)")
-        quats = [PenIK.pen_down_quat(self._canvas.pen_yaw + float(offset)) for offset in offsets]
-        first = self._ik.solve_from_seeds(world[0], quats[0])
-        env.reset(first.q)
-        warm = first.q
-        record = EpisodeRecord(steps, env.observe())
-        q_cmd = np.zeros((steps, 6))
-        actions = np.zeros((steps, JOINT_STATE_DIM))
-        nonconverged = 0
-        contact_steps = 0
-        tip_after = np.zeros((steps, 3))
-        for t in range(steps):
-            if t > 0:
-                observation = env.observe()
-                record.add(t, observation)
-                tip_after[t - 1] = observation.pen_tip_world
-            result = self._ik.solve(world[t], quats[t], warm)
-            warm = result.q
-            nonconverged += int(not result.converged)
-            q_cmd[t] = result.q
-            actions[t] = env.command(result.q)
-            env.step(result.q)
-            contact_steps += int(env.arm_contacts() > 0)
-        tip_after[steps - 1] = env.observe().pen_tip_world
-        error = np.linalg.norm(tip_after - world, axis=1)
-        pen_down = sequence.targets[:, 2] < TOUCH_Z_THRESHOLD
-        metrics = EpisodeMetrics(
-            tip_error_mean=float(error.mean()),
-            tip_error_p95=float(np.percentile(error, 95)),
-            tip_error_max=float(error.max()),
-            tip_error_pen_down_mean=float(error[pen_down].mean()) if pen_down.any() else 0.0,
-            ik_nonconverged=nonconverged,
-            contact_steps=contact_steps,
-            limits=self._monitor.measure(q_cmd, world, 1.0 / CONTROL_FREQ),
-            ink_count=self._ink.count(),
-            ink_coverage=self._ink.coverage(world[pen_down, :2]),
-        )
-        meta = dict(source=asdict(sequence.source), svg_index=int(index), canvas_map=asdict(self._canvas.canvas_map),
-                    pen_yaw=float(self._canvas.pen_yaw), **asdict(metrics))
-        obs = record.obs(self._frame)
-        arrays = dict(targets_world=world, waypoints_painter=painter,
-                      burger_targets_painter=np.asarray(sequence.targets, dtype=float),
-                      **EpisodeRunner._ink_arrays(self._ink.record()))
-        return Episode(obs=obs, actions=actions, meta=meta, arrays=arrays), metrics
+        runner = self.segments(len(sequence.targets))
+        runner.run(sequence.targets, yaw_offset)
+        return runner.finish(sequence.source, index)
+
+    def segments(self, capacity: int) -> SegmentRunner:
+        """A segment runner on this runner's environment, IK, monitor, canvas, frame and ink."""
+        return SegmentRunner(self._env, self._ik, self._monitor, self._canvas, self._frame, self._ink, capacity)
 
     @staticmethod
     def _ink_arrays(ink: InkRecord) -> dict[str, np.ndarray]:
@@ -125,19 +177,26 @@ class EpisodeRunner:
 
 
 class EpisodeRecord:
-    """Observation rows of one episode, preallocated for T steps from the first observation's image sizes."""
+    """Observation rows of one episode in buffers of `capacity` rows (from the first observation's image sizes) that
+    double when a row beyond them is added."""
 
-    def __init__(self, steps: int, first: StepObservation) -> None:
-        self._cam_high = np.zeros((steps, *first.cam_high.shape), dtype=np.uint8)
-        self._wrist = np.zeros((steps, *first.wrist.shape), dtype=np.uint8)
-        self._eef_pos = np.zeros((steps, 3))
-        self._eef_quat = np.zeros((steps, 4))
-        self._tip = np.zeros((steps, 3))
-        self._joints = np.zeros((steps, JOINT_STATE_DIM))
-        self._ink = np.zeros(steps, dtype=np.int32)
+    def __init__(self, capacity: int, first: StepObservation) -> None:
+        if capacity < 1:
+            raise ValueError("capacity must be at least 1")
+        self._cam_high = np.zeros((capacity, *first.cam_high.shape), dtype=np.uint8)
+        self._wrist = np.zeros((capacity, *first.wrist.shape), dtype=np.uint8)
+        self._eef_pos = np.zeros((capacity, 3))
+        self._eef_quat = np.zeros((capacity, 4))
+        self._tip = np.zeros((capacity, 3))
+        self._joints = np.zeros((capacity, JOINT_STATE_DIM))
+        self._ink = np.zeros(capacity, dtype=np.int32)
+        self._rows = 0
         self.add(0, first)
 
     def add(self, t: int, o: StepObservation) -> None:
+        if t >= len(self._tip):
+            self._grow(max(t + 1, 2 * len(self._tip)))
+        self._rows = max(self._rows, t + 1)
         self._cam_high[t] = o.cam_high
         self._wrist[t] = o.wrist
         self._eef_pos[t] = o.eef_pos
@@ -147,7 +206,18 @@ class EpisodeRecord:
         self._ink[t] = o.ink_count
 
     def obs(self, frame: PainterFrame) -> dict[str, np.ndarray]:
-        """Canonical observation keys."""
-        return dict(agentview_rgb=self._cam_high, eye_in_hand_rgb=self._wrist, eef_pos=self._eef_pos,
-                    eef_quat_wxyz=self._eef_quat, pen_tip_world=self._tip, pen_tip_painter=frame.to_painter(self._tip),
-                    ink_count=self._ink, ur3_joint_state=self._joints)
+        """Canonical observation keys, the rows added so far."""
+        n = self._rows
+        return dict(agentview_rgb=self._cam_high[:n], eye_in_hand_rgb=self._wrist[:n], eef_pos=self._eef_pos[:n],
+                    eef_quat_wxyz=self._eef_quat[:n], pen_tip_world=self._tip[:n],
+                    pen_tip_painter=frame.to_painter(self._tip[:n]), ink_count=self._ink[:n],
+                    ur3_joint_state=self._joints[:n])
+
+    def _grow(self, capacity: int) -> None:
+        def grown(a: np.ndarray) -> np.ndarray:
+            out = np.zeros((capacity, *a.shape[1:]), dtype=a.dtype)
+            out[:len(a)] = a
+            return out
+        self._cam_high, self._wrist = grown(self._cam_high), grown(self._wrist)
+        self._eef_pos, self._eef_quat, self._tip = grown(self._eef_pos), grown(self._eef_quat), grown(self._tip)
+        self._joints, self._ink = grown(self._joints), grown(self._ink)

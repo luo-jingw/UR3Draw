@@ -294,7 +294,7 @@ As in State Ownership.
 
 ## Phase 1
 
-Phase Status: active
+Phase Status: completed
 
 Round: 1
 

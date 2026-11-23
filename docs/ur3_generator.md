@@ -62,8 +62,17 @@ The arm and gripper ids (`ArmIndex`) and `gripper_pen_ctrl` are those of the arm
     geoms in the post-step state.
 - `EpisodeRunner(env, ik, monitor, canvas, frame, ink)`: `run(sequence, index, yaw_offset)` → (`canonical.Episode`,
   `EpisodeMetrics`), `yaw_offset` (T,) rad the tool yaw of each step relative to `pen_yaw` (zeros in
-  `scripts/generate_ur3.py` and `scripts/check_brush.py`; `BrushPlan.yaw` in the glyph episodes). It owns the IK warm
-  start.
+  `scripts/generate_ur3.py` and `scripts/check_brush.py`; `BrushPlan.yaw` in the glyph episodes): one segment of all
+  T targets. `segments(capacity)` → a `SegmentRunner` on the same environment, IK, monitor and ink.
+- `SegmentRunner(env, ik, monitor, canvas, frame, ink, capacity)` (`episode_runner.py`): the same episode run in
+  segments, so a caller can look at the scene between them. `run(targets, yaw_offset)` executes the next segment's
+  targets ((n, 3), BURGER painter frame) on the state the previous one left (the first segment resets the
+  environment at the IK solution of its first target); `rows()`; `finish(source, index)` → (`canonical.Episode`,
+  `EpisodeMetrics`) of all rows. It owns the IK warm start and the episode record, whose buffers hold `capacity`
+  rows and double when full. A pencil sketch of 774 rows (image_copy_v2 rocket, loop defaults) run by the
+  episode runner before `SegmentRunner` existed, by `EpisodeRunner.run` and by `SegmentRunner` in 9 segments (cut at
+  its stroke groups) gives equal observations (images included), actions, ink arrays and metrics, max |difference|
+  0 (`runs/sketch/segment/check_segments.py`).
 - `Workcell(root, brush, pencil=None)` (`drawing_rig.py`): the layout (`assets/workcell/real_20261103.json`),
   `configs/pen.json`, `configs/canvas.json`, the painter frame and the `SceneFactory` of the repository at `root`,
   with the brush config of the brush tool and the pencil config of the pencil tool (None: no pencil);
@@ -258,6 +267,13 @@ class EpisodeRunner:
                  frame: PainterFrame, ink: InkModel) -> None: ...
     def run(self, sequence: TargetSequence, index: int,
             yaw_offset: np.ndarray) -> tuple[canonical.Episode, EpisodeMetrics]: ...  # (T,) rad from pen_yaw
+    def segments(self, capacity: int) -> SegmentRunner: ...
+class SegmentRunner:
+    def __init__(self, env: UR3DrawingEnv, ik: PenIK, monitor: LimitMonitor, canvas: CanvasConfig,
+                 frame: PainterFrame, ink: InkModel, capacity: int) -> None: ...
+    def run(self, targets: np.ndarray, yaw_offset: np.ndarray) -> None: ...  # (n, 3) BURGER frame, (n,) rad
+    def rows(self) -> int: ...
+    def finish(self, source: TargetSource, index: int) -> tuple[canonical.Episode, EpisodeMetrics]: ...
 
 # ur3_draw/runtime/canonical_output.py
 UR3BackendConfig(layout_path, layout_sha256, pen, canvas, mujoco_version, substeps, cam_high_size, wrist_size,
