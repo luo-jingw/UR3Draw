@@ -3,8 +3,8 @@
 The press depths are `PressPlanner.profile` of the stroke samples with the builder's `FootprintModel` (the brush's
 model, `build_footprint_model`).
 
-`BrushTargetBuilder.build(glyphs)` plans the glyphs' strokes in order, each stroke as (UR3 painter frame, z = paper
-top - press depth, one row per control step):
+`BrushTargetBuilder.build(glyphs, adjustments)` plans the glyphs' strokes in order, each stroke as (UR3 painter frame,
+z = paper top - press depth, one row per control step):
 1. travel at `lift_height` above the paper to above the stroke's first sample, `travel_step` per row (the episode
    starts there);
 2. descend to `approach_height`, `travel_step` per row; then to the paper top, `approach_step` per row (the slow final
@@ -43,6 +43,14 @@ Per stroke, with u the deflection the brush keeps from the previous stroke (the 
 A stroke whose first contact sample has depth 0 skips steps 1-2 (approach to above its first row; the brush touches
 down at the first pressed row with the kept deflection).
 
+Adjustments (`adjustments`, one `GlyphAdjustment` or None per glyph, `ur3_draw/brush_planning/stroke_adjustment.py`;
+None for the whole list: no glyph is adjusted): each record is checked against its glyph (`check_glyph`), and stroke s
+of a glyph with a record is planned with the record's adjustment of stroke s, by its index s in the glyph's stroke
+order: its `StrokeEnds` are `GlyphAdjustment.ends(s, ...)` of the analyser's (the kinds the technique plans), and its
+samples (over the extended median with a technique, over the glyph's median without) are `GlyphAdjustment.apply(s,
+...)` of the profiler's, before the press planner inverts their widths. A glyph without a record, a record without
+strokes or one of neutral adjustments gives the rows of no record.
+
 Planned depth of a row = max(0, paper top - row z); its stroke index is the stroke's when the depth is positive,
 otherwise -1. `depth_lead_steps` > 0 shifts the commanded z (not xy) earlier by that many rows: row t is commanded
 the z of planned row t + lead (the last row's beyond the end), a lag-aware target for the position servo (ISSUE-012).
@@ -65,6 +73,7 @@ from ur3_draw.brush.footprint_protocol import FootprintModel
 from ur3_draw.brush_planning.contact_path import ContactPathPlanner, ContactRows
 from ur3_draw.brush_planning.glyph_placement import GlyphPlacement
 from ur3_draw.brush_planning.press_planner import PressPlanner, PressProfile
+from ur3_draw.brush_planning.stroke_adjustment import GlyphAdjustment
 from ur3_draw.brush_planning.stroke_ends import StrokeEndAnalyzer
 from ur3_draw.brush_planning.stroke_profile import StrokeProfiler, StrokeSamples
 from ur3_draw.brush_planning.stroke_technique import StrokeTechnique, StrokeTechniquePlanner
@@ -168,11 +177,20 @@ class BrushTargetBuilder:
         self.ends = ends
         self.contact_path = contact_path
 
-    def build(self, glyphs: list[tuple[Glyph, GlyphPlacement]]) -> BrushPlan:
+    def build(self, glyphs: list[tuple[Glyph, GlyphPlacement]],
+              adjustments: list[GlyphAdjustment | None] | None = None) -> BrushPlan:
+        """`adjustments`: one record or None per glyph of `glyphs`; None: no glyph is adjusted."""
         m = self.motion
         top = self.canvas.canvas_map.paper_top_z
-        planned = [self._plan_stroke(g, s, stroke, placement)
-                   for g, (glyph, placement) in enumerate(glyphs) for s, stroke in enumerate(glyph.strokes)]
+        records: list[GlyphAdjustment | None] = [None] * len(glyphs) if adjustments is None else list(adjustments)
+        if len(records) != len(glyphs):
+            raise ValueError(f"{len(records)} adjustments for {len(glyphs)} glyphs")
+        for (glyph, _), record in zip(glyphs, records):
+            if record is not None:
+                record.check_glyph(glyph.font, glyph.char, len(glyph.strokes))
+        planned = [self._plan_stroke(g, s, stroke, placement, record)
+                   for g, ((glyph, placement), record) in enumerate(zip(glyphs, records))
+                   for s, stroke in enumerate(glyph.strokes)]
         if not planned:
             raise ValueError("no strokes to plan")
         kept = self._reset_deflection() if self.contact_path is not None else np.zeros(2)
@@ -217,10 +235,14 @@ class BrushTargetBuilder:
         return BrushPlan(targets_burger=self.canvas.canvas_map.to_burger(commanded), depth=planned_depth,
                          stroke_index=stroke_index, strokes=tuple(strokes), yaw=np.zeros(len(painter)))
 
-    def _plan_stroke(self, g: int, s: int, stroke: GlyphStroke, placement: GlyphPlacement) -> _StrokePlan:
+    def _plan_stroke(self, g: int, s: int, stroke: GlyphStroke, placement: GlyphPlacement,
+                     adjustment: GlyphAdjustment | None) -> _StrokePlan:
+        """Stroke `s` of glyph `g`, with `adjustment`'s edits of stroke index `s` when a record is given."""
         spacing = self.motion.spacing
         if self.technique is None or self.ends is None:
             samples = self.profiler.samples(stroke, placement, spacing)
+            if adjustment is not None:
+                samples = adjustment.apply(s, samples, spacing)
             profile = self.planner.profile(samples, self.model)
             contact = None
             if self.contact_path is not None:
@@ -230,7 +252,11 @@ class BrushTargetBuilder:
                                                 np.arange(len(samples.xy), dtype=np.int64))
             return _StrokePlan(glyph=g, stroke=s, samples=samples, profile=profile, technique=None, contact=contact)
         ends = self.ends.analyze(stroke)
+        if adjustment is not None:
+            ends = adjustment.ends(s, ends)
         extended = self.profiler.samples(GlyphStroke(outline=stroke.outline, median=ends.median), placement, spacing)
+        if adjustment is not None:
+            extended = adjustment.apply(s, extended, spacing)
         technique = self.technique.plan(extended, ends, placement.size, self.planner, self.model)
         contact = None
         if self.contact_path is not None:
