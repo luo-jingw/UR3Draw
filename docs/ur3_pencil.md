@@ -549,6 +549,55 @@ grade's table:
   `FORCE_INTEGRAL` holds the probe values rounded to 3 decimals in mm. The planner reads neither the grades nor the tables, so its plans are those of the reference
   pencil.
 
+## Tip wear and stations
+
+State of the held pencil (`ur3_draw/pencil/pencil_tip.py`, `PencilTip`): its grade, the radius of its graphite
+contact disc and its length. `wear(graphite)` grows the radius by the grade's `dull_rate` per graphite unit that left
+the tip, up to `max_tip_radius`; `sharpen()` returns it to `sharp_tip_radius` and shortens the pencil by
+`sharpen_shortening`. `PencilTip.fixed(config)` is today's pencil as a tip that never wears.
+
+`GraphiteCanvas.deposit(centre_xy, force, slide, grade, radius)` deposits with the tip's grade and current radius
+and returns a `Deposit` (touched slices and the graphite that left the tip). Each pixel keeps a darkness limit, the
+graphite-weighted mean of the limits of the grades deposited on it, so a drawing can mix grades; graphite of one
+grade keeps its limit exactly.
+
+`PencilSetup(held, wear, stations, grades)` (`ur3_draw/runtime/pencil_setup.py`) is what a `PencilInk` starts from:
+the held grade (None: the config's fixed tip), whether tips wear, and the stations. `Workcell(root, brush, pencil,
+pencil_setup)` carries it (default `PencilSetup.plain()`); the pencil scene adds the stations and `PencilInk` owns the
+held tip and the tray's tips.
+
+Stations (`configs/stations.json`, `StationLayout`, painter frame): a tray beside the paper at y = +0.15 m with three
+slots (x = 0.255 / 0.295 / 0.335 m, HB / 2B / 4B lying in them, the tray top 12 mm above the paper top) and a
+sharpening pad at (0.295, −0.15) m, its top 20 mm above the paper top. The scene shows them as visual geoms
+(`StationSpecBuilder`: "station_tray", "station_slot_<i>", "station_sharpener"). A tip within a station's radius
+(slot 8 mm, pad 15 mm) and within 3 mm of its top for `dwell_rows` (5) consecutive rows makes it act once per visit:
+the pad sharpens the held pencil; a slot holding a pencil exchanges it with the held one (tip state and body colour).
+A shortened pencil keeps its grip: the tip site moves back along the pencil by the shortening, the body keeps its
+gripper end, and IK follows the moved site.
+
+Measurements (`runs/sketch/wear/check_wear.py`, on the ink and the IK without rendering, `runs/sketch/wear/`):
+
+- With `PencilSetup.plain()` the replay of still_life_012 at the loop defaults is byte-identical to the pencil before
+  tip state (replay PNG and summary).
+- Dulling: 20 lines of 10 cm at 4 N and 2 mm per row with wear on, per grade (line width = run of pixels darker than
+  0.01 across the line, peak and line integral across it at the line's middle):
+
+| Grade | Radius after 0.1 / 1.0 / 2.0 m | Width after 0.1 / 2.0 m | Peak darkness after 0.1 / 2.0 m | Line integral after 0.1 / 2.0 m |
+|---|---|---|---|---|
+| HB | 0.31 / 0.40 / 0.50 mm | 0.50 / 1.00 mm | 0.228 / 0.149 | 0.114 / 0.123 mm |
+| 2B | 0.31 / 0.41 / 0.53 mm | 0.50 / 1.00 mm | 0.267 / 0.177 | 0.133 / 0.145 mm |
+| 4B | 0.32 / 0.45 / 0.61 mm | 0.50 / 1.25 mm | 0.373 / 0.220 | 0.186 / 0.213 mm |
+
+  A dull tip spreads the same graphite wider: lines widen and lighten while their integral stays within 8–14 %. The
+  softer grades dull faster per metre because they deposit more (the same `dull_rate` per unit, an assumption).
+- Stations: after 0.3 m of HB line the radius is 0.345 mm; 5 rows on the pad reset it to 0.300 mm and shorten the
+  pencil from 130.0 to 129.5 mm (the tip site moves back 0.50 mm); more rows on the pad do nothing until the tip
+  leaves; 5 rows at the 2B slot leave 2B held and HB in that slot, colours exchanged.
+- IK at the stations: every slot and the pad, at their touch heights and 20 mm above, converges (position error at
+  most 0.09 mm) with no joint in the elbow or wrist-axis limit bands.
+
+The arm's tracking after a sharpening is measured with the sketches that use the stations.
+
 ## Reproduction
 
 From the repository root (worktree: add `PYTHONPATH=<worktree>`):
