@@ -1062,3 +1062,32 @@ Hypothesis: n frames divide the flat's noise by √n; the repository stops growi
 
 The camera-fed loop's readings of light areas matter (light tones, ISSUE-049), or calibrations are redone often.
 
+# OPT-036
+
+Status: proposed
+
+Area: graphite deposit (`ur3_draw/pencil/graphite_canvas.py`)
+
+## Observation
+
+Two pencil references disagree at equal force and agree at equal pressure (ISSUE-057); the deposit depends on force
+and slide only, not on the contact area, which grows as the tip wears.
+
+## Opportunity
+
+A deposit term in contact pressure (force over the tip's contact area), so a worn tip draws lighter at the same force
+as the references describe.
+
+## Expected Mechanism
+
+Hypothesis: coverage per pass follows pressure over lead hardness (the references' coverage ∝ F / (σp A0)); with the
+contact area from the tip radius, both references fit one parameter.
+
+## Required Evidence
+
+The fitted deposit against the JIS point and the tracing-paper curve at once; wear runs of width and darkness.
+
+## Promotion Condition
+
+A grade set becomes the default and the planner is tuned to it (ISSUE-057).
+

@@ -317,7 +317,7 @@ distortion at the two reference sizes.
 
 ## Phase 5
 
-Phase Status: active
+Phase Status: completed
 
 Round: 3
 
@@ -348,7 +348,7 @@ grades.
 
 ## Phase 6
 
-Phase Status: pending
+Phase Status: active
 
 Round: 3
 

@@ -472,7 +472,7 @@ first pass, not tuned):
 
 | Setting | Strokes | Rows | Exchanges | Sharpenings | Strokes HB / 2B / 4B | Darkest-area layers | Replay dark r |
 |---|---|---|---|---|---|---|---|
-| default | 330 | 4,288 | 0 | 0 | — | 4.01 | 0.697 |
+| default | 330 | 4,288 | 0 | 0 | — | 4.02 | 0.704 |
 | grades HB, 2B, 4B | 298 | 3,904 | 2 | 0 | 200 / 0 / 98 | 3.01 | 0.774 |
 | grades, wear, sharpen above 0.45 mm | 277 | 3,667 | 2 | 0 | 182 / 0 / 95 | 2.32 | 0.767 |
 | the same, Archard wear, shortening 2 mm | 285 | 3,814 | 2 | 1 | 191 / 0 / 94 | 2.45 | 0.788 |

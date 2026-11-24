@@ -1642,11 +1642,14 @@ The goal's ceiling and the force bands are set from slightly low layer darkness;
 
 ## Hypotheses
 
-Neighbouring lines of a field overlap their soft edges, so a field saturates sooner than separate lines.
+The gap comes from the probe's geometry: its hatch lines lie on raster pixel boundaries and cover 4 pixel rows, its
+single lines lie 0.3 px off them and cover 5. An 8 N single line moved onto the grid gives 0.1980 mm with the default
+HB (hatch value 0.1979) and 0.4118 mm with the reference HB (hatch 0.4115); the gap grows with saturation, 3–6 % with
+the default set and 15–20 % with the reference set (`runs/realism/grades/`, Phase 5 of the realism plan).
 
 ## Next Experiment
 
-Compare the field darkness against the sum of its lines' integrals as a function of spacing, per grade.
+Probe single lines and hatches at the same sub-pixel offsets (or averaged over offsets) and rebuild the layer tables.
 
 ## Resolution
 
@@ -1859,6 +1862,44 @@ to the real recordings would match the wrists.
 
 Decide the drawing controller; fit per-joint servo gains to the real step responses; end pencil plans with at least
 the delay in held air rows.
+
+## Resolution
+
+# ISSUE-057
+
+Status: open
+
+Area: loop planner with the reference grade set (`docs/ur3_pencil.md` → Grades → Reference grade set)
+
+## Observation
+
+Today's HB reads optical density 0.075 under the simulated JIS S 6006 method A (3 N, 0.5 mm pitch), against the
+standard's 0.25–0.45; the reference set fits HB to 0.350 (deposit × 5.57) and scales 2B and 4B by lead hardness. The
+planner's goal and its 0.50 ceiling still come from today's HB calibration and its forces are 2.5–6 N, where one
+reference HB layer already gives 0.27–0.39: no step picks 2B or 4B and the darkest areas get about one layer
+(still_life_012: 83 strokes against 298, replay dark r 0.292 against 0.774; camera 265 strokes, dark r 0.010). The
+JIS point (3 N on a 0.6 mm tip, 10.6 N/mm²) and the tracing-paper force curve of the references (1.0–5.2 N/mm²)
+disagree at equal force and agree at equal pressure; the deposit has no contact-area term. The reflectance read from
+the rendered texel assumes MuJoCo shades textures linearly; read as sRGB the same fit gives a deposit of about 5,400
+instead of 13,920.
+
+## Impact
+
+The reference set cannot be used with today's planner; which set is the default, and how the planner follows it, is
+open.
+
+## Evidence
+
+`runs/realism/grades/` (`jis_default.json`, `jis_fit.json`, `sweep_*.json`, `replays/`).
+
+## Hypotheses
+
+The planner's ceiling, force bands and spacing schedule follow the selected set's layer tables; lighter forces
+(the references' hand forces are 1–4 N) suit the darker pencil.
+
+## Next Experiment
+
+Derive the ceiling and forces from the selected layer table and replay the four test targets with the reference set.
 
 ## Resolution
 
