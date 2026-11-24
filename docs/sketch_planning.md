@@ -241,7 +241,7 @@ The plan is deterministic (two plans of each test target are equal). Planning ta
 | `motion` | `SketchSettings.default()`'s with 2 mm per row along a stroke and 10 mm per row in the air (→ Arm speed) |
 | `glide` | entry and exit 1 mm, strokes extended 1 mm, hop height 0.25 × hop length in [1, 3] mm, z at most 1 mm per row, yaw following the base (`base_offset` −0.11235 m); contours 1 mm per row, held 6 rows where they land and on vertices turning by at least 0.5 rad (→ Contour corners) |
 | pencil holder | 4,000 N/m (`configs/pencil.json`, → Holder stiffness) |
-| `grades`, `sharpen_radius` | () (one pencil, today's layer calibration), 0 (no sharpening) (→ Grades, tip wear and stations) |
+| `grades`, `layer_tables`, `sharpen_radius` | () (one pencil, today's layer calibration), `configs/pencil_layers.json`, 0 (no sharpening) (→ Grades, tip wear and stations) |
 | zones, gaps | those of `SketchSettings.default()` |
 
 ### Subject sketch
@@ -448,9 +448,10 @@ replay dark r unchanged to ±0.01; `runs/sketch/corners/replays4/`).
 
 ### Grades, tip wear and stations
 
-With `grades` (e.g. HB, 2B, 4B; `configs/pencil_layers.json`, `docs/ur3_pencil.md` → Grades) each step takes one
-grade: the grade whose 4 N layer at the step's spacing is nearest to the median deficit of the step's region measured
-with today's calibration (the held grade when the region is empty); its layer table sets the step's force bands
+With `grades` (e.g. HB, 2B, 4B; their layer tables in the file `layer_tables`, relative to the workcell root,
+`configs/pencil_layers.json` by default; `docs/ur3_pencil.md` → Grades) each step takes one grade: the grade whose
+4 N layer at the step's spacing is nearest to the median deficit of the step's region measured with today's
+calibration (the held grade when the region is empty); its layer table sets the step's force bands
 (`ForceRegions.regions(..., layer)`). Contours and backdrop take the first grade. The goal and its ceiling stay those
 of today's calibration. Before a group whose grade differs from the held pencil's the plan visits the tray slot that
 holds that grade (`ToolEvent` EXCHANGE); with `sharpen_radius` > 0 it visits the sharpening pad before a group whose
@@ -459,8 +460,10 @@ pencil is blunter than that radius (SHARPEN). The planner reads the held pencil 
 → Tip wear and stations). A visit is rows of `GlideTargetBuilder`: up 10 mm above the higher of the tip and the
 station, across, down onto the station, `dwell_rows` + 3 rows there, up again. `write_sketches.py --grades HB,2B,4B
 --wear on --sharpen-radius 0.00045` sets the pencil setup (the first grade held, the tray and pad of
-`configs/stations.json`) and the planner together. With no grades and no sharpening the plans equal those before
-grades existed (still_life_012, camera, gemini_capsule: level, optimised and loop rows identical, `plan_snapshot.py`).
+`configs/stations.json`) and the planner together; `--grade-set reference` takes the grades from
+`configs/pencil_grades_reference.json` and the layer tables from `configs/pencil_layers_reference.json` (the reference
+grade set, `docs/ur3_pencil.md` → Grades → Reference grade set). With no grades and no sharpening the plans equal
+those before grades existed (still_life_012, camera, gemini_capsule: level, optimised and loop rows identical, `plan_snapshot.py`).
 
 The ideal-tracking replay (`PlanInkReplay.tips_world`, used by `ReplaySource` and by the episode's replay) places
 rows with a planned depth at paper top − depth and air rows at their commanded height, at least the paper top, so the

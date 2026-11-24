@@ -7,7 +7,8 @@ darkness is shown through the paper texture that `cam_high` and the right wrist 
 limits and canvas fit are those of the pen: the pencil tip is the same site at the same offset.
 
 Files: `configs/pencil.json`, `ur3_draw/config/pencil_config.py`, `configs/pencil_grades.json`,
-`ur3_draw/config/pencil_grade.py`, `configs/pencil_layers.json`, `ur3_draw/pencil/graphite_canvas.py`,
+`ur3_draw/config/pencil_grade.py`, `configs/pencil_layers.json`, `configs/pencil_grades_reference.json`,
+`configs/pencil_layers_reference.json`, `ur3_draw/pencil/graphite_canvas.py`,
 `ur3_draw/pencil/pencil_tip.py`, `ur3_draw/runtime/pencil_setup.py`,
 `ur3_draw/runtime/pencil_ink.py`, `ur3_draw/scene/scene_factory.py` (`pencil_scene`),
 `ur3_draw/runtime/drawing_rig.py` (tool `"pencil"`), `ur3_draw/runtime/ink_model.py` (`InkRecord.paper_tone`),
@@ -205,7 +206,8 @@ class UR3CanonicalOutput:
 State ownership: `GraphiteCanvas` owns the graphite field. `PencilInk` owns its canvas, the sub-step state, the paper
 texture's `model.tex_data`, the pencil geom's `geom_pos` and the step records. The grade parameters live in
 `configs/pencil_grades.json`; the per-grade layer tables in `configs/pencil_layers.json`, written by
-`scripts/probe_pencil.py` (section Grades).
+`scripts/probe_pencil.py` (section Grades); the reference grade set in `configs/pencil_grades_reference.json` and
+`configs/pencil_layers_reference.json` (section Grades → Reference grade set).
 
 ## Measurements
 
@@ -400,6 +402,12 @@ the reference grade: its values are those of `configs/pencil.json`, and `apply` 
 file carries a `source` string, a URL or "assumption: …" with its reasoning; `load_all` requires exactly the ten
 fields per grade, each as {"value", "source"} with a non-empty source.
 
+Two grade sets exist. The default set (`configs/pencil_grades.json`, layer tables `configs/pencil_layers.json`) is
+described in the sections Parameters to Reference grade check; the reference grade set
+(`configs/pencil_grades_reference.json`, `configs/pencil_layers_reference.json`) refits the deposit to the published
+measurements (section Reference grade set). `scripts/write_sketches.py --grade-set default|reference` chooses the set
+of its `--grades` (default: `default`).
+
 ### Parameters
 
 | Field | HB | 2B | 4B | Rule |
@@ -574,6 +582,201 @@ grade's table:
 
   `FORCE_INTEGRAL` holds the probe values rounded to 3 decimals in mm. The planner reads neither the grades nor the tables, so its plans are those of the reference
   pencil.
+
+### Reference grade set
+
+`configs/pencil_grades_reference.json` holds HB, 2B and 4B refitted to the references of `docs/real_references.md` →
+Pencil ([S1] JIS S 6006, [S2] Archambault et al., [S3] 武士俣, 岩井 there), in the format of
+`configs/pencil_grades.json` with a source per value. `configs/pencil_layers_reference.json` holds their layer tables,
+written by `scripts/probe_pencil.py --grades configs/pencil_grades_reference.json --layers
+configs/pencil_layers_reference.json --grade <name>` (section Layer tables). `scripts/write_sketches.py --grade-set
+reference --grades …` draws with these grades (`PencilSetup.grades`) and plans with these tables
+(`LoopSettings.layer_tables`, `docs/sketch_planning.md` → Grades, tip wear and stations). The set applies only to the
+grades of `--grades`: without them a run draws with `configs/pencil.json`, and the script refuses `--grade-set
+reference` without `--grades`. `configs/pencil.json`, the default set and the planner's own calibration
+(`LayerTable.reference()`, which sets the goal and its ceiling) are unchanged.
+
+| Field | HB | 2B | 4B | Source |
+|---|---|---|---|---|
+| `wear_coefficient` (per N per m) | 13,920 | 25,156.6 | 71,384.6 | HB: fitted to JIS S 6006 method A ([S1], below); 2B, 4B: HB × 600 / 332 and × 600 / 117 MPa, the lead hardness ratios of [S2] Table I. [S2] finds the covered paper fraction ≈ 6.6 F / (σp A0); graphite units count coverage, so the deposit per N per m scales as 1 / σp (× 1.807, × 5.128) |
+| `max_darkness` | 0.85 | 0.892 | 0.973 | the default set's values, assumptions: no reference gives the darkest value of any grade |
+| `saturation_graphite`, `graphite_rgb` | 1.0, (0.10, 0.10, 0.11) | as HB | as HB | the default set's, assumptions |
+| `sharp_tip_radius` | 0.3 mm | 0.3 mm | 0.3 mm | the default set's; HB's disc 0.6 mm across is the JIS method A tip (0.6 ± 0.1 mm, [S1] Table 8) |
+| `dull_rate` (m per graphite unit) | 1.796e−9 | 1.796e−9 | 1.796e−9 | the default set's assumption kept per metre of line: HB at 6 N reaches 0.6 mm after 2 m, 0.0003 m / (13,920 · 6 N · 2 m); 2B and 4B grow as much per unit and so reach 0.6 mm after 1.11 m and 0.39 m at 6 N |
+| `max_tip_radius`, `sharpen_shortening`, `archard_rate`, `lead_radius` | as the default set | as the default set | as the default set | the default set's sources (`archard_rate` is per N per m and does not depend on the deposit) |
+
+With these values the darkness one pass adds at low coverage, `max_darkness` · `wear_coefficient` /
+`saturation_graphite`, is 5.57 (HB), 10.6 (2B) and 32.7 (4B) times the default HB's; the hardness ratio is applied
+to the deposit, and the per-grade darkness limits add their own factor (2B 1.049, 4B 1.145).
+
+#### JIS method A in the simulation
+
+[S1] method A writes HB at 3 N, 75° and 50 mm/s in a spiral of 0.5 mm pitch with a 17° cone cut to a 0.6 mm tip on
+Kent paper and reads the optical density OD = −log10 R (R the reflectance relative to the paper) over a spot of
+3.4–4.0 mm; HB must lie at 0.25–0.45 (1 − R = 0.44–0.65). The simulated measurement (`runs/realism/grades/`,
+`jis_density.py` on `grade_bench.py`, the probe's `PencilBench` with ideal tips, CPU only):
+
+- a 30 × 30 mm square of 61 lines along view right (world +y), 0.5 mm apart across, drawn once at 3 N in alternating
+  directions with the probe's line motion (`ProbeMotion`), the vertical pencil, centred 0.3 px off the raster grid
+  at the paper centre;
+- R per raster pixel = Y(texel) / Y(paper), texel = round(paper (1 − a) + 255 `graphite_rgb` a) with a = `paper_tone`
+  / 255 and paper (247, 243, 232), the texture `PencilInk` writes (section Runtime), and Y = 0.2125 R + 0.7154 G +
+  0.0721 B (the grey of `PaperView`); the texel values are taken as reflectances, because MuJoCo shades the texture
+  linearly and a rendered image's dark-to-paper ratio is that of the texels. Then 1 − R = 0.894 D, and the darkness
+  limits 0.85, 0.892 and 0.973 are OD 0.62, 0.69 and 0.89;
+- R of the spot is the mean over the raster pixels whose centres lie in a circle of 3.4 or 4.0 mm at the square's
+  centre (the light a densitometer collects); OD = −log10 R.
+
+The column "OD, sRGB reading" decodes the texel values from sRGB to linear light before Y, as an image viewer shows
+the texture.
+
+| Set | Grade | `wear_coefficient` | Mean darkness | 1 − R | OD | OD, sRGB reading |
+|---|---|---|---|---|---|---|
+| default | HB | 2,500 | 0.176 | 0.158 | 0.075 | 0.168 |
+| default | 2B | 2,847.2 | 0.210 | 0.188 | 0.091 | 0.204 |
+| default | 4B | 3,878.4 | 0.296 | 0.264 | 0.133 | 0.298 |
+| reference | HB | 13,920 | 0.619 | 0.553 | 0.350 | 0.770 |
+| reference | 2B | 25,156.6 | 0.804 | 0.718 | 0.550 | 1.182 |
+| reference | 4B | 71,384.6 | 0.972 | 0.870 | 0.886 | 1.802 |
+
+- The default HB reads OD 0.075, below the JIS range 0.25–0.45; its 2B and 4B (0.091, 0.133) are below it as well.
+- Fit: bisection on HB's `wear_coefficient` with every other HB value kept, to OD 0.35, the middle of the range. The
+  OD moves in steps of 0.001–0.003, because the pixels of the periodic field cross a step of the uint8 `paper_tone`
+  together: 13,900 and 13,915 give 0.349, 13,916–14,000 give 0.350, 14,040 gives 0.353. The file takes 13,920, near
+  the bisection's boundary, 5.57 times the default. The target darkness 0.619 lies below HB's limit 0.85, so
+  `max_darkness` stays.
+- The 3.4 and 4.0 mm spots give the same OD to four decimals; the square centred on the raster grid gives 0.074
+  (default HB) and 0.351 (reference HB).
+- Under the sRGB reading the default HB reads 0.168, and a fit to 0.35 would give `wear_coefficient` ≈ 5,400 (2.16
+  times the default) instead of 13,920.
+- The comparison leaves out the pencil angle (75° against vertical), the spiral against parallel lines, the writing
+  speed, the paper and humidity.
+
+#### One pass against force
+
+One pass per force (`force_sweep.py`): the core darkness of one 30 mm line (the raster row nearest its centre, mean
+without 5 mm at each end, as the probe) and the 4.0 mm spot of the 0.5 mm square above; darkness D / 1 − R.
+
+Line core:
+
+| Force (N) | default HB | default 2B | default 4B | reference HB | reference 2B | reference 4B |
+|---|---|---|---|---|---|---|
+| 1 | 0.067 / 0.061 | 0.078 / 0.070 | 0.118 / 0.106 | 0.314 / 0.279 | 0.502 / 0.448 | 0.878 / 0.786 |
+| 2 | 0.129 / 0.115 | 0.153 / 0.136 | 0.220 / 0.197 | 0.510 / 0.456 | 0.722 / 0.646 | 0.965 / 0.864 |
+| 3 | 0.184 / 0.165 | 0.220 / 0.197 | 0.310 / 0.276 | 0.635 / 0.568 | 0.816 / 0.728 | 0.973 / 0.871 |
+| 4 | 0.239 / 0.214 | 0.278 / 0.251 | 0.388 / 0.346 | 0.714 / 0.638 | 0.859 / 0.768 | 0.973 / 0.871 |
+| 6 | 0.329 / 0.296 | 0.384 / 0.345 | 0.522 / 0.465 | 0.796 / 0.711 | 0.886 / 0.793 | 0.973 / 0.871 |
+| 8 | 0.408 / 0.365 | 0.471 / 0.420 | 0.624 / 0.559 | 0.827 / 0.740 | 0.890 / 0.797 | 0.973 / 0.871 |
+| 10 | 0.478 / 0.428 | 0.541 / 0.485 | 0.702 / 0.628 | 0.843 / 0.753 | 0.890 / 0.797 | 0.973 / 0.871 |
+| 12 | 0.533 / 0.477 | 0.604 / 0.539 | 0.761 / 0.679 | 0.847 / 0.757 | 0.890 / 0.797 | 0.973 / 0.871 |
+| 14 | 0.580 / 0.519 | 0.651 / 0.583 | 0.812 / 0.728 | 0.847 / 0.757 | 0.890 / 0.797 | 0.973 / 0.871 |
+| 16 | 0.624 / 0.559 | 0.694 / 0.621 | 0.847 / 0.757 | 0.851 / 0.760 | 0.890 / 0.797 | 0.973 / 0.871 |
+
+The 0.5 mm square (4.0 mm spot) reads 0–0.021 lower in darkness than the line core
+(`runs/realism/grades/sweep_*.json`). The reference HB reaches 0.97 of its 16 N darkness at 8 N, its 2B its limit
+at 8 N and its 4B its limit at 3 N: from these forces on, one pass of the reference set is at its grade's limit.
+
+HB's shape against [S3] (HB, one pass, flat lead ⌀ 2.20 mm (brand A) and 2.10 mm (brand B), 100 mm/s, tracing
+paper, transmittance T through a 1 mm aperture, read off the plots): each curve divided by its value at 15.7 N,
+1 − R for the simulation and 1 − T for [S3]; "same pressure" draws at F × (0.3 mm / lead radius)², the force that
+puts the [S3] pressure on the 0.6 mm contact disc (0.29, 0.58, 0.88, 1.17 N for brand A):
+
+| Curve | at 3.9 N | 7.8 N | 11.8 N | 15.7 N | Values (1 − R or 1 − T) |
+|---|---|---|---|---|---|
+| [S3] brand A | 0.24 | 0.52 | 0.78 | 1 | 0.14 … 0.58 |
+| [S3] brand B | 0.37 | 0.73 | 0.90 | 1 | 0.26 … 0.71 |
+| default HB, same force | 0.37 | 0.66 | 0.86 | 1 | 0.206 … 0.551 |
+| reference HB, same force | 0.83 | 0.97 | 1.00 | 1 | 0.632 … 0.760 |
+| reference HB, same pressure as brand A | 0.30 | 0.56 | 0.80 | 1 | 0.094 … 0.316 |
+| default HB, same pressure as brand A | 0.24 | 0.53 | 0.76 | 1 | 0.016 … 0.070 |
+
+- At the same force the default HB lies between the two brands; the reference HB is nearly flat, because its one pass
+  saturates.
+- At the same pressure on the contact face the reference HB follows brand A's shape (within 0.06) at 0.54–0.67 of
+  its 1 − T; the default HB's 1 − R there is 0.016–0.070, a few steps of the uint8 tone.
+- In OD the normalised curves are [S3] 0.17 / 0.41 / 0.69 (A) and 0.24 / 0.59 / 0.83 (B); default HB 0.29 / 0.56 /
+  0.80; reference HB 0.70 / 0.94 / 0.99 at the same force and 0.26 / 0.51 / 0.76 at brand A's pressure.
+- JIS method A's 3 N on a 0.6 mm tip is 10.6 N/mm², 2.1 times [S3]'s largest pressure (5.2 N/mm² at 19.6 N); the
+  fit is made at a pressure that [S3] does not cover.
+
+#### Layer tables of the reference set
+
+`configs/pencil_layers_reference.json`, probed on 2026-11-24 with code at the commit of this section, 10.7–11.4 s per
+grade on the CPU (`runs/realism/grades/probe_reference/<grade>/`). Single-line cross integral, one pass (mm):
+
+| Force (N) | HB | 2B | 4B |
+|---|---|---|---|
+| 1 | 0.1539 | 0.2544 | 0.4882 |
+| 2 | 0.2603 | 0.3863 | 0.5770 |
+| 4 | 0.3868 | 0.4961 | 0.6044 |
+| 6 | 0.4505 | 0.5328 | 0.6074 |
+| 8 | 0.4838 | 0.5461 | 0.6078 |
+| 10 | 0.5029 | 0.5520 | 0.6078 |
+| 12 | 0.5137 | 0.5544 | 0.6078 |
+| 14 | 0.5191 | 0.5554 | 0.6078 |
+| 16 | 0.5240 | 0.5559 | 0.6078 |
+
+| Grade | `line_integral_8n_m` (mm) | Range over 1–4 mm | Below the 8 N single line | Blurred 8 N fields at 1 mm, layers 1–4 |
+|---|---|---|---|---|
+| HB | 0.4115 | 0.4111–0.4122 | 15.0 % | 0.411, 0.624, 0.748, 0.804 |
+| 2B | 0.4449 | 0.4444–0.4456 | 18.5 % | 0.445, 0.667, 0.799, 0.853 |
+| 4B | 0.4860 | 0.4856–0.4868 | 20.0 % | 0.486, 0.729, 0.877, 0.935 |
+
+Stack check (6 N, 1.2 mm, layers 1–4), blurred darkness measured / `estimate`:
+
+| Grade | 1 layer | 2 layers | 3 layers | 4 layers |
+|---|---|---|---|---|
+| HB | 0.3676 / 0.3193 | 0.5761 / 0.5187 | 0.6906 / 0.6431 | 0.7600 / 0.7208 |
+| 2B | 0.4304 / 0.3617 | 0.6526 / 0.5768 | 0.7624 / 0.7046 | 0.8257 / 0.7806 |
+| 4B | 0.4864 / 0.4047 | 0.7292 / 0.6411 | 0.8447 / 0.7791 | 0.9107 / 0.8598 |
+
+- The 4B line saturates across its whole width from 4 N: its cross integral approaches 0.625 mm × 0.973 = 0.608 mm.
+  One pass at 1 N already gives core darkness 0.314 (HB), 0.502 (2B), 0.878 (4B); six passes reach the limits.
+- The 8 N hatch line integral lies 15–20 % below the 8 N single line (default set: 3.4–5.7 %). The hatch lines of
+  the probe lie at integer pixel offsets from the paper centre, a pixel corner, so each covers 4 raster rows; the
+  single lines lie 0.3 px off the grid and cover 5. The same 8 N line centred on the grid gives 0.4118 mm (reference
+  HB) and 0.1980 mm (default HB), the hatch values; the more the deposit saturates, the more graphite the 4 rows lose.
+  The table's scaling carries this to every force, and the estimate is low by 13.1 % (HB), 16.0 % (2B) and 16.8 %
+  (4B) at one layer and 5.2–5.6 % at four.
+
+#### Replays with the reference set
+
+`scripts/write_sketches.py --replay-only` with `--grades HB,2B,4B` and with `--grades HB,2B,4B --wear on
+--sharpen-radius 0.00045`, under `--grade-set default` and `--grade-set reference`, for still_life_012
+(`--target-set still_life_v1`) and camera (`--target-set image_copy_v2`); values from the job line
+(`runs/realism/grades/replays/`, `replay_table.py`). Exchanges and sharpenings are the plan's `ToolEvent`s, which the
+replay performs (`docs/sketch_planning.md` → Grades, tip wear and stations).
+
+| Target | Setting | Set | Strokes | Rows | Exchanges | Sharpenings | Strokes HB / 2B / 4B | Darkest-area layers | Replay dark r | Replay 2 mm MAE / r |
+|---|---|---|---|---|---|---|---|---|---|---|
+| still_life_012 | no grades | — | 330 | 4,288 | 0 | 0 | — | 4.02 | 0.704 | 0.360 / 0.205 |
+| still_life_012 | grades | default | 298 | 3,904 | 2 | 0 | 200 / 0 / 98 | 3.01 | 0.774 | 0.361 / 0.209 |
+| still_life_012 | grades | reference | 83 | 1,358 | 0 | 0 | 83 / 0 / 0 | 1.10 | 0.292 | 0.368 / 0.229 |
+| still_life_012 | grades, wear, sharpen above 0.45 mm | default | 277 | 3,667 | 2 | 0 | 182 / 0 / 95 | 2.32 | 0.767 | 0.361 / 0.204 |
+| still_life_012 | grades, wear, sharpen above 0.45 mm | reference | 70 | 1,231 | 0 | 0 | 70 / 0 / 0 | 1.00 | 0.835 | 0.366 / 0.233 |
+| camera | grades | default | 625 | 9,862 | 3 | 0 | 434 / 109 / 82 | 3.07 | 0.457 | 0.365 / 0.939 |
+| camera | grades | reference | 265 | 4,742 | 0 | 0 | 265 / 0 / 0 | 1.25 | 0.010 | 0.355 / 0.919 |
+| camera | grades, wear, sharpen above 0.45 mm | default | 592 | 9,345 | 3 | 0 | 397 / 114 / 81 | 2.96 | 0.435 | 0.363 / 0.936 |
+| camera | grades, wear, sharpen above 0.45 mm | reference | 250 | 4,707 | 0 | 1 | 250 / 0 / 0 | 1.00 | 0.135 | 0.318 / 0.935 |
+
+- With the reference set no step took 2B or 4B and no exchange happened. A step takes the grade whose 4 N layer at
+  the step's spacing is nearest to the median deficit; one reference HB layer at 4 N gives 0.27–0.39 at the spacings
+  1.2–0.84 mm (2B 0.34–0.48, 4B 0.40–0.58), while the goal and its ceiling (0.50) stay those of the default HB.
+- The plans need far fewer strokes (83 against 298, 265 against 625) and the darkest areas take 1.0–1.25 layers
+  instead of 2.3–3.1; the dark-interior r moves to 0.29 and 0.84 (still_life_012) and 0.01 and 0.14 (camera).
+- With wear on, the reference HB dulls per metre of line as the default HB (`dull_rate` rescaled, above), its 2B and
+  4B 1.81 and 5.13 times as fast; the camera plan sharpened once.
+
+Default unchanged (2026-11-24, code at the commit of this section, against the main checkout at `63128d9`):
+
+- `scripts/write_sketches.py --replay-only --target-set still_life_v1 --targets still_life_012` without grade options:
+  330 strokes, 4,288 rows, replay PNG byte-identical to `runs/sketch/corners/replay_new_default/` (SHA-256
+  80ada29e…).
+- The four default-set replays of the table: PNGs byte-identical to the same runs of the main checkout without
+  `--grade-set` (SHA-256 2e4fbda1…, baf30210…, 60b8cc7a…, 1e143234…), job lines equal.
+- `runs/realism/wear/plan_snapshot_cwd.py` on still_life_012: level 38,330, optimised level 38,392 and loop 4,665
+  rows, targets and depths identical to the main checkout's.
+- `configs/pencil.json`, `configs/pencil_grades.json` and `configs/pencil_layers.json` are unchanged.
 
 ## Tip wear and stations
 
@@ -762,4 +965,20 @@ PYTHONPATH=. .venv/bin/python runs/realism/wear/check_wear_models.py runs/realis
 PYTHONPATH=.:scripts .venv/bin/python runs/realism/wear/replay_visits.py runs/realism/wear/visits_act_archard.json act \
     --replay-only --target-set still_life_v1 --targets still_life_012 --grades HB,2B,4B --wear on \
     --sharpen-radius 0.00045 --wear-model archard --obs-dir runs/realism/wear/visits_act_archard
+# reference grade set: JIS fit, the grade file, layer tables (one grade after another: each run rewrites the file)
+PYTHONPATH=.:scripts .venv/bin/python runs/realism/grades/jis_density.py --root . fit configs/pencil_grades.json \
+    runs/realism/grades/jis_fit.json
+.venv/bin/python runs/realism/grades/make_reference_grades.py . 13920
+for g in HB 2B 4B; do .venv/bin/python scripts/probe_pencil.py --grade $g \
+    --grades configs/pencil_grades_reference.json --layers configs/pencil_layers_reference.json \
+    --out-dir runs/realism/grades/probe_reference/$g; done
+PYTHONPATH=.:scripts .venv/bin/python runs/realism/grades/jis_density.py --root . measure \
+    configs/pencil_grades_reference.json runs/realism/grades/jis_reference.json
+PYTHONPATH=.:scripts .venv/bin/python runs/realism/grades/force_sweep.py --root . configs/pencil_grades_reference.json \
+    runs/realism/grades/sweep_reference.json
+.venv/bin/python runs/realism/grades/sweep_tables.py runs/realism/grades
+.venv/bin/python scripts/write_sketches.py --replay-only --target-set image_copy_v2 --targets camera \
+    --grades HB,2B,4B --wear on --sharpen-radius 0.00045 --grade-set reference \
+    --obs-dir runs/realism/grades/replays/reference_gws_cam
+.venv/bin/python runs/realism/grades/replay_table.py runs/realism/grades/replays
 ```
