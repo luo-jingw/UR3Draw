@@ -4,9 +4,13 @@
 it detects the paper's four corners in the image, rectifies the paper onto the grid of the sketch's drawing box by the
 homography of those corners, and maps rendered grey to darkness with the photometric calibration of the camera mode
 (`PhotometricMap`, `configs/paper_view.json`). `scripts/check_paper_view.py` places the right arm at the survey pose,
-writes the calibration and measures the view on stored sketch episodes against their graphite raster.
+writes the calibration and measures the view on stored sketch episodes against their graphite raster. Optionally the
+image is first passed through a model of the real D435i colour sensor (`SensorModel`), and `PaperView` then divides
+the image by a flat field of blank paper before the photometric map (→ Sensor model); both are off by default.
 
-Files: `ur3_draw/runtime/paper_view.py`, `configs/paper_view.json`, `scripts/check_paper_view.py`.
+Files: `ur3_draw/runtime/paper_view.py`, `configs/paper_view.json`, `scripts/check_paper_view.py`; sensor model:
+`ur3_draw/runtime/sensor_model.py`, `configs/sensor.json`, `configs/paper_view_sensor.json`,
+`configs/paper_view_sensor_flat.json`, `configs/paper_view_sensor_flat_1920x1080.png`.
 
 ## Camera
 
@@ -76,10 +80,17 @@ Rectification (`PaperView.rectify`): the homography from raster coordinates to i
 corner pairs (`skimage.transform.ProjectiveTransform.from_estimate`) maps every pixel centre of the drawing box window
 (`SketchBox.rows` × `SketchBox.cols`, 0.125 mm) into the image, where the grey is read bilinearly
 (`scipy.ndimage.map_coordinates`, order 1). `PaperView.darkness` applies the photometric map to that grey. Every call
-detects the corners of its own image; `PaperView` keeps nothing between images.
+detects the corners of its own image; `PaperView` keeps nothing between images besides its flat field.
 
 Photometric map (`PhotometricMap`): piecewise-linear grey → darkness through knots of increasing grey and
-non-increasing darkness, constant beyond the end knots.
+non-increasing darkness, constant beyond the end knots. Its largest grey knot (`paper_grey`) is the calibration's
+blank paper.
+
+Flat field (`PaperView(..., flat)`, optional): an image of blank paper taken by the same camera, sensor and pose.
+`PaperView.flat_ratio` reads the image's grey and the flat's grey at the same image positions (the homography of the
+image's corners) and divides them; `PaperView.darkness` then maps ratio × `paper_grey` instead of the grey. Shading
+that the drawing image and the flat share cancels, and the corrected grey stays on the calibration's scale. The map
+used with a flat field is fitted on flat-corrected grey (→ Sensor model → Calibration through the sensor).
 
 ## Calibration
 
@@ -121,6 +132,75 @@ the box without 5 mm at each side, where the raster darkness is uniform (standar
   640 × 360 its standard deviation is up to 0.0017, mapped darkness up to 0.0031.
 - A calibration takes 130–133 s per mode, almost all of it the 80,800 ink updates of each level.
 
+## Sensor model
+
+`SensorModel(settings, seed).apply(image)` (`ur3_draw/runtime/sensor_model.py`, settings `configs/sensor.json`) turns
+an ideal 1920 × 1080 `cam_high` render into the image of the real D435i colour camera. It applies, in this order,
+the effects that are on (each has its own `on` in the settings): lens distortion, optical blur, uneven light, tone,
+noise; the result is quantised to uint8. With every effect off it returns the render unchanged. The settings carry
+the camera mode they apply to (1080 × 1920, vertical field of view 42.57°); `ArmCameraSource` and
+`check_paper_view.py` refuse a sensor of another size or field of view than their camera.
+
+Every value is an assumption chosen inside the references of `docs/real_references.md` → Camera (no image of the
+real camera at 1920 × 1080 is in the repository); the reference and what is assumed:
+
+| Effect | Model and value | Reference | Assumed |
+|---|---|---|---|
+| Lens distortion | Brown radial: an ideal point at normalised coordinates p appears at p (1 + k1 \|p\|²), p = (x − 960, y − 540) / f, f = 1386.1 px (the 42.57° field of view); k1 = −0.0014: 0.97 px at the image corners, 0.02–0.30 px at the paper corners. The image is resampled bilinearly at the ideal position of each pixel (`LensModel.undistort`, fixed-point iteration) | stored coefficients zero, residual distortion "about 1 pixel at extremes" (\|k1\| ≈ 0.0014); datasheet ≤ 1.5 % (\|k1\| ≈ 0.024: 16.7 px at the image corners, 0.35–5.2 px at the paper corners) | the maintainer's magnitude; the sign (barrel) |
+| Optical blur | Gaussian, σ 0.6 px per channel (FWHM 1.4 px) | no MTF published; diffraction (Airy diameter about 1.9 px at f/2) and defocus (≤ 1.3 px at 0.97 m) give 1–2 px FWHM | the value inside the range |
+| Uneven light | multiplicative S = (1 + 0.05 u + 0.08 v)(1 − 0.10 ρ²), u, v from −1 to 1 across the image (right, down), ρ = 1 at the corners, S = 1 at the centre: 0.78–1.06 over the image (±15 %), 0.93–0.99 over the paper, 0.946–0.974 over the calibration box | real top frames: the table's brightness varies about ±15 % across the image away from the right edge, brighter downwards and to the right | the shape (plane times radial falloff); the real field mixes room light and lens shading |
+| Tone | linear gain 184 / 149.13 = 1.234 on every channel: blank paper (render grey 0.5848, 149.1 DN) → 184 DN, 176 DN with the uneven light at the calibration box; graphite at darkness 0.85 (36.0 DN) → 44 DN; the dark table (40 DN) → 49 DN | printed chart under auto exposure (10 cameras): white 183–186 DN, black 46–50 DN; the curve between is not published | linear (no gamma); fixed exposure (real drift within an episode 0.16 / 0.64 DN p50 / p95) |
+| Noise | Gaussian, σ 5.4 DN, independent per pixel and channel; the k-th image of a model draws from `np.random.default_rng([seed, k])` | temporal noise of the real 640 × 360 JPEG frames 1.78 DN (median, grey), a 640 × 360 pixel averaging about 3 × 3 sensor pixels: 3 × 1.8 DN | independent channels, no dependence on the signal |
+| Quantisation | round to nearest, clip to 0–255 (always: the output is uint8) | 8-bit YUY2 output | — |
+
+Not modelled: the YUY2 4:2:2 chroma subsampling and its BT.601 conversion, ISP sharpening, the spread of the
+intrinsics between units (focal length 1357–1392 px, principal point within about ±15 / ±18 px; the corner
+homography absorbs both), rolling shutter, fixed-pattern noise and auto exposure.
+
+Seeds: `check_paper_view.py` uses 1 for `calibrate` (its level-0 frame is the flat field), 2 for `measure` and 3 for
+the noise frames; `ArmCameraSource` starts a new model with its seed at every episode (`write_sketches.py` 4), so an
+episode's noise does not depend on the episodes before it.
+
+### Flat field and calibration through the sensor
+
+`check_paper_view.py calibrate --sensor on` passes every calibration frame through the sensor (seed 1) and writes
+three files: the map of the plain reading (`configs/paper_view_sensor.json`, sensor on, no flat field), the level-0
+frame (blank paper) as the flat field (`configs/paper_view_sensor_flat_1920x1080.png`, 3.9 MB: the noise makes the
+PNG nearly incompressible), and the map of flat-corrected grey (`configs/paper_view_sensor_flat.json`): per level the
+mean of `flat_ratio` × the level-0 mean grey over the same inner box. The calibration of the ideal render
+(`configs/paper_view.json`) is not touched. Knots at 1920 × 1080, k1 = −0.0014 (mapped darkness: mean and standard
+deviation over the inner box of the fitted map applied to the level's own frame; per raster pixel, 0.125 mm):
+
+| Level | Raster darkness | Grey, sensor | Flat-corrected grey | Mapped mean, plain / flat | Mapped std, plain / flat |
+|---|---|---|---|---|---|
+| 0 | 0.000 | 0.6924 | 0.6924 | 0.0071 / 0.0000 | 0.0105 / 0.0000 |
+| 0.05 | 0.051 | 0.6602 | 0.6603 | 0.0514 / 0.0517 | 0.0184 / 0.0233 |
+| 0.10 | 0.102 | 0.6299 | 0.6300 | 0.1013 / 0.1011 | 0.0179 / 0.0231 |
+| 0.20 | 0.200 | 0.5710 | 0.5711 | 0.1982 / 0.1978 | 0.0179 / 0.0220 |
+| 0.30 | 0.298 | 0.5065 | 0.5066 | 0.2977 / 0.2976 | 0.0179 / 0.0212 |
+| 0.40 | 0.400 | 0.4451 | 0.4452 | 0.3993 / 0.3992 | 0.0182 / 0.0210 |
+| 0.50 | 0.502 | 0.3812 | 0.3813 | 0.5023 / 0.5023 | 0.0179 / 0.0200 |
+| 0.60 | 0.600 | 0.3206 | 0.3207 | 0.6001 / 0.6001 | 0.0169 / 0.0184 |
+| 0.70 | 0.698 | 0.2594 | 0.2595 | 0.6981 / 0.6981 | 0.0175 / 0.0184 |
+| 0.80 | 0.800 | 0.1959 | 0.1960 | 0.8008 / 0.8008 | 0.0177 / 0.0182 |
+| 0.85 | 0.851 | 0.1672 | 0.1672 | 0.8436 / 0.8434 | 0.0111 / 0.0114 |
+
+- The levels in between follow the same line: grey = 0.692 − 0.619 D fits all 18 knots of both maps within 0.0028.
+  The sensor's grey is the ideal grey times 1.183–1.185 at every level: the tone gain 1.234 times the uneven light
+  0.959 at the box. With k1 = −0.024 every knot is within 0.00015 of these.
+- The map is constant beyond its end knots, so pixel noise that falls beyond the paper knot reads 0 and noise below
+  it reads positive: blank paper reads 0.0071 on average, the darkest level 0.8436 for 0.851. With the flat field the
+  flat's own noise adds to the image's, and the mapped standard deviation per raster pixel rises from 0.017–0.019 to
+  0.018–0.023.
+- A calibration through the sensor takes 164–165 s.
+
+Feedback in the loop: `write_sketches.py --feedback camera --sensor on` passes every feedback image through the sensor
+(`configs/sensor.json`, seed 4 per episode) and reads it with the flat field and the map of flat-corrected grey;
+`--sensor off` (the default) is the ideal render read with `configs/paper_view.json`. A wiring check of
+`ArmCameraSource` (one plan of air rows, blank paper; `runs/realism/camera/smoke_arm_camera_sensor.py`): the ideal
+paper patch is RGB (152, 149, 142) with no spread, the sensor's (179.8, 176.3, 168.0) with a standard deviation of
+5.5–5.7 DN, and the blank paper reads 0.0000 without the sensor and 0.0093 on average with it.
+
 ## Interfaces
 
 ```python
@@ -131,6 +211,7 @@ class PhotometricMap:
     size: tuple[int, int]          # px: height, width of the camera mode
     grey: tuple[float, ...]        # knots, strictly increasing, in [0, 1]
     darkness: tuple[float, ...]    # darkness at each knot, non-increasing
+    paper_grey: float              # property: the largest grey knot, the calibration's blank paper
     def darkness_of(self, grey: np.ndarray) -> np.ndarray: ...
     @staticmethod
     def fit(camera: str, size: tuple[int, int], grey: np.ndarray, darkness: np.ndarray) -> "PhotometricMap": ...
@@ -140,18 +221,55 @@ class PhotometricMap:
 
 class PaperView:
     def __init__(self, camera: str, size: tuple[int, int], calibration: PhotometricMap,
-                 paper_shape: tuple[int, int]) -> None: ...  # camera "cam_high"; paper_shape: raster (rows, cols)
+                 paper_shape: tuple[int, int], flat: np.ndarray | None = None) -> None: ...
+        # camera "cam_high"; paper_shape: raster (rows, cols); flat: (height, width, 3) uint8 blank paper or None
     paper_corners: np.ndarray  # (4, 2) raster (row, column) of the paper corners
+    flat: np.ndarray | None  # (height, width) grey of the flat field
     def corners(self, image: np.ndarray) -> np.ndarray: ...  # (4, 2) (x, y) px, detected, in paper_corners order
     def homography(self, corners: np.ndarray) -> ProjectiveTransform: ...  # raster (row, column) -> image (x, y)
     def rectify(self, image: np.ndarray, box: SketchBox) -> np.ndarray: ...  # grey on the box grid
+    def flat_ratio(self, image: np.ndarray, box: SketchBox) -> np.ndarray: ...  # grey / flat grey on the box grid
     def darkness(self, image: np.ndarray, box: SketchBox) -> np.ndarray: ...  # darkness on the box grid
+
+# ur3_draw/runtime/sensor_model.py
+@dataclass(frozen=True)
+class SensorSettings:
+    height: int; width: int; fovy_deg: float  # the camera mode
+    distortion: DistortionSettings  # on, k1
+    blur: BlurSettings  # on, sigma_px
+    shading: ShadingSettings  # on, gradient_x, gradient_y, falloff
+    tone: ToneSettings  # on, render_white_dn, paper_white_dn
+    noise: NoiseSettings  # on, sigma_dn
+    size: tuple[int, int]  # property: (height, width)
+    @staticmethod
+    def load(path: Path) -> "SensorSettings": ...
+
+class LensModel:
+    def __init__(self, k1: float, fovy_deg: float, size: tuple[int, int]) -> None: ...
+    def distort(self, xy: np.ndarray) -> np.ndarray: ...  # (N, 2) ideal image px -> where the lens shows them
+    def undistort(self, xy: np.ndarray) -> np.ndarray: ...  # the inverse
+
+class SensorModel:
+    def __init__(self, settings: SensorSettings, seed: int) -> None: ...
+    lens: LensModel
+    def apply(self, image: np.ndarray) -> np.ndarray: ...  # (H, W, 3) uint8 render -> (H, W, 3) uint8 sensor image
+    def images(self) -> int: ...  # images applied so far (the next one's noise index)
+
+# ur3_draw/sketch_planning/camera_source.py
+class ArmCameraSource:
+    def __init__(self, rig: DrawingRig, cell: Workcell, builder: GlideTargetBuilder, view: PaperView, capacity: int,
+                 sensor: SensorSettings | None = None, sensor_seed: int = 0) -> None: ...
 ```
 
-`configs/paper_view.json`: `{"maps": [{"camera", "height", "width", "grey", "darkness"}, …]}`, one entry per camera
-mode, written by `scripts/check_paper_view.py calibrate`. `PaperView` raises `ValueError` for an image of another
-shape or dtype than (height, width, 3) uint8, a calibration of another camera mode, a camera other than `cam_high`,
-an outline that does not simplify to four vertices and a side with fewer than 10 edge points.
+`configs/paper_view.json` (the ideal render), `configs/paper_view_sensor.json` (sensor on) and
+`configs/paper_view_sensor_flat.json` (sensor on, flat-corrected grey): `{"maps": [{"camera", "height", "width",
+"grey", "darkness"}, …]}`, one entry per camera mode, written by `scripts/check_paper_view.py calibrate` (the latter
+two with `--sensor on`). `configs/sensor.json`: `height`, `width`, `fovy_deg` and the blocks `distortion` (`on`,
+`k1`), `blur` (`on`, `sigma_px`), `shading` (`on`, `gradient_x`, `gradient_y`, `falloff`), `tone` (`on`,
+`render_white_dn`, `paper_white_dn`), `noise` (`on`, `sigma_dn`). `PaperView` raises `ValueError` for an image or flat
+field of another shape or dtype than (height, width, 3) uint8, a calibration of another camera mode, a camera other
+than `cam_high`, an outline that does not simplify to four vertices, a side with fewer than 10 edge points and a flat
+field of grey 0 inside the box; `SensorModel.apply` for an image of another size than its settings'.
 
 ## Measurements
 
@@ -262,6 +380,111 @@ The render is `CameraRenderer.render` (scene update, render, read, flip) of the 
 is one `mjr_uploadTexture` of the 2048 × 2048 paper texture into that context. Corner detection dominates at
 1920 × 1080 (labelling and contours of the whole image); the rectification samples the 640,000 pixels of the box grid.
 
+### With the sensor model
+
+Measured on 2026-11-24 with MuJoCo 3.17.0 (`.venv`), EGL on the RTX 5090 with about 32 GB of it free, at
+1920 × 1080 on the episodes and rows above. Raw output: `runs/realism/camera/` (`off/`: sensor off; `on/`: the sensor
+of `configs/sensor.json`, k1 = −0.0014; `k024/`: the same with k1 = −0.024, `sensor_k1_-0.024.json`, calibrated into
+its own files there; tables `phase4_tables.py`, clamp share `clip_bias.py`). Each sensor setting has its own
+calibration through the same sensor (→ Sensor model); `measure --sensor on` reads every frame twice, plain (map of
+the sensor, no flat field) and with the flat field.
+
+Sensor off reproduces the sections above exactly: the calibration's 18 levels and `configs/paper_view.json` bit for
+bit, and every corner, mean, MAE, r and SSIM of the 16 rows equal to `runs/sketch/camera/measure_1920x1080.json`.
+
+Corners (16 episode rows): with distortion the expected corner is the projected one moved by the lens, and the mm
+errors map image points to the paper through `LensModel.undistort` before the homography of the projected corners;
+the box error is the largest displacement on the paper of the box corners and centre read through the homography of
+the detected corners.
+
+| Sensor | Corner (raster) | Error (px) | Error (mm) | Box error (mm) |
+|---|---|---|---|---|
+| off | (0, 0), far left | 0.01 | 0.01 | 0.37 |
+| | (0, C), far right | 0.07 | 0.05 | |
+| | (R, C), near right | 0.68–0.69 | 0.54–0.55 | |
+| | (R, 0), near left | 0.79–0.80 | 0.55–0.56 | |
+| on, k1 −0.0014 | (0, 0) | 0.03–0.06 | 0.05–0.08 | 0.38–0.39 |
+| | (0, C) | 0.06–0.09 | 0.04–0.06 | |
+| | (R, C) | 0.75–0.77 | 0.60–0.61 | |
+| | (R, 0) | 0.78–0.81 | 0.54–0.56 | |
+| on, k1 −0.024 | (0, 0) | 0.08–0.12 | 0.06–0.09 | 0.45–0.47 |
+| | (0, C) | 0.06–0.09 | 0.08–0.12 | |
+| | (R, C) | 0.80–0.83 | 0.64–0.66 | |
+| | (R, 0) | 0.88–0.92 | 0.58–0.60 | |
+
+- With k1 = −0.0014 the corner errors change by at most 0.09 px and the box error by at most 0.02 mm; the near
+  corners keep the offset of the paper's side face.
+- k1 = −0.024 moves the paper corners by 0.35–5.2 px, but the paper's edges bow by at most 0.19 px from the lines
+  through the moved corners (the paper lies within 0.68 of the half diagonal from the image centre), so the
+  homography of the four detected corners absorbs nearly all of the distortion: the registration inside the box
+  grows from 0.37–0.39 to 0.45–0.47 mm.
+
+Darkness, all 16 rows (r and MAE: `BlurredTone` at σ 1 / 2 / 4 mm, the smallest r and the largest MAE; mean: view
+− raster mean on the box; grid: as `FeedbackReading`, on the 512-pixel target grid, MAE, smallest r, and the dark bias
+over the ink ≥ 0.4):
+
+| Sensor | Reading | r, σ 1 / 2 / 4 mm | MAE, σ 1 / 2 / 4 mm | View − raster mean | Grid MAE | Grid r | Dark bias |
+|---|---|---|---|---|---|---|---|
+| off | plain | 0.9949 / 0.9986 / 0.9994 | 0.0040 / 0.0023 / 0.0015 | −0.0002 … +0.0003 | 0.0068–0.0260 | 0.878 | −0.200 … −0.054 |
+| on, k1 −0.0014 | plain | 0.9817 / 0.9891 / 0.9878 | 0.0104 / 0.0080 / 0.0071 | +0.0026 … +0.0066 | 0.0142–0.0328 | 0.842 | −0.219 … −0.057 |
+| on, k1 −0.0014 | flat | 0.9834 / 0.9950 / 0.9981 | 0.0105 / 0.0093 / 0.0084 | +0.0043 … +0.0084 | 0.0159–0.0331 | 0.828 | −0.216 … −0.057 |
+| on, k1 −0.024 | plain | 0.9791 / 0.9879 / 0.9871 | 0.0111 / 0.0083 / 0.0073 | +0.0027 … +0.0066 | 0.0144–0.0332 | 0.833 | −0.224 … −0.058 |
+| on, k1 −0.024 | flat | 0.9811 / 0.9940 / 0.9977 | 0.0109 / 0.0096 / 0.0086 | +0.0044 … +0.0084 | 0.0161–0.0334 | 0.819 | −0.217 … −0.057 |
+
+Per row at σ 2 mm, k1 = −0.0014 (plain / flat field):
+
+| Episode | Row | Raster mean | View mean | r | MAE | Dark bias |
+|---|---|---|---|---|---|---|
+| still_002 | 988 | 0.0164 | 0.0227 / 0.0244 | 0.9905 / 0.9953 | 0.0072 / 0.0085 | −0.211 / −0.205 |
+| still_002 | 3,951 | 0.0360 | 0.0419 / 0.0434 | 0.9973 / 0.9985 | 0.0074 / 0.0084 | −0.057 / −0.057 |
+| still_012 | 984 | 0.0141 | 0.0206 / 0.0225 | 0.9891 / 0.9950 | 0.0074 / 0.0088 | −0.191 / −0.188 |
+| still_012 | 3,935 | 0.0329 | 0.0386 / 0.0401 | 0.9964 / 0.9976 | 0.0076 / 0.0086 | −0.067 / −0.065 |
+| vermeer | 2,219 | 0.0382 | 0.0424 / 0.0444 | 0.9938 / 0.9964 | 0.0074 / 0.0075 | −0.219 / −0.216 |
+| vermeer | 8,876 | 0.0985 | 0.1011 / 0.1028 | 0.9979 / 0.9985 | 0.0078 / 0.0071 | −0.091 / −0.087 |
+| camera | 2,576 | 0.0476 | 0.0529 / 0.0537 | 0.9962 / 0.9976 | 0.0061 / 0.0072 | −0.187 / −0.189 |
+| camera | 10,302 | 0.1163 | 0.1203 / 0.1209 | 0.9987 / 0.9991 | 0.0062 / 0.0073 | −0.072 / −0.076 |
+
+- With the sensor, r at σ 2 mm falls from ≥ 0.9986 to ≥ 0.989 (plain) and ≥ 0.995 (flat field), and the MAE at
+  σ 2 mm rises from 0.0005–0.0023 to 0.0061–0.0080 (plain) and 0.0071–0.0093 (flat field), the same on light and
+  dark drawings: it is mostly an offset, every reading 0.003–0.008 darker than the raster.
+- The flat field removes the uneven light across the box: r at σ 4 mm rises from 0.988–0.999 to 0.998–0.9997. It adds
+  the flat's own noise, which raises the offset by about 0.002.
+- The offset is the map's clamp at the paper knot (→ Sensor model). On the last rows, with the map's end segments
+  extended linearly (noise keeps zero mean; darkness clipped to [0, 1] after the 2 mm blur), the flat-field reading's
+  offset falls from +0.0043 … +0.0074 to +0.0008 … +0.0015 and its MAE at σ 2 mm from 0.0071–0.0086 to
+  0.0029–0.0041; the plain reading's MAE falls to 0.0049–0.0063, the rest being the uneven light (`clip_bias.py`):
+
+| Episode | Reading | Offset, clamped / extended | MAE σ 2 mm, clamped / extended | r σ 2 mm, clamped / extended |
+|---|---|---|---|---|
+| still_002 | plain | +0.0060 / +0.0029 | 0.0074 / 0.0049 | 0.9973 / 0.9971 |
+| still_002 | flat | +0.0074 / +0.0015 | 0.0084 / 0.0029 | 0.9985 / 0.9987 |
+| still_012 | plain | +0.0056 / +0.0024 | 0.0076 / 0.0050 | 0.9964 / 0.9961 |
+| still_012 | flat | +0.0072 / +0.0010 | 0.0086 / 0.0031 | 0.9976 / 0.9977 |
+| vermeer | plain | +0.0027 / +0.0007 | 0.0078 / 0.0063 | 0.9979 / 0.9978 |
+| vermeer | flat | +0.0043 / +0.0008 | 0.0071 / 0.0041 | 0.9985 / 0.9985 |
+| camera | plain | +0.0040 / +0.0021 | 0.0062 / 0.0049 | 0.9987 / 0.9986 |
+| camera | flat | +0.0047 / +0.0008 | 0.0073 / 0.0037 | 0.9991 / 0.9991 |
+
+- Over the ink's dark pixels the reading stays 0.05–0.22 lighter than the ink with or without the sensor (the camera
+  pixel averages lines with their gaps); the sensor makes it up to 0.033 lighter still.
+- k1 = −0.024 against −0.0014: r at σ 2 mm lower by 0.0002–0.0012, MAE higher by 0.0001–0.0006.
+
+Noise of blank paper (32 frames of one render, ITU-R 601 luma, per-pixel standard deviation over the frames; 79,488
+paper pixels, 8,676 after 3 × 3 block means; mean luma 176.7 DN), against the real top camera
+(`docs/real_references.md` → Camera: real top camera images):
+
+| | Model, 1920 × 1080 | Model, 3 × 3 block means (640 × 360) | Real, 640 × 360 JPEG |
+|---|---|---|---|
+| Median (DN) | 3.52 | 1.22 | 1.78 (1.69–1.92 in the 160–192 DN bins) |
+| 90th percentile (DN) | 4.11 | 1.42 | 2.19 |
+
+The noise is independent per channel, so it averages in the luma (weights 0.299, 0.587, 0.114: σ × 0.669 = 3.61 DN)
+as well as over the 3 × 3 block: the model's 640 × 360 noise is 0.68 of the real one. k1 = −0.024 gives the same
+noise.
+
+Time per image (median of 20, CPU of one process): `SensorModel.apply` 191 ms; `PaperView.darkness` 99–101 ms plain
+and 118–130 ms with the flat field; render 2.9 ms; GPU memory of the process 346 MiB as without the sensor.
+
 ## Reproduction
 
 From the repository root (worktree: add `PYTHONPATH=<worktree>`); each command opens one renderer and needs
@@ -272,6 +495,15 @@ MUJOCO_GL=egl .venv/bin/python scripts/check_paper_view.py calibrate --height 10
 MUJOCO_GL=egl .venv/bin/python scripts/check_paper_view.py measure --height 1080 --width 1920 --out-dir runs/sketch/camera
 MUJOCO_GL=egl .venv/bin/python scripts/check_paper_view.py calibrate --height 360 --width 640 --out-dir runs/sketch/camera
 MUJOCO_GL=egl .venv/bin/python scripts/check_paper_view.py measure --height 360 --width 640 --out-dir runs/sketch/camera
+# sensor model (1920 x 1080 only): writes configs/paper_view_sensor.json, _sensor_flat.json, _sensor_flat_1920x1080.png
+MUJOCO_GL=egl .venv/bin/python scripts/check_paper_view.py calibrate --height 1080 --width 1920 --out-dir runs/realism/camera/on --sensor on
+MUJOCO_GL=egl .venv/bin/python scripts/check_paper_view.py measure --height 1080 --width 1920 --out-dir runs/realism/camera/on --sensor on
+# another sensor setting into its own calibration files
+MUJOCO_GL=egl .venv/bin/python scripts/check_paper_view.py calibrate --height 1080 --width 1920 --out-dir runs/realism/camera/k024 \
+    --sensor on --sensor-config runs/realism/camera/k024/sensor_k1_-0.024.json --map runs/realism/camera/k024/paper_view_sensor.json \
+    --flat-map runs/realism/camera/k024/paper_view_sensor_flat.json --flat-image runs/realism/camera/k024/paper_view_sensor_flat_1920x1080.png
 ```
 
-`calibrate` takes about 130 s, `measure` about 20 s per mode.
+`calibrate` takes about 130 s (160–165 s on 2026-11-24, with or without the sensor), `measure` about 20 s per mode
+(about 45 s with the sensor: two readings per row and the noise frames). `measure` takes the same `--sensor-config`,
+`--map`, `--flat-map` and `--flat-image` as the `calibrate` it reads.
