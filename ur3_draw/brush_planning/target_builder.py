@@ -86,6 +86,12 @@ the ideal-tracking replay gives the footprint model the yaw pen_yaw + yaw[t] (`P
 twist: the yaw offset is 0 on every row.
 
 The rows are converted with `CanvasMap.to_burger`, so `EpisodeRunner` maps them back to the UR3 painter frame.
+
+`painter_rows(glyphs, adjustments)` gives the rows of `build` in the UR3 painter frame before that conversion (and
+before the depth lead) with the planned strokes; `build` converts them. `written_strokes(glyphs, adjustments)` gives
+per stroke its written path as the layout above uses it (`WrittenStroke`: the written samples, the depth of their
+rows, the depths of the rows held at each, and the samples of the slow step), the input of the stroke-program export
+(`ur3_draw/brush_planning/program_export.py`).
 """
 
 from dataclasses import dataclass
@@ -154,6 +160,19 @@ class BrushPlan:
     yaw: np.ndarray  # (T,) rad, tool yaw offset from `CanvasConfig.pen_yaw` per row
 
 
+@dataclass(frozen=True)
+class WrittenStroke:
+    """The written path of one stroke (module docstring, Arm lag): the contact samples with a contact path, else the
+    samples the handle runs on."""
+    glyph: int  # index into the built glyph list
+    stroke: int  # stroke index within its glyph
+    xy: np.ndarray  # (K, 2) UR3 painter m, the written samples in writing order (with a technique: entry, body, exit)
+    depth: np.ndarray  # (K,) m, planned depth of each written sample's row
+    held: tuple[np.ndarray, ...]  # (K,) depths (m) of the rows held at each sample after its row, in row order
+    slow: np.ndarray  # (K,) bool, samples within `bend_window` of a bend (all False without `bend_spacing`)
+    body: np.ndarray  # (N,) int, position of each body sample among the written samples
+
+
 class _Rows:
     """UR3 painter-frame rows, each segment split into rows of at most a given length."""
 
@@ -211,6 +230,7 @@ class _StrokePlan:
     contact: _ContactPath | None
     holds: np.ndarray  # (K,) int, arm-lag rows held after the row of each written sample (in `contact.held` too)
     slow: np.ndarray  # (K,) bool, written samples within `bend_window` of arc of a bend (with `bend_spacing` only)
+    written: WrittenStroke
 
 
 class BrushTargetBuilder:
@@ -248,36 +268,7 @@ class BrushTargetBuilder:
         """`adjustments`: one record or None per glyph of `glyphs`; None: no glyph is adjusted."""
         m = self.motion
         top = self.canvas.canvas_map.paper_top_z
-        records: list[GlyphAdjustment | None] = [None] * len(glyphs) if adjustments is None else list(adjustments)
-        if len(records) != len(glyphs):
-            raise ValueError(f"{len(records)} adjustments for {len(glyphs)} glyphs")
-        for (glyph, _), record in zip(glyphs, records):
-            if record is not None:
-                record.check_glyph(glyph.font, glyph.char, len(glyph.strokes))
-        planned = [self._plan_stroke(g, s, stroke, placement, record)
-                   for g, ((glyph, placement), record) in enumerate(zip(glyphs, records))
-                   for s, stroke in enumerate(glyph.strokes)]
-        if not planned:
-            raise ValueError("no strokes to plan")
-        kept = self._reset_deflection() if self.contact_path is not None else np.zeros(2)
-        if planned[0].contact is not None:
-            first = self._touch_down(planned[0].contact, kept)[0]
-        elif planned[0].technique is None:
-            first = planned[0].samples.xy[0]
-        else:
-            first = self._contact(planned[0])[0][0]
-        rows = _Rows(np.array([first[0], first[1], top + m.lift_height]))
-        strokes = []
-        for p in planned:
-            if p.contact is not None:
-                sample_rows, kept = self._lay_out_contact(rows, p.contact, p.slow, kept)
-            elif p.technique is None:
-                sample_rows = self._lay_out(rows, p)
-            else:
-                sample_rows = self._lay_out_technique(rows, p)
-            strokes.append(PlannedStroke(glyph=p.glyph, stroke=p.stroke, samples=p.samples, profile=p.profile,
-                                         rows=np.array(sample_rows, dtype=np.int64)))
-        painter = np.array(rows.rows)
+        painter, strokes = self.painter_rows(glyphs, adjustments)
         planned_depth = np.maximum(0.0, top - painter[:, 2])
         stroke_index = np.full(len(painter), AIR, dtype=np.int64)
         for n, stroke in enumerate(strokes):
@@ -299,7 +290,55 @@ class BrushTargetBuilder:
             lead = np.minimum(np.arange(len(painter)) + m.depth_lead_steps, len(painter) - 1)
             commanded[:, 2] = painter[lead, 2]
         return BrushPlan(targets_burger=self.canvas.canvas_map.to_burger(commanded), depth=planned_depth,
-                         stroke_index=stroke_index, strokes=tuple(strokes), yaw=np.zeros(len(painter)))
+                         stroke_index=stroke_index, strokes=strokes, yaw=np.zeros(len(painter)))
+
+    def written_strokes(self, glyphs: list[tuple[Glyph, GlyphPlacement]],
+                        adjustments: list[GlyphAdjustment | None] | None = None) -> tuple[WrittenStroke, ...]:
+        """The written path of every stroke of `build(glyphs, adjustments)`, in drawing order."""
+        return tuple(p.written for p in self._planned(glyphs, adjustments))
+
+    def _planned(self, glyphs: list[tuple[Glyph, GlyphPlacement]],
+                 adjustments: list[GlyphAdjustment | None] | None) -> list[_StrokePlan]:
+        records: list[GlyphAdjustment | None] = [None] * len(glyphs) if adjustments is None else list(adjustments)
+        if len(records) != len(glyphs):
+            raise ValueError(f"{len(records)} adjustments for {len(glyphs)} glyphs")
+        for (glyph, _), record in zip(glyphs, records):
+            if record is not None:
+                record.check_glyph(glyph.font, glyph.char, len(glyph.strokes))
+        planned = [self._plan_stroke(g, s, stroke, placement, record)
+                   for g, ((glyph, placement), record) in enumerate(zip(glyphs, records))
+                   for s, stroke in enumerate(glyph.strokes)]
+        if not planned:
+            raise ValueError("no strokes to plan")
+        return planned
+
+    def painter_rows(self, glyphs: list[tuple[Glyph, GlyphPlacement]],
+                     adjustments: list[GlyphAdjustment | None] | None = None
+                     ) -> tuple[np.ndarray, tuple[PlannedStroke, ...]]:
+        """(T, 3) rows of `build` in the UR3 painter frame (planned z, before the depth lead and the conversion to
+        BURGER's frame) and the planned strokes."""
+        m = self.motion
+        top = self.canvas.canvas_map.paper_top_z
+        planned = self._planned(glyphs, adjustments)
+        kept = self._reset_deflection() if self.contact_path is not None else np.zeros(2)
+        if planned[0].contact is not None:
+            first = self._touch_down(planned[0].contact, kept)[0]
+        elif planned[0].technique is None:
+            first = planned[0].samples.xy[0]
+        else:
+            first = self._contact(planned[0])[0][0]
+        rows = _Rows(np.array([first[0], first[1], top + m.lift_height]))
+        strokes = []
+        for p in planned:
+            if p.contact is not None:
+                sample_rows, kept = self._lay_out_contact(rows, p.contact, p.slow, kept)
+            elif p.technique is None:
+                sample_rows = self._lay_out(rows, p)
+            else:
+                sample_rows = self._lay_out_technique(rows, p)
+            strokes.append(PlannedStroke(glyph=p.glyph, stroke=p.stroke, samples=p.samples, profile=p.profile,
+                                         rows=np.array(sample_rows, dtype=np.int64)))
+        return np.array(rows.rows), tuple(strokes)
 
     def _plan_stroke(self, g: int, s: int, stroke: GlyphStroke, placement: GlyphPlacement,
                      adjustment: GlyphAdjustment | None) -> _StrokePlan:
@@ -311,15 +350,16 @@ class BrushTargetBuilder:
                 samples = adjustment.apply(s, samples, spacing)
             profile = self.planner.profile(samples, self.model)
             holds, slow = self._arm_lag_rows(samples.xy)
+            held = [np.zeros(0) for _ in range(len(samples.xy))]
+            held[0] = np.full(self.motion.dwell_steps, profile.depth[0])
+            written = WrittenStroke(glyph=g, stroke=s, xy=np.asarray(samples.xy, dtype=float), depth=profile.depth,
+                                    held=tuple(self._with_holds(held, holds, profile.depth)), slow=slow,
+                                    body=np.arange(len(samples.xy), dtype=np.int64))
             contact = None
             if self.contact_path is not None:
-                held = [np.zeros(0) for _ in range(len(samples.xy))]
-                held[0] = np.full(self.motion.dwell_steps, profile.depth[0])
-                contact = self._contact_path_of(samples.xy, profile.depth,
-                                                self._with_holds(held, holds, profile.depth),
-                                                np.arange(len(samples.xy), dtype=np.int64))
+                contact = self._contact_path_of(written)
             return _StrokePlan(glyph=g, stroke=s, samples=samples, profile=profile, technique=None, contact=contact,
-                               holds=holds, slow=slow)
+                               holds=holds, slow=slow, written=written)
         ends = self.ends.analyze(stroke)
         if adjustment is not None:
             ends = adjustment.ends(s, ends)
@@ -331,17 +371,19 @@ class BrushTargetBuilder:
         written_xy = np.concatenate([t.entry.xy, t.body.xy[t.sample_rows], t.exit.xy])
         written_depth = np.concatenate([t.entry.depth, t.body.depth[t.sample_rows], t.exit.depth])
         holds, slow = self._arm_lag_rows(written_xy)
+        entry, body, exit_rows = len(t.entry.depth), len(t.sample_rows), len(t.exit.depth)
+        stop = np.r_[t.sample_rows[1:], len(t.body.depth)]
+        held = ([np.zeros(0) for _ in range(entry)]
+                + [t.body.depth[a + 1:b] for a, b in zip(t.sample_rows, stop)]
+                + [np.zeros(0) for _ in range(exit_rows)])
+        written = WrittenStroke(glyph=g, stroke=s, xy=written_xy, depth=written_depth,
+                                held=tuple(self._with_holds(held, holds, written_depth)), slow=slow,
+                                body=entry + np.arange(body, dtype=np.int64))
         contact = None
         if self.contact_path is not None:
-            entry, body, exit_rows = len(t.entry.depth), len(t.sample_rows), len(t.exit.depth)
-            stop = np.r_[t.sample_rows[1:], len(t.body.depth)]
-            held = ([np.zeros(0) for _ in range(entry)]
-                    + [t.body.depth[a + 1:b] for a, b in zip(t.sample_rows, stop)]
-                    + [np.zeros(0) for _ in range(exit_rows)])
-            contact = self._contact_path_of(written_xy, written_depth, self._with_holds(held, holds, written_depth),
-                                            entry + np.arange(body, dtype=np.int64))
+            contact = self._contact_path_of(written)
         return _StrokePlan(glyph=g, stroke=s, samples=technique.samples, profile=technique.profile,
-                           technique=technique, contact=contact, holds=holds, slow=slow)
+                           technique=technique, contact=contact, holds=holds, slow=slow, written=written)
 
     def _arm_lag_rows(self, xy: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         """For the (K, 2) written samples of a stroke: (K,) int rows held after the row of each sample (the landing
@@ -411,12 +453,11 @@ class BrushTargetBuilder:
             return rows.toward(point, self.arm_lag.bend_spacing)
         return rows.add(point)
 
-    def _contact_path_of(self, xy: np.ndarray, depth: np.ndarray, held: list[np.ndarray],
-                         body: np.ndarray) -> _ContactPath:
+    def _contact_path_of(self, written: WrittenStroke) -> _ContactPath:
         if self.contact_path is None:
             raise ValueError("no contact path planner")
-        return _ContactPath(xy=np.asarray(xy, dtype=float), held=tuple(held), body=body,
-                            rows=self.contact_path.handle_rows(xy, depth, self._lag(depth)))
+        return _ContactPath(xy=np.asarray(written.xy, dtype=float), held=written.held, body=written.body,
+                            rows=self.contact_path.handle_rows(written.xy, written.depth, self._lag(written.depth)))
 
     def _lag(self, depth: np.ndarray | float) -> np.ndarray:
         """Dragged contact lag (m) at press depth `depth` (m): lag_touch + k_lag min(max(d, 0), max_depth)."""

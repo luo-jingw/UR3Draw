@@ -21,7 +21,9 @@ brush's `paper_px_per_m`, the grid of `arrays/paper_mask`), as `BrushEpisodeMeas
 - `abs_width_error_mm`: mean |ink width - own run| over the stroke's counted lines; `lines`, `inked_lines`: counts.
 - Missing ink: pixels of the stroke's own outline mask (`GlyphRasterizer.stroke_masks`) that are not ink; a pixel of
   several strokes counts for each. Excess ink: ink pixels outside the glyph mask, each attributed to the stroke whose
-  planned samples (`BrushPlan.strokes`) are nearest to its centre.
+  planned samples (`BrushPlan.strokes`) are nearest to its centre. `measure_paths(ink_mask, glyph, placement, paths)`
+  is the same with the planned points given per glyph stroke (`StrokePath`), e.g. the written paths of a compiled
+  stroke program (`ur3_draw/brush_planning/program_compiler.py`); `measure` passes the plan's samples.
 - Head and tail overlap: `stroke_end_overlap` IoU of the ink against the whole glyph mask in a disc of radius
   `END_RADIUS_EM` em around the first and the last point of the stroke's own median.
 
@@ -83,6 +85,13 @@ BLACK: tuple[int, int, int] = (0, 0, 0)
 
 
 @dataclass(frozen=True)
+class StrokePath:
+    """Planned points of one glyph stroke's ink, to which excess ink is attributed."""
+    stroke: int  # index in the glyph's stroke order
+    xy: np.ndarray  # (N, 2) UR3 painter m
+
+
+@dataclass(frozen=True)
 class StrokeDiagnostics:
     stroke: int  # index in the glyph's stroke order
     target_width_mm: np.ndarray  # (K,) per station, mean run of the own outline; NaN without a counted line
@@ -141,9 +150,14 @@ class GlyphDiagnostics:
 
     def measure(self, ink_mask: np.ndarray, glyph: Glyph, placement: GlyphPlacement,
                 plan: BrushPlan) -> tuple[StrokeDiagnostics, ...]:
+        return self.measure_paths(ink_mask, glyph, placement,
+                                  tuple(StrokePath(stroke=p.stroke, xy=p.samples.xy) for p in plan.strokes))
+
+    def measure_paths(self, ink_mask: np.ndarray, glyph: Glyph, placement: GlyphPlacement,
+                      paths: tuple[StrokePath, ...]) -> tuple[StrokeDiagnostics, ...]:
         glyph_mask, stroke_masks = self.masks(glyph, placement)
         ink = np.asarray(ink_mask) == INK
-        excess = self._excess_by_stroke(ink & (glyph_mask != INK), plan, len(glyph.strokes))
+        excess = self._excess_by_stroke(ink & (glyph_mask != INK), paths, len(glyph.strokes))
         radius_px = END_RADIUS_EM * placement.size * self.px_per_m
         out = []
         for k, stroke in enumerate(glyph.strokes):
@@ -205,14 +219,14 @@ class GlyphDiagnostics:
                                 abs_width_error_mm=float(np.mean(np.abs(error[counted]))) if counted.any()
                                 else float("nan"))
 
-    def _excess_by_stroke(self, excess: np.ndarray, plan: BrushPlan, stroke_count: int) -> np.ndarray:
-        """(stroke_count,) int: excess pixels per glyph stroke of the nearest planned sample."""
+    def _excess_by_stroke(self, excess: np.ndarray, paths: tuple[StrokePath, ...], stroke_count: int) -> np.ndarray:
+        """(stroke_count,) int: excess pixels per glyph stroke of the nearest planned point."""
         counts = np.zeros(stroke_count, dtype=np.int64)
         rows, cols = np.nonzero(excess)
         if len(rows) == 0:
             return counts
-        points = np.concatenate([self.raster.world_to_px(self._world(p.samples.xy)) for p in plan.strokes])
-        owner = np.concatenate([np.full(len(p.samples.xy), p.stroke) for p in plan.strokes])
+        points = np.concatenate([self.raster.world_to_px(self._world(p.xy)) for p in paths])
+        owner = np.concatenate([np.full(len(p.xy), p.stroke) for p in paths])
         _, nearest = cKDTree(points).query(np.stack([rows + 0.5, cols + 0.5], axis=1))
         np.add.at(counts, owner[nearest], 1)
         return counts

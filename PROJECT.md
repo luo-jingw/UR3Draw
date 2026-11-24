@@ -278,6 +278,11 @@ What a new contributor must read or know before making the first change.
     `report_stroke_shapes.py glyphs` needs one source and one box per obs dir.
   - 30 replay processes of 50 characters at 15 cm take 15–31 s each; 24 arm processes of 20 characters at 7 cm
     take 145–159 s each.
+- Stroke programs (`docs/ur3_brush.md` → Stroke programs): `scripts/program_glyphs.py export|compile|replay|arm|overlay`.
+  Program JSON is read with `json.loads(parse_float=Decimal)`; positions and depths stay `Decimal` until the compiler
+  converts them, and the overlays name the character as `U+XXXX` (the Pillow default font has no CJK glyphs). Arm
+  episodes go to `data/generated/ur3/brush_program/<NAME>.canonical.h5` (about 1 s per character at 7 cm, 1.8 GB
+  resident memory for the invocation); scratch tools and measurements: `runs/brush/program/`.
 - Stroke-shape metrics (`docs/stroke_shapes.md`): `scripts/report_stroke_shapes.py glyphs` takes 136–138 s with 16
   processes (`OMP_NUM_THREADS=1`) for 300 characters × 4 sources × 2 boxes plus 16 replay dirs; `bcss` 11.6 s for 100
   images. The BCSS sample images have no redistribution licence: they are passed by path from outside the repository
