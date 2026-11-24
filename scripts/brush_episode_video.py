@@ -9,8 +9,9 @@ before step t (`EpisodeRunner`): `obs/agentview_rgb` (cam_high, scaled 2x), `obs
 (`DrawingRig.tool_ink`) with the brush recorded in the file's `generation` attribute (kinematic without a `dragged`
 object or with null, the dragged-contact model with one; `build_footprint_model`): reset before row 0, then at
 row t >= 1 updated with `obs/pen_tip_world[t]`, the tool tip after step t - 1, and `arrays/yaw[t - 1]`, the tool yaw
-after step t - 1 (a file written before the yaw was stored: the episode's `pen_yaw` at every step), so frame t shows
-the ink of steps 0 ... t - 1 as the cameras do. While the brush presses, the footprint of that update's last sub-step
+after step t - 1 (a file written before the yaw was stored: the episode's `pen_yaw` at every step), and for a leaned
+episode `arrays/lean[t - 1]` and `arrays/lean_azimuth[t - 1]` (otherwise the vertical tool), so frame t shows the ink
+of steps 0 ... t - 1 as the cameras do. While the brush presses, the footprint of that update's last sub-step
 (`BrushInk.footprint`) is drawn from the model's own outline (`BrushFootprint.polygon_xy`) in red, with the handle
 axis (`BrushFootprint.handle_xy`) as a blue dot; for the kinematic model the dot is the belly centre, for the
 dragged model the contact trails it. The panel is a square crop of the paper raster around the em box (`placement`
@@ -76,6 +77,8 @@ class StoredEpisode:
     paper_mask: np.ndarray  # (rows, cols) uint8, the ink after the episode
     press_depth: np.ndarray  # (T,) m, press depth after each step
     yaw: np.ndarray  # (T,) rad, tool yaw after each step; the episode's pen_yaw where `arrays/yaw` is not stored
+    lean: np.ndarray  # (T,) rad, tool lean after each step; zeros where `arrays/lean` is not stored (not leaned)
+    lean_azimuth: np.ndarray  # (T,) rad; zeros where `arrays/lean_azimuth` is not stored
     brush: BrushConfig
     top_left_xy: np.ndarray  # (2,) painter m of the em box
     size: float  # m, em box side
@@ -92,10 +95,13 @@ class StoredEpisode:
             placement = json.loads(g.attrs["placement"])
             steps = len(g["obs/pen_tip_world"])
             yaw = g["arrays/yaw"][()] if "yaw" in g["arrays"] else np.full(steps, float(g.attrs["pen_yaw"]))
+            leaned = "lean" in g["arrays"]
+            lean = g["arrays/lean"][()] if leaned else np.zeros(steps)
+            lean_azimuth = g["arrays/lean_azimuth"][()] if leaned else np.zeros(steps)
             return StoredEpisode(
                 tip_world=g["obs/pen_tip_world"][()], cam_high=g["obs/agentview_rgb"][()],
                 wrist=g["obs/eye_in_hand_rgb"][()], paper_mask=g["arrays/paper_mask"][()],
-                press_depth=g["arrays/press_depth"][()], yaw=yaw,
+                press_depth=g["arrays/press_depth"][()], yaw=yaw, lean=lean, lean_azimuth=lean_azimuth,
                 brush=BrushConfig(**{**record, "ink_rgb": tuple(record["ink_rgb"]), DRAGGED_KEY: dragged_config}),
                 top_left_xy=np.asarray(placement["top_left_xy"], dtype=float), size=float(placement["size"]),
                 control_freq=float(f.attrs["control_freq"]), glyph_overlap=json.loads(g.attrs["glyph_overlap"]))
@@ -182,7 +188,8 @@ def main() -> None:
     frame = b""
     for t in range(steps):
         if t > 0:
-            ink.update(stored.tip_world[t], float(stored.yaw[t - 1]))
+            ink.update(stored.tip_world[t], float(stored.yaw[t - 1]), float(stored.lean[t - 1]),
+                       float(stored.lean_azimuth[t - 1]))
         record = ink.record()
         footprint = ink.footprint() if t > 0 else None
         frame = composer.frame(stored.cam_high[t], stored.wrist[t], panel.image(record.paper_mask, footprint), t + 1,

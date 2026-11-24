@@ -1,8 +1,9 @@
 # UR3 Kinematics
 
 The package `ur3_draw.kinematics` holds the kinematics of the right (drawing) arm of the UR3 scene: the painter frame,
-pen-tip inverse kinematics at a fixed pen-down orientation, the real-rig boundary and speed monitor, the reachability
-scan, and the fit of BURGER's drawing region onto the reachable area at the pen yaw. The fit writes
+pen-tip inverse kinematics at a pen-down orientation, the tool orientation with a twist and a lean, the real-rig
+boundary and speed monitor, the reachability scan, and the fit of BURGER's drawing region onto the reachable area at
+the pen yaw. The fit writes
 `configs/canvas.json`, the canvas placement read through `ur3_draw.config.CanvasConfig`. The scene itself is described
 in `docs/ur3_scene.md`.
 
@@ -50,7 +51,8 @@ the `painter-libero-single-v6` end ramp (z = 0.25 m) 0.115 m above it (painter z
 ## Pen-tip IK (`PenIK`)
 
 - Target: the pen-tip site `right/pen_tip` at a world position with the orientation `pen_down_quat(yaw)`: site z
-  along world −z, site y along (cos yaw, sin yaw, 0).
+  along world −z, site y along (cos yaw, sin yaw, 0); with a lean, `ToolOrientation(yaw, lean, lean_azimuth).quat()`
+  (section Tool orientation), which is `pen_down_quat(yaw)` at lean 0.
 - `solve(target, quat, q_init)`: damped least squares with stacked position and orientation error, as
   `ur3_cloth_sim/ur3_cloth/arm_ik.py`. Per iteration dq = Jᵀ (J Jᵀ + λ I)⁻¹ e, the step norm capped at `max_step`,
   limited joints clipped to their range (wrist_3 has no range). The orientation error is the rotation from the site
@@ -76,6 +78,25 @@ the `painter-libero-single-v6` end ramp (z = 0.25 m) 0.115 m above it (painter z
   converged on the branch.
 - The pen axis is the wrist_3 axis: at the teleoperation home the pen tip is 3.0 µm from the wrist_3 axis and the pen
   axis is 2.1e-6° from it. For a vertical pen, the yaw therefore changes wrist_3 only.
+
+## Tool orientation (`ToolOrientation`)
+
+`ToolOrientation(yaw, lean, lean_azimuth)` (`ur3_draw/kinematics/tool_orientation.py`) is the orientation target of
+a row: the lean β (rad, [0, π/2)) is the angle of the tool axis from vertical, the lean azimuth φ (rad) the direction
+in the UR3 painter xy plane (the world axes) towards which the tool's top (site −z, away from the tip) leans, from
++x towards +y, and the yaw the twist of `pen_down_quat` (the vertical tool's site y axis along (cos yaw, sin yaw, 0)).
+β = 0 is the vertical tool whatever φ.
+
+- `quat()`: R = R_lean(β, φ) · R_down(yaw), with R_down the rotation of `PenIK.pen_down_quat(yaw)` and R_lean the
+  rotation by β about (−sin φ, cos φ, 0), which takes world +z to (sin β cos φ, sin β sin φ, cos β). At β = 0 it
+  returns `pen_down_quat(yaw)` itself: over 2,003 yaws × 4 azimuths the quaternions are equal byte for byte.
+- `from_rotation(R)`: the swing-twist split of any site rotation about world z: a = −R[:, 2] gives
+  β = atan2(|a_xy|, a_z) and φ = atan2(a_y, a_x) (0 when a_xy = 0); R_lean(β, φ) is the smallest rotation taking +z
+  to a, so R_lean(β, φ)ᵀ R has its site z along world −z and the yaw is the angle of its site y axis in world xy. Over
+  5,000 random (yaw, β ≤ 0.6 rad, φ) the round trip returns the angles within 4.5e−16 rad and the axis within
+  6.7e−16.
+- Because R_lean · R_z(yaw) = (R_lean R_z(yaw) R_leanᵀ) · R_lean, a yaw at a fixed lean is a rotation about the leaned
+  tool axis, the wrist_3 axis: it changes wrist_3 only (the lean reachability below is the same at every yaw offset).
 
 ## Rig limits (`RigLimits`, `LimitMonitor`)
 
@@ -175,6 +196,14 @@ class PenIK:                   # owns a scratch MjData
     def solve(self, target_world: np.ndarray, quat: np.ndarray, q_init: np.ndarray) -> IKResult: ...
     def solve_from_seeds(self, target_world: np.ndarray, quat: np.ndarray) -> IKResult: ...
     def on_branch(self, q: np.ndarray) -> bool: ...
+
+# ur3_draw/kinematics/tool_orientation.py
+ToolOrientation(yaw, lean, lean_azimuth)  # rad; lean in [0, pi / 2)
+    def quat(self) -> np.ndarray: ...  # (4,) wxyz; PenIK.pen_down_quat(yaw) itself at lean 0
+    @staticmethod
+    def lean_quat(lean: float, lean_azimuth: float) -> np.ndarray: ...  # world +z -> the leaned top
+    @staticmethod
+    def from_rotation(rotation: np.ndarray) -> "ToolOrientation": ...  # (3, 3) or (9,) site rotation
 
 # ur3_draw/kinematics/rig_limits.py
 RigLimits(joint_speed=2.5, tip_speed=0.5, elbow_min_deg=15.0, elbow_band_deg=5.0, wrist_axis_min=0.05,
@@ -346,6 +375,58 @@ lift height, which in these sequences are the `painter-libero-single-v6` end ram
 | Min elbow bend / steps below 15° / steps in the band | 68.6° / 0 / 0 | 41.2° / 0 / 0 |
 | Min wrist-axis distance / steps below 0.05 m / in the band | 0.133 m / 0 / 0 | 0.130 m / 0 / 0 |
 
+### Reachability with lean
+
+`scripts/scan_lean_reachability.py` (2026-11-24, raw output `runs/brush/tilt/reach/yaw0/` and
+`runs/brush/tilt/reach/yaw_offsets/`: `lean_reach.npz`, `lean_reach.json`, `lean_reach.md`, `map_ok.png`): the
+brush scene (`configs/brush_dragged.json`), orientation `ToolOrientation(pen_yaw + offset, β, φ)` with β 0 … 30° in
+5° steps and φ 0 … 315° in 45° steps (β = 0 once), grid points every 1 cm over the A4 paper aligned to the canvas
+centre (painter x 0.155 … 0.435 m, y −0.10 … 0.10 m: 29 × 21 = 609 points), three heights: the deepest press (paper
+top − `max_depth`, painter z −0.0445 m), the paper top (−0.0305 m) and the glyph planner's lift height above it
+(+0.0145 m). Per cell: `solve_from_seeds` at the press height, `solve` warm-started upwards with `on_branch`; the rig
+margins (`LimitMonitor.margins`), joint ranges, the distance of wrist_2 from its singular angles (0, ±π), contacts with
+the table top or the left arm (`ReachabilityScan.contacts`) and the clearance of the right arm's collision geoms to the
+table top at the press height (`mj_geomDistance`, the paper top is 0.5 mm above the table). A cell is ok when the
+three heights converge on the branch within the boundary without contacts, write-ok when the press height and the
+paper top do (travel in the air may use another lean). 49 orientations × 609 points take 10 s with 14 processes.
+
+Per lean over the 8 azimuths; the boxes are the em boxes centred on the canvas centre (painter (0.295, 0) m), where
+glyphs are placed:
+
+| Lean (°) | 7 cm box: azimuths all ok (write-ok) | 15 cm box: azimuths all ok (write-ok) | 15 cm box: least ok (write-ok) share, at azimuth | Paper: least ok share | 15 cm box, ok points: min elbow margin (°) | min wrist-axis margin (m) | min wrist_2 from singular (°) | max \|wrist_3\| (rad) | min clearance (mm) |
+|---|---|---|---|---|---|---|---|---|---|
+| 0 | 1 (1) of 1 | 1 (1) of 1 | 1.000 (1.000) | 1.000 | 55.2 | 0.0869 | 90.0 | 0.80 | 30.8 |
+| 5 | 8 (8) | 8 (8) | 1.000 (1.000) | 0.990 | 41.8 | 0.0625 | 85.0 | 0.96 | 30.8 |
+| 10 | 8 (8) | 8 (8) | 1.000 (1.000) | 0.859 | 25.5 | 0.0457 | 80.0 | 1.14 | 30.8 |
+| 15 | 8 (8) | 8 (8) | 1.000 (1.000) | 0.750 | 0.4 | 0.0424 | 75.0 | 1.39 | 30.8 |
+| 20 | 8 (8) | 4 (6) | 0.791 (0.920), 0° | 0.642 | 0.3 | 0.0424 | 70.0 | 2.13 | 27.9 |
+| 25 | 6 (7) | 4 (4) | 0.596 (0.702), 0° | 0.540 | 0.0 | 0.0424 | 65.0 | 1.95 | 19.1 |
+| 30 | 4 (6) | 2 (2) | 0.400 (0.502), 0° | 0.442 | 0.4 | 0.0424 | 60.0 | 2.02 | 10.0 |
+
+15 cm box, ok (write-ok) points of 225 per azimuth (φ 0° leans the top towards painter +x, away from the arm base and
+down the writer's page; 180° towards the base; 90° / 270° to the writer's right / left):
+
+| Lean (°) | 0° | 45° | 90° | 135° | 180° | 225° | 270° | 315° |
+|---|---|---|---|---|---|---|---|---|
+| ≤ 15 | 225 | 225 | 225 | 225 | 225 | 225 | 225 | 225 |
+| 20 | 178 (210) | 220 (225) | 225 | 225 | 207 (207) | 225 | 225 | 217 (225) |
+| 25 | 134 (165) | 194 (220) | 225 | 225 | 158 (158) | 225 | 225 | 182 (216) |
+| 30 | 90 (125) | 158 (193) | 225 | 224 (224) | 113 (113) | 224 (224) | 225 | 145 (183) |
+
+- Up to 15° every azimuth is ok over the whole 15 cm box. Outside it the paper's far rim leaves the ok set from 5° on
+  (6 points at x 0.435 m, φ 0°), and at 15° the far side from x 0.365–0.375 m (φ 0°, 45°, 315°: 89–152 points) and
+  the near side up to x 0.175–0.205 m (φ 135°, 180°, 225°: 27–89 points) (`map_ok.png`).
+- A lean towards +x (φ 0°, 45°, 315°) stretches the arm: the cells fail first at the lift height and then at the
+  writing heights (20° at 0°: of 609 paper points 474 converge at the press height, 459 also at the paper top, 409
+  also at the lift height), and the elbow margin falls to 0 at the far side. A lean towards the base (φ 180°) folds the wrist over the base: at 30° the canvas centre is out of reach for
+  every configuration (300 random seeds: none converges, best position error 6.79 mm), the cells failing at the press
+  height already. Sideways leans (90°, 270°) stay ok over the whole 15 cm box up to 30°.
+- No cell has a contact. The clearance of the arm's collision geoms to the table falls from 30.8 mm (vertical) to
+  27.9 / 19.1 / 10.0 mm at 20 / 25 / 30°; wrist_2 stays 60° or more from its singular angles; on ok cells a limited
+  joint comes within 0.38 rad of its range at most (30°, φ 135°).
+- Twist offsets −90°, −45°, +45°, +90° from `pen_yaw` (`yaw_offsets/`, 196 orientations, 31 s) give the same ok and
+  write-ok counts per (β, φ) as the offset 0: the twist turns wrist_3 only (section Tool orientation).
+
 ### End-ramp height in the ok criterion
 
 The two-height scan (paper top and lift height only, `runs/burger/reachability_p5/`) has 2,791 ok points at 17 of the 24 yaws and
@@ -366,3 +447,11 @@ It writes `configs/canvas.json` and `runs/burger/reachability_p8/`; the scan tak
 steps about 1 min. `--reuse-scan` loads `reachability.npz` from `--out` instead of scanning. `--yaw-deg` must be a
 scan yaw tied with the best fit, otherwise the fit raises. When the fitted scale is below 0.2 the config is written
 to `canvas_candidate.json` under `--out` only and the script exits with status 2.
+
+Reachability with lean (CPU only):
+
+```bash
+PYTHONPATH=. .venv/bin/python scripts/scan_lean_reachability.py --workers 14 --out runs/brush/tilt/reach/yaw0
+PYTHONPATH=. .venv/bin/python scripts/scan_lean_reachability.py --workers 14 --yaw-offsets-deg=-90,-45,45,90 \
+    --out runs/brush/tilt/reach/yaw_offsets
+```

@@ -7,22 +7,25 @@ kinematic `BrushFootprintModel` when `BrushConfig.dragged` is None, otherwise th
 (`ur3_draw/runtime/episode_runner.py`) divided into `INK_SUBSTEPS` updates.
 
 Press depth d = paper-top height - tip-site z (world m); the brush is pressed when d > 0. Each `update` with the
-post-step tip and its yaw psi (rad about world z, `InkModel`):
+post-step tip, its yaw psi (rad about world z) and its lean beta (rad from vertical) towards the azimuth phi (rad,
+world xy; `InkModel`, `ToolOrientation`):
 1. Sub-steps from the previous step's tip to this one (`INK_SUBSTEPS`, the first update after `reset` has one):
    the tip xy is interpolated linearly; the depth is interpolated while the brush is pressed at both ends, otherwise
    the sub-steps before the last have depth 0 and the last has this step's depth (touch-down and lift happen at a
    step boundary); the yaw is interpolated linearly over the yaw change wrapped to [-pi, pi], psi_prev + a *
-   remainder(psi - psi_prev, 2 pi) at a = k / `INK_SUBSTEPS`.
+   remainder(psi - psi_prev, 2 pi) at a = k / `INK_SUBSTEPS`; the lean as the vector beta (cos phi, sin phi), linearly,
+   so a lean passing through vertical has no azimuth jump (a vertical tool at both ends stays exactly vertical).
 2. Each sub-step sets the footprint model's yaw (`FootprintModel.set_yaw`, the first call after `reset` sets the
-   model's reference) and advances it (`FootprintModel.advance`); each footprint is stamped into `PaperRaster`.
+   model's reference) and lean (`FootprintModel.set_lean`) and advances it (`FootprintModel.advance`); each footprint
+   is stamped into `PaperRaster`.
 3. The texels over the stamped footprints' bounding box are written into the paper texture, `model.tex_data` of
    `texture_id`: each texel shows the raster pixel under its centre (texel columns along world +x, rows along world
    -y, `SheetSpecBuilder.add_textured_paper`), in `BrushConfig.ink_rgb` where that pixel is inked and in the paper
    colour, the texture as compiled, where it is clear. `InkChange.texture_id` is set when a footprint was stamped.
-4. The tuft geom is set from the step's depth, clipped to [0, `max_depth`]: rest length L shortens to L - d, its
-   radius grows by sqrt(L / (L - d)) (constant ellipsoid volume), and its centre moves d / 2 back along the brush
-   axis, so the visible tuft ends at the paper top while its ferrule end stays fixed. `InkChange.kinematics` is set
-   when the tuft changed.
+4. The tuft geom is set from the step's depth, clipped to [0, `max_depth`], along the brush axis: a = d / cos beta
+   (a = d for a vertical tool). Rest length L shortens to L - a, its radius grows by sqrt(L / (L - a)) (constant
+   ellipsoid volume), and its centre moves a / 2 back along the brush axis, so the visible tuft ends at the paper top
+   while its ferrule end stays fixed. `InkChange.kinematics` is set when the tuft changed.
 5. Recorded: d after the step (0 in the air), the bristle direction of the step's last footprint ((0, 0) in the air),
    its belly radius (0 in the air) and psi as given. `footprint()` returns that last footprint (None in the air).
 
@@ -84,6 +87,7 @@ class BrushInk:
         self._last_xy: np.ndarray | None = None
         self._last_depth = 0.0
         self._last_yaw = 0.0
+        self._last_lean = np.zeros(2)  # beta (cos phi, sin phi) of the previous update
         self._count = 0
         self._depth: list[float] = []
         self._dir: list[np.ndarray] = []
@@ -99,6 +103,7 @@ class BrushInk:
         self._last_xy = None
         self._last_depth = 0.0
         self._last_yaw = 0.0
+        self._last_lean = np.zeros(2)
         self._count = 0
         self._depth.clear()
         self._dir.clear()
@@ -106,15 +111,21 @@ class BrushInk:
         self._yaw.clear()
         return InkChange(kinematics=True, texture_id=self._texture_id)
 
-    def update(self, tip_world: np.ndarray, tip_yaw: float) -> InkChange:
+    def update(self, tip_world: np.ndarray, tip_yaw: float, tip_lean: float = 0.0,
+               tip_lean_azimuth: float = 0.0) -> InkChange:
         xy = np.array(tip_world[:2], dtype=float)
         depth = self._paper_top - float(tip_world[2])
         yaw = float(tip_yaw)
+        if not (math.isfinite(tip_lean) and math.isfinite(tip_lean_azimuth)) or not 0.0 <= tip_lean < 0.5 * math.pi:
+            raise ValueError(f"tip lean {tip_lean}, azimuth {tip_lean_azimuth}: expected a finite lean in [0, pi / 2)")
+        lean = float(tip_lean) * np.array([math.cos(tip_lean_azimuth), math.sin(tip_lean_azimuth)])
         box_lo = np.array([np.inf, np.inf])
         box_hi = np.array([-np.inf, -np.inf])
         last = None
-        for sub_xy, sub_depth, sub_yaw in self._substeps(xy, depth, yaw):
+        for sub_xy, sub_depth, sub_yaw, sub_lean in self._substeps(xy, depth, yaw, lean):
             self._footprints.set_yaw(sub_yaw)
+            self._footprints.set_lean(math.hypot(float(sub_lean[0]), float(sub_lean[1])),
+                                      math.atan2(float(sub_lean[1]), float(sub_lean[0])))
             footprint = self._footprints.advance(sub_xy, sub_depth)
             last = footprint
             if footprint is None:
@@ -126,6 +137,7 @@ class BrushInk:
         self._last_xy = xy
         self._last_depth = depth
         self._last_yaw = yaw
+        self._last_lean = lean
         self._footprint = last
         stamped = bool(np.all(np.isfinite(box_lo)))
         if stamped:
@@ -135,7 +147,7 @@ class BrushInk:
         self._dir.append(last.bristle_dir if last is not None else np.zeros(2))
         self._radius.append(last.radius if last is not None else 0.0)
         self._yaw.append(yaw)
-        tuft_changed = self._set_tuft(min(max(depth, 0.0), self._config.max_depth))
+        tuft_changed = self._set_tuft(min(max(depth, 0.0), self._config.max_depth) / math.cos(tip_lean))
         return InkChange(kinematics=tuft_changed, texture_id=self._texture_id if stamped else None)
 
     def count(self) -> int:
@@ -164,10 +176,12 @@ class BrushInk:
                          paper_mask=self._raster.mask().copy(), yaw=np.array(self._yaw, dtype=float),
                          paper_tone=None)
 
-    def _substeps(self, xy: np.ndarray, depth: float, yaw: float) -> list[tuple[np.ndarray, float, float]]:
-        """(tip xy, depth, yaw) of each sub-step from the previous update to this one (module docstring, step 1)."""
+    def _substeps(self, xy: np.ndarray, depth: float, yaw: float,
+                  lean: np.ndarray) -> list[tuple[np.ndarray, float, float, np.ndarray]]:
+        """(tip xy, depth, yaw, lean vector beta (cos phi, sin phi)) of each sub-step from the previous update to this
+        one (module docstring, step 1)."""
         if self._last_xy is None:
-            return [(xy, depth, yaw)]
+            return [(xy, depth, yaw, lean)]
         pressed = self._last_depth > 0.0 and depth > 0.0
         turn = math.remainder(yaw - self._last_yaw, 2.0 * math.pi)
         steps = []
@@ -178,7 +192,7 @@ class BrushInk:
                 sub_depth = (1.0 - a) * self._last_depth + a * depth
             else:
                 sub_depth = depth if k == INK_SUBSTEPS else 0.0
-            steps.append((sub_xy, sub_depth, self._last_yaw + a * turn))
+            steps.append((sub_xy, sub_depth, self._last_yaw + a * turn, (1.0 - a) * self._last_lean + a * lean))
         return steps
 
     def _write_texels(self, box_lo: np.ndarray, box_hi: np.ndarray) -> None:
@@ -202,7 +216,8 @@ class BrushInk:
         self._texels[r0:r1, c0:c1] = np.where(inked[:, :, None], self._ink_rgb, self._paper_texels[r0:r1, c0:c1])
 
     def _set_tuft(self, depth: float) -> bool:
-        """Tuft visual at press depth `depth` in [0, max_depth]; True when it changed."""
+        """Tuft visual at the press depth `depth` along the brush axis (module docstring, step 4); True when it
+        changed."""
         if depth == self._tuft_depth:
             return False
         half_length = self._tuft_size[2]

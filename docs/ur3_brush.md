@@ -4,7 +4,8 @@ The brush is the second tool of the UR3 drawing scene, beside the pen (`docs/ur3
 footprint model driven by the tip position and the press depth: the kinematic model or the dragged-contact model,
 selected by the brush configuration (section Footprint model). The footprints are stamped into a paper ink raster,
 and the raster is shown through a paper texture that `cam_high` and the right wrist camera render. The arm, IK, rig
-limits and canvas fit are those of the pen: the brush tip is the same site at the same offset.
+limits and canvas fit are those of the pen: the brush tip is the same site at the same offset. The handle may lean
+per row (section Brush in the scene → Lean).
 
 Files: `configs/brush.json`, `configs/brush_dragged.json`, `ur3_draw/config/brush_config.py`,
 `ur3_draw/config/dragged_footprint_config.py`, `ur3_draw/brush/` (`footprint_protocol.py`, `footprint_model.py`,
@@ -34,6 +35,26 @@ Tool geoms: group 2, contype 0, conaffinity 0, density 0. The brush scene has 12
 collision geom ids. Those ids follow the tool geoms and shift by one, because the brush adds two geoms where the pen
 adds one.
 
+### Lean
+
+The orientation target of a row is `ToolOrientation(yaw, lean, lean_azimuth).quat()`
+(`ur3_draw/kinematics/tool_orientation.py`, `docs/ur3_kinematics.md` → Tool orientation): the handle's top leans by β
+from vertical towards the painter-xy azimuth φ (from +x towards +y); β = 0 is the vertical handle of
+`PenIK.pen_down_quat`. The IK places the tip site, which lies on the brush axis; the ferrule lies `tuft_length`
+(0.03 m) back up the axis from it. With the tip site at the press depth d (paper top minus tip-site z) and
+t = (cos φ, sin φ):
+
+| Point | World xy | Height above the paper top |
+|---|---|---|
+| tip site h | the IK target | −d |
+| anchor A, the axis at the paper plane | h + t d tan β | 0 |
+| ferrule F | h + t 0.03 sin β | k_o = 0.03 cos β − d |
+
+A lean moves the handle and the ferrule towards t while the axis meets the paper d tan β from the tip site, also
+towards t: 1.41 / 2.91 / 4.62 mm at d 8 mm and β 10 / 20 / 30°. The tuft visual shortens along the axis by d / cos β
+and ends at the paper top (section Runtime). Leans reachable over the canvas: `docs/ur3_kinematics.md` → Reachability
+with lean.
+
 ## Configuration
 
 `configs/brush.json` (`BrushConfig`; `load` requires exactly these keys, plus the optional `dragged` object of
@@ -59,17 +80,19 @@ right.
 ## Footprint model
 
 `FootprintModel` (`ur3_draw/brush/footprint_protocol.py`) is the interface of the footprint models: `reset()`,
-`advance(tip_xy, depth) → BrushFootprint | None` (None when d ≤ 0), `swept_width(depth, heading, bristle_dir)` and
-`set_yaw(yaw)` (the handle's absolute yaw about world z, rad, before the next `advance`; the kinematic model ignores
-it).
+`advance(tip_xy, depth) → BrushFootprint | None` (None when d ≤ 0), `swept_width(depth, heading, bristle_dir)`,
+`set_yaw(yaw)` (the handle's absolute yaw about world z, rad, before the next `advance`) and `set_lean(lean,
+lean_azimuth)` (the handle's lean β from vertical and its azimuth φ, rad, before the next `advance`; 0 is vertical).
+The kinematic model ignores the yaw and the lean.
 `BrushFootprint` holds `centre_xy` (belly centre), `radius` (belly radius), `tip_xy`, `bristle_dir` (unit, from the
 belly centre towards the bristle tip), `polygon_xy` (convex outline, counter-clockwise) and `handle_xy` (the handle
-axis). `build_footprint_model(config, substep_dt)` (`ur3_draw/brush/footprint_factory.py`) is the only place that
+axis at the paper plane). `build_footprint_model(config, substep_dt)` (`ur3_draw/brush/footprint_factory.py`) is the only place that
 selects a model: `BrushFootprintModel(config)` when `BrushConfig.dragged` is None, otherwise
-`DraggedFootprintModel(config.dragged, config.max_depth, substep_dt)`. `substep_dt` is the time of one update. World
-xy in metres, press depth d = paper top − tip-site z, d clipped to `max_depth`; the handle xy is the tip site's xy
-(the handle is vertical) and the handle yaw the tip site's yaw about world z (the angle of its y axis in world xy,
-the convention of `PenIK.pen_down_quat` and `CanvasConfig.pen_yaw`).
+`DraggedFootprintModel(config.dragged, config.max_depth, substep_dt, config.tuft_length)`. `substep_dt` is the time of one update. World
+xy in metres, press depth d = paper top − tip-site z, d clipped to `max_depth`; the xy given to `advance` is the tip
+site's xy (for a vertical handle the handle axis at the paper plane), the handle yaw the tip site's yaw about world z
+(the angle of its y axis in world xy, the convention of `PenIK.pen_down_quat` and `CanvasConfig.pen_yaw`; for a
+leaned handle the twist of `ToolOrientation`) and the lean β towards φ that of section Brush in the scene → Lean.
 
 ### Model selection
 
@@ -112,11 +135,13 @@ bristles then swing over about `turn_length` of travel (Measurements, circle).
 
 ### Dragged-contact model
 
-`DraggedFootprintModel(config, max_depth, substep_dt)` (`ur3_draw/brush/dragged_footprint.py`), parameters
-`DraggedFootprintConfig` (`ur3_draw/config/dragged_footprint_config.py`). The model owns the contact c (belly centre
-on the paper, cleared while lifted), the deflection u (unit, from the handle axis towards the contact and the tip,
-kept across lifts), the press level p ∈ [0, 1], the last pressed handle xy and the handle yaw. Per update with handle
-xy h and depth d, lag r = lag_touch + k_lag · d:
+`DraggedFootprintModel(config, max_depth, substep_dt, ferrule_length)` (`ur3_draw/brush/dragged_footprint.py`),
+parameters `DraggedFootprintConfig` (`ur3_draw/config/dragged_footprint_config.py`), `ferrule_length` the distance from
+the tip site back along the axis to the ferrule (`BrushConfig.tuft_length`). The model owns the contact c (belly
+centre on the paper, cleared while lifted), the deflection u (unit, from the handle axis towards the contact and the
+tip, kept across lifts), the press level p ∈ [0, 1], the last pressed handle xy (the anchor, paragraph Lean), the
+handle yaw and the lean. Per update with handle xy h and depth d, lag r = lag_touch + k_lag · d (the steps for a
+vertical handle; paragraph Lean for a leaned one):
 
 1. lift (d ≤ 0): no footprint; c is cleared, p = 0, u is kept.
 2. touch-down (first d > 0 after a lift or `reset`): c = h + r · u. The touch-down update grows p as a held handle
@@ -149,6 +174,21 @@ against the paper's friction. `BrushInk` passes the tool's simulated yaw to `set
 Runtime); the episode runner's IK turns the tool to `CanvasConfig.pen_yaw` + `BrushPlan.yaw` per row. The planners
 plan no twist (`BrushPlan.yaw` 0), so the yaw of their episodes stays within 0.03° of `pen_yaw` (Measurements →
 Handle twist from the plan to the ink).
+
+Lean (`set_lean(β, φ)`, given before every update; vertical after `reset`): the model follows the scene's geometry
+(section Brush in the scene → Lean). The contact pursues the anchor A = h + t d tan β, the axis at the paper plane, in
+place of h: touch-down at A + r · u, towing towards A, growth weights from the steps of A, compression with
+q = |c − A|, the twist about the last A, `handle_xy` = A. The deflection is taken from the ferrule's xy
+F = h + t · ferrule_length · sin β through the contact, u = (c − F) / |c − F|, after every pressed update (touch-down
+included): the hair leaves the handle along its axis. This is the lean anchor of `docs/brush_reference_evidence.md`
+(Mechanisms that need a tilted handle), A = F + o with o = −t k_o tan β, with its h at the ferrule and k_o =
+ferrule_length · cos β − d the ferrule's height above the paper, from the scene's tuft geometry (not a fitted
+constant). In steady drag along m the contact trails A by r, and u lies at atan2(o⊥, r + o∥) from −m (o∥ along −m):
+a sideways lean turns the tip away from the lean side and widens the band, a lean along the motion (top forward)
+keeps it trailing, and a lean against the motion with k_o tan β > r puts the contact ahead of the ferrule, so u points
+forward and the tip leads the contact. At the evidence's posture (sideways lean 20–26°, d 8 mm, W = 8 mm)
+k_o tan β = 7.35–9.25 mm, 0.92–1.16 W, against the 十 竖's contact about 1 W beside the ferrule. With β = 0, A = F = h
+and the model runs the operations of the vertical handle, bit for bit (Measurements → Handle lean).
 
 `swept_width(d, h, u)` = ρ₀ + max(ρ₀, k_tip · d · |u · n|) with ρ₀ = k_width · d (p = 0, no compression). In
 `BrushInk` a touch-down or a lift happens at a row boundary (the sub-steps of a row that starts or ends lifted are
@@ -345,19 +385,23 @@ end, so a blob of radius 1.5 W reads below 3.
   `count()`, `coverage(pressed_targets_xy)`, `record() → InkRecord`. `InkChange.kinematics` asks for `mj_kinematics`;
   `InkChange.texture_id` asks for `CameraRenderer.upload_texture`. `UR3DrawingEnv` and `EpisodeRunner` take an
   `InkModel`. `InkPool` (pen) implements it with its previous behaviour.
-- `BrushInk(model, texture_id, tuft_geom_id, canvas, frame, config)`, per `update` with the post-step tip and its
-  yaw ψ (`UR3DrawingEnv.tool_yaw`, the tip site's yaw in (−π, π]; `PlanInkReplay`: pen_yaw + `BrushPlan.yaw`):
+- `BrushInk(model, texture_id, tuft_geom_id, canvas, frame, config)`, per `update(tip_world, tip_yaw, tip_lean,
+  tip_lean_azimuth)` with the post-step tip, its yaw ψ and its lean β towards φ (`UR3DrawingEnv`: in an episode
+  without a commanded lean `tool_yaw`, the tip site's yaw in (−π, π], and lean 0; in a leaned episode the twist, lean
+  and azimuth of `tool_orientation`; `PlanInkReplay`: pen_yaw + `BrushPlan.yaw` and lean 0, the defaults):
   1. 8 sub-steps from the previous step's tip (one for the first update after `reset`). The tip xy is interpolated.
      The depth is interpolated while pressed at both ends; otherwise the sub-steps before the last have depth 0 and
      the last has the step's depth. The yaw is interpolated over the change wrapped to [−π, π]:
-     ψ_prev + a · remainder(ψ − ψ_prev, 2π), a = k / 8.
-  2. Per sub-step the footprint model's `set_yaw` (the first call after `reset` sets the model's reference) and
-     `advance` (`build_footprint_model(config, INK_SUBSTEP_DT)`, section Footprint model); each footprint is stamped
-     into the `PaperRaster`.
+     ψ_prev + a · remainder(ψ − ψ_prev, 2π), a = k / 8. The lean is interpolated as the vector β (cos φ, sin φ), so a
+     lean through vertical has no azimuth jump and a vertical tool at both ends stays exactly vertical.
+  2. Per sub-step the footprint model's `set_yaw` (the first call after `reset` sets the model's reference),
+     `set_lean` and `advance` (`build_footprint_model(config, INK_SUBSTEP_DT)`, section Footprint model); each
+     footprint is stamped into the `PaperRaster`.
   3. The texels over the stamped bounding box are written into `model.tex_data`; `texture_id` is returned.
-  4. Tuft visual from the step's depth d (clipped to `max_depth`): the visible length is L − d and the radius grows by
-     √(L / (L − d)) (constant ellipsoid volume). The centre moves d / 2 towards the ferrule, so the tuft ends at the
-     paper top. The geom's `geom_size` and `geom_pos` change and `kinematics` is returned.
+  4. Tuft visual from the step's depth d (clipped to `max_depth`) along the axis, a = d / cos β: the visible length is
+     L − a and the radius grows by √(L / (L − a)) (constant ellipsoid volume). The centre moves a / 2 towards the
+     ferrule, so the tuft ends at the paper top. The geom's `geom_size` and `geom_pos` change and `kinematics` is
+     returned.
   5. Recorded: press depth after the step (0 in the air), the last footprint's bristle direction ((0, 0) in the air),
      its belly radius (0 in the air) and ψ as given.
   `count()` counts the updates that stamped a footprint. `footprint()` is the footprint of the latest update's last
@@ -376,8 +420,13 @@ Brush episodes carry the pen episode keys, without `arrays/ink_dots_xyz`, plus:
 | `arrays/bristle_dir` | (T, 2) float64 | world unit vector while pressed, (0, 0) in the air |
 | `arrays/footprint_radius` | (T,) float64 | m, belly radius, 0 in the air |
 | `arrays/paper_mask` | (1188, 840) uint8 | final raster, rows along world +x, uncompressed (1.0 MB) |
-| `arrays/yaw` | (T,) float64 | rad, the tool yaw after each step as given to the ink (`UR3DrawingEnv.tool_yaw`) |
+| `arrays/yaw` | (T,) float64 | rad, the tool yaw after each step as given to the ink (`UR3DrawingEnv.tool_yaw`; in a leaned episode the twist of `UR3DrawingEnv.tool_orientation`) |
+| `arrays/lean_planned`, `arrays/lean_azimuth_planned` | (T,) float64 | rad, leaned episodes only: the commanded lean and azimuth of each row (`EpisodeRunner.run`) |
+| `arrays/lean`, `arrays/lean_azimuth` | (T,) float64 | rad, leaned episodes only: the lean and azimuth after each step as given to the ink (`UR3DrawingEnv.tool_orientation`; 0 on rows of segments before the first leaned one) |
 | `obs/ink_count` | (T,) int32 | inking updates before row t |
+
+An episode is leaned when a row has a non-zero commanded lean; the other episodes carry no lean arrays and are
+written as before the lean existed.
 
 The canonical file's robot is `ur3_ag105145_brush` and its `generation` attribute is
 `{"tool": "brush", "brush": <brush record>}` (`UR3CanonicalOutput.brush_record`: the `BrushConfig` fields, `dragged`
@@ -408,6 +457,7 @@ class FootprintModel(Protocol):
     def advance(self, tip_xy: np.ndarray, depth: float) -> BrushFootprint | None: ...  # None when depth <= 0
     def swept_width(self, depth: float, heading: np.ndarray, bristle_dir: np.ndarray) -> float: ...
     def set_yaw(self, yaw: float) -> None: ...  # absolute handle yaw about world z (rad); kinematic model: no-op
+    def set_lean(self, lean: float, lean_azimuth: float) -> None: ...  # rad, [0, pi / 2); kinematic model: no-op
 
 # ur3_draw/brush/footprint_model.py
 class BrushFootprintModel(FootprintModel):
@@ -415,7 +465,8 @@ class BrushFootprintModel(FootprintModel):
 
 # ur3_draw/brush/dragged_footprint.py
 class DraggedFootprintModel(FootprintModel):
-    def __init__(self, config: DraggedFootprintConfig, max_depth: float, substep_dt: float) -> None: ...
+    def __init__(self, config: DraggedFootprintConfig, max_depth: float, substep_dt: float,
+                 ferrule_length: float) -> None: ...
 
 # ur3_draw/brush/footprint_factory.py
 def build_footprint_model(config: BrushConfig, substep_dt: float) -> FootprintModel: ...
@@ -444,7 +495,8 @@ INK_SUBSTEP_DT: float  # 1 / (CONTROL_FREQ * INK_SUBSTEPS) s, the substep_dt of 
 class BrushInk:  # InkModel
     def __init__(self, model: mujoco.MjModel, texture_id: int, tuft_geom_id: int, canvas: CanvasConfig,
                  frame: PainterFrame, config: BrushConfig) -> None: ...  # build_footprint_model(config, INK_SUBSTEP_DT)
-    def update(self, tip_world: np.ndarray, tip_yaw: float) -> InkChange: ...  # tip (3,) m, yaw rad about world z
+    def update(self, tip_world: np.ndarray, tip_yaw: float, tip_lean: float = 0.0,
+               tip_lean_azimuth: float = 0.0) -> InkChange: ...  # tip (3,) m, yaw rad about world z, lean, azimuth rad
     def footprint(self) -> BrushFootprint | None: ...  # last sub-step's footprint of the latest update
 ```
 
@@ -452,10 +504,10 @@ class BrushInk:  # InkModel
 `UR3CanonicalOutput` are listed in `docs/ur3_generator.md`.
 
 State ownership: `BrushFootprintModel` owns the bristle direction and the last tip xy. `DraggedFootprintModel` owns
-the contact, the deflection, the press level, the last pressed handle xy and the handle yaw. `build_footprint_model`
+the contact, the deflection, the press level, the last pressed anchor, the handle yaw and the lean. `build_footprint_model`
 alone maps a `BrushConfig` to a model. `PaperRaster` owns the mask.
-`BrushInk` owns its footprint model, the paper texture's `model.tex_data`, the tuft's `geom_size` and `geom_pos`, and
-the step records (depth, bristle direction, belly radius, yaw).
+`BrushInk` owns its footprint model, the paper texture's `model.tex_data`, the tuft's `geom_size` and `geom_pos`, the
+previous update's lean and the step records (depth, bristle direction, belly radius, yaw).
 
 ## Measurements
 
@@ -608,6 +660,92 @@ inked (coverage 0). Brush episodes need planned depths below the paper.
   displacement 2.6e−14 m.
 - One worker: 541 steps/s in the episode loop and 432 MiB of GPU memory. The pen baseline run of the same three SVGs
   gave 370 steps/s and 426 MiB; its pool held 2,332 dots, at different machine load.
+
+### Handle lean
+
+Measured on 2026-11-24 with `configs/brush_dragged.json` (raw output `runs/brush/tilt/`, scripts in its `scripts/`).
+
+Lean 0 against master (`49a23c2`, a `git archive` copy run beside the lean code; `lean0/`):
+
+| Run | Compared | Result |
+|---|---|---|
+| `probe_footprint.py --sweep`, `brush.json` and `brush_dragged.json` | `measurements.csv`, `sweep.csv`, `summary.md`, 42 PNGs | byte-equal |
+| `write_glyphs.py --replay-only`: 永我心天风大 × LXGW WenKai, `makemeahanzi` × 7 / 15 cm, dragged, direction, `ends`, contact path (24 episodes); LXGW WenKai 7 cm, kinematic, naive, `none` (6) | `samples.npz`, `ends.npz`, `failures.json`; `episodes.jsonl` | byte-equal; equal except the timing fields |
+| `write_glyphs.py` on the arm: 永 (LXGW WenKai, 7 cm, dragged, direction, `ends`, contact path, 527 rows); 永我 (kinematic, naive, `none`, 1,072 rows) | canonical files: every dataset (camera images included) and every attribute; `samples.npz`, `rows.npz`, `ends.npz` | 20 and 40 datasets, 0 differences; byte-equal |
+| `write_sketches.py --replay-only` still_life_012 (pencil) | replay and target PNGs; `episodes.jsonl` | byte-equal; equal except the timing fields |
+| `check_brush.py episodes` (pen and brush episodes through `TimedInk`) | 12 frames; `episodes.json` | byte-equal; equal except its 128 timing and device-memory fields |
+
+On the arm the executed tool leans by up to 0.056° on the pressed rows of a vertical command (the probe below at lean
+0); an episode without a commanded lean gives the ink lean 0, not this executed tilt.
+
+Probe (`probe_lean.py`): straight strokes of 60 mm at 2 mm per row through the canvas centre, 横 along painter +y
+(the writer's right) and 竖 along painter +x (down the page), primed by a 40 mm stroke of the same heading, plunged at
+1 mm per row and held 2 rows; lean 0 / 10 / 20 / 30° along the stroke (the top leaning forward), against it, across
+it (竖: to the writer's right; 横: down the page) and to the writer's lower right (φ 45°, the posture of the IJCAI18
+videos); d 8 and 4 mm (W = d). Steady values over 30–50 mm of travel; δ is the trail deviation of
+`docs/brush_reference_evidence.md` (signed from −m, counter-clockwise in the writer's frame: a 竖 tip to the writer's
+left positive, a 横 tip up the page negative), "side" offsets carry δ's sign. Ink alone (ideal tracking, `probe/ink/`),
+竖, d 8 / 4 mm:
+
+| Lean (°) | Azimuth | δ steady (°) | atan2(o⊥, r + o∥) (°) | δ at entry (°) | contact − ferrule: behind (mm) | side (mm) | side / W | contact − tip site: side (mm) | width / W |
+|---|---|---|---|---|---|---|---|---|---|
+| 0 | — | 0.0 / 0.0 | 0.0 / 0.0 | +0.1 / 0.0 | 6.30 / 3.90 | 0 / 0 | 0 / 0 | 0 / 0 | 1.02 / 1.04 |
+| 10 | along | 0.0 / 0.0 | 0.0 / 0.0 | 0.0 / 0.0 | 10.10 / 8.40 | 0 / 0 | 0 / 0 | 0 / 0 | 1.02 / 1.04 |
+| 10 | against | 0.0 / 180 | 0.0 / 180 | 180 / 180 | 2.50 / −0.60 | 0 / 0 | 0 / 0 | 0 / 0 | 1.02 / 1.04 |
+| 10 | across | +31.2 / +49.1 | +31.1 / +49.1 | +82.9 / +83.0 | 6.30 / 3.90 | +3.82 / +4.50 | +0.48 / +1.13 | −1.39 / −0.70 | 1.02 / 1.24 |
+| 10 | lower right | +16.7 / +24.2 | +16.6 / +24.2 | +40.2 / +40.6 | 8.99 / 7.08 | +2.70 / +3.19 | +0.34 / +0.80 | −0.99 / −0.50 | 1.02 / 1.04 |
+| 20 | along | 0.0 / 0.0 | 0.0 / 0.0 | 0.0 / 0.0 | 13.65 / 12.70 | 0 / 0 | 0 / 0 | 0 / 0 | 1.02 / 1.04 |
+| 20 | against | 180 / 180 | 180 / 180 | 180 / 180 | −1.05 / −4.90 | 0 / 0 | 0 / 0 | 0 / 0 | 1.02 / 1.04 |
+| 20 | across | +49.5 / +66.1 | +49.4 / +66.1 | +88.0 / +87.9 | 6.30 / 3.90 | +7.38 / +8.81 | +0.92 / +2.20 | −2.88 / −1.45 | 1.20 / 1.34 |
+| 20 | lower right | +24.4 / +31.6 | +24.3 / +31.6 | +43.0 / +43.3 | 11.50 / 10.13 | +5.21 / +6.23 | +0.65 / +1.56 | −2.04 / −1.03 | 1.02 / 1.04 |
+| 30 | along | 0.0 / 0.0 | 0.0 / 0.0 | 0.0 / 0.0 | 16.68 / 16.59 | 0 / 0 | 0 / 0 | 0 / 0 | 1.02 / 1.04 |
+| 30 | against | 180 / 180 | 180 / 180 | 180 / 180 | −4.08 / −8.79 | 0 / 0 | 0 / 0 | 0 / 0 | 1.02 / 1.04 |
+| 30 | across | +58.8 / +72.9 | +58.7 / +72.9 | +89.3 / +89.0 | 6.30 / 3.90 | +10.42 / +12.69 | +1.30 / +3.17 | −4.58 / −2.31 | 1.27 / 1.36 |
+| 30 | lower right | +28.3 / +34.9 | +28.3 / +34.9 | +43.9 / +44.0 | 13.64 / 12.87 | +7.36 / +8.97 | +0.92 / +2.24 | −3.25 / −1.63 | 1.02 / 1.10 |
+
+- 横 gives the same values with δ and the side offsets of the opposite sign (largest difference 0.1); the model has no
+  preferred direction besides the lean.
+- The steady deviation is the pursuit of the anchor seen from the ferrule: δ equals atan2(o⊥, r + o∥) within 0.1°, and
+  falls with depth as r grows (across 20°: 66° at 4 mm, 49° at 8 mm). The contact itself trails the anchor along −m:
+  against the tip-site path it lies d tan β towards the lean (side −1.39 / −2.88 / −4.58 mm at d 8 mm), and the ink
+  band's centre moves with it (−1.45 / −2.20 / −3.45 mm).
+- Across the stroke the tip turns away from the lean and the band widens where the tip's sideways reach exceeds the
+  belly (k_tip d |sin δ| > k_width d): 1.20–1.36 W from 20° on, 1.24 W at 10° and 4 mm; along, against and lower right
+  the width stays within 0.08 W of the vertical handle's.
+- At touch-down the deflection turns to −t: δ at entry 83–89° across, 40–44° to the lower right (the tip points away
+  from the lean before travel; evidence: 竖 entry tips +45 to +58° at touch-down, +6 to +24° once pressed; 横 entry
+  tips −13 to −31°).
+- Against the motion the contact runs ahead of the ferrule once k_o tan β exceeds the lag (10° at 4 mm, 20° at 8 mm):
+  u flips forward (δ 180°) and the tip leads the contact; the heads turn round and the tails pointed
+  (`probe/ink/strokes_d8.png`).
+- Evidence (the 十 竖, contact about 1 W to the writer's left of the ferrule at a sideways lean of 20–26°): across 20°
+  at 8 mm gives 0.92 W, 30° 1.30 W; the lower-right lean of 30° (sideways part 22°) 0.92 W. At 4 mm the ferrule stands
+  higher over a narrower stroke: 2.20 W at 20°.
+
+On the arm (`probe/arm/`, the same cases through `EpisodeRunner` with constant lean arrays, one row per segment to read
+the footprint; 13.6 s for 52 episodes on the GPU): 46 of 52 cases converge on every row and reproduce the ink-alone
+values within 0.42° (δ), 0.03 mm (contact offsets), 0.06 W (width) and 0.13 mm (band centre); δ at entry within 2.8°.
+Their pen-down tip error is 2.71–3.09 mm (vertical: 2.71–2.99 mm), the executed lean is within 0.05° of the command
+and its azimuth within 0.31° on the pressed rows; no contacts. The 6 others are the poses outside the reachable set
+(`docs/ur3_kinematics.md` → Reachability with lean): 30° with φ 0° (竖 along: 39–42 rows not converged, the elbow
+straightened to 0° bend; 横 across: 7 rows at the lift height, elbow bend 0°) and with φ 180° (竖 against: 71–79 rows,
+tip error 97–103 mm, the arm does not reach the paper).
+
+Constant lean through `write_glyphs.py` (`cli/`: 永我心天风大, LXGW WenKai, 7 cm, dragged, direction, `ends`, contact
+path, lean to the lower right, φ 45°), and the ink alone with the plans' tips (`replay_lean.py`, `probe/replay_lean.md`):
+
+| Lean (°) | Arm IoU, mean (per glyph) | Arm tip error, pen-down mean (mm) | Ink alone, tips at the plan | Ink alone, anchor on the plan (tips moved by −t d tan β) |
+|---|---|---|---|---|
+| 0 | 0.877 (0.831–0.915) | 1.73 | 0.913 | — |
+| 10 | 0.818 (0.810–0.823) | 1.73 | 0.821 | 0.902 |
+| 20 | 0.704 (0.681–0.735) | 1.73 | 0.698 | 0.887 |
+| 30 | — | — | 0.566 | 0.879 |
+
+The plans place the tip site; leaned, the ink lands d tan β towards the lean, which costs most of the IoU. Moving each
+pressed tip by −t d tan β (the axis meeting the paper on the plan) recovers 0.902 / 0.887 / 0.879; the rest is the
+deflection taken from the ferrule. The leaned arm runs have no IK failures or contacts (min elbow bend 49.5° at 20°),
+`arrays/lean` stays within 19.965–20.025° and its azimuth within 44.91–45.11°, the twist within 0.023° of
+`yaw_planned`, and `brush_episode_video.py` rebuilds the 20° 永 from the stored tips, yaw and lean with 0 differing px.
 
 ## Brush planning
 
@@ -1003,7 +1141,11 @@ technique options `--contact-depth`, `--press-step`, `--reverse-length`, `--head
 `ContactPathSettings.default()`). `--touch-dwell`, `--landing-dwell`, `--bend-dwell`, `--bend-angle-deg`,
 `--bend-window` and `--bend-spacing` set the arm-lag rows (section Arm lag; the slower step through bends and the
 touch-down hold by default, none with `--arm-lag off`). `--command-delay N` runs the arm with a
-command delay of N control steps (`docs/ur3_generator.md` → Command delay, default 0).
+command delay of N control steps (`docs/ur3_generator.md` → Command delay, default 0). `--lean-deg B
+--lean-azimuth-deg A` (default 0, 0) lean the handle by B° towards the painter azimuth A° on every row of every arm
+episode (`ConstantLeanRunner` in the script, which hands `EpisodeRunner.run` constant lean arrays): the episodes are
+leaned (their lean arrays, and `lean`, `lean_azimuth` in `rows.npz`). The replay keeps the handle vertical, so a lean
+is refused with `--replay-only` and a leaned run's replay measures are those of the vertical handle.
 `--cache-dir` reads registered glyphs through the registration cache. Each episode carries the brush episode keys
 plus `arrays/press_depth_planned` (T,), `arrays/yaw_planned` (T,) (rad about world z, pen_yaw + `BrushPlan.yaw`)
 and `arrays/stroke_index` (T,), and the attributes `char`, `font`,
@@ -3641,3 +3783,26 @@ CODE=$CODE bash $B/scripts/run_identity_write.sh
 The touch-depth variant of the hold (rows `touch/T<N>/`, `next3_touch_T<N>_r0`) is
 `$B/scripts/touch_depth_variant.patch` applied to `ur3_draw/brush_planning/target_builder.py` of a snapshot, run with
 `run_touch.sh N ...`.
+
+Handle lean (Measurements → Handle lean; `MASTER` a `git archive 49a23c2` copy and `CODE` a frozen copy of the code
+under test, each with `data` and `third_party` linked to the main checkout; the arm scripts take the GPU lock of
+`PROJECT.md`):
+
+```bash
+T=runs/brush/tilt
+G=data/generated/ur3
+bash $T/scripts/lean0_cpu.sh master $MASTER; bash $T/scripts/lean0_cpu.sh w $CODE      # then cmp the outputs
+bash $T/scripts/lean0_arm.sh master $MASTER; bash $T/scripts/lean0_arm.sh w $CODE
+(cd $MASTER && MUJOCO_GL=egl PYTHONPATH=. $OLDPWD/.venv/bin/python scripts/check_brush.py episodes \
+    --out $OLDPWD/$T/lean0/check_brush_master)      # and from $CODE into check_brush_w, under the GPU lock
+.venv/bin/python $T/scripts/compare_canonical.py $G/tilt_lean0/yong_dragged_master.canonical.h5 \
+    $G/tilt_lean0/yong_dragged_w.canonical.h5
+.venv/bin/python $T/scripts/compare_canonical.py $G/tilt_lean0/yongwo_kin_master.canonical.h5 \
+    $G/tilt_lean0/yongwo_kin_w.canonical.h5
+PYTHONPATH=$CODE .venv/bin/python $T/scripts/probe_lean.py --mode ink --out $T/probe/ink   # code root: PYTHONPATH
+cp $T/scripts/probe_lean.py $CODE/probe_lean_frozen.py && bash $T/scripts/probe_arm.sh $CODE $PWD/$T/probe/arm
+for b in 0 10 20; do bash $T/scripts/cli_arm.sh $CODE $b 45; done
+PYTHONPATH=$CODE .venv/bin/python $T/scripts/replay_lean.py $T/probe/replay_lean.md
+PYTHONPATH=$CODE .venv/bin/python scripts/brush_episode_video.py $G/tilt_cli/lean20_az45.canonical.h5 ep_0 \
+    "yong lean 20" $T/cli/yong_lean20.mp4
+```

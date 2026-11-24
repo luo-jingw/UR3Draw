@@ -2,10 +2,13 @@
 `PencilInk` (pencil).
 
 `UR3DrawingEnv` calls `reset` after it resets the `MjData` (an `mj_forward` follows) and `update` with the post-step
-tip-site position and yaw after each control step. The tip yaw is the rotation of the tool about world z (rad): the
-angle of the tip site's y axis in world xy, the convention of `PenIK.pen_down_quat` and `CanvasConfig.pen_yaw`. The
-returned `InkChange` says what the caller does before the next rendering: `mj_kinematics` when the ink changed geom
-poses, `CameraRenderer.upload_texture` when it changed a texture.
+tip-site position, yaw and lean after each control step. The tip yaw is the rotation of the tool about world z (rad):
+the angle of the tip site's y axis in world xy, the convention of `PenIK.pen_down_quat` and `CanvasConfig.pen_yaw`
+(for a leaned tool the twist of `ToolOrientation`, `ur3_draw/kinematics/tool_orientation.py`). The tip lean and its
+azimuth (rad) are those of `ToolOrientation`: the tool axis from vertical, and the world-xy direction towards which
+the tool's top leans; 0 and 0 (the defaults) are the vertical tool. The returned `InkChange` says what the caller does
+before the next rendering: `mj_kinematics` when the ink changed geom poses, `CameraRenderer.upload_texture` when it
+changed a texture.
 """
 
 from dataclasses import dataclass
@@ -36,8 +39,10 @@ class InkRecord:
 class InkModel(Protocol):
     def reset(self) -> InkChange: ...
 
-    def update(self, tip_world: np.ndarray, tip_yaw: float) -> InkChange:
-        """The tip site's world position (3,) m and its yaw about world z (rad) after a control step."""
+    def update(self, tip_world: np.ndarray, tip_yaw: float, tip_lean: float = 0.0,
+               tip_lean_azimuth: float = 0.0) -> InkChange:
+        """The tip site's world position (3,) m, its yaw about world z (rad), its lean from vertical (rad) and the
+        lean's azimuth (rad) after a control step; the default lean is the vertical tool."""
         ...
 
     def count(self) -> int:

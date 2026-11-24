@@ -232,8 +232,17 @@ What a new contributor must read or know before making the first change.
     existed, so episodes written up to `cbde9db` replay bit for bit. The Phase 4 dragged parameters are
     `git show cbde9db:configs/brush_dragged.json`.
   - Handle twist: `BrushPlan.yaw` (rad offset from `pen_yaw`, zeros from every current planner),
-    `EpisodeRunner.run(sequence, index, yaw_offset)` and `InkModel.update(tip_world, tip_yaw)` are the current
-    signatures; `BrushInk` calls `FootprintModel.set_yaw` with the executed tool yaw before every sub-step. Brush
+    `EpisodeRunner.run(sequence, index, yaw_offset, lean=None, lean_azimuth=None)` and
+    `InkModel.update(tip_world, tip_yaw, tip_lean=0.0, tip_lean_azimuth=0.0)` are the current signatures; `BrushInk`
+    calls `FootprintModel.set_yaw` with the executed tool yaw and `FootprintModel.set_lean` before every sub-step.
+  - Handle lean (`docs/ur3_brush.md` → Brush in the scene → Lean): the per-row lean β and azimuth φ (rad; the
+    direction in painter xy towards which the handle's top leans, from +x towards +y; β = 0 vertical) are
+    `ToolOrientation` (`ur3_draw/kinematics/tool_orientation.py`). Only an episode with a non-zero commanded lean
+    gives the ink the simulated lean and records lean arrays, so episodes without one are bitwise those of `49a23c2`.
+    `write_glyphs.py --lean-deg B --lean-azimuth-deg A` leans a whole arm run; the ideal-tracking replay
+    (`PlanInkReplay`) passes no lean. Scratch tools of the lean measurements: `runs/brush/tilt/scripts/` (arm
+    scripts take the GPU lock); `scripts/scan_lean_reachability.py` takes about 10 s for 49 orientations × 609
+    points with 14 processes (CPU only). Brush
     episodes from `c0df3f7` on carry `arrays/yaw` (executed), glyph episodes `arrays/yaw_planned`, `rows.npz` both
     columns; older files are read with `pen_yaw` on every row.
   - A yaw offset turns only wrist_3, by minus the offset; ±90° keeps the whole 15 cm box reachable with unchanged

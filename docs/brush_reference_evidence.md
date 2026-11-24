@@ -135,11 +135,12 @@ stroke.
 | Deflection kept across lifts | kept unchanged, without decay: the hysteresis persists across repeats and depends on wetness (KAR24, no rate); WANG20 resets the tip only by an ink-stone routine; no source measures a decay over air travel or time | KAR24, WANG20 |
 | Entry direction from the approach path | not a footprint-model mechanism: the contact lands along the kept deflection and then pursues the handle, so the planner sets the entry direction through the approach and back-moves | IJCAI18 videos (toes follow the approach); GUO25 逆锋入笔 |
 | Twist | `set_yaw`: a yaw change Δψ rotates a pressed contact about the handle axis by twist_gain · Δψ and the deflection kept in the air by Δψ; the pursuit then pulls a twisted contact back towards trailing over about one lag of travel. `BrushInk` passes the tool's simulated yaw and the IK turns the tool by `BrushPlan.yaw`; the planners plan no twist yet, so episodes stay within 0.03° of `CanvasConfig.pen_yaw` | LO06 (gain about 1); GUO25 (assumption); CS25, WM21 (practice) |
+| Lean | `set_lean`: the contact pursues the anchor where the leaned axis meets the paper, A = F − t k_o tan β with F the ferrule's xy and k_o its height above the paper from the scene's tuft geometry, and the deflection runs from F through the contact; steady deviation atan2(o⊥, r + o∥), 0.92 W beside the ferrule for a sideways lean of 20° at d 8 mm (`docs/ur3_brush.md` → Measurements → Handle lean). The IK leans the tool per row (`ToolOrientation`); the planners plan no lean yet | Mechanisms that need a tilted handle (below) |
 
 ### Mechanisms that need a tilted handle
 
-The scene holds the handle vertical along the gripper approach axis, and the dragged model has no handle tilt. The
-evidence for a lean, recorded for a scope decision:
+The scene leans the handle per row and the dragged model pursues the lean anchor below (`docs/ur3_brush.md` →
+Dragged-contact model, Lean). The evidence for a lean:
 - the hair continues the handle axis, so leaning the top towards t̂ moves the contact and the tip towards −t̂: in the
   十 竖 the contact lies about 1 W to the left of the ferrule at a sideways lean of at least 20–26°, and entry tips
   point to −t̂ (measured here); static presses at tilts of 0–10° change the tip length as a function of the tilt
@@ -151,8 +152,9 @@ evidence for a lean, recorded for a scope decision:
   vertical, k_o about the ferrule height above the contact); the steady trail then deviates by atan2(o⊥, r + o∥), so a
   fixed lean gives 横 and 竖 different 侧锋 and the deviation falls as r(d) grows with depth. The 十 竖 gives
   k_o tan β ≈ 1 W (derived); k_o and the azimuth of the lean are not measured;
-- it needs either a tilted handle in the scene (tuft geometry and IK pose) or a virtual lean in the footprint model
-  without a counterpart in the scene.
+- the model takes the tilted handle of the scene (tuft geometry and IK pose): h at the ferrule and k_o the ferrule's
+  height above the paper, 0.03 cos β − d for the scene's tuft, which gives k_o tan β = 0.92–1.16 W at 20–26° and
+  d 8 mm (W = 8 mm).
 
 ## Model behaviour against the evidence
 
