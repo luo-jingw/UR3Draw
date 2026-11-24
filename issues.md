@@ -1760,13 +1760,11 @@ bends).
 
 ## Next Experiment
 
-Rounds judged by the arm's ink close most of the rest: with the slower step through bends, three arm-judged rounds
-reach arm IoU 0.907 (automatic correction) and 0.912 (agent) against 0.839 for the best replay-judged round
-(`docs/ur3_brush.md` → Rounds judged by the arm). Still wrong in every run: the outer feet of the hooks (永 2, 我 3,
-我 5, 风 2) and the outer corner of 心's 卧钩, excess ink outside hook corners, and 永's 横撇 cutting its outer
-corner. Next: the hook foot in the planner (missing in replay too); a local corner edit in the record. A stroke program reaches the foot: on 永 2 a turning point at the foot, held one row, lifted in
-place to 2 mm and then turned, gives foot-disc IoU 0.80 against 0.17–0.25 and arm IoU 0.812 against 0.805–0.810
-(`docs/ur3_brush.md` → Stroke programs); 我 3, 我 5, 风 2 and 心 2 are not tried yet.
+Stroke programs written by the agent and judged by the arm reach arm IoU 0.930 over 永我心天风大 (0.846 at round 0,
+0.912 for the record-based agent): turning points at the hook feet (held one row, lifted in place to about 3.3 mm,
+then turned) write the feet, foot disc 0.81 against 0.19–0.20 for the records (`docs/ur3_brush.md` → Agent rounds
+with stroke programs). Still wrong after three rounds: the hook bases of 我 5 and 风 2 (tail 0.70, feet 0.76–0.80), the
+永 3 横撇 corner (missing and excess alternate), and 永 4's head (0.67).
 
 ## Resolution
 
@@ -1987,8 +1985,10 @@ The real tuft resists running ahead of the ferrule; the anchor form holds for le
 
 ## Next Experiment
 
-Bound the anchor's lead by the lag in the model, or restrict leans against the motion in the programs; compare with
-any brush-tilt footage in the references.
+The compiler now compensates the lean anchor for contact keypoints (constant 10 / 15° lean: arm IoU 0.840 / 0.831
+against 0.846 vertical, 0.809 / 0.766 uncompensated). In the agent rounds a lean at corners (top towards the outer
+side, up to 8°) gave no measurable gain and added outer-edge excess in replay; the executed lean lags ramps by up to
+3°. Next: bound the anchor's lead by the lag, and test leans on 侧锋 strokes rather than corners.
 
 ## Resolution
 

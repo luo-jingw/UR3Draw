@@ -1151,3 +1151,35 @@ Footprint shapes against lean from the references; probe strokes before and afte
 
 Agent stroke programs use leans above 10° and their widths disagree with the targets.
 
+# OPT-040
+
+Status: proposed
+
+Area: brush planner rules from the agent's stroke programs (`ur3_draw/brush_planning/`)
+
+## Observation
+
+Three edits worked across characters in the program rounds: a hook-foot turning point held one row, lifted in place to
+about 3.3 mm and turned (foot disc 0.15 → 0.81); a lift in place before a corner turn (永 2 corner missing / excess
+171 / 58 → 43 / 35 px); a hidden-entry back-move that ends about one tip reach inside the head at shallow depth (天 1, 大
+1 head disc 0.61 / 0.64 → 0.89 / 0.89). The table corrections of depth and position were applied to the keypoints by
+hand with chosen gains. Slower steps per stretch were not tried.
+
+## Opportunity
+
+Planner rules that write these moves by default; an automatic correction that maps the station table onto program
+keypoints; selective slower steps in programs.
+
+## Expected Mechanism
+
+Hypothesis: the rules give most of the agent's gain without an agent; the agent then works on what the rules miss.
+
+## Required Evidence
+
+Round 0 with the rules on 永我心天风大 and other characters against the agent's round 3; the mapped correction's rounds
+against the agent's.
+
+## Promotion Condition
+
+Stroke programs become the default brush path, or more characters are to be written.
+

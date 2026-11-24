@@ -1,6 +1,6 @@
 # Plan
 
-Plan Status: approved
+Plan Status: completed
 
 # Problem
 
@@ -146,7 +146,7 @@ tip error with lean.
 
 ## Phase 3
 
-Phase Status: active
+Phase Status: completed
 
 Round: 2
 
@@ -184,7 +184,7 @@ rounds; per-stroke decisions recorded.
 
 ## Phase 4
 
-Phase Status: pending
+Phase Status: completed
 
 Round: 3
 
