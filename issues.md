@@ -1764,7 +1764,9 @@ Rounds judged by the arm's ink close most of the rest: with the slower step thro
 reach arm IoU 0.907 (automatic correction) and 0.912 (agent) against 0.839 for the best replay-judged round
 (`docs/ur3_brush.md` → Rounds judged by the arm). Still wrong in every run: the outer feet of the hooks (永 2, 我 3,
 我 5, 风 2) and the outer corner of 心's 卧钩, excess ink outside hook corners, and 永's 横撇 cutting its outer
-corner. Next: the hook foot in the planner (missing in replay too); a local corner edit in the record.
+corner. Next: the hook foot in the planner (missing in replay too); a local corner edit in the record. A stroke program reaches the foot: on 永 2 a turning point at the foot, held one row, lifted in
+place to 2 mm and then turned, gives foot-disc IoU 0.80 against 0.17–0.25 and arm IoU 0.812 against 0.805–0.810
+(`docs/ur3_brush.md` → Stroke programs); 我 3, 我 5, 风 2 and 心 2 are not tried yet.
 
 ## Resolution
 
@@ -1987,6 +1989,37 @@ The real tuft resists running ahead of the ferrule; the anchor form holds for le
 
 Bound the anchor's lead by the lag in the model, or restrict leans against the motion in the programs; compare with
 any brush-tilt footage in the references.
+
+## Resolution
+
+# ISSUE-062
+
+Status: open
+
+Area: brush target rows (`ur3_draw/brush_planning/target_builder.py`)
+
+## Observation
+
+A head press can lift the brush: when the press sample's inverted depth is below `contact_depth`, the press depth
+head_factor × inverted depth lies under the 1 mm floor (Noto Serif SC 天 stroke 3 at 7 cm). The builder also swings a
+pressed corner's arc back at the sample's depth after the press (9 of 80 glyphs; a stroke program swings it at the
+press depth, 2–8 rows differ, replay IoU −0.007 to +0.002).
+
+## Impact
+
+Rare missing heads; programs and today's rows differ at pressed corners.
+
+## Evidence
+
+`runs/brush/program/` (`macro/`, Phase 1 of the stroke-program plan).
+
+## Hypotheses
+
+The press depth should be at least the floor; the arc should swing at the depth reached.
+
+## Next Experiment
+
+Clamp the press to the floor and swing at the reached depth; measure the glyphs affected.
 
 ## Resolution
 

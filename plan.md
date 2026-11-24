@@ -81,7 +81,7 @@ Per phase.
 
 ## Phase 1
 
-Phase Status: active
+Phase Status: completed
 
 Round: 1
 
@@ -146,7 +146,7 @@ tip error with lean.
 
 ## Phase 3
 
-Phase Status: pending
+Phase Status: active
 
 Round: 2
 
@@ -157,6 +157,9 @@ Wiring from Phase 2: the glyph episode passes the program's per-row lean and azi
 lean, lean_azimuth)`; the replay (`PlanInkReplay`) carries them to `ink.update(tip, yaw, lean, azimuth)`; the compiler
 places pressed tips at plan − t̂ d tan β (the leaned axis meets the paper on the plan). Leans within 15° anywhere in the
 15 cm box; above 20° avoid azimuths along painter ±x or return to vertical in the air.
+From Phase 1: programs start from a 0.05–0.1 mm simplified export (the 0.2 mm export loses 0.005–0.008 arm IoU); the
+contact-path compensation of programs uses the lag r(d) only and needs the lean anchor; `program_glyphs.py arm`
+refuses leans until wired.
 
 ### Files
 
