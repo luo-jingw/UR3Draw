@@ -670,13 +670,14 @@ soft IoU at 1 and 2 mm, the missing and excess shares and the dark-interior r an
 One run is one planner setting and one pencil; its jobs are the targets of `--target-set` (`--targets` selects names)
 times the optimisation choices `--optimize off`, `on` or `off,on`. The planner setting is `SketchSettings.default()`
 with the first `--levels` thresholds and the layers of those levels, every layer spacing `--layer-spacing`, the budget
-`--max-strokes`, `--max-mark-diameter`, the hatch gap spread `--gap-spread`, the layers' turns `--turns`, the
-direction zones `--direction-sigma`, `--direction-min-weight`, `--direction-bin`, `--background-deg`,
-`--min-zone-area` and the row spacing `--spacing`; the pencil is `configs/pencil.json` with
-`--tip-radius`. The optimiser is `OptimizerSettings.default()` with `min_gap` set to the planner's minimum gap and
-`builder_force` to the planner's force. Without `--replay-only` the run checks that the GPU has 12,288 + 512 MiB
-free, builds the pencil `DrawingRig` and writes `data/generated/ur3/<run>/<name>.canonical.h5`; with it, no arm and no
-canonical file. Observation files under `--obs-dir`:
+`--max-strokes`, `--max-mark-diameter`, the hatch gap spread `--gap-spread`, the layers' turns `--turns`, the direction
+zones `--direction-sigma`, `--direction-min-weight`, `--direction-bin`, `--background-deg`, `--min-zone-area` and the
+row spacing `--spacing`; the pencil is `configs/pencil.json` with `--tip-radius`; `--command-delay N` runs the arm with
+a command delay of N control steps (`docs/ur3_generator.md` → Command delay, default 0). The optimiser is
+`OptimizerSettings.default()` with `min_gap` set to the planner's minimum gap and `builder_force` to the planner's
+force. Without `--replay-only` the run checks that the GPU has 12,288 + 512 MiB free, builds the pencil `DrawingRig` and
+writes `data/generated/ur3/<run>/<name>.canonical.h5`; with it, no arm and no canonical file. Observation files under
+`--obs-dir`:
 
 - `episodes.jsonl`, one line per job: strokes (count, contours, hatch, spacing scale, dropped contours, drawn
   lengths, hatch length p10 / p50 / p90, mean hatch force, largest planned depth), rows and air rows, the target's

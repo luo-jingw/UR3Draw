@@ -5,17 +5,19 @@ left arm holds `left_home` (the teleoperation home); both grippers hold the tool
 
 - `reset(q_right)`: right-arm joints at `q_right`, left arm at `left_home`, zero velocities; both grippers' finger
   joints at the pen closure (`left_main_joint` at `gripper_pen_ctrl`, the other finger joints from the model's joint
-  equalities on it); the servo controls equal these joints; ink cleared (`InkModel.reset`); `mj_forward`; the ink's
-  texture uploaded when the reset returns one.
-- `step(q_target_right)`: the right arm's six servo controls, `substeps` physics steps, `mj_forward` so that sites,
-  cameras and contacts belong to the post-step state, `InkModel.update` with the post-step tool tip and its yaw
-  (`tool_yaw`), then `mj_kinematics` when the ink changed geom poses and `CameraRenderer.upload_texture` when it
-  changed a texture, so the next observation shows the ink.
+  equalities on it); the servo controls equal these joints; the command queue holds `command_delay` copies of
+  `q_right`; ink cleared (`InkModel.reset`); `mj_forward`; the ink's texture uploaded when the reset returns one.
+- `step(q_target_right)`: the command joins the end of the queue and the queue's oldest entry becomes the right arm's
+  six servo controls, so the command of step t takes effect at step t + `command_delay` and the first
+  `command_delay` steps keep the reset's setpoints (0: the command itself, at once); then `substeps` physics steps,
+  `mj_forward` so that sites, cameras and contacts belong to the post-step state, `InkModel.update` with the post-step
+  tool tip and its yaw (`tool_yaw`), then `mj_kinematics` when the ink changed geom poses and
+  `CameraRenderer.upload_texture` when it changed a texture, so the next observation shows the ink.
 - `tool_yaw()`: the yaw of the tool-tip site about world z in the current state, atan2 of its y axis's world y and x
   components, in (-pi, pi]: the convention of `PenIK.pen_down_quat` (site y along (cos yaw, sin yaw, 0)).
 - `observe()`: both camera images and the drawing arm's pinch site, tool tip (site `<arm>/pen_tip`) and the 14-D joint
   state.
-- `command(q_target_right)`: the 14-D command `step` applies.
+- `command(q_target_right)`: the 14-D command `step` receives (the joint targets as commanded, before the delay).
 - `arm_contacts()`: contacts of the right arm's collision geoms with the table top or the left arm's collision geoms in
   the post-step state.
 
@@ -25,6 +27,7 @@ by its upper control limit. The lookup's `left_main_joint` column is c times tha
 measured `left_main_joint` angle divided by the limit and the commanded closure is `gripper_pen_ctrl` divided by it.
 """
 
+from collections import deque
 from dataclasses import dataclass
 
 import mujoco
@@ -54,13 +57,18 @@ class StepObservation:
 
 class UR3DrawingEnv:
     def __init__(self, scene: DrawingScene, renderer: CameraRenderer, ink: InkModel, substeps: int,
-                 left_home: np.ndarray) -> None:
+                 left_home: np.ndarray, command_delay: int) -> None:
+        """`command_delay`: control steps from a right-arm joint command to its servo setpoint (>= 0)."""
+        if command_delay < 0:
+            raise ValueError(f"command_delay {command_delay}, expected >= 0")
         arm_scene = scene.arm_scene
         self._model = arm_scene.model
         self._data = mujoco.MjData(self._model)
         self._renderer = renderer
         self._ink = ink
         self._substeps = substeps
+        self._command_delay = command_delay
+        self._queue: deque[np.ndarray] = deque()
         self._left_home = np.array(left_home, dtype=float)
         self._left = arm_scene.left
         self._right = arm_scene.right
@@ -79,6 +87,7 @@ class UR3DrawingEnv:
         d.qpos[self._right.qpos_adr] = q_right
         d.ctrl[self._left.actuator_ids] = self._left_home
         d.ctrl[self._right.actuator_ids] = q_right
+        self._queue = deque(np.array(q_right, dtype=float) for _ in range(self._command_delay))
         for arm in (self._left, self._right):
             self._close_gripper(arm)
             d.ctrl[arm.gripper_actuator_id] = self._gripper_ctrl
@@ -89,7 +98,8 @@ class UR3DrawingEnv:
 
     def step(self, q_target_right: np.ndarray) -> None:
         m, d = self._model, self._data
-        d.ctrl[self._right.actuator_ids] = q_target_right
+        self._queue.append(np.array(q_target_right, dtype=float))
+        d.ctrl[self._right.actuator_ids] = self._queue.popleft()
         mujoco.mj_step(m, d, nstep=self._substeps)
         mujoco.mj_forward(m, d)
         change = self._ink.update(d.site_xpos[self._right.pen_tip_site_id], self.tool_yaw())
@@ -104,7 +114,7 @@ class UR3DrawingEnv:
         return float(np.arctan2(y_axis[1], y_axis[0]))
 
     def command(self, q_target_right: np.ndarray) -> np.ndarray:
-        """(14,) the joint targets and gripper commands `step(q_target_right)` applies, real dataset layout."""
+        """(14,) the joint targets and gripper commands `step(q_target_right)` receives, real dataset layout."""
         c_left = self._gripper_ctrl / self._closure_scale[self._left.gripper_actuator_id]
         c_right = self._gripper_ctrl / self._closure_scale[self._right.gripper_actuator_id]
         return np.concatenate([self._left_home, [c_left], np.asarray(q_target_right, dtype=float), [c_right]])

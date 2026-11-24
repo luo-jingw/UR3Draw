@@ -6,12 +6,14 @@
   pencil setup (`PencilSetup`: held grade, wear, stations; `PencilSetup.plain()` by default, today's pencil): the
   pencil scene adds the stations, and each `PencilInk` starts from the setup. `paper_top` is the
   world z of the paper top, `paper_centre` the world xy of the paper centre.
-  `backend_config` is the `UR3BackendConfig` of canonical files written with this workcell.
-- `DrawingRig(cell, scene, renderer, ink)`: `UR3DrawingEnv`, `PenIK`, `LimitMonitor` and `EpisodeRunner` on a drawing
-  scene with its camera renderer and ink model. `DrawingRig.build(cell, capacity, backend, tool)` makes the tool's
-  scene (`tool_scene`), a `CameraRenderer` of `cam_high` and the wrist camera at the backend's image sizes and the
-  tool's ink model (`tool_ink`: `InkPool` for the pen, `BrushInk` for the brush, `PencilInk` for the pencil), in that
-  order. The pencil tool needs a workcell with a pencil config.
+  `backend_config(cam_high, wrist, command_delay)` is the `UR3BackendConfig` of canonical files written with this
+  workcell; `command_delay` (control steps, 0 by default: the command takes effect at once) is recorded in it.
+- `DrawingRig(cell, scene, renderer, ink, command_delay)`: `UR3DrawingEnv` (with the command delay), `PenIK`,
+  `LimitMonitor` and `EpisodeRunner` on a drawing scene with its camera renderer and ink model.
+  `DrawingRig.build(cell, capacity, backend, tool)` makes the tool's scene (`tool_scene`), a `CameraRenderer` of
+  `cam_high` and the wrist camera at the backend's image sizes and the tool's ink model (`tool_ink`: `InkPool` for the
+  pen, `BrushInk` for the brush, `PencilInk` for the pencil), in that order, and runs the arm with the backend's
+  `command_delay`. The pencil tool needs a workcell with a pencil config.
 
 `capacity` is the pen's ink-dot pool; the brush and pencil scenes have none and ignore it.
 """
@@ -76,25 +78,28 @@ class Workcell:
         self.paper_top = float(self.frame.origin_world[2]) + self.canvas.canvas_map.paper_top_z
         self.paper_centre = self.frame.origin_world[:2] + np.asarray(self.canvas.paper.centre_xy)
 
-    def backend_config(self, cam_high: tuple[int, int], wrist: tuple[int, int]) -> UR3BackendConfig:
+    def backend_config(self, cam_high: tuple[int, int], wrist: tuple[int, int],
+                       command_delay: int = 0) -> UR3BackendConfig:
+        """`command_delay`: control steps from a right-arm joint command to its servo setpoint."""
         return UR3BackendConfig(
             layout_path=LAYOUT, layout_sha256=hashlib.sha256((self.root / LAYOUT).read_bytes()).hexdigest(),
             pen=self.pen, canvas=self.canvas, mujoco_version=mujoco.__version__, substeps=SUBSTEPS,
-            cam_high_size=cam_high, wrist_size=wrist, ik_iterations=IK_ITERATIONS, ik_tol_pos=IK_TOL_POS,
-            ik_tol_rot=IK_TOL_ROT, ik_damping=IK_DAMPING, ik_max_step=IK_MAX_STEP)
+            command_delay=command_delay, cam_high_size=cam_high, wrist_size=wrist, ik_iterations=IK_ITERATIONS,
+            ik_tol_pos=IK_TOL_POS, ik_tol_rot=IK_TOL_ROT, ik_damping=IK_DAMPING, ik_max_step=IK_MAX_STEP)
 
 
 class DrawingRig:
     """Drawing scene of one tool with its renderer, ink model, environment, IK, monitor and episode runner."""
 
-    def __init__(self, cell: Workcell, scene: DrawingScene, renderer: CameraRenderer, ink: InkModel) -> None:
+    def __init__(self, cell: Workcell, scene: DrawingScene, renderer: CameraRenderer, ink: InkModel,
+                 command_delay: int) -> None:
         model = scene.arm_scene.model
         if abs(SUBSTEPS * model.opt.timestep - 1.0 / CONTROL_FREQ) > 1e-12:
             raise ValueError(f"{SUBSTEPS} substeps of {model.opt.timestep} s do not make 1 / {CONTROL_FREQ} s")
         self.scene = scene
         self.renderer = renderer
         self.ink = ink
-        self.env = UR3DrawingEnv(scene, renderer, ink, SUBSTEPS, cell.layout.home_left)
+        self.env = UR3DrawingEnv(scene, renderer, ink, SUBSTEPS, cell.layout.home_left, command_delay)
         self.ik = PenIK(scene.arm_scene, IK_ITERATIONS, IK_TOL_POS, IK_TOL_ROT, IK_DAMPING, IK_MAX_STEP)
         self.monitor = LimitMonitor(scene.arm_scene, RigLimits())
         self.runner = EpisodeRunner(self.env, self.ik, self.monitor, cell.canvas, cell.frame, ink)
@@ -104,7 +109,7 @@ class DrawingRig:
         scene = DrawingRig.tool_scene(cell, capacity, tool)
         renderer = CameraRenderer(scene.arm_scene.model,
                                   {CAM_HIGH: backend.cam_high_size, WRIST_CAMERA: backend.wrist_size})
-        return DrawingRig(cell, scene, renderer, DrawingRig.tool_ink(cell, scene, tool))
+        return DrawingRig(cell, scene, renderer, DrawingRig.tool_ink(cell, scene, tool), backend.command_delay)
 
     @staticmethod
     def tool_scene(cell: Workcell, capacity: int, tool: str) -> DrawingScene:

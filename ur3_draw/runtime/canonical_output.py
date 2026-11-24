@@ -50,6 +50,7 @@ class UR3BackendConfig:
     canvas: CanvasConfig
     mujoco_version: str
     substeps: int  # physics steps per control step
+    command_delay: int  # control steps from a right-arm joint command to its servo setpoint (UR3DrawingEnv)
     cam_high_size: tuple[int, int]  # px: height, width
     wrist_size: tuple[int, int]  # px: height, width
     ik_iterations: int

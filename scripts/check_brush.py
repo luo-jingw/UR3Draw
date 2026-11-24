@@ -664,7 +664,7 @@ class EpisodeCheck:
         model = scene.arm_scene.model
         renderer = TimedCameraRenderer(model, {CAM_HIGH: CAM_HIGH_SIZE, WRIST_CAMERA: WRIST_SIZE})
         ink = TimedInk(DrawingRig.tool_ink(cell, scene, tool))
-        runner = DrawingRig(cell, scene, renderer, ink).runner
+        runner = DrawingRig(cell, scene, renderer, ink, 0).runner
         setup_s = time.perf_counter() - t0
         results = []
         gpu_mib = used = total = 0

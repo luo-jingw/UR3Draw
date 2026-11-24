@@ -20,6 +20,8 @@ Settings of a run:
   layer spacing below `min_spacing_factor` (2) times the mark (`SketchPlanner`).
 - pencil: `configs/pencil.json` with `--tip-radius` (m) and `--holder-stiffness` (N/m) when given; the canonical file's `generation` attribute
   records the pencil used.
+- arm: `--command-delay` (control steps, default 0) delays every joint command of the arm (`UR3DrawingEnv`): the
+  command of step t becomes the servo setpoint at step t + d; the canonical file's `backend_config` records it.
 - optimisation, per job: `--optimize off` (the default: rule-based strokes, `docs/sketch_level_planner.md` → Chosen
   defaults), `on` or `off,on`. `on` draws the strokes of `StrokeOptimizer` with
   `OptimizerSettings.default()`, its `min_gap` set to the planner's minimum gap (`min_spacing_factor` x mark
@@ -537,6 +539,8 @@ def main() -> None:
     parser.add_argument("--min-zone-area", type=float, default=defaults.min_zone_area, help="m^2")
     parser.add_argument("--tip-radius", type=float, help="m; configs/pencil.json when not given")
     parser.add_argument("--holder-stiffness", type=float, help="N/m; configs/pencil.json when not given")
+    parser.add_argument("--command-delay", type=int, default=0,
+                        help="control steps from a joint command to its servo setpoint on the arm")
     parser.add_argument("--grades", default="", help="loop planner: comma-separated pencil grades (first held); none")
     parser.add_argument("--wear", choices=("on", "off"), default="off", help="pencil tips dull as they deposit")
     parser.add_argument("--stations", choices=("on", "off"), help="tray and sharpening pad (on with grades or sharpening)")
@@ -601,7 +605,7 @@ def main() -> None:
         process = PROCESS_MIB + (FEEDBACK_MIB if args.feedback == "camera" else 0)
         if total - used < MIN_FREE_MIB + process:
             raise SystemExit(f"GPU: {total - used} MiB free, {MIN_FREE_MIB} + {process} MiB needed")
-        backend = cell.backend_config(CAM_HIGH_SIZE, WRIST_SIZE)
+        backend = cell.backend_config(CAM_HIGH_SIZE, WRIST_SIZE, args.command_delay)
         rig = DrawingRig.build(cell, 1, backend, "pencil")
         replay_ink = rig.ink
         run_dir = OUTPUT_ROOT / args.run

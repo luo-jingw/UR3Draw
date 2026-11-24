@@ -44,20 +44,23 @@ The arm and gripper ids (`ArmIndex`) and `gripper_pen_ctrl` are those of the arm
   x, tip y, paper top + s × 1.5 mm) with alpha 1, and the change has `kinematics` set. It places at most one dot per call and raises when
   the pool is full. `reset()` parks all dots. `coverage` is BURGER's (below); `record().dots_xyz` holds the dot
   centres.
-- `UR3DrawingEnv(scene, renderer, ink, substeps, left_home)`: owns the `MjData`.
+- `UR3DrawingEnv(scene, renderer, ink, substeps, left_home, command_delay)`: owns the `MjData` and the command queue
+  (→ Command delay).
   - `reset(q_right)`: right arm at `q_right`, left arm at `left_home`, zero velocities; both grippers' finger joints at
     the pen closure (`left_main_joint` = `gripper_pen_ctrl` = 0.861731, the coupled finger joints from the model's
-    joint equalities); servo controls equal to these joints; `InkModel.reset`; `mj_forward`; `upload_texture` when the
-    reset changed a texture.
-  - `step(q_target_right)`: the right arm's six servo controls, `substeps` × `mj_step`, `mj_forward` (sites, cameras
-    and contacts of the post-step state), `InkModel.update` with the post-step tool tip and `tool_yaw()`, then
-    `mj_kinematics` when the change has `kinematics` set and `CameraRenderer.upload_texture` when it has a
-    `texture_id`, so the next observation shows the ink.
+    joint equalities); servo controls equal to these joints; the command queue holds `command_delay` copies of
+    `q_right`; `InkModel.reset`; `mj_forward`; `upload_texture` when the reset changed a texture.
+  - `step(q_target_right)`: the command joins the end of the queue and the queue's oldest entry becomes the right
+    arm's six servo controls (with `command_delay` 0, the command itself); `substeps` × `mj_step`, `mj_forward`
+    (sites, cameras and contacts of the post-step state), `InkModel.update` with the post-step tool tip and
+    `tool_yaw()`, then `mj_kinematics` when the change has `kinematics` set and `CameraRenderer.upload_texture` when
+    it has a `texture_id`, so the next observation shows the ink.
   - `tool_yaw()`: the tip site's yaw in the current state, atan2 of the world y and x components of its y axis, in
     (−π, π].
   - `observe()` → `StepObservation`: `cam_high` and `right/wrist_cam` images, the right pinch site position and
     quaternion (wxyz), the pen-tip site position, the 14-D joint state and the ink count.
-  - `command(q_target_right)` → (14,): the joint targets and gripper commands `step` applies.
+  - `command(q_target_right)` → (14,): the joint targets and gripper commands `step` receives (as commanded, before
+    the delay).
   - `arm_contacts()`: contacts of the right arm's 17 collision geoms with `table_top` or the left arm's collision
     geoms in the post-step state.
 - `EpisodeRunner(env, ik, monitor, canvas, frame, ink)`: `run(sequence, index, yaw_offset)` → (`canonical.Episode`,
@@ -76,13 +79,14 @@ The arm and gripper ids (`ArmIndex`) and `gripper_pen_ctrl` are those of the arm
 - `Workcell(root, brush, pencil=None)` (`drawing_rig.py`): the layout (`assets/workcell/real_20261103.json`),
   `configs/pen.json`, `configs/canvas.json`, the painter frame and the `SceneFactory` of the repository at `root`,
   with the brush config of the brush tool and the pencil config of the pencil tool (None: no pencil);
-  `paper_top` (world z) and `paper_centre` (world xy); `backend_config(cam_high, wrist)`.
-- `DrawingRig(cell, scene, renderer, ink)` (`drawing_rig.py`): `UR3DrawingEnv`, `PenIK` and `LimitMonitor` with the
-  generator settings (30 substeps, IK 200 iterations, tolerances 1e−4 m and 1e−3 rad, damping 1e−4, step 0.2 rad) and
-  the `EpisodeRunner`. `DrawingRig.build(cell, capacity, backend, tool)` makes the tool's scene (`tool_scene`), a
-  `CameraRenderer` of `cam_high` and the wrist camera at the backend's sizes and the tool's ink (`tool_ink`), in that
-  order. Tools (`TOOLS`): `pen`, `brush` and `pencil`; the pencil needs a workcell with a pencil config. `scripts/generate_ur3.py`, `scripts/check_brush.py`, `scripts/write_glyphs.py` and
-  `scripts/generate_glyph_batch.py` build their rigs with it.
+  `paper_top` (world z) and `paper_centre` (world xy); `backend_config(cam_high, wrist, command_delay=0)`.
+- `DrawingRig(cell, scene, renderer, ink, command_delay)` (`drawing_rig.py`): `UR3DrawingEnv` with the command delay,
+  `PenIK` and `LimitMonitor` with the generator settings (30 substeps, IK 200 iterations, tolerances 1e−4 m and 1e−3
+  rad, damping 1e−4, step 0.2 rad) and the `EpisodeRunner`. `DrawingRig.build(cell, capacity, backend, tool)` makes
+  the tool's scene (`tool_scene`), a `CameraRenderer` of `cam_high` and the wrist camera at the backend's sizes and the
+  tool's ink (`tool_ink`), in that order, with the backend's `command_delay`. Tools (`TOOLS`): `pen`, `brush` and
+  `pencil`; the pencil needs a workcell with a pencil config. `scripts/generate_ur3.py`, `scripts/check_brush.py`,
+  `scripts/write_glyphs.py` and `scripts/generate_glyph_batch.py` build their rigs with it.
 - `GpuSampler(csv_path, min_free_mib, run_max_mib, period_s)` (`gpu_sampler.py`): `nvidia-smi` in a thread every
   `period_s`, device memory and the memory of the watched processes (one CSV row per sample); it terminates the
   watched processes when free device memory falls below `min_free_mib` or they together exceed `run_max_mib`.
@@ -114,7 +118,8 @@ offsets:
    solution.
 3. For t = 0 … T − 1, in the order of BURGER's LIBERO backend: `observe()` is row t (the state before step t);
    `PenIK.solve(targets_world[t], quat of step t, warm start)`; its q becomes the warm start and the right arm's target
-   (`actions[t]` = `command(q)`); `step(q)`; arm contacts of the post-step state. The after-step tracking error of
+   (`actions[t]` = `command(q)`); `step(q)`, which servos the arm to the command of step t − `command_delay`; arm
+   contacts of the post-step state. The after-step tracking error of
    step t is |pen tip after step t − `targets_world[t]`|, read from row t + 1, and for step T − 1 from one further
    observation that is not recorded.
 4. `LimitMonitor.measure(q_cmd, targets_world, dt = 0.05 s)` on the commanded joints: the command the real rig would
@@ -127,6 +132,90 @@ offsets:
 
 Control runs at 20 Hz (`CONTROL_FREQ`): 30 substeps of 1/600 s per step; `scripts/generate_ur3.py` checks the
 product.
+
+### Command delay
+
+`command_delay` d (control steps, `UR3BackendConfig.command_delay`, 0 by default) delays the right arm's joint commands:
+the command of step t becomes the servo setpoint at step t + d (d × 50 ms later), and the first d steps keep the
+setpoints of `reset` (the IK solution of the first target, where the arm starts). `actions` stay the commanded targets,
+and `LimitMonitor` measures the commanded joints. The last d commands of an episode never take effect. A pencil plan
+ends with the rise to `lift_height` (3 mm above the paper top, one row) and one row held there, so at d = 1 the arm
+still lifts the pencil, while at d = 2 the episode ends with the pencil on the paper (still_life_012: press depth 0.39
+mm after the last step); the 永 brush plan ends with 27 rows in the air. The queue belongs to `UR3DrawingEnv` and only
+`reset` refills it, so the segments of a `SegmentRunner` episode continue one queue. `scripts/write_sketches.py` and
+`scripts/write_glyphs.py` take `--command-delay N`; the other scripts run with 0.
+
+The delay brings the simulated arm's response to the real arm's (`docs/real_references.md` → Arm: speedJ at 30 Hz,
+command → measured joint velocity p10 / p50 / p90 124 / 156 / 198 ms). The simulated response is measured the same way
+on canonical files (`runs/realism/arm/sim_response.py`): commanded joint velocity = difference of consecutive `actions`
+× 20 Hz, measured = difference of consecutive `obs/ur3_joint_state` rows × 20 Hz (right-arm joints with a command std of
+at least 0.02 rad/s), both on a 1 ms grid; the delay is the shift (0–300 ms) of largest correlation and the gain the
+least-squares slope at it. An observation row is the state before its step, so ideal tracking already shows 50 ms. Arm
+copies of still_life_012 at the pencil defaults (contours 1 mm per row, hold 6) and of 永 (LXGW WenKai, 7 cm, dragged
+brush, direction planner, `ends`, contact path), measured on 2026-11-24:
+
+| Episode | d | Delay per joint (ms): base, shoulder, elbow, wrist 1, wrist 3 | Median | Correlation | Gain |
+|---|---|---|---|---|---|
+| still_life_012 (base … wrist 1 move) | 0 | 96, 96, 86, 75, — | 91 ms | 0.88–0.97 | 0.50–0.83 |
+| still_life_012 | 1 | 146, 146, 136, 125, — | 141 ms | 0.88–0.97 | 0.50–0.83 |
+| still_life_012 | 2 | 196, 196, 186, 175, — | 191 ms | 0.88–0.97 | 0.50–0.83 |
+| 永, brush | 0 | 87, 82, 96, 93, 87 | 87 ms | 0.96–0.98 | 0.85–0.90 |
+| 永, brush | 1 | 137, 132, 146, 143, 137 | 137 ms | 0.96–0.98 | 0.85–0.90 |
+| 永, brush | 2 | 187, 182, 196, 193, 187 | 187 ms | 0.96–0.98 | 0.85–0.90 |
+| real arm, speedJ 30 Hz | — | 147, 158, 172, 174, 155 (wrist 2: 138) | 156 ms | 0.905 (p50) | 0.70 (p50) |
+
+Each step of delay adds 50 ms and leaves correlation and gain unchanged. d = 1 (141 ms pencil, 137 ms brush) is the
+closest to the real 156 ms; d = 2 overshoots by 31–35 ms. The commanded velocity a[t + 1] − a[t] is stamped at row t,
+one step before that command is sent; less those 50 ms the medians are 41, 91, 141 ms (pencil) and 37, 87, 137 ms
+(brush), and d = 2 is the closest. The pencil copy at d = 0 measures the same as the holder-stiffness copy
+`sketch_stiff/still_012_k4000` (75–96 ms, median 91 ms).
+
+A delayed episode is the d = 0 episode shifted by d rows: on still_life_012, `obs/ur3_joint_state` of d = 1 and 2 at
+row t + d differs from d = 0 at row t by at most 7.3e−14 rad (pen tip 3.7e−14 m), `actions` and `arrays/paper_tone`
+are equal, and the brush ink of 永 is the same (`runs/realism/arm/delay_table.py`, `delay_table.md`, `crops.png`).
+The delay changes only how the observations line up with the commands and the plan:
+
+| still_life_012, d | Contour off-path p50 / p95 / max | Corner cut mean / max (14 corners) | Tip error mean / p95 | Pressed rows: tip xy error mean / p95, against the target of the same row / of row t − d | Depth error mean / p95 | Arm − replay (2 mm): r, mean darkness |
+|---|---|---|---|---|---|---|
+| 0 | 0.01 / 0.32 / 0.62 mm | 0.06 / 0.06 mm | 1.61 / 2.83 mm | 1.59 / 2.78 mm; 1.59 / 2.78 mm | 0.15 / 0.39 mm | 0.9973, −0.0056 |
+| 1 | 0.01 / 0.32 / 0.62 mm | 0.06 / 0.06 mm | 2.67 / 4.69 mm | 2.64 / 4.62 mm; 1.59 / 2.78 mm | 0.25 / 0.66 mm | 0.9973, −0.0056 |
+| 2 | 0.01 / 0.32 / 0.62 mm | 0.06 / 0.06 mm | 3.66 / 6.51 mm | 3.62 / 6.41 mm; 1.59 / 2.78 mm | 0.39 / 1.00 mm | 0.9973, −0.0056 |
+
+Off-path and corner cut follow `runs/sketch/corners/measure.py` (→ `docs/sketch_planning.md` → Contour corners) with the
+executed row r assigned to the stroke of plan row r − d, the row whose command it executes; with the plan's own rows (no
+shift) the delayed copies read 0.01 / 0.47 / 0.71 mm off-path: the largest deviations are then the first two rows of a
+stroke, where the arm still executes the landing rows before it. Tip error is `EpisodeMetrics` (after-step tip against
+the same step's target, 3-D); depth error is |executed − planned| press depth over the 3,035 pressed rows
+(`DepthSummary`). No run has IK non-convergence, contacts, speed violations or limit-band entries. 永 at d = 0, 1, 2: arm
+IoU / precision / recall 0.827 / 0.983 / 0.839 at every d (replay 0.887 / 0.978 / 0.905), tip error mean 2.89, 4.79,
+6.66 mm, depth error mean 0.40, 0.63, 0.83 mm.
+
+The contour step and corner hold compensate the servo's response, which the delay does not change; the delay
+leaves open-loop drawings as they are. With d = 0 an arm episode equals the episode written before the option
+existed: still_life_012 at the pencil defaults against `sketch_corners/still_012_e_c1d6` (the same plan), max
+|difference| 0 for `arrays/paper_tone`, `obs/pen_tip_painter`, `obs/pen_tip_world`, `obs/ur3_joint_state`,
+`actions`, `arrays/press_depth` and both camera streams, equal metrics; the file's `backend_config` differs only by
+the `command_delay` key (`runs/realism/arm/default_check.py`).
+
+```bash
+# repository root; each arm run under the GPU checks of PROJECT.md (runs/realism/arm/queue.sh)
+for d in 0 1 2; do
+  MUJOCO_GL=egl OMP_NUM_THREADS=4 .venv/bin/python scripts/write_sketches.py --target-set still_life_v1 \
+      --targets still_life_012 --run realism_arm --name still_012_d$d --command-delay $d \
+      --obs-dir runs/realism/arm/still_012_d$d
+  MUJOCO_GL=egl OMP_NUM_THREADS=4 .venv/bin/python scripts/write_glyphs.py --chars 永 --fonts lxgw_wenkai \
+      --sizes 0.07 --planner direction --technique ends --brush configs/brush_dragged.json --contact-path \
+      --cache-dir data/generated/ur3/phase5_glyph_cache --command-delay $d --run realism_arm --name yong_d$d \
+      --obs-dir runs/realism/arm/yong_d$d
+done
+G=data/generated/ur3/realism_arm
+.venv/bin/python runs/realism/arm/sim_response.py d0=$G/still_012_d0.canonical.h5 d1=$G/still_012_d1.canonical.h5 \
+    d2=$G/still_012_d2.canonical.h5 yong_d0=$G/yong_d0.canonical.h5 yong_d1=$G/yong_d1.canonical.h5 \
+    yong_d2=$G/yong_d2.canonical.h5
+.venv/bin/python runs/realism/arm/delay_table.py
+.venv/bin/python runs/realism/arm/default_check.py $G/still_012_d0.canonical.h5 \
+    data/generated/ur3/sketch_corners/still_012_e_c1d6.canonical.h5
+```
 
 ### Canonical episode
 
@@ -151,9 +240,9 @@ Episode attributes: `source` (JSON of `TargetSource`), `svg_index`, `canvas_map`
 
 File attributes (`DatasetInfo`): backend `ur3_mujoco`, robot `ur3_ag105145_pen`, control_freq 20, cameras
 `agentview_rgb`, `eye_in_hand_rgb`, action_space `{type: ur3_bimanual_joint_position, dim: 14, description}`,
-`backend_config` = `UR3BackendConfig` (layout path and SHA-256, pen and canvas configs, MuJoCo version, substeps, image
-sizes, IK settings), generation `{}`, one language per file. The UR3 joints use `obs/ur3_joint_state` because the
-canonical contract requires `obs/joint_pos` to be (T, 7).
+`backend_config` = `UR3BackendConfig` (layout path and SHA-256, pen and canvas configs, MuJoCo version, substeps,
+command delay, image sizes, IK settings), generation `{}`, one language per file. The UR3 joints use
+`obs/ur3_joint_state` because the canonical contract requires `obs/joint_pos` to be (T, 7).
 
 ### Pencil sketch episodes
 
@@ -250,10 +339,10 @@ class InkPool:  # InkModel
 StepObservation(cam_high, wrist, eef_pos, eef_quat_wxyz, pen_tip_world, joint_state, ink_count)
 class UR3DrawingEnv:
     def __init__(self, scene: DrawingScene, renderer: CameraRenderer, ink: InkModel, substeps: int,
-                 left_home: np.ndarray) -> None: ...
+                 left_home: np.ndarray, command_delay: int) -> None: ...  # control steps, >= 0
     def reset(self, q_right: np.ndarray) -> None: ...
-    def step(self, q_target_right: np.ndarray) -> None: ...
-    def command(self, q_target_right: np.ndarray) -> np.ndarray: ...  # (14,)
+    def step(self, q_target_right: np.ndarray) -> None: ...  # setpoint: the command of command_delay steps before
+    def command(self, q_target_right: np.ndarray) -> np.ndarray: ...  # (14,), as commanded
     def tool_yaw(self) -> float: ...  # rad, (-pi, pi], tip site y axis in world xy
     def observe(self) -> StepObservation: ...
     def arm_contacts(self) -> int: ...
@@ -276,8 +365,8 @@ class SegmentRunner:
     def finish(self, source: TargetSource, index: int) -> tuple[canonical.Episode, EpisodeMetrics]: ...
 
 # ur3_draw/runtime/canonical_output.py
-UR3BackendConfig(layout_path, layout_sha256, pen, canvas, mujoco_version, substeps, cam_high_size, wrist_size,
-                 ik_iterations, ik_tol_pos, ik_tol_rot, ik_damping, ik_max_step)
+UR3BackendConfig(layout_path, layout_sha256, pen, canvas, mujoco_version, substeps, command_delay, cam_high_size,
+                 wrist_size, ik_iterations, ik_tol_pos, ik_tol_rot, ik_damping, ik_max_step)
 class UR3CanonicalOutput:
     def __init__(self, path: Path, language: str, backend_config: UR3BackendConfig, brush: BrushConfig | None,
                  pencil: PencilConfig | None = None) -> None: ...
@@ -291,9 +380,11 @@ class Workcell:
     def __init__(self, root: Path, brush: BrushConfig,
                  pencil: PencilConfig | None = None) -> None: ...  # layout, pen, brush, pencil, canvas, frame,
                                                                    # factory, paper_top, paper_centre
-    def backend_config(self, cam_high: tuple[int, int], wrist: tuple[int, int]) -> UR3BackendConfig: ...
+    def backend_config(self, cam_high: tuple[int, int], wrist: tuple[int, int],
+                       command_delay: int = 0) -> UR3BackendConfig: ...
 class DrawingRig:  # scene, renderer, ink, env, ik, monitor, runner
-    def __init__(self, cell: Workcell, scene: DrawingScene, renderer: CameraRenderer, ink: InkModel) -> None: ...
+    def __init__(self, cell: Workcell, scene: DrawingScene, renderer: CameraRenderer, ink: InkModel,
+                 command_delay: int) -> None: ...
     @staticmethod
     def build(cell: Workcell, capacity: int, backend: UR3BackendConfig, tool: str) -> "DrawingRig": ...
     @staticmethod
@@ -310,9 +401,9 @@ class InkMetrics:
     def chamfer(a_xy: np.ndarray, b_xy: np.ndarray) -> float: ...  # (mean a->b + mean b->a) / 2
 ```
 
-State ownership: `UR3DrawingEnv` writes the `MjData`; the `InkModel` writes its geoms and textures in the model
-(`InkPool`: the pool geoms' `geom_pos` and alpha) and is read by `UR3DrawingEnv.observe` (count) and `EpisodeRunner`
-(count, coverage, record); `EpisodeRunner` owns the IK warm start.
+State ownership: `UR3DrawingEnv` writes the `MjData` and owns the command queue; the `InkModel` writes its geoms and
+textures in the model (`InkPool`: the pool geoms' `geom_pos` and alpha) and is read by `UR3DrawingEnv.observe` (count)
+and `EpisodeRunner` (count, coverage, record); `EpisodeRunner` owns the IK warm start.
 
 ## Scripts
 
