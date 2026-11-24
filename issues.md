@@ -1794,16 +1794,17 @@ little darkness.
 
 Mostly the camera reading, not missing ink: in the late steps (4–14) the ink under a group's lines is already 0.34–0.43
 against a goal of 0.42–0.44, the camera reads it 0.01–0.09 lighter (its pixels average lines with their gaps), and
-each group adds at most 0.012 of ink there. Why extra lines add so little ink on the arm is open. The stop rule
-`LoopSettings.min_gain` (0.01) removes 115 of the 225 extra strokes on still_life_012 and 217 of 257 on
-gemini_capsule (arm dark r 0.626 → 0.705 and −0.109 → −0.072), but sensor noise and selection bias (regions picked
-where noise read light; the next reading's noise is independent) leave late groups stalled on only 25–62 % of their
-hatched pixels against 61–100 % without the sensor (`docs/sketch_planning.md` → Camera-fed loop → Stop rule).
+each group adds at most 0.012 of ink there. The noise bias of the clipped reading is not the cause: with the signed
+reading (now the default, unbiased) the loop takes the same 555 strokes at `min_gain` 0 as with the clipped one
+(486 with the sensor off). The rest is noise and the selection bias it brings (regions picked where noise read light,
+the next reading's noise independent; late camera gains stay above the ink's). The stop rule (`min_gain` 0.01) removes
+115 of the 225 extra strokes on still_life_012 and 217 of 257 on gemini_capsule.
 
 ## Next Experiment
 
 Judge the gain at a coarser fixed scale or per hatched component; correct the camera's dark bias with a resolution
-model (the reading ≈ the ink blurred by about 0.65 mm) before comparing with the goal.
+model (the reading ≈ the ink blurred by about 0.65 mm) before comparing with the goal; a smoother flat field (OPT-035),
+which holds about half of the reading's noise variance.
 
 ## Resolution
 
@@ -1919,39 +1920,6 @@ The reference set's arm copy (forces 1–2.4 N on the 4,000 N/m holder) is 20 % 
 
 Rebuild the tables at matched sub-pixel offsets (ISSUE-050) and evaluate again; a milder 4B, or HB and 2B only; the
 reference set with a softer holder (about 1,600 N/m keeps today's press depths, `--holder-stiffness`).
-
-## Resolution
-
-# ISSUE-059
-
-Status: open
-
-Area: camera reading with the sensor model (`ur3_draw/sketch_planning/camera_source.py`, `drawing_source.py`)
-
-## Observation
-
-With the sensor on, `ArmCameraSource.drawn` clips the reading to [0, 1] after the 0.25 mm sampling blur; about 0.03 of
-pixel noise survives that blur, so blank paper reads +0.011 on the target grid (53 % of pixels clip to 0, p90 0.035)
-and the camera mean exceeds the ink by 0.008–0.010 at every reading. With the sensor and no stop rule still_life_012
-takes 555 strokes against 486 without the sensor.
-
-## Impact
-
-The loop sees light areas as partly drawn and adds lines in noise.
-
-## Evidence
-
-`runs/realism/loop/` (Phase 6 of the realism plan).
-
-## Hypotheses
-
-Clipping belongs after the planner's own comparison scale, not after the sampling blur; or the reading should be
-averaged over several images.
-
-## Next Experiment
-
-Pass the signed reading to the planner (clip only where a darkness in [0, 1] is required), or average 2–4 images per
-survey, and compare blank-paper bias and strokes.
 
 ## Resolution
 

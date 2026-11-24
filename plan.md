@@ -1,6 +1,6 @@
 # Plan
 
-Plan Status: approved
+Plan Status: completed
 
 # Problem
 
@@ -170,7 +170,7 @@ Arm head-disc IoU and arm-judged automatic rounds on 永我心天风大.
 
 ## Phase 4
 
-Phase Status: active
+Phase Status: completed
 
 Round: 3
 
@@ -200,7 +200,7 @@ Blank-paper reading, camera-fed arm copy strokes and tone.
 
 ## Phase 5
 
-Phase Status: pending
+Phase Status: completed
 
 Round: 4
 

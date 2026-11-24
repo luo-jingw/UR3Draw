@@ -1052,7 +1052,9 @@ calibration file.
 
 ## Expected Mechanism
 
-Hypothesis: n frames divide the flat's noise by √n; the repository stops growing per calibration.
+Hypothesis: n frames divide the flat's noise by √n; the repository stops growing per calibration. The flat's own noise
+is about half of the signed reading's noise variance (σ about 0.020 of 0.029 per pixel), a fixed pattern that averaging
+feedback images cannot remove (k = 4 images: 0.0227).
 
 ## Required Evidence
 
