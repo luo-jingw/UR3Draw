@@ -12,7 +12,8 @@ outputs. Modes (all write under `--out-dir`; each invocation appends its argumen
   bit for bit (the export stops otherwise).
 - `compile --programs P...`: `compiled/<stem>.npz` with the rows (`painter`, `targets_burger`, `depth`,
   `stroke_index`, `yaw`, `lean`, `azimuth`; m and rad) and one summary line per program on stdout.
-- `replay --programs P...`: the ink under ideal tracking (`PlanInkReplay` on the brush's `BrushInk`, no arm):
+- `replay --programs P...`: the ink under ideal tracking (`PlanInkReplay` on the brush's `BrushInk`, no arm; a
+  program with a lean on any row passes every row's planned lean and azimuth to the ink, as a leaned episode does):
   `replay/<stem>_overlay.png` (`ProgramOverlay` over the ink), `replay/<stem>_ink.png` (the paper mask),
   `replay/<stem>_diagnostics.json` (glyph measures and `GlyphDiagnostics.measure_paths` per glyph stroke, the excess
   ink attributed to the compiled paths), one line per program in `measures.jsonl` (ink "replay").
@@ -22,7 +23,10 @@ outputs. Modes (all write under `--out-dir`; each invocation appends its argumen
   `char`, `font`, `placement`, `program` (the file's text) and `glyph_overlap`; the outputs of `replay` under
   `arm_<NAME>/` for the arm's paper mask, the episode metrics in `arm_<NAME>/episodes.jsonl`, the `measures.jsonl`
   line with ink "arm" and the replay IoU of the same rows. Needs `MUJOCO_GL=egl` and `MIN_FREE_MIB` + `PROCESS_MIB`
-  of free GPU memory. The handle is vertical: a program with a lean other than 0 is refused before the rig is built.
+  of free GPU memory. The runner gets the compiled rows' twist, lean and azimuth (`EpisodeRunner.run(sequence,
+  index, yaw, lean, azimuth)`): an episode with a lean on any row is a leaned episode (the ink reads the simulated
+  tool's lean; `arrays/lean_planned`, `lean_azimuth_planned`, `lean`, `lean_azimuth`), one without is run and
+  recorded as before leans existed.
 - `overlay --programs P... [--ink-mask PNG]`: `overlay/<stem>.png`, the program over the glyph (and over the ink mask
   written by `replay` or `arm` when given; one mask for one program).
 `--brush` (default `configs/brush.json`; contact positions need the dragged model, `configs/brush_dragged.json`) sets
@@ -139,7 +143,11 @@ class ProgramRun:
         return glyph
 
     def replay_mask(self, plan: ProgramPlan) -> np.ndarray:
-        mask = self.replay.replay(plan, self.ink).paper_mask
+        """The paper mask of the ideal replay; the planned leans go to the ink when any row leans."""
+        if np.any(plan.lean > 0.0):
+            mask = self.replay.replay(plan, self.ink, plan.lean, plan.azimuth).paper_mask
+        else:
+            mask = self.replay.replay(plan, self.ink).paper_mask
         if mask is None:
             raise ValueError("the brush ink record has no paper mask")
         return mask
@@ -275,12 +283,6 @@ def replay_mode(run: ProgramRun, programs: list[tuple[str, GlyphProgram]]) -> No
 
 
 def arm_mode(run: ProgramRun, programs: list[tuple[str, GlyphProgram]], name: str) -> None:
-    for stem, program in programs:
-        leaning = [(n, i) for n, s in enumerate(program.strokes) for i, k in enumerate(s.keypoints)
-                   if k.lean_deg != 0.0]
-        if leaning:
-            raise SystemExit(f"{stem}: keypoints (stroke, keypoint) {leaning[:5]} lean; the arm holds the handle "
-                             "vertical until the tilted handle exists (plan.md Phase 2)")
     if os.environ.get("MUJOCO_GL") != "egl":
         raise SystemExit("arm runs need MUJOCO_GL=egl")
     used, total, _ = GpuSampler.sample(set())
@@ -302,7 +304,7 @@ def arm_mode(run: ProgramRun, programs: list[tuple[str, GlyphProgram]], name: st
         sequence = TargetSequence(targets=plan.targets_burger, language=LANGUAGE,
                                   source=TargetSource(kind="svg", path=f"glyph:{glyph.font}:{glyph.char}",
                                                       episode_index=-1, trimmed_rows=0))
-        episode, metrics = rig.runner.run(sequence, index, plan.yaw)
+        episode, metrics = rig.runner.run(sequence, index, plan.yaw, plan.lean, plan.azimuth)
         m = run.measure(stem, program, glyph, plan, episode.arrays["paper_mask"], "arm", replay_iou, out)
         episode.arrays["press_depth_planned"] = plan.depth
         episode.arrays["yaw_planned"] = run.replay.yaws(plan)
