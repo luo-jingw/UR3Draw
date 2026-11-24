@@ -78,6 +78,7 @@ reading a sheet of view darkness | raster darkness per row (`sheet_<tag>_<episod
 """
 
 import argparse
+import dataclasses
 import json
 import os
 import time
@@ -485,7 +486,11 @@ class StoredEpisode:
             record = json.loads(f.attrs["generation"])["pencil"]
             stored = PencilConfig(**{**record, "rgba": tuple(record["rgba"]),
                                      "graphite_rgb": tuple(record["graphite_rgb"])})
-            if stored != pencil:
+            # The episodes are replayed with the plain pencil setup (no wear), so the wear fields, which records
+            # written before them lack, do not take part in the comparison.
+            same = dataclasses.replace(stored, wear_model=pencil.wear_model,
+                                       cone_half_angle_deg=pencil.cone_half_angle_deg)
+            if same != pencil:
                 raise ValueError(f"{path}: the episode's pencil differs from {PENCIL}")
             g = f["episodes"][EPISODE]
             self.tips = g["obs/pen_tip_world"][()]
