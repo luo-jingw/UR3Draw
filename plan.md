@@ -348,7 +348,7 @@ grades.
 
 ## Phase 6
 
-Phase Status: active
+Phase Status: completed
 
 Round: 3
 
