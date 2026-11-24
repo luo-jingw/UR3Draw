@@ -4,6 +4,9 @@
 stalled=None)` -> `StepRegions`, for the pencil grade of `layer` (`PencilLayer`); maps (H, W) on the target grid,
 darkness 0 paper: `goal` the goal darkness (`ToneGoal`), `drawn` the drawing's darkness (hatch texture included),
 `stalled` (bool) pixels that may not take lines (the loop planner's stop rule, `LoopSettings.min_gain`), None: none.
+`drawn` may leave [0, 1] (a camera's signed reading, `ArmCameraSource`; S below leaves it slightly even with ideal
+feedback), and no step needs it inside: the deficit is clipped at 0, the headroom of the need is floored at
+`MIN_HEADROOM` and exceeds 1 where S(drawn) < 0, and `gain` is linear in the readings.
 1. Comparison at the step's scale without crossing the goal's edges: S(x) = `GuidedFilter.smooth(x, goal, scale px,
    compare_eps)` for x = goal and x = drawn, so that each side of a goal edge is averaged only with itself (a Gaussian
    of the drawing alone lets the dark side of an edge count as tone on the light side, which is then left light; a

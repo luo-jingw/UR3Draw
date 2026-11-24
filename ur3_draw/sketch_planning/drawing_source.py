@@ -5,9 +5,10 @@
 plans the next group:
 - `reset()`: blank paper;
 - `add(plan)`: draw the rows of `plan` on top of what is there;
-- `drawn(box, shape)` -> (H, W) float64 darkness in [0, 1] on the target's grid: the drawing on the target's window
+- `drawn(box, shape)` -> (H, W) float64 darkness on the target's grid, 0 paper: the drawing on the target's window
   of the paper raster (`SketchBox`), blurred with `SAMPLE_SIGMA` (m) against aliasing and sampled bilinearly at the
-  target's pixel centres;
+  target's pixel centres; in [0, 1] for `ReplaySource`, while a camera's reading may leave [0, 1] by its noise
+  (`ArmCameraSource`, `camera_source.py`);
 - `held()` / `tray()`: `TipState` of the held pencil and of the pencils in the tray (None for an empty slot), as the
   drawing's pencil ink has them after the rows added so far.
 

@@ -8,6 +8,7 @@ Usage (repository root; worktree: add `PYTHONPATH=<worktree>`):
       [--flat-image ...]]
   MUJOCO_GL=egl .venv/bin/python scripts/check_paper_view.py measure --height 1080 --width 1920 \
       --out-dir runs/sketch/camera [--episodes still_012 camera ...] [--fractions 0.25 0.5 0.75 1.0] [--sensor on ...]
+      [--grid-reading signed|clip]
 
 Scene (`PaperScene`): the pencil scene (`DrawingRig.tool_scene`, `configs/pencil.json`) with the model's offscreen
 buffer enlarged to the image size when it is smaller (`scenes/drawing_base.xml` has 1280 x 720), a `CameraRenderer`
@@ -61,10 +62,11 @@ the survey pose and read by `PaperView.darkness` on the episode's drawing box (`
 (the map of `--map`), and with the sensor on also `flat` (the flat field of `--flat-image` and the map of
 `--flat-map`). Measured per row: the corners against the expected ones, and per reading the view's darkness against
 the raster's (`paper_tone` / 255 on the box) blurred by `SIGMAS` (`BlurredTone.compare`: MAE, Pearson r), and as
-`FeedbackReading` (`ur3_draw/sketch_planning/camera_source.py`) has them on the target's grid (`sample_on_grid`):
-MAE, r and the dark bias, the mean view - raster over the raster's pixels of at least `DARK_INK`. Time per
-observation: `CameraRenderer.render`, `SensorModel.apply`, `PaperView.corners` and `PaperView.darkness` of each
-reading (median of `TIMING_REPEATS` on the last frame), and one texture upload; GPU memory of this process
+`FeedbackReading` (`ur3_draw/sketch_planning/camera_source.py`) has them on the target's grid
+(`ArmCameraSource.on_grid` with `--grid-reading`, `signed` by default as the source's, or `clip`; the raster through
+`sample_on_grid`): MAE, r and the dark bias, the mean view - raster over the raster's pixels of at least `DARK_INK`.
+Time per observation: `CameraRenderer.render`, `SensorModel.apply`, `PaperView.corners` and `PaperView.darkness` of
+each reading (median of `TIMING_REPEATS` on the last frame), and one texture upload; GPU memory of this process
 (`GpuSampler.sample`) after the renders. With the sensor on, the noise of blank paper (`NoiseCheck`): the blank paper
 rendered once and passed through a sensor seeded `NOISE_SEED` `NOISE_FRAMES` times; per pixel of the paper inside
 its expected outline eroded by `NOISE_MARGIN_PX`, the standard deviation over the frames of ITU-R 601 luma
@@ -105,7 +107,7 @@ from ur3_draw.runtime.pencil_ink import PencilInk
 from ur3_draw.runtime.sensor_model import LensModel, SensorModel, SensorSettings
 from ur3_draw.scene.scene_factory import DrawingScene
 from ur3_draw.scene.sheet_spec import PAPER_GEOM
-from ur3_draw.sketch_planning.camera_source import DARK_INK
+from ur3_draw.sketch_planning.camera_source import DARK_INK, READINGS, SIGNED, ArmCameraSource
 from ur3_draw.sketch_planning.drawing_source import sample_on_grid
 from ur3_draw.sketch_planning.sketch_episode import TONE_SCALE, SketchBox
 
@@ -625,9 +627,11 @@ class Calibration:
 class Measurement:
     """The `measure` command (module docstring)."""
 
-    def __init__(self, paper: PaperScene, files: CalibrationFiles, out: Path) -> None:
+    def __init__(self, paper: PaperScene, files: CalibrationFiles, out: Path, grid_reading: str) -> None:
+        """`grid_reading`: the camera's darkness on the target's grid as `ArmCameraSource.on_grid` reads it."""
         self.paper = paper
         self.out = out
+        self.grid_reading = grid_reading
         size = paper.size
         self.views: dict[str, PaperView] = {
             "plain": PaperView(CAM_HIGH, size, PhotometricMap.load(files.map, CAM_HIGH, size), paper.raster_shape)}
@@ -680,7 +684,7 @@ class Measurement:
                 self.painter.sheet(sheet, self.out / f"sheet_{tag}_{name}{suffix}.png")
         timing = self.timing(box)
         noise = None if paper.sensor is None else NoiseCheck(paper, self.projected).run()
-        result = dict(size=list(size), survey=asdict(survey),
+        result = dict(size=list(size), grid_reading=self.grid_reading, survey=asdict(survey),
                       geometry=asdict(paper.geometry(self.projected, paper.calibration_box())),
                       expected_corners=paper.expected_corners(self.projected).tolist(),
                       sensor=None if paper.sensor is None else asdict(paper.sensor.settings),
@@ -710,7 +714,7 @@ class Measurement:
             signed = view_of.darkness(image, episode.box)  # the map is linear past its end knots: noise leaves [0, 1]
             view = np.clip(signed, 0.0, 1.0)
             scores = self.metric.compare(view, raster, px_per_m).scales
-            camera = np.clip(sample_on_grid(signed, px_per_m, episode.shape), 0.0, 1.0)  # as ArmCameraSource.drawn
+            camera = ArmCameraSource.on_grid(signed, px_per_m, episode.shape, self.grid_reading)
             record = RowRecord(
                 episode=episode.name, reading=reading, fraction=float(fraction), row=row, rows=len(episode.tips),
                 corners=corners, view_mean=float(view.mean()), raster_mean=float(raster.mean()),
@@ -822,6 +826,8 @@ def main() -> None:
     parser.add_argument("--map", type=Path, help="photometric map file; by --sensor when not given")
     parser.add_argument("--flat-map", type=Path, help=f"with --sensor on; {SENSOR_FLAT_MAP} when not given")
     parser.add_argument("--flat-image", type=Path, help=f"with --sensor on; {SENSOR_FLAT_IMAGE} when not given")
+    parser.add_argument("--grid-reading", choices=READINGS, default=SIGNED,
+                        help="measure: the camera's darkness on the target grid as ArmCameraSource reads it")
     args = parser.parse_args()
     args.out_dir.mkdir(parents=True, exist_ok=True)
     sensor_on = args.sensor == "on"
@@ -840,7 +846,7 @@ def main() -> None:
         if args.command == "calibrate":
             Calibration(paper, files, args.out_dir).run()
         else:
-            Measurement(paper, files, args.out_dir).run(args.episodes, args.fractions)
+            Measurement(paper, files, args.out_dir, args.grid_reading).run(args.episodes, args.fractions)
     finally:
         paper.close()
 

@@ -199,7 +199,10 @@ image through the sensor (`configs/sensor.json`, seed 4 per episode) and reads i
 flat-corrected grey; `--sensor off` is the ideal render read with `configs/paper_view.json`. A wiring check of
 `ArmCameraSource` (one plan of air rows, blank paper; `runs/realism/camera/smoke_arm_camera_sensor.py`): the ideal
 paper patch is RGB (152, 149, 142) with no spread, the sensor's (179.8, 176.3, 168.0) with a standard deviation of
-5.5–5.7 DN, and the blank paper reads 0.0000 without the sensor and 0.0093 on average with it.
+5.5–5.7 DN, and the blank paper reads 0.0000 without the sensor and 0.0093 on average with it. With noise 8.0 DN and
+the map linear past its end knots, blank paper on the 512 × 512 grid of a 10 cm box reads −0.0002 on average as the
+planner is handed it by default (signed) and +0.0113 clipped to [0, 1], with a pixel spread of 0.029 (32 images;
+`docs/sketch_planning.md` → Camera-fed loop → Reading).
 
 ## Interfaces
 
@@ -256,9 +259,13 @@ class SensorModel:
     def images(self) -> int: ...  # images applied so far (the next one's noise index)
 
 # ur3_draw/sketch_planning/camera_source.py
+SIGNED: str = "signed"; CLIP: str = "clip"; READINGS: tuple[str, str] = (SIGNED, CLIP)
 class ArmCameraSource:
     def __init__(self, rig: DrawingRig, cell: Workcell, builder: GlideTargetBuilder, view: PaperView, capacity: int,
-                 sensor: SensorSettings | None = None, sensor_seed: int = 0) -> None: ...
+                 sensor: SensorSettings | None = None, sensor_seed: int = 0, reading: str = SIGNED) -> None: ...
+    @staticmethod
+    def on_grid(darkness: np.ndarray, px_per_m: float, shape: tuple[int, int], reading: str) -> np.ndarray: ...
+        # darkness on the box grid -> (H, W) on the target's grid (`sample_on_grid`), as sampled or clipped to [0, 1]
 ```
 
 `configs/paper_view.json` (the ideal render), `configs/paper_view_sensor.json` (sensor on) and
@@ -488,11 +495,13 @@ and 118–130 ms with the flat field; render 2.9 ms; GPU memory of the process 3
 The tables above were measured with noise σ 5.4 DN and a map held constant past its end knots. Two changes followed:
 `PhotometricMap.darkness_of` is linear past its end knots along the end segments (pixel noise about the paper's grey
 keeps a zero mean, so blank paper no longer reads as drawn; values may leave [0, 1]), and the sensor's noise is 8.0 DN
-per channel, so that the grey after 3 × 3 block means matches the real 1.78 DN. Readers clip after blurring:
-`ArmCameraSource.drawn` and the grid measures of `check_paper_view.py measure` take clip(sample_on_grid(darkness), 0, 1)
-(`sample_on_grid` blurs with `BlurredTone.blur_values`, the same blur without the range check); the blurred-tone
-scores of `measure` are of the darkness clipped before blurring. Recalibrated and measured again
-(`runs/realism/camera/on8/`, `recal_noise8.sh`):
+per channel, so that the grey after 3 × 3 block means matches the real 1.78 DN. Readers on the target's grid blur
+before any clip: `ArmCameraSource.drawn` hands the loop planner sample_on_grid(darkness) as it is (`--reading signed`,
+the default) or clipped to [0, 1] (`--reading clip`; `docs/sketch_planning.md` → Camera-fed loop → Reading), and
+the grid measures of `check_paper_view.py measure` read it the same way (`--grid-reading signed|clip`, signed by
+default); `sample_on_grid` blurs with `BlurredTone.blur_values`, the same blur without the range check. The
+blurred-tone scores of `measure` are of the darkness clipped before blurring. Recalibrated and measured again, the
+grid measures with the clipped reading (`runs/realism/camera/on8/`, `recal_noise8.sh`):
 
 | Sensor setting | Reading | Grid MAE | Grid r | Dark bias (ink ≥ 0.4) |
 |---|---|---|---|---|
@@ -502,8 +511,9 @@ scores of `measure` are of the darkness clipped before blurring. Recalibrated an
 | noise 8.0 DN, unclamped map | flat | 0.0178–0.0351 | 0.780–0.946 | −0.224 … −0.056 |
 
 Grid measures: the reading and the ink sampled on the target's grid (`sample_on_grid`, 0.25 mm blur), as the loop
-planner sees them. Blank-paper noise at 8.0 DN: 5.21 / 6.08 DN median / p90 at 1920 × 1080, 1.77 / 2.06 DN after 3 × 3
-block means (real 1.78 / 2.19). With the sensor off the measurement is unchanged (every non-timing field equal).
+planner sees them with `--reading clip`. Blank-paper noise at 8.0 DN: 5.21 / 6.08 DN median / p90 at 1920 × 1080,
+1.77 / 2.06 DN after 3 × 3 block means (real 1.78 / 2.19). With the sensor off the measurement is unchanged (every
+non-timing field equal).
 
 ## Reproduction
 
