@@ -1,6 +1,6 @@
 # Plan
 
-Plan Status: approved
+Plan Status: completed
 
 # Problem
 
@@ -626,7 +626,7 @@ cut of each sharp vertex, hatch off-path p95, crops of the box tops.
 
 ## Phase 10
 
-Phase Status: active
+Phase Status: completed
 
 Round: 5
 

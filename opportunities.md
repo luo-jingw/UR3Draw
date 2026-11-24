@@ -1003,3 +1003,33 @@ Records of a full agent run with every trial kept; the comparison table rebuilt 
 
 Agent rounds are run on more characters or compared across agents.
 
+# OPT-034
+
+Status: proposed
+
+Area: arm runs without cameras (`ur3_draw/runtime/drawing_env.py`, `scripts/write_sketches.py`)
+
+## Observation
+
+Measurement runs (tip paths, contour corners, ink on the paper) need the physics and the ink but not the per-row
+camera images, yet every arm run renders them with EGL and so waits for free GPU memory; on 2026-11-23 the corner
+runs waited about two hours for another user's training to leave room.
+
+## Opportunity
+
+A run mode without per-row rendering that needs no GPU, for measurements; episodes written without camera
+observations, or not written.
+
+## Expected Mechanism
+
+Hypothesis: the environment steps, the IK and the pencil ink run on the CPU only, so such runs start at once.
+
+## Required Evidence
+
+The same plan run with and without rendering: identical tip paths and `paper_tone`, GPU memory 0 for the
+camera-free process.
+
+## Promotion Condition
+
+Arm measurements are again held up by GPU contention, or measurement grids larger than a few runs are planned.
+

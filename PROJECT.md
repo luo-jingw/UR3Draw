@@ -31,7 +31,8 @@ layout matches the real rig. The literature context is the `vla-drawing-writing`
 
 - Platform / hardware: a Linux workstation (host name in `PROJECT.local.md`), 32 CPU threads, 60 GB RAM, one RTX
   5090 (32.6 GB), 812 GB free on `/` (2026-11-18). NVIDIA Vulkan ICD at `/usr/share/vulkan/icd.d/nvidia_icd.json`;
-  headless MuJoCo rendering uses `MUJOCO_GL=egl`. uv 0.13.6.
+  headless MuJoCo rendering uses `MUJOCO_GL=egl`; OSMesa is not installed, so there is no CPU rendering
+  fallback (2026-11-23). uv 0.13.6.
 - Shared with (other users or projects on the same account or machine): five other Linux users (`PROJECT.local.md`);
   the same account also runs `~/workspace/ur3_cloth_sim`.
 - Remote GPU host: a second RTX 5090 on the host of the real UR3 (its 30 Hz arm control runs there), reached by SSH
