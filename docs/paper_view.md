@@ -194,9 +194,9 @@ deviation over the inner box of the fitted map applied to the level's own frame;
   0.018–0.023.
 - A calibration through the sensor takes 164–165 s.
 
-Feedback in the loop: `write_sketches.py --feedback camera --sensor on` passes every feedback image through the sensor
-(`configs/sensor.json`, seed 4 per episode) and reads it with the flat field and the map of flat-corrected grey;
-`--sensor off` (the default) is the ideal render read with `configs/paper_view.json`. A wiring check of
+Feedback in the loop: `write_sketches.py --feedback camera` (with `--sensor on`, its default) passes every feedback
+image through the sensor (`configs/sensor.json`, seed 4 per episode) and reads it with the flat field and the map of
+flat-corrected grey; `--sensor off` is the ideal render read with `configs/paper_view.json`. A wiring check of
 `ArmCameraSource` (one plan of air rows, blank paper; `runs/realism/camera/smoke_arm_camera_sensor.py`): the ideal
 paper patch is RGB (152, 149, 142) with no spread, the sensor's (179.8, 176.3, 168.0) with a standard deviation of
 5.5–5.7 DN, and the blank paper reads 0.0000 without the sensor and 0.0093 on average with it.

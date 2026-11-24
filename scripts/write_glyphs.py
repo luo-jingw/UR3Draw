@@ -48,9 +48,10 @@ step t becomes the servo setpoint at step t + d; the canonical file's `backend_c
 Arm lag (`ArmLagSettings`, `ur3_draw/brush_planning/target_builder.py`): `--landing-dwell N` holds the first contact
 row of each stroke N more rows, `--bend-dwell N` holds each bend sample of a stroke's written path N more rows, a bend
 turning by at least `--bend-angle-deg` (default `DEFAULT_BEND_ANGLE_DEG`) over `--bend-window` m of arc on each side
-(default `DEFAULT_BEND_WINDOW`), and `--bend-spacing M` moves at most M m per row in xy within the window of a bend.
-The settings are used when a hold is above 0 or `--bend-spacing` is given (the angle and window alone are refused);
-the `motion` attribute records them as `arm_lag`, absent without them.
+(default `ARM_LAG_WINDOW`, 6 mm), and `--bend-spacing M` (default `ARM_LAG_SPACING`, 1 mm) moves at most M m per row
+in xy within the window of a bend. With `--arm-lag on` (the default) the settings are always used: the slower step
+through bends with no holds unless given; `--arm-lag off` plans rows without arm lag (no other arm-lag option allowed).
+The `motion` attribute records them as `arm_lag`, absent with `--arm-lag off`.
 
 Outputs: `data/generated/ur3/<run>/<name>.canonical.h5`; under `--obs-dir`: `episodes.jsonl`, `samples.npz`,
 `rows.npz`, `ends.npz`, `summary.json`, `failures.json`.
@@ -89,6 +90,9 @@ from ur3_draw.runtime.canonical_output import UR3CanonicalOutput
 from ur3_draw.runtime.drawing_rig import BRUSH, DrawingRig, Workcell
 from ur3_draw.runtime.episode_runner import EpisodeMetrics
 from ur3_draw.runtime.gpu_sampler import GpuSampler
+
+ARM_LAG_SPACING: float = 0.001  # m per row through bends (docs/ur3_brush.md → Arm lag at landings and bends)
+ARM_LAG_WINDOW: float = 0.006  # m of arc on each side of a bend
 
 REPOSITORY_ROOT: Path = Path(__file__).resolve().parents[1]
 GLYPH_ROOT: Path = REPOSITORY_ROOT / "data/glyph_sources"
@@ -155,16 +159,20 @@ def stroke_ends(analyzer: StrokeEndAnalyzer, glyph: Glyph, placement: GlyphPlace
 
 
 def arm_lag_of(args: argparse.Namespace) -> ArmLagSettings | None:
-    """The arm-lag settings of the options, or None when no hold is above 0 and `--bend-spacing` is not given."""
-    if args.landing_dwell == 0 and args.bend_dwell == 0 and args.bend_spacing is None:
-        if args.bend_angle_deg is not None or args.bend_window is not None:
-            raise SystemExit("--bend-angle-deg and --bend-window need --bend-dwell or --bend-spacing")
+    """The arm-lag settings of the options: with `--arm-lag on` (the default) a slower step through bends
+    (`--bend-spacing`, default `ARM_LAG_SPACING`, within `--bend-window`, default `ARM_LAG_WINDOW`, of bends turning by
+    at least `--bend-angle-deg`) and the holds; with `--arm-lag off` None (rows without arm lag), and the other
+    arm-lag options are refused."""
+    if args.arm_lag == "off":
+        given = [args.landing_dwell, args.bend_dwell]
+        if any(given) or any(v is not None for v in (args.bend_angle_deg, args.bend_window, args.bend_spacing)):
+            raise SystemExit("--arm-lag off takes no other arm-lag option")
         return None
     angle = DEFAULT_BEND_ANGLE_DEG if args.bend_angle_deg is None else args.bend_angle_deg
     return ArmLagSettings(landing_dwell=args.landing_dwell, bend_dwell=args.bend_dwell,
                           bend_angle=float(np.radians(angle)),
-                          bend_window=DEFAULT_BEND_WINDOW if args.bend_window is None else args.bend_window,
-                          bend_spacing=args.bend_spacing)
+                          bend_window=ARM_LAG_WINDOW if args.bend_window is None else args.bend_window,
+                          bend_spacing=ARM_LAG_SPACING if args.bend_spacing is None else args.bend_spacing)
 
 
 def jobs_of(chars: str, fonts: list[str], sizes: list[float]) -> list[GlyphJob]:
@@ -200,11 +208,14 @@ def main() -> None:
     parser.add_argument("--rise-step", type=float, default=ADOPTED_MOTION.rise_step)
     parser.add_argument("--dwell-steps", type=int, default=ADOPTED_MOTION.dwell_steps)
     parser.add_argument("--depth-lead", type=int, default=ADOPTED_MOTION.depth_lead_steps)
+    parser.add_argument("--arm-lag", choices=("on", "off"), default="on",
+                        help="rows for the arm's lag: on (slow step through bends, holds as given) or off (no arm lag)")
     parser.add_argument("--landing-dwell", type=int, default=0, help="rows held at each stroke's first contact row")
     parser.add_argument("--bend-dwell", type=int, default=0, help="rows held at each bend sample")
     parser.add_argument("--bend-angle-deg", type=float, help=f"least turn of a bend; default {DEFAULT_BEND_ANGLE_DEG}")
-    parser.add_argument("--bend-window", type=float, help=f"m of arc on each side; default {DEFAULT_BEND_WINDOW}")
-    parser.add_argument("--bend-spacing", type=float, help="m per row in xy within the window of a bend")
+    parser.add_argument("--bend-window", type=float, help=f"m of arc on each side; default {ARM_LAG_WINDOW}")
+    parser.add_argument("--bend-spacing", type=float,
+                        help=f"m per row in xy within the window of a bend; default {ARM_LAG_SPACING}")
     parser.add_argument("--command-delay", type=int, default=0,
                         help="control steps from a joint command to its servo setpoint on the arm")
     parser.add_argument("--replay-only", action="store_true")

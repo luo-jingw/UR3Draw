@@ -33,8 +33,8 @@
       "source": "assumption: radius of a 2 mm wood-pencil lead; a tip worn flat to the full lead stops widening"
     },
     "sharpen_shortening": {
-      "value": 0.0005,
-      "source": "assumption: fixed length taken off per sharpening, the same for every grade; not measured"
+      "value": 0.002,
+      "source": "derived: re-pointing a tip worn to 0.6 mm with a 17-23 deg cone takes off 1.5-2.3 mm (docs/real_references.md -> Pencil); not measured"
     },
     "archard_rate": {
       "value": 4e-11,
@@ -79,8 +79,8 @@
       "source": "assumption: radius of a 2 mm wood-pencil lead, as HB"
     },
     "sharpen_shortening": {
-      "value": 0.0005,
-      "source": "assumption: as HB"
+      "value": 0.002,
+      "source": "as HB"
     },
     "archard_rate": {
       "value": 7.2289e-11,
@@ -125,8 +125,8 @@
       "source": "assumption: radius of a 2 mm wood-pencil lead, as HB"
     },
     "sharpen_shortening": {
-      "value": 0.0005,
-      "source": "assumption: as HB"
+      "value": 0.002,
+      "source": "as HB"
     },
     "archard_rate": {
       "value": 2.0513e-10,

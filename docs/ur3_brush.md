@@ -923,10 +923,12 @@ lies on the line between two rows (between arc rows on the chord inside the arc'
 sub-steps take between them, so the contact path's construction holds as without the split. `PlannedStroke.rows`
 stay the rows on the samples.
 
-`write_glyphs.py` and `refine_glyphs.py` take `--landing-dwell N`, `--bend-dwell N`, `--bend-angle-deg X` (default
-`DEFAULT_BEND_ANGLE_DEG`, 45°), `--bend-window M` (m, default `DEFAULT_BEND_WINDOW`, 0.002) and `--bend-spacing M`
-(m). The settings are used when a hold is above 0 or `--bend-spacing` is given; the angle or the window alone is
-refused. The `motion` attribute records them as `arm_lag` (the `ArmLagSettings` fields), absent without them;
+`write_glyphs.py` and `refine_glyphs.py` take `--arm-lag on|off` (default on), `--landing-dwell N`, `--bend-dwell N`,
+`--bend-angle-deg X` (default `DEFAULT_BEND_ANGLE_DEG`, 45°), `--bend-window M` (m, default `ARM_LAG_WINDOW` of the
+scripts, 0.006) and `--bend-spacing M` (m, default `ARM_LAG_SPACING`, 0.001). With `--arm-lag on` the rows take the
+slower step through bends (Arm lag at landings and bends: arm IoU 0.841 against 0.812 at the same replay) and the holds
+given; `--arm-lag off` gives the rows without arm lag (the earlier default) and refuses the other arm-lag options. The
+`motion` attribute records the settings as `arm_lag` (the `ArmLagSettings` fields), absent with `--arm-lag off`;
 `report_planning.py` and `report_stroke_shapes.py` refuse a `motion` record with `arm_lag` (an unknown field), as they
 rebuild plans without it.
 
@@ -989,7 +991,8 @@ technique options `--contact-depth`, `--press-step`, `--reverse-length`, `--head
 `--return-length` and `--tail-hold-rows` set `TechniqueSettings` (defaults `TechniqueSettings.default()`).
 `--contact-path` (dragged brush) plans with the contact path, `--arc-threshold-deg` setting its threshold (default
 `ContactPathSettings.default()`). `--landing-dwell`, `--bend-dwell`, `--bend-angle-deg`, `--bend-window` and
-`--bend-spacing` set the arm-lag rows (section Arm lag; none by default). `--command-delay N` runs the arm with a
+`--bend-spacing` set the arm-lag rows (section Arm lag; the slower step through bends by default, none with
+`--arm-lag off`). `--command-delay N` runs the arm with a
 command delay of N control steps (`docs/ur3_generator.md` → Command delay, default 0).
 `--cache-dir` reads registered glyphs through the registration cache. Each episode carries the brush episode keys
 plus `arrays/press_depth_planned` (T,), `arrays/yaw_planned` (T,) (rad about world z, pen_yaw + `BrushPlan.yaw`)

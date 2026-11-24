@@ -51,7 +51,7 @@ the pencil scene.
 | `max_darkness` | 0.85 | darkness of saturated graphite, below black (graphite sheen) |
 | `graphite_rgb` | (0.10, 0.10, 0.11) | texture colour at darkness 1 |
 | `paper_px_per_m` | 8000 | graphite raster: 0.125 mm per pixel, 2376 × 1680 px over the A4 paper |
-| `wear_model` | "graphite" | how a worn tip grows when tips wear (section Tip wear and stations): "graphite" (per graphite unit, `dull_rate`) or "archard" (worn cone) |
+| `wear_model` | "archard" | how a worn tip grows when tips wear (section Tip wear and stations): "archard" (worn cone, the default) or "graphite" (per graphite unit, `dull_rate`; `write_sketches.py --wear-model graphite`) |
 | `cone_half_angle_deg` | 10.0 | half-angle of the sharpened lead's cone, read by the archard model; assumption inside the references' 8.5–11.5° (`docs/real_references.md` → Pencil) |
 
 Records written before `wear_model` and `cone_half_angle_deg` existed (the `generation` attribute of earlier
@@ -419,7 +419,7 @@ of its `--grades` (default: `default`).
 | `sharp_tip_radius` | 0.3 mm | 0.3 mm | 0.3 mm | one sharpening |
 | `dull_rate` (m per graphite unit) | 1.0e−8 | 1.0e−8 | 1.0e−8 | HB at 6 N reaches 0.6 mm after 2 m of line |
 | `max_tip_radius` | 1.0 mm | 1.0 mm | 1.0 mm | radius of a 2 mm lead |
-| `sharpen_shortening` | 0.5 mm | 0.5 mm | 0.5 mm | fixed length per sharpening |
+| `sharpen_shortening` | 2.0 mm | 2.0 mm | 2.0 mm | fixed length per sharpening; derived from re-pointing a worn tip (1.5–2.3 mm, `docs/real_references.md` → Pencil); 0.5 mm before (`--sharpen-shortening 0.0005`) |
 | `archard_rate` (mm³ per N per m) | 0.04 | 0.0723 | 0.205 | HB assumed inside the references' range; 2B, 4B: HB · hardness(HB) / hardness(grade) |
 | `lead_radius` | 1.0 mm | 1.0 mm | 1.25 mm | Staedtler Mars Lumograph 100 lead diameters 2.0 / 2.0 / 2.5 mm |
 
@@ -449,7 +449,7 @@ controlled force):
   units per N per m, dulls faster per metre of line: 0.6 mm at 6 N after 2.0 m (HB), 1.76 m (2B), 1.29 m (4B).
   Softer pencils needing sharpening more often is reported without numbers in [5].
 - `max_tip_radius`: a tip worn flat to the full radius of a 2 mm lead stops widening.
-- `sharpen_shortening`: 0.5 mm per sharpening, independent of the worn radius.
+- `sharpen_shortening`: 2.0 mm per sharpening (0.5 mm before), independent of the worn radius.
 - `archard_rate`, `lead_radius`: the "archard" wear model, its values and their reference ranges in section Tip wear
   and stations → Archard wear model.
 

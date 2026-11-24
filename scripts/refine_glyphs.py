@@ -38,8 +38,9 @@ Planner: brush `--brush` (default `configs/brush.json`, as `scripts/write_glyphs
 (default "direction"), technique "ends" with `TechniqueSettings.default()` except `--reverse-length`,
 `--return-length` and `--head-factor` (defaults those of `TechniqueSettings.default()`), `ADOPTED_MOTION`, with
 `--contact-path` (dragged brush only) the contact path with `ContactPathSettings.default()`, else none, and with the
-arm-lag options `--landing-dwell`, `--bend-dwell`, `--bend-angle-deg`, `--bend-window`, `--bend-spacing` (as
-`scripts/write_glyphs.py`) the `ArmLagSettings`, else none.
+arm-lag options `--arm-lag on|off` (default on), `--landing-dwell`, `--bend-dwell`, `--bend-angle-deg`,
+`--bend-window`, `--bend-spacing` (as `scripts/write_glyphs.py`: by default the slower step through bends) the
+`ArmLagSettings`; none with `--arm-lag off`.
 Each invocation appends its arguments, the brush, planner and motion records to `<out-dir>/invocations.jsonl`.
 
 Measures per line of `measures.jsonl`: `ink` ("replay" | "arm"); `iou`, `precision`, `recall`; `abs_width_error_mm`,
@@ -93,6 +94,9 @@ from ur3_draw.runtime.brush_ink import BrushInk
 from ur3_draw.runtime.canonical_output import UR3CanonicalOutput
 from ur3_draw.runtime.drawing_rig import BRUSH, DrawingRig, Workcell
 from ur3_draw.runtime.gpu_sampler import GpuSampler
+
+ARM_LAG_SPACING: float = 0.001  # m per row through bends (docs/ur3_brush.md → Arm lag at landings and bends)
+ARM_LAG_WINDOW: float = 0.006  # m of arc on each side of a bend
 
 REPOSITORY_ROOT: Path = Path(__file__).resolve().parents[1]
 GLYPH_ROOT: Path = REPOSITORY_ROOT / "data/glyph_sources"
@@ -358,17 +362,20 @@ class ArmSession:
 
 
 def arm_lag_of(args: argparse.Namespace) -> ArmLagSettings | None:
-    """The arm-lag settings of the options (as `scripts/write_glyphs.py`), or None when no hold is above 0 and
-    `--bend-spacing` is not given."""
-    if args.landing_dwell == 0 and args.bend_dwell == 0 and args.bend_spacing is None:
-        if args.bend_angle_deg is not None or args.bend_window is not None:
-            raise SystemExit("--bend-angle-deg and --bend-window need --bend-dwell or --bend-spacing")
+    """The arm-lag settings of the options: with `--arm-lag on` (the default) a slower step through bends
+    (`--bend-spacing`, default `ARM_LAG_SPACING`, within `--bend-window`, default `ARM_LAG_WINDOW`, of bends turning by
+    at least `--bend-angle-deg`) and the holds; with `--arm-lag off` None (rows without arm lag), and the other
+    arm-lag options are refused."""
+    if args.arm_lag == "off":
+        given = [args.landing_dwell, args.bend_dwell]
+        if any(given) or any(v is not None for v in (args.bend_angle_deg, args.bend_window, args.bend_spacing)):
+            raise SystemExit("--arm-lag off takes no other arm-lag option")
         return None
     angle = DEFAULT_BEND_ANGLE_DEG if args.bend_angle_deg is None else args.bend_angle_deg
     return ArmLagSettings(landing_dwell=args.landing_dwell, bend_dwell=args.bend_dwell,
                           bend_angle=float(np.radians(angle)),
-                          bend_window=DEFAULT_BEND_WINDOW if args.bend_window is None else args.bend_window,
-                          bend_spacing=args.bend_spacing)
+                          bend_window=ARM_LAG_WINDOW if args.bend_window is None else args.bend_window,
+                          bend_spacing=ARM_LAG_SPACING if args.bend_spacing is None else args.bend_spacing)
 
 
 def template(record: GlyphAdjustment) -> GlyphAdjustment:
@@ -395,11 +402,14 @@ def main() -> None:
     parser.add_argument("--return-length", type=float, default=technique_default.return_length)
     parser.add_argument("--head-factor", type=float, default=technique_default.head_factor)
     parser.add_argument("--contact-path", action="store_true", help="dragged brush: handle rows leading the contact")
+    parser.add_argument("--arm-lag", choices=("on", "off"), default="on",
+                        help="rows for the arm's lag: on (slow step through bends, holds as given) or off (no arm lag)")
     parser.add_argument("--landing-dwell", type=int, default=0, help="rows held at each stroke's first contact row")
     parser.add_argument("--bend-dwell", type=int, default=0, help="rows held at each bend sample")
     parser.add_argument("--bend-angle-deg", type=float, help=f"least turn of a bend; default {DEFAULT_BEND_ANGLE_DEG}")
-    parser.add_argument("--bend-window", type=float, help=f"m of arc on each side; default {DEFAULT_BEND_WINDOW}")
-    parser.add_argument("--bend-spacing", type=float, help="m per row in xy within the window of a bend")
+    parser.add_argument("--bend-window", type=float, help=f"m of arc on each side; default {ARM_LAG_WINDOW}")
+    parser.add_argument("--bend-spacing", type=float,
+                        help=f"m per row in xy within the window of a bend; default {ARM_LAG_SPACING}")
     parser.add_argument("--cache-dir", type=Path, help="registration cache root; registers anew without it")
     args = parser.parse_args()
     if (args.mode == "auto") != (args.rounds is not None) or (args.mode != "auto") != (args.round is not None):

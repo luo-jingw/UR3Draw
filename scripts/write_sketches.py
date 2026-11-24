@@ -79,7 +79,7 @@ Measures, one `episodes.jsonl` line per job (`SketchLog`):
 `<index>_<target>_feedback.jsonl` (one line per reading of the loop: `FeedbackReading` without its arrays) and
 `_feedback.npz` (`camera`, `ink`: (readings, H, W) uint8 darkness on the target's grid).
 
-Camera sensor (`--sensor`, with `--feedback camera`): `off` (the default) reads the ideal render with the map of
+Camera sensor (`--sensor`, with `--feedback camera`, where it defaults to `on`): `off` reads the ideal render with the map of
 `PAPER_VIEW`; `on` passes each feedback image through the sensor model (`SENSOR`, `SensorModel` seeded
 `FEEDBACK_SEED` per episode) and reads it with the flat field `SENSOR_FLAT_IMAGE` and the map of flat-corrected grey
 `SENSOR_FLAT_MAP`, both written by `scripts/check_paper_view.py calibrate --sensor on` (`docs/paper_view.md` → Sensor
@@ -595,8 +595,9 @@ def main() -> None:
                         help="darkness, loop planner stop rule: hatched areas whose group gained less stall; 0 off")
     parser.add_argument("--feedback", choices=("replay", "camera"), default="replay",
                         help="loop planner: drawing read from an ideal replay, or drawn on the arm and read by cam_high")
-    parser.add_argument("--sensor", choices=("off", "on"), default="off",
-                        help="--feedback camera: feedback images through the sensor model, read with its flat field")
+    parser.add_argument("--sensor", choices=("off", "on"),
+                        help="feedback images through the sensor model, read with its flat field; default on with "
+                             "--feedback camera, else off")
     parser.add_argument("--optimize", default="off", help="comma-separated choices of off, on")
     parser.add_argument("--replay-only", action="store_true")
     parser.add_argument("--run", help="output run directory (not with --replay-only)")
@@ -605,6 +606,8 @@ def main() -> None:
     args = parser.parse_args()
     if not args.replay_only and (args.run is None or args.name is None or os.environ.get("MUJOCO_GL") != "egl"):
         raise SystemExit("episodes need --run, --name and MUJOCO_GL=egl")
+    if args.sensor is None:
+        args.sensor = "on" if args.feedback == "camera" else "off"
     if args.sensor == "on" and args.feedback != "camera":
         raise SystemExit("--sensor on needs --feedback camera")
     if args.grade_set != "default" and not grades_of(args):

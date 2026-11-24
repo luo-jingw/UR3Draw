@@ -203,7 +203,7 @@ Files: `ur3_draw/sketch_planning/tone_goal.py` (`ToneGoalSettings`, `ToneGoal`),
       largest deficit are kept and the loop ends. There is no per-step cap: with caps of 2 × (remaining budget /
       steps left), spacings below 1.2 mm were widened up to 9× (experiments), and with half the steps gated to target
       detail flat dark areas stayed unfilled.
-   e. stop rule (`min_gain`, off at the default 0, → Camera-fed loop → Stop rule): the pixels a group hatched whose
+   e. stop rule (`min_gain`, default 0.01, 0 turns it off, → Camera-fed loop → Stop rule): the pixels a group hatched whose
       deficit that group lowered by less than `min_gain` take no lines in later steps.
 5. Backdrop (`BackdropHatching`, after the steps, not compared with the goal): the outline of the subject's parts at
    least 3 mm wide (opened with a 3 mm disk; components of at least 1 % of the image) simplified into straight
@@ -244,7 +244,7 @@ The plan is deterministic (two plans of each test target are equal). Planning ta
 | `glide` | entry and exit 1 mm, strokes extended 1 mm, hop height 0.25 × hop length in [1, 3] mm, z at most 1 mm per row, yaw following the base (`base_offset` −0.11235 m); contours 1 mm per row, held 6 rows where they land and on vertices turning by at least 0.5 rad (→ Contour corners) |
 | pencil holder | 4,000 N/m (`configs/pencil.json`, → Holder stiffness) |
 | `grades`, `layer_tables`, `sharpen_radius` | () (one pencil, today's layer calibration), `configs/pencil_layers.json`, 0 (no sharpening) (→ Grades, tip wear and stations) |
-| `min_gain` | 0 (no stop rule; → Camera-fed loop → Stop rule) |
+| `min_gain` | 0.01 (→ Camera-fed loop → Stop rule; 0, the earlier default, turns it off: replay of still_life_012 330 strokes / 4,288 rows at 0, 328 / 4,270 at 0.01) |
 | zones, gaps | those of `SketchSettings.default()` |
 
 ### Subject sketch
@@ -540,7 +540,7 @@ records them.
 
 #### Stop rule
 
-`LoopSettings.min_gain` (`write_sketches.py --min-gain`, darkness; 0, the default, turns it off) stops the lines of an
+`LoopSettings.min_gain` (`write_sketches.py --min-gain`, darkness; default 0.01, 0 turns it off) stops the lines of an
 area whose last group barely changed the reading there (`loop_planner.py` step 1f):
 
 1. After a group of step s, the area it hatched: the pixels of step s's region within half the step's spacing of the

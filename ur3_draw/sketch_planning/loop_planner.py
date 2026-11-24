@@ -135,7 +135,7 @@ class LoopSettings:
             backdrop=BackdropSettings.default(), glide=GlideSettings.default(),
             max_mark_diameter=level.max_mark_diameter,
             motion=dataclasses.replace(level.motion, spacing=MOTION_SPACING, travel_step=MOTION_TRAVEL_STEP),
-            grades=(), layer_tables=PENCIL_LAYERS, sharpen_radius=0.0, min_gain=0.0)
+            grades=(), layer_tables=PENCIL_LAYERS, sharpen_radius=0.0, min_gain=0.01)
 
     def schedule(self) -> tuple[LoopStep, ...]:
         return LoopSchedule.geometric(self.steps, self.scale_max, self.scale_min, self.spacing_max, self.spacing_min,
