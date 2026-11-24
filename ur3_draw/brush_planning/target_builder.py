@@ -43,10 +43,14 @@ Per stroke, with u the deflection the brush keeps from the previous stroke (the 
 A stroke whose first contact sample has depth 0 skips steps 1-2 (approach to above its first row; the brush touches
 down at the first pressed row with the kept deflection).
 
-Arm lag (`arm_lag` given, `ArmLagSettings`; None adds no rows): the arm follows its rows with a lag, so it lands still
-moving the previous way and cuts bends. The written path of a stroke is its written samples in writing order (as the
-contact samples above: without a technique the samples; with a technique the entry, body and exit samples, so the
-reversals of a reverse or return move are part of it), with arc length s_k at sample k. Its rows get:
+Arm lag (`arm_lag` given, `ArmLagSettings`; None adds no rows): the arm follows its rows with a lag, so it reaches the
+paper after its touch-down row, lands still moving the previous way and cuts bends. The written path of a stroke is its
+written samples in writing order (as the contact samples above: without a technique the samples; with a technique the
+entry, body and exit samples, so the reversals of a reverse or return move are part of it), with arc length s_k at
+sample k. Its rows get:
+- touch-down hold: `touch_dwell` more rows at the last row of the approach, at the paper top above the point where
+  the stroke touches down (with a contact path above h, before the touch-down row of step 1; without one above the
+  first sample, before the plunge of step 3), so that the arm reaches the paper top before the brush is to press;
 - landing hold: `landing_dwell` more rows at the first contact row (the row reached by the plunge); without a technique
   after the `dwell_steps` rows there, i.e. dwell_steps + landing_dwell rows in all;
 - bend hold: `bend_dwell` more rows at each bend sample, right after its row (before the technique's rows held at it).
@@ -122,8 +126,9 @@ class MotionSettings:
 
 @dataclass(frozen=True)
 class ArmLagSettings:
-    """Rows added for the arm's lag behind its rows (module docstring, Arm lag): holds where a stroke lands and on
-    bends of its written path, and a slower step through those bends."""
+    """Rows added for the arm's lag behind its rows (module docstring, Arm lag): holds where a stroke touches down,
+    where it lands and on bends of its written path, and a slower step through those bends."""
+    touch_dwell: int  # rows held at the paper top at the end of a stroke's approach, before it touches down
     landing_dwell: int  # rows held at a stroke's first contact row (after the `dwell_steps` rows without a technique)
     bend_dwell: int  # rows held at each bend sample of the written path
     bend_angle: float  # rad, least turn of a bend
@@ -222,7 +227,7 @@ class BrushTargetBuilder:
             raise ValueError("a contact path needs the dragged model's lag (BrushConfig.dragged)")
         if arm_lag is not None:
             a = arm_lag
-            if a.landing_dwell < 0 or a.bend_dwell < 0:
+            if a.touch_dwell < 0 or a.landing_dwell < 0 or a.bend_dwell < 0:
                 raise ValueError(f"negative hold: {a}")
             if not 0.0 < a.bend_angle <= np.pi or a.bend_window <= 0.0:
                 raise ValueError(f"bend_angle in (0, pi] and bend_window > 0 required: {a}")
@@ -389,6 +394,11 @@ class BrushTargetBuilder:
             k = end + 1
         return np.array(bends, dtype=np.int64)
 
+    def _touch_dwell(self) -> int:
+        """Rows held at the paper top before a stroke touches down: `ArmLagSettings.touch_dwell`, 0 without arm-lag
+        settings."""
+        return 0 if self.arm_lag is None else self.arm_lag.touch_dwell
+
     @staticmethod
     def _with_holds(held: list[np.ndarray], holds: np.ndarray, depth: np.ndarray) -> list[np.ndarray]:
         """`held` with `holds[k]` rows at `depth[k]` before the rows held at sample k."""
@@ -453,6 +463,7 @@ class BrushTargetBuilder:
         rows.go(np.array([start[0], start[1], top + m.lift_height]), m.travel_step)
         rows.go(np.array([start[0], start[1], top + m.approach_height]), m.travel_step)
         rows.go(np.array([start[0], start[1], top]), m.approach_step)
+        rows.hold(self._touch_dwell())
         if d0 > 0.0:
             rows.add(np.array([start[0], start[1], top - touch]))
             radius = float(self._lag(touch))
@@ -513,6 +524,7 @@ class BrushTargetBuilder:
         rows.go(np.array([xy[0, 0], xy[0, 1], top + m.lift_height]), m.travel_step)
         rows.go(np.array([xy[0, 0], xy[0, 1], top + m.approach_height]), m.travel_step)
         rows.go(np.array([xy[0, 0], xy[0, 1], top]), m.approach_step)
+        rows.hold(self._touch_dwell())
         rows.go(np.array([xy[0, 0], xy[0, 1], top - depth[0]]), m.plunge_step)
         sample_rows = [len(rows.rows) - 1]
         rows.hold(m.dwell_steps + int(p.holds[0]))
@@ -533,6 +545,7 @@ class BrushTargetBuilder:
         rows.go(np.array([xy[0, 0], xy[0, 1], top + m.lift_height]), m.travel_step)
         rows.go(np.array([xy[0, 0], xy[0, 1], top + m.approach_height]), m.travel_step)
         rows.go(np.array([xy[0, 0], xy[0, 1], top]), m.approach_step)
+        rows.hold(self._touch_dwell())
         rows.go(np.array([xy[0, 0], xy[0, 1], top - depth[0]]), m.plunge_step)
         contact_rows = [len(rows.rows) - 1]
         rows.hold(int(p.holds[0]))

@@ -904,12 +904,17 @@ contact_path, arm_lag)`, `GlyphPlanner(..., contact_path, arm_lag)`. With None n
 technique and contact path are then bitwise those of the builder without the option, and so are plans with settings
 whose holds are 0 and whose slow step is off.
 
+The arm also reaches the paper late: the approach comes down at 2 mm per row and the tip lags it by about 3.3 mm, so
+without a hold the first three rows planned below the paper top (the touch-down, the swing at the touch depth and the
+start of the plunge) are never pressed (Measurements → Touch-down hold).
+
 The written path of a stroke is its written samples in writing order: without a technique the samples; with a
 technique the entry, body and exit samples (the contact samples of the contact path), so the reversals at the end of a
 reverse move and at the start of a return move are part of it. s_k is the arc length of written sample k along it.
 
 | Field | Rows |
 |---|---|
+| `touch_dwell` | more rows at the last row of the approach, at the paper top above the point where the stroke touches down (with a contact path above h, before the touch-down row of Contact path step 1; without one above the first sample, before the plunge), so that the arm reaches the paper top before the brush is to press; these rows lie at depth 0, so the ink under ideal tracking does not change |
 | `landing_dwell` | more rows at the first contact row, the row the plunge reaches; without a technique after the `dwell_steps` rows there (dwell_steps + landing_dwell rows in all) |
 | `bend_dwell` | more rows at each bend sample, right after its row (before the technique's press, dwell or hold rows at the same sample) |
 | `bend_angle`, `bend_window` | bends: the turn at an interior written sample k is the angle between the chords from the point at s_k − `bend_window` to c_k and from c_k to the point at s_k + `bend_window` (points on the polyline of the written samples, clipped to its ends); a run of consecutive samples turning by at least `bend_angle` holds one bend sample, the one of the largest turn, so a vertex of the median that falls between two samples gives one bend |
@@ -923,20 +928,25 @@ lies on the line between two rows (between arc rows on the chord inside the arc'
 sub-steps take between them, so the contact path's construction holds as without the split. `PlannedStroke.rows`
 stay the rows on the samples.
 
-`write_glyphs.py` and `refine_glyphs.py` take `--arm-lag on|off` (default on), `--landing-dwell N`, `--bend-dwell N`,
-`--bend-angle-deg X` (default `DEFAULT_BEND_ANGLE_DEG`, 45°), `--bend-window M` (m, default `ARM_LAG_WINDOW` of the
-scripts, 0.006) and `--bend-spacing M` (m, default `ARM_LAG_SPACING`, 0.001). With `--arm-lag on` the rows take the
-slower step through bends (Arm lag at landings and bends: arm IoU 0.841 against 0.812 at the same replay) and the holds
-given; `--arm-lag off` gives the rows without arm lag (the earlier default) and refuses the other arm-lag options. The
-`motion` attribute records the settings as `arm_lag` (the `ArmLagSettings` fields), absent with `--arm-lag off`;
-`report_planning.py` and `report_stroke_shapes.py` refuse a `motion` record with `arm_lag` (an unknown field), as they
-rebuild plans without it.
+`write_glyphs.py` and `refine_glyphs.py` take `--arm-lag on|off` (default on), `--touch-dwell N` (default
+`ARM_LAG_TOUCH_DWELL` of the scripts, 5), `--landing-dwell N`, `--bend-dwell N`, `--bend-angle-deg X` (default
+`DEFAULT_BEND_ANGLE_DEG`, 45°), `--bend-window M` (m, default `ARM_LAG_WINDOW` of the scripts, 0.006) and
+`--bend-spacing M` (m, default `ARM_LAG_SPACING`, 0.001). With `--arm-lag on` the rows take the slower step through
+bends (Arm lag at landings and bends: arm IoU 0.841 against 0.812 at the same replay), the touch-down hold (Touch-down
+hold: arm IoU 0.851 and head disc IoU 0.791 against 0.841 and 0.674, the replay unchanged; `--touch-dwell 0` gives the
+rows without it) and the other holds given; `--arm-lag off` gives the rows without arm lag (the earlier default) and
+refuses the other arm-lag options. The `motion` attribute records the settings as `arm_lag` (the `ArmLagSettings`
+fields), absent with `--arm-lag off`; records written before `touch_dwell` existed have no such field and correspond
+to `touch_dwell` 0. `report_planning.py` and `report_stroke_shapes.py` refuse a `motion` record with `arm_lag` (an
+unknown field), as they rebuild plans without it.
 
 Measured on the agent-round setting (Measurements → Arm lag at landings and bends): a landing hold does not change the
 arm's ink, because the brush descends vertically above its first contact row (about 18 rows at the same xy) and the arm
 has stopped in xy before it lands; a bend hold raises the arm's IoU and bend recall but grows the dragged belly under
 ideal tracking (held rows grow the press level); the slow step raises the arm's IoU without changing the replay, more
 the more of the path it slows; 1 mm per row on the whole written path closes most of the gap between arm and replay.
+The touch-down hold lets every stroke press from its first planned-pressed row and raises the head disc IoU on the arm
+without changing the replay (Measurements → Touch-down hold).
 
 ### Measures
 
@@ -990,9 +1000,9 @@ per episode, with `--planner naive|direction`, `--technique none|ends` and `--br
 technique options `--contact-depth`, `--press-step`, `--reverse-length`, `--head-factor`, `--head-dwell-rows`,
 `--return-length` and `--tail-hold-rows` set `TechniqueSettings` (defaults `TechniqueSettings.default()`).
 `--contact-path` (dragged brush) plans with the contact path, `--arc-threshold-deg` setting its threshold (default
-`ContactPathSettings.default()`). `--landing-dwell`, `--bend-dwell`, `--bend-angle-deg`, `--bend-window` and
-`--bend-spacing` set the arm-lag rows (section Arm lag; the slower step through bends by default, none with
-`--arm-lag off`). `--command-delay N` runs the arm with a
+`ContactPathSettings.default()`). `--touch-dwell`, `--landing-dwell`, `--bend-dwell`, `--bend-angle-deg`,
+`--bend-window` and `--bend-spacing` set the arm-lag rows (section Arm lag; the slower step through bends and the
+touch-down hold by default, none with `--arm-lag off`). `--command-delay N` runs the arm with a
 command delay of N control steps (`docs/ur3_generator.md` → Command delay, default 0).
 `--cache-dir` reads registered glyphs through the registration cache. Each episode carries the brush episode keys
 plus `arrays/press_depth_planned` (T,), `arrays/yaw_planned` (T,) (rad about world z, pen_yaw + `BrushPlan.yaw`)
@@ -1083,11 +1093,25 @@ enlarged so that the box spans at least 720 px (3 × 3 at a 7 cm box): ink on th
 excess ink blue, each stroke's own outline green, its median a thin red line with a dot per station, its number
 (1-based, writing order) in red at the head; a header with the title, the legend and the offset sign.
 
-Automatic correction: `AutoCorrection(width_gain, offset_gain).adjust(previous, diagnostics)` → the record of the next
-round (author "auto"): per stroke and station with a measure, width scale s ← s (1 − g_w e / W) (e the width error,
-W the target width) and offset o_adj ← o_adj − g_o o (o the measured offset), clipped to the bounds and rounded to
-4 decimals; stations without a measure, the extensions and the kinds are kept. `refine_glyphs.py` uses g_w = g_o =
-0.5.
+Automatic correction: `AutoCorrection(width_gain, offset_gain, hook_tips).adjust(previous, diagnostics, glyph,
+placement)` → the record of the next round (author "auto"): per stroke and station with a measure, width scale
+s ← s (1 − g_w e / W) (e the width error, W the target width) and offset o_adj ← o_adj − g_o o (o the measured
+offset), clipped to the bounds and rounded to 4 decimals; stations without a measure, the extensions and the kinds are
+kept. At the hook-tip stations of `hook_tips` (`HookTips`, below) the offset gain is g_o times
+`HookTipSettings.offset_factor`; with `hook_tips` None every station has g_o, and records, notes and values are those
+of the correction before hook tips existed. With hook tips the record's note also gives the hook-tip settings and the
+strokes with a hook tip. `refine_glyphs.py` uses g_w = g_o = 0.5.
+
+Hook tips (`draw_metrics/hook_tips.py`). Bends of a stroke's own median (placed): the median resampled every 0.1 mm;
+the turn at a point at arc length s is the angle between the chords from the point at s − `bend_window` to it and from
+it to the point at s + `bend_window` (none within `bend_window` of either end); a run of points turning by at least
+`bend_angle` gives one bend, at its largest turn. The tail station (j = K − 1) of a stroke is a hook tip when a bend
+lies between it and the station before it (arc fraction of the bend at least (K − 2) / (K − 1)): the stroke ends in a
+hook shorter than one station interval, so the tail station's offset moves the hook across its bend. No other station
+is a hook tip. `HookTips(settings, stations).stations(glyph, placement)` gives one (K,) bool array per stroke. With
+45° over 2 mm and 5 stations the hook tips of 永我心天风大 at 7 and 15 cm are the tail stations of 永 2 (横折钩), 我 3
+(竖钩), 我 5 (斜钩), 心 2 (卧钩) and 风 2 (横斜钩); their last bends lie 7.2–12.9 mm before the end at 7 cm (14–22 % of the
+stroke), the last bends of the other strokes with a bend (永 3, 永 4, 我 6, 天 3, 大 2) 16.8–58.8 mm (61–92 %).
 
 `scripts/refine_glyphs.py` runs rounds for characters × sources of one run directory `--out-dir`, one record per glyph
 and round, `adjustments/<font>_<char>_r<round>.json`, each round judged by one ink: the ink under ideal tracking
@@ -1095,8 +1119,9 @@ and round, `adjustments/<font>_<char>_r<round>.json`, each round judged by one i
 7 cm, centred on the canvas centre; brush `--brush`, default `configs/brush.json`; `--planner`, default direction;
 technique `ends` with `TechniqueSettings.default()` except `--reverse-length`, `--return-length` and `--head-factor`,
 defaults those of `TechniqueSettings.default()`; `ADOPTED_MOTION`; with `--contact-path`, dragged brush only, the
-contact path with `ContactPathSettings.default()`, else none; with `--landing-dwell`, `--bend-dwell`,
-`--bend-angle-deg`, `--bend-window`, `--bend-spacing` the arm-lag rows of section Arm lag, else none), takes the ink of
+contact path with `ContactPathSettings.default()`, else none; with `--arm-lag on|off`, `--touch-dwell`,
+`--landing-dwell`, `--bend-dwell`, `--bend-angle-deg`, `--bend-window`, `--bend-spacing` the arm-lag rows of section Arm
+lag: by default the slow step through bends and the touch-down hold, none with `--arm-lag off`), takes the ink of
 the plan (ink `replay`: the replay; ink `arm`: the paper mask of the plan's episode on the arm), and writes under
 `rounds/r<r>/` (ink `arm`: `rounds/r<r>_arm/`) the overlay `<font>_<char>_overlay.png`, the diagnostics
 `<font>_<char>_diagnostics.json` and a Markdown table `<font>_<char>_diagnostics.md` (glyph measures; the record's
@@ -1109,7 +1134,11 @@ An agent writes one line per stroke into the record's note: the stroke's number 
 reason of its edits.
 Modes:
 - `auto --rounds N`: round 0 with a neutral record (the unrefined plan), then rounds 1 … N with the
-  `AutoCorrection` of the previous record and its diagnostics.
+  `AutoCorrection` of the previous record and its diagnostics. `--hook-tips on|off` (default `HOOK_TIPS`, on) and
+  `--hook-tip-factor F` (default `HOOK_TIP_FACTOR`, 0) set its hook tips: with `on` bends from `HOOK_TIP_ANGLE_DEG`
+  (45°) over `HOOK_TIP_WINDOW` (2 mm) and the offset factor F, so by default the offsets at hook tips are kept
+  (Measurements → Hook tips in the automatic correction); with `off` no hook tips, the correction before them. The
+  other modes refuse both options. `invocations.jsonl` records the hook-tip settings as `hook_tips` (null without).
 - `prepare --round R`: round R with record R (round 0: a neutral record with author "agent" is written first), then
   the template of round R + 1 (record R with round R + 1, author "agent", empty note) for an agent session to edit.
 - `next --round R`: round R + 1 with the edited record R + 1, then the template of round R + 2.
@@ -1191,7 +1220,8 @@ class ContactPathPlanner:
 # ur3_draw/brush_planning/target_builder.py
 MotionSettings(spacing, travel_step, lift_height, approach_height, approach_step, plunge_step, rise_step,
                dwell_steps, depth_lead_steps)
-ArmLagSettings(landing_dwell, bend_dwell, bend_angle, bend_window, bend_spacing)  # rows, rows, rad, m, m | None
+ArmLagSettings(touch_dwell, landing_dwell, bend_dwell, bend_angle, bend_window,
+               bend_spacing)  # rows, rows, rows, rad, m, m | None
 DEFAULT_BEND_ANGLE_DEG = 45.0; DEFAULT_BEND_WINDOW = 0.002  # m; the scripts' defaults of the bend options
 PlannedStroke(glyph, stroke, samples, profile, rows)
 BrushPlan(targets_burger, depth, stroke_index, strokes, yaw)  # yaw (T,) rad offset from CanvasConfig.pen_yaw
@@ -1281,8 +1311,18 @@ class GlyphDiagnostics:
                 plan: BrushPlan) -> tuple[StrokeDiagnostics, ...]: ...
     def overlay(self, ink_mask: np.ndarray, glyph: Glyph, placement: GlyphPlacement, title: str) -> np.ndarray: ...
 class AutoCorrection:
-    def __init__(self, width_gain: float, offset_gain: float) -> None: ...  # gains in (0, 1]
-    def adjust(self, previous: GlyphAdjustment, diagnostics: tuple[StrokeDiagnostics, ...]) -> GlyphAdjustment: ...
+    def __init__(self, width_gain: float, offset_gain: float,
+                 hook_tips: HookTips | None) -> None: ...  # gains in (0, 1]; None: no hook tips
+    def adjust(self, previous: GlyphAdjustment, diagnostics: tuple[StrokeDiagnostics, ...], glyph: Glyph,
+               placement: GlyphPlacement) -> GlyphAdjustment: ...
+
+# draw_metrics/hook_tips.py
+HookTipSettings(bend_angle, bend_window, offset_factor)  # rad, m, in [0, 1]
+class HookTips:
+    def __init__(self, settings: HookTipSettings, stations: int) -> None: ...
+    settings: HookTipSettings
+    def stations(self, glyph: Glyph, placement: GlyphPlacement) -> tuple[np.ndarray, ...]: ...  # (K,) bool per stroke
+    def bends(self, median: np.ndarray) -> list[float]: ...  # arc lengths (m) of the bends of a placed median
 ```
 
 State ownership: `BrushPlan` owns the planned depth and yaw offset per row and is written only by
@@ -3002,9 +3042,184 @@ Round 3 on the arm, per character, IoU / precision / recall / mean |width error|
 - Tracking: tip error 2.41–2.50 mm mean (1.55–1.61 mm pressed), at most 6.1 mm; no unconverged IK step, contact or
   limit violation in the 54 episodes of this section.
 
+#### Touch-down hold
+
+Measured on 2026-11-24 with `ArmLagSettings.touch_dwell` (section Arm lag). Scripts (gitignored) and raw output:
+`runs/next/brush/` (`scripts/settings.sh` holds the rows; `run_touch.sh`, `run_touch_top.sh`, `snapshot.sh`,
+`run_locked.sh`, `measure.py`, `tables.py`, `compare_episodes.py`, `plan_identity.py`, `run_identity.sh`; one run
+directory per setting under `touch/`; `measures_touch.json`, `measures_touch_top_s2.json`, `identity/`, `logs/`); arm
+episodes `data/generated/ur3/brush_refine/next3_touch_{T,P}<N>_r0.canonical.h5` (111–120 MB each). Rows: the setting
+of section Rounds judged by the arm (agent-round setting with the slow step through bends, 1 mm per row within 6 mm of
+bends from 45°), 永我心天风大 in `makemeahanzi`, round 0 (the neutral record): `refine_glyphs.py auto --rounds 0 --ink arm
+--touch-dwell N`, one process at a time inside the shared GPU lock after 12,900 MiB were free (9–14 s and 1.6 GB
+resident memory each). Replay: the ideal replay of the same plan, rebuilt from the episode's attributes (`measure.py`;
+the rebuilt plan equals the stored targets bitwise in every episode). No episode has an unconverged IK step or a
+contact.
+
+Without a hold the brush reaches the paper three rows late. The approach comes down at 2 mm per row and the tip trails
+it by 3.3 mm when the approach ends; first stroke of 永 (row 0 is the touch-down row; depths below the paper top in mm,
+negative above it):
+
+| Row | −1 | 0 | 1 | 2 | 3 |
+|---|---|---|---|---|---|
+| Commanded depth | 0.00 | 0.50 | 0.50 | 1.00 | 2.56 |
+| Tip after the step, no hold | −3.30 | −1.74 | −0.80 | −0.07 | 0.95 |
+| Tip after the step, 5 rows held at the paper top before row 0 | −0.23 | 0.05 | 0.24 | 0.53 | 1.30 |
+
+The touch-down, the swing at the touch depth and the start of the plunge (rows 0–2, 81 rows over the 27 strokes) pass
+in the air, so the brush touches down where the handle is when the tip reaches the paper, after the swing, and the
+contact lands off the first sample (Dragged-contact model, step 2: c = h + r u). Two places of the hold were measured:
+at the paper top before the touch-down row (the option, `touch_dwell`), and at the touch-down row itself, at the touch
+depth (a scratch variant of the builder, not kept; its runs are `touch/T<N>/`).
+
+| Setting | Rows | Arm IoU | Arm precision | Arm recall | Mean \|width error\| arm mm | Head / tail disc IoU arm | Missing / excess px arm | Replay IoU | Replay head / tail disc IoU | Planned-pressed rows not pressed | Depth executed − planned mean / \|error\| mean mm |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| no hold | 2,622 | 0.841 | 0.959 | 0.872 | 0.412 | 0.674 / 0.825 | 7,810 / 2,339 | 0.885 | 0.796 / 0.780 | 81 of 1,355 | −0.065 / 0.341 |
+| paper top, 1 row | 2,649 | 0.845 | 0.960 | 0.876 | 0.406 | 0.735 / 0.826 | 7,572 / 2,296 | 0.885 | 0.796 / 0.780 | 54 of 1,355 | −0.055 / 0.332 |
+| paper top, 2 rows | 2,676 | 0.846 | 0.960 | 0.876 | 0.403 | 0.737 / 0.826 | 7,537 / 2,306 | 0.885 | 0.796 / 0.780 | 54 of 1,355 | −0.048 / 0.325 |
+| paper top, 3 rows | 2,703 | 0.849 | 0.961 | 0.879 | 0.397 | 0.784 / 0.828 | 7,386 / 2,225 | 0.885 | 0.796 / 0.780 | 27 of 1,355 | −0.042 / 0.318 |
+| paper top, 4 rows | 2,730 | 0.849 | 0.961 | 0.879 | 0.400 | 0.787 / 0.828 | 7,375 / 2,222 | 0.885 | 0.796 / 0.780 | 27 of 1,355 | −0.037 / 0.314 |
+| paper top, 5 rows (default) | 2,757 | 0.851 | 0.962 | 0.880 | 0.398 | 0.791 / 0.830 | 7,339 / 2,205 | 0.885 | 0.796 / 0.780 | 0 of 1,355 | −0.034 / 0.311 |
+| paper top, 6 rows | 2,784 | 0.851 | 0.962 | 0.880 | 0.397 | 0.793 / 0.830 | 7,327 / 2,208 | 0.885 | 0.796 / 0.780 | 0 of 1,355 | −0.031 / 0.308 |
+| paper top, 8 rows | 2,838 | 0.851 | 0.962 | 0.880 | 0.397 | 0.796 / 0.830 | 7,323 / 2,202 | 0.885 | 0.796 / 0.780 | 0 of 1,355 | −0.029 / 0.306 |
+| touch depth, 1 row | 2,649 | 0.845 | 0.960 | 0.876 | 0.405 | 0.734 / 0.826 | 7,563 / 2,303 | 0.885 | 0.794 / 0.780 | 81 of 1,382 | −0.062 / 0.333 |
+| touch depth, 2 rows | 2,676 | 0.849 | 0.961 | 0.879 | 0.398 | 0.780 / 0.828 | 7,401 / 2,232 | 0.885 | 0.790 / 0.780 | 81 of 1,409 | −0.061 / 0.327 |
+| touch depth, 3 rows | 2,703 | 0.851 | 0.962 | 0.880 | 0.400 | 0.794 / 0.830 | 7,334 / 2,200 | 0.884 | 0.787 / 0.780 | 81 of 1,436 | −0.060 / 0.321 |
+| touch depth, 4 rows | 2,730 | 0.851 | 0.962 | 0.880 | 0.399 | 0.791 / 0.830 | 7,324 / 2,219 | 0.884 | 0.781 / 0.780 | 81 of 1,463 | −0.059 / 0.315 |
+| touch depth, 6 rows | 2,784 | 0.850 | 0.961 | 0.880 | 0.397 | 0.790 / 0.830 | 7,312 / 2,247 | 0.883 | 0.772 / 0.780 | 81 of 1,517 | −0.057 / 0.304 |
+| touch depth, 8 rows | 2,838 | 0.850 | 0.961 | 0.880 | 0.397 | 0.787 / 0.830 | 7,303 / 2,267 | 0.883 | 0.764 / 0.779 | 81 of 1,571 | −0.055 / 0.293 |
+
+Bend recall is 0.970–0.971 on the arm in every row. Head disc IoU on the arm per character (replay in parentheses):
+
+| Setting | 永 | 我 | 心 | 天 | 风 | 大 |
+|---|---|---|---|---|---|---|
+| no hold | 0.634 (0.806) | 0.796 (0.760) | 0.577 (0.785) | 0.756 (0.850) | 0.613 (0.767) | 0.670 (0.810) |
+| paper top, 5 rows (default) | 0.730 (0.806) | 0.840 (0.760) | 0.706 (0.785) | 0.862 (0.850) | 0.787 (0.767) | 0.822 (0.810) |
+| touch depth, 3 rows | 0.727 (0.791) | 0.838 (0.758) | 0.705 (0.766) | 0.866 (0.847) | 0.792 (0.756) | 0.833 (0.804) |
+
+Arm IoU per character with the default hold (no hold): 永 0.810 (0.804), 我 0.846 (0.842), 心 0.816 (0.805), 天 0.883
+(0.872), 风 0.851 (0.840), 大 0.897 (0.882).
+
+- Held at the paper top, the rows lie at depth 0: the replay is unchanged (every replay measure of every character
+  equal to the no-hold plan's, 54 of 54 values per setting). From 5 rows on the arm presses on every planned-pressed
+  row, and arm IoU (0.851), head disc IoU (0.791–0.796) and tail disc IoU (0.830) level off. 5 rows is the default:
+  +0.010 arm IoU, +0.117 head disc IoU, 135 rows more (+5.1 %).
+- Held at the touch depth, 3 rows give the same arm values (0.851, 0.794 / 0.830), but the held rows are pressed rows
+  under ideal tracking: the dragged press level grows while the handle is held, so the replay's heads swell (replay
+  head disc IoU 0.796 → 0.787 with 3 rows, 0.764 with 8; replay IoU −0.001 to −0.002), and on the arm the first
+  three planned-pressed rows of every stroke (now hold rows) are still not pressed.
+- The heads on the arm stay below the replay's in 永 and 心 (0.730 / 0.706 against 0.806 / 0.785): the arm still lags
+  the plunge and the first contact rows (depth executed − planned −0.034 mm mean).
+
+Default unchanged: with `--touch-dwell 0` the new code plans bitwise as before it. Plans: the plan arrays (targets,
+depth, stroke index, yaw, and per stroke samples, rows and profile) of 永我心天风大你好世界 × `makemeahanzi`,
+`ma_shan_zheng`, `lxgw_wenkai`, `noto_serif_sc` × 7 / 15 cm × naive / direction × technique `none` / `ends` (default) /
+`ends` (agent-round settings), for the kinematic brush, the dragged brush and the dragged brush with the contact path,
+each without arm-lag settings, with the default slow step (1 mm within 6 mm of bends from 45°) and with landing and
+bend holds of 3 rows (2 mm window, slow step 1 mm): 9 × 480 plans, 27,852 arrays each, all equal to those of master (`28aeecf`, a `git archive` copy); the motion
+records are equal once the `touch_dwell` key of `arm_lag` is removed (`identity/compare_*.txt`). Episodes: the round-0
+arm episodes with `--touch-dwell 0` equal those of section Arm lag at landings and bends (`realism_lag_S1w6_r0`) in all
+120 datasets; the episode attributes differ only by the record's author and the `touch_dwell` key of `motion`
+(`compare_episodes.py`).
+
+#### Hook tips in the automatic correction
+
+Measured on 2026-11-24 with the hook tips of `AutoCorrection` (section Adjustments, diagnostics and refinement
+rounds). Scripts (gitignored) and raw output: `runs/next/brush/` (as section Touch-down hold, and
+`probe_tip_records.py`, `run_probe_tip.sh`, `run_rounds.sh`, `run_rounds_replay.sh`, `tables_rounds.py`,
+`compare_runs.py`, `run_identity_rounds.sh`, `run_identity_write.sh`, `compare_write.py`, `run_defaults_check.sh`,
+`hook_survey.py`; run directories `probe_tip/`, `rounds/`, `rounds_replay/`, `defaults/`; `measures_rounds.json`); arm
+episodes
+`data/generated/ur3/brush_refine/next3_rounds_<run>.canonical.h5` (24 episodes each: per character rounds 0–3, 446–467
+MB) and `next3_probe_tip_{A,B,C,D}.canonical.h5`. Rows: the setting of section Rounds judged by the arm, 永我心天风大 in
+`makemeahanzi`; `refine_glyphs.py auto --rounds 3 --ink arm` (gains 0.5, 5 stations), one invocation at a time inside
+the shared GPU lock (32–49 s and 1.6 GB resident memory each). No episode has an unconverged IK step or a contact; tip
+error 2.16–2.66 mm mean per episode (1.33–1.82 mm pressed).
+
+Which part of the correction lowers the tails: the automatic arm-judged round-3 records of section Rounds judged by the
+arm, with the tail station of the three hook strokes it hurt (我 3, 我 5, 风 2) changed and run on the arm:
+
+| Tail station of 我 3, 我 5, 风 2 | 我 IoU | 我 3 tail disc IoU | 我 5 tail disc IoU | 风 IoU | 风 2 tail disc IoU |
+|---|---|---|---|---|---|
+| as recorded | 0.882 | 0.55 | 0.61 | 0.896 | 0.69 |
+| offset 0 | 0.883 | 0.73 | 0.85 | 0.895 | 0.86 |
+| width scale 1 | 0.882 | 0.55 | 0.61 | 0.895 | 0.69 |
+| offset 0 and width scale 1 | 0.883 | 0.76 | 0.84 | 0.894 | 0.78 |
+
+The offset at the hook tip lowers the tail disc; the width scale there does not. The hook tips of the automatic
+correction therefore damp only the offset: `--hook-tip-factor` 0 keeps the offset of a hook-tip station (0 from the
+neutral round 0 on), 0.5 halves its correction, `--hook-tips off` corrects it as every other station.
+
+Arm-judged automatic rounds, round 3 on the arm (round 0 is the same plan with and without hook tips; "no touch hold":
+the rows of section Rounds judged by the arm, `--touch-dwell 0`; "touch hold 5": with the default touch-down hold of
+section Touch-down hold):
+
+| Rows, hook tips | Rows | Arm IoU | Arm precision | Arm recall | Mean \|width error\| arm mm | Head / tail disc IoU arm | Bend recall arm | Missing / excess px arm | Replay IoU |
+|---|---|---|---|---|---|---|---|---|---|
+| no touch hold, off (Rounds judged by the arm) | 2,626 | 0.907 | 0.961 | 0.940 | 0.263 | 0.803 / 0.872 | 0.995 | 3,756 / 2,452 | 0.875 |
+| no touch hold, factor 0.5 | 2,626 | 0.907 | 0.962 | 0.940 | 0.262 | 0.803 / 0.880 | 0.995 | 3,757 / 2,427 | 0.875 |
+| no touch hold, factor 0 | 2,626 | 0.907 | 0.962 | 0.940 | 0.263 | 0.803 / 0.887 | 0.995 | 3,775 / 2,406 | 0.875 |
+| touch hold 5, off | 2,756 | 0.909 | 0.961 | 0.943 | 0.259 | 0.834 / 0.870 | 0.995 | 3,638 / 2,433 | 0.880 |
+| touch hold 5, factor 0.5 | 2,756 | 0.909 | 0.962 | 0.942 | 0.259 | 0.834 / 0.879 | 0.995 | 3,644 / 2,410 | 0.880 |
+| touch hold 5, factor 0 (both defaults) | 2,756 | 0.909 | 0.962 | 0.942 | 0.260 | 0.834 / 0.885 | 0.995 | 3,661 / 2,378 | 0.880 |
+| agent judged by the arm, round 3 (Rounds judged by the arm) | 2,711 | 0.912 | 0.960 | 0.948 | 0.246 | 0.825 / 0.893 | 0.991 | 3,360 / 2,554 | 0.870 |
+
+Arm IoU and tail disc IoU per round 0 / 1 / 2 / 3: touch hold 5 without hook tips 0.851 / 0.886 / 0.902 / 0.909 and
+0.830 / 0.863 / 0.870 / 0.870; with both defaults 0.851 / 0.886 / 0.902 / 0.909 and 0.830 / 0.867 / 0.878 / 0.885;
+no touch hold and no hook tips 0.841 / 0.880 / 0.899 / 0.907 and 0.825 / 0.862 / 0.871 / 0.872.
+
+Tail disc IoU on the arm of the five hook strokes, rounds 0 / 1 / 2 / 3 (equal with and without the touch-down hold, to
+two decimals, except 我 3 at factor 0.5 in round 3, 0.64 / 0.65):
+
+| Hook tips | 永 2 | 我 3 | 我 5 | 心 2 | 风 2 |
+|---|---|---|---|---|---|
+| off | 0.78 / 0.78 / 0.78 / 0.77 | 0.76 / 0.67 / 0.60 / 0.55 | 0.84 / 0.71 / 0.62 / 0.61 | 0.80 / 0.82 / 0.85 / 0.88 | 0.78 / 0.83 / 0.77 / 0.69 |
+| factor 0.5 | 0.78 / 0.80 / 0.78 / 0.78 | 0.76 / 0.70 / 0.69 / 0.64 | 0.84 / 0.77 / 0.73 / 0.66 | 0.80 / 0.82 / 0.81 / 0.84 | 0.78 / 0.86 / 0.84 / 0.84 |
+| factor 0 | 0.78 / 0.80 / 0.84 / 0.83 | 0.76 / 0.74 / 0.73 / 0.72 | 0.84 / 0.84 / 0.84 / 0.85 | 0.80 / 0.79 / 0.76 / 0.76 | 0.78 / 0.81 / 0.83 / 0.87 |
+
+Round 3 on the arm per character, IoU / head / tail disc IoU:
+
+| Rows, hook tips | 永 | 我 | 心 | 天 | 风 | 大 |
+|---|---|---|---|---|---|---|
+| no touch hold, off | 0.862 / 0.751 / 0.851 | 0.882 / 0.829 / 0.792 | 0.912 / 0.841 / 0.926 | 0.946 / 0.853 / 0.912 | 0.896 / 0.736 / 0.845 | 0.942 / 0.809 / 0.905 |
+| touch hold 5, off | 0.862 / 0.773 / 0.844 | 0.881 / 0.826 / 0.795 | 0.909 / 0.812 / 0.925 | 0.953 / 0.907 / 0.909 | 0.901 / 0.827 / 0.845 | 0.946 / 0.861 / 0.905 |
+| touch hold 5, factor 0 (both defaults) | 0.862 / 0.773 / 0.856 | 0.883 / 0.826 / 0.856 | 0.907 / 0.812 / 0.895 | 0.953 / 0.907 / 0.909 | 0.901 / 0.828 / 0.891 | 0.946 / 0.861 / 0.905 |
+
+- Keeping the offsets at the hook tips (factor 0) raises the tail disc IoU of 我 3, 我 5 and 风 2 to 0.72 / 0.85 / 0.87
+  in round 3 (0.55 / 0.61 / 0.69 without hook tips; the agent's round 3, which set these offsets to 0 by hand: 0.73 /
+  0.85 / 0.88) and of 永 2 to 0.83 (0.77), but lowers 心 2 (卧钩) to 0.76 (0.88): there the correction of the tip
+  offset moved the hook the right way. The mean tail disc IoU rises by 0.015 at the same IoU (0.907 without, 0.909
+  with the touch-down hold). Factor 0.5 lies between. `--hook-tips on` with factor 0 is the default of mode auto.
+- With both defaults the automatic correction reaches arm IoU 0.909, head / tail disc IoU 0.834 / 0.885 in round 3,
+  against 0.907 and 0.803 / 0.872 of the automatic rounds and 0.912 and 0.825 / 0.893 of the agent's rounds of section
+  Rounds judged by the arm. Its replay IoU is 0.880 (0.875 and 0.870) and its replay head disc IoU 0.783 (0.747 for
+  the automatic rounds without the touch-down hold).
+- The touch-down hold adds 0.010 to the arm IoU in round 0 and 0.002 in round 3: the rounds make up for most of the
+  missing heads without it (head disc IoU 0.803 in round 3 without the hold, 0.834 with it).
+- Judged by replay (`auto --rounds 3`, touch hold 5), the hook tips leave round 3 at replay IoU 0.905 with and without
+  them; tail disc IoU 0.806 against 0.807 (hook strokes in round 3, off → factor 0: 永 2 0.73 → 0.77, 我 3 0.57 → 0.64,
+  我 5 0.65 → 0.66, 心 2 0.75 → 0.69, 风 2 0.74 → 0.71). Rounds 0–3 without hook tips equal the replay-judged automatic
+  rounds of section Rounds judged by the arm in every measure but the rows (360 of 360 values; replay IoU 0.885 / 0.899
+  / 0.903 / 0.905): the touch-down hold does not change the replay.
+
+Default unchanged: with `--touch-dwell 0 --hook-tips off` the new code gives the earlier results. `auto --rounds 3
+--ink arm` gives the 20 datasets of each of the 24 episodes bitwise equal to `p8_auto_arm` (the attributes differ only
+by the `touch_dwell` key of `motion`), the 24 `measures.jsonl` lines equal field for field (384 of 384) and every
+record, diagnostics JSON and Markdown table, overlay and `episodes.jsonl` of its arm rounds byte-equal (100 files).
+`auto --rounds 3` judged by replay equals the same run with master (`28aeecf`, a `git archive` copy) in 384 of 384
+fields and 96 of 96 files (`identity/compare_rounds_off.txt`). `write_glyphs.py --replay-only` of the six characters
+(agent-round setting) with `--touch-dwell 0` equals master in every array of `samples.npz` and `ends.npz` and every
+measure of `episodes.jsonl`; at the default touch-down hold too, with 2,757 rows against 2,622
+(`identity/compare_write_*.txt`). Without any of the new options, `auto --rounds 3` gives the runs with `--touch-dwell 5
+--hook-tips on --hook-tip-factor 0` byte for byte, judged by the arm (24 episodes, every dataset and attribute) and by
+replay (`run_defaults_check.sh`, `identity/compare_defaults_*.txt`).
+
 ## Reproduction
 
-From the repository root (worktree: add `PYTHONPATH=<worktree>`):
+From the repository root (worktree: add `PYTHONPATH=<worktree>`). The commands run with the scripts' current
+defaults; a run measured before a default changed is reproduced with the option that restores the earlier behaviour:
+`--arm-lag off` (rows before the slow step through bends), `--touch-dwell 0` (before the touch-down hold) and, in mode
+`auto` of `refine_glyphs.py`, `--hook-tips off` (before the hook tips).
 
 ```bash
 MUJOCO_GL=egl .venv/bin/python scripts/generate_ur3.py svg --limit 3 --run phase1_after --name pen3 \
@@ -3386,3 +3601,43 @@ The identity agent rounds 2 and 3 repeat the record and `next` steps with `round
 `round3.json` / `--round 2`; the agent rounds judged by the arm repeat `show_round.py` (the previous round), reading the
 overlays, the decisions file, `agent_round.py`, `write_agent_record.py` and `next --ink arm` with `--round 1` /
 `p8_agent_arm_r2` and `--round 2` / `p8_agent_arm_r3`.
+
+Touch-down hold and hook tips (`B=runs/next/brush`, `G=data/generated/ur3/brush_refine`; `$B/scripts/settings.sh`
+sets `S`, `CHARS`, `FONT`; `snapshot.sh TAG` copies the worktree's code to a frozen directory and the run scripts take
+it as `CODE`; `run_locked.sh <code root> <log> <refine_glyphs.py arguments>` runs one arm invocation inside the shared
+GPU lock after 12,900 MiB are free; the master baseline is a `git archive 28aeecf` copy with `data` and `third_party`
+linked):
+
+```bash
+source $B/scripts/settings.sh
+CODE=$(bash $B/scripts/snapshot.sh s4)
+bash $B/scripts/run_locked.sh $CODE $B/logs/touch_P5.log auto --rounds 0 --ink arm --chars $CHARS --fonts $FONT $S \
+    --touch-dwell 5 --name next3_touch_P5_r0 --out-dir $B/touch/P5      # run_touch_top.sh N ...: one per hold
+bash $B/scripts/run_locked.sh $CODE $B/logs/rounds_t5_h0.log auto --rounds 3 --ink arm --chars $CHARS --fonts $FONT \
+    $S --touch-dwell 5 --hook-tips on --hook-tip-factor 0 --name next3_rounds_t5_h0 --out-dir $B/rounds/t5_h0
+CODE=$CODE bash $B/scripts/run_rounds.sh t5_off "--touch-dwell 5 --hook-tips off" \
+    t0_off "--touch-dwell 0 --hook-tips off" t0_h0 "--touch-dwell 0 --hook-tips on --hook-tip-factor 0"
+CODE=$CODE bash $B/scripts/run_rounds_replay.sh
+PYTHONPATH=$CODE .venv/bin/python $B/scripts/measure.py $B/measures_touch_top_s2.json \
+    T0=$G/next3_touch_T0_r0.canonical.h5 P5=$G/next3_touch_P5_r0.canonical.h5
+.venv/bin/python $B/scripts/tables.py $B/measures_touch_top_s2.json T0="no hold" P5="paper top, 5 rows"
+PYTHONPATH=$CODE .venv/bin/python $B/scripts/measure.py $B/measures_rounds.json \
+    t0_off=$G/next3_rounds_t0_off.canonical.h5 t5_h0=$G/next3_rounds_t5_h0.canonical.h5 \
+    p8_agent_r3=$G/p8_agent_arm_r3.canonical.h5
+.venv/bin/python $B/scripts/tables_rounds.py $B/measures_rounds.json t0_off="no touch hold, off" t5_h0="defaults"
+# hook-tip probe: records from the Phase 8 automatic round 3, run with the code of 28aeecf
+python3 $B/scripts/probe_tip_records.py
+CODE=<28aeecf copy> bash $B/scripts/run_probe_tip.sh
+# off values against master
+CODE=$CODE bash $B/scripts/run_identity.sh
+CODE=$CODE bash $B/scripts/run_identity_rounds.sh
+CODE=$CODE bash $B/scripts/run_identity_write.sh
+.venv/bin/python $B/scripts/compare_write.py $B/identity/write_new_t0 $B/identity/write_master
+.venv/bin/python $B/scripts/compare_episodes.py $G/next3_rounds_t0_off.canonical.h5 $G/p8_auto_arm.canonical.h5
+.venv/bin/python $B/scripts/compare_runs.py $B/rounds/t0_off runs/realism/brush_rounds/auto_arm arm
+.venv/bin/python $B/scripts/compare_episodes.py $G/next3_touch_T0_r0.canonical.h5 $G/realism_lag_S1w6_r0.canonical.h5
+```
+
+The touch-depth variant of the hold (rows `touch/T<N>/`, `next3_touch_T<N>_r0`) is
+`$B/scripts/touch_depth_variant.patch` applied to `ur3_draw/brush_planning/target_builder.py` of a snapshot, run with
+`run_touch.sh N ...`.

@@ -45,13 +45,15 @@ step t becomes the servo setpoint at step t + d; the canonical file's `backend_c
 (`ContactPathPlanner`, `ur3_draw/brush_planning/contact_path.py`), with corner arcs above `--arc-threshold-deg`
 (default `ContactPathSettings.default()`); the `motion` attribute records it as `contact_path`.
 
-Arm lag (`ArmLagSettings`, `ur3_draw/brush_planning/target_builder.py`): `--landing-dwell N` holds the first contact
-row of each stroke N more rows, `--bend-dwell N` holds each bend sample of a stroke's written path N more rows, a bend
-turning by at least `--bend-angle-deg` (default `DEFAULT_BEND_ANGLE_DEG`) over `--bend-window` m of arc on each side
-(default `ARM_LAG_WINDOW`, 6 mm), and `--bend-spacing M` (default `ARM_LAG_SPACING`, 1 mm) moves at most M m per row
-in xy within the window of a bend. With `--arm-lag on` (the default) the settings are always used: the slower step
-through bends with no holds unless given; `--arm-lag off` plans rows without arm lag (no other arm-lag option allowed).
-The `motion` attribute records them as `arm_lag`, absent with `--arm-lag off`.
+Arm lag (`ArmLagSettings`, `ur3_draw/brush_planning/target_builder.py`): `--touch-dwell N` holds each stroke N more
+rows at the paper top at the end of its approach, before it touches down (default `ARM_LAG_TOUCH_DWELL`),
+`--landing-dwell N` holds the first contact row of each stroke N more rows, `--bend-dwell N` holds each bend sample of
+a stroke's written path N more rows, a bend turning by at least `--bend-angle-deg` (default `DEFAULT_BEND_ANGLE_DEG`)
+over `--bend-window` m of arc on each side (default `ARM_LAG_WINDOW`, 6 mm), and `--bend-spacing M` (default
+`ARM_LAG_SPACING`, 1 mm) moves at most M m per row in xy within the window of a bend. With `--arm-lag on` (the
+default) the settings are always used: the slower step through bends and the touch-down hold, with no other holds
+unless given; `--arm-lag off` plans rows without arm lag (no other arm-lag option allowed). The `motion` attribute
+records them as `arm_lag`, absent with `--arm-lag off`.
 
 Outputs: `data/generated/ur3/<run>/<name>.canonical.h5`; under `--obs-dir`: `episodes.jsonl`, `samples.npz`,
 `rows.npz`, `ends.npz`, `summary.json`, `failures.json`.
@@ -93,6 +95,7 @@ from ur3_draw.runtime.gpu_sampler import GpuSampler
 
 ARM_LAG_SPACING: float = 0.001  # m per row through bends (docs/ur3_brush.md → Arm lag at landings and bends)
 ARM_LAG_WINDOW: float = 0.006  # m of arc on each side of a bend
+ARM_LAG_TOUCH_DWELL: int = 5  # rows held at the paper top before each stroke touches down
 
 REPOSITORY_ROOT: Path = Path(__file__).resolve().parents[1]
 GLYPH_ROOT: Path = REPOSITORY_ROOT / "data/glyph_sources"
@@ -165,11 +168,13 @@ def arm_lag_of(args: argparse.Namespace) -> ArmLagSettings | None:
     arm-lag options are refused."""
     if args.arm_lag == "off":
         given = [args.landing_dwell, args.bend_dwell]
-        if any(given) or any(v is not None for v in (args.bend_angle_deg, args.bend_window, args.bend_spacing)):
+        options = (args.touch_dwell, args.bend_angle_deg, args.bend_window, args.bend_spacing)
+        if any(given) or any(v is not None for v in options):
             raise SystemExit("--arm-lag off takes no other arm-lag option")
         return None
     angle = DEFAULT_BEND_ANGLE_DEG if args.bend_angle_deg is None else args.bend_angle_deg
-    return ArmLagSettings(landing_dwell=args.landing_dwell, bend_dwell=args.bend_dwell,
+    return ArmLagSettings(touch_dwell=ARM_LAG_TOUCH_DWELL if args.touch_dwell is None else args.touch_dwell,
+                          landing_dwell=args.landing_dwell, bend_dwell=args.bend_dwell,
                           bend_angle=float(np.radians(angle)),
                           bend_window=ARM_LAG_WINDOW if args.bend_window is None else args.bend_window,
                           bend_spacing=ARM_LAG_SPACING if args.bend_spacing is None else args.bend_spacing)
@@ -210,6 +215,8 @@ def main() -> None:
     parser.add_argument("--depth-lead", type=int, default=ADOPTED_MOTION.depth_lead_steps)
     parser.add_argument("--arm-lag", choices=("on", "off"), default="on",
                         help="rows for the arm's lag: on (slow step through bends, holds as given) or off (no arm lag)")
+    parser.add_argument("--touch-dwell", type=int,
+                        help=f"rows held at the paper top before each touch-down; default {ARM_LAG_TOUCH_DWELL}")
     parser.add_argument("--landing-dwell", type=int, default=0, help="rows held at each stroke's first contact row")
     parser.add_argument("--bend-dwell", type=int, default=0, help="rows held at each bend sample")
     parser.add_argument("--bend-angle-deg", type=float, help=f"least turn of a bend; default {DEFAULT_BEND_ANGLE_DEG}")
