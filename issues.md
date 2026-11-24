@@ -1757,3 +1757,38 @@ Rounds driven by the arm's ink instead of the replay's; a local corner adjustmen
 
 ## Resolution
 
+# ISSUE-054
+
+Status: open
+
+Area: camera-fed loop planner (`docs/sketch_planning.md` → Camera-fed loop)
+
+## Observation
+
+The camera-fed arm copy of still_life_012 plans 486 strokes against 328 with replay feedback (353 step strokes against
+195), darkest-area layers 4.59 (max 10) against 4.01 (max 5). After the fifth of 16 readings each group raises the mean
+camera reading by about 0.0001.
+
+## Impact
+
+Rows more than double with the survey moves (9,600 against 3,936); the darkest areas take extra layers that add
+little darkness.
+
+## Evidence
+
+`runs/sketch/camera_loop/arm_still_012_camera_v2/` (`000_still_life_012_feedback.jsonl`, `.npz`, `episodes.jsonl`);
+`runs/sketch/camera_loop/blur_replay.py` (camera blur alone: 345 strokes).
+
+## Hypotheses
+
+The arm deposits less than the ideal replay in the darkest areas (lighter strokes, missing ends), so the deficit the
+camera shows there does not close however many lines are added; the planner has no rule for a group that changes the
+reading little.
+
+## Next Experiment
+
+Per-region deficit before and after each group from the stored readings; a stop rule (a step ends when its previous
+group lowered the region's deficit by less than a threshold), compared on the arm with camera and replay feedback.
+
+## Resolution
+

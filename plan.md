@@ -555,7 +555,7 @@ and sharpening: strokes, rows (stations included), exchanges, sharpenings, darke
 
 ## Phase 9
 
-Phase Status: active
+Phase Status: completed
 
 Round: 4
 
@@ -591,7 +591,7 @@ copies: rows including survey moves, strokes, tone
 
 ## Phase 11
 
-Phase Status: pending
+Phase Status: completed
 
 Round: 4
 
@@ -626,7 +626,7 @@ cut of each sharp vertex, hatch off-path p95, crops of the box tops.
 
 ## Phase 10
 
-Phase Status: pending
+Phase Status: active
 
 Round: 5
 

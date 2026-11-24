@@ -239,7 +239,7 @@ The plan is deterministic (two plans of each test target are equal). Planning ta
 | `backdrop` | band 10 mm, parts ≥ 1 % of the image and ≥ 3 mm wide, outline smooth 1.5 px, tolerance 0.8 mm, edges ≥ 2.5 mm, first offset 0.6 mm, gap growth 1.3, shrink 0.92, overhang 0.15, length jitter 0.15, shift jitter 0.1, seed 7, force step 0.5 N |
 | `max_strokes` | 4,000 |
 | `motion` | `SketchSettings.default()`'s with 2 mm per row along a stroke and 10 mm per row in the air (→ Arm speed) |
-| `glide` | entry and exit 1 mm, strokes extended 1 mm, hop height 0.25 × hop length in [1, 3] mm, z at most 1 mm per row, yaw following the base (`base_offset` −0.11235 m) |
+| `glide` | entry and exit 1 mm, strokes extended 1 mm, hop height 0.25 × hop length in [1, 3] mm, z at most 1 mm per row, yaw following the base (`base_offset` −0.11235 m); contours 1 mm per row, held 6 rows where they land and on vertices turning by at least 0.5 rad (→ Contour corners) |
 | pencil holder | 4,000 N/m (`configs/pencil.json`, → Holder stiffness) |
 | `grades`, `sharpen_radius` | () (one pencil, today's layer calibration), 0 (no sharpening) (→ Grades, tip wear and stations) |
 | zones, gaps | those of `SketchSettings.default()` |
@@ -420,6 +420,32 @@ non-convergence, contacts, speed violations or limit-band entries; darkest-area 
 12.7–33.5 s, peak RSS 2.8–5.2 GiB. Replays of the six `image_copy_v2` targets
 (`runs/sketch/consolidate/p11/any_image/`): 69–1,164 strokes, 774–14,316 rows. The level planner's order is unchanged (`plan_snapshot.py`).
 
+### Contour corners
+
+At 2 mm per row the arm copies rounded the corners of the outlines. The arm lags the rows; where one contour stroke
+ends at a corner and the next starts there after a short hop, the arm landed still moving the previous stroke's way
+and curved into the new stroke: the largest deviations from the planned path (2.2, 3.2 and 4.5 mm on still_life_012)
+were all at the first pressed rows of contour strokes. Sharp vertices inside a contour were cut by 1.1 mm on average.
+`GlideSettings.contour_spacing` sets the xy step along contour strokes, and `corner_dwell` holds the row where a
+contour lands (at the paper top, no pressure) and the row on each vertex turning by at least `corner_angle` (0.5 rad)
+for that many more rows; hatch and backdrop strokes keep the motion's spacing. Arm copies of still_life_012
+(`write_sketches.py --contour-spacing --corner-dwell`, `data/generated/ur3/sketch_corners/`; contour off-path = xy
+distance of each pressed executed tip of a contour from its stroke's planned polyline, cut = distance from a planned
+vertex turning by at least 0.5 rad to the nearest pressed executed tip of its stroke; `runs/sketch/corners/measure.py`,
+`table.md`, `crops.png`):
+
+| Setting | Rows | Contour off-path p50 / p95 / max | Corner cut mean / max (14 corners) | Hatch off-path p95 |
+|---|---|---|---|---|
+| 2 mm per row (before) | 3,936 | 0.10 / 0.72 / 4.45 mm | 1.09 / 1.52 mm | 1.24 mm |
+| contours 1 mm per row | 4,112 | 0.03 / 0.38 / 4.44 mm | 0.62 / 0.79 mm | 1.30 mm |
+| contours 1 mm per row, hold 3 | 4,196 | 0.01 / 0.31 / 1.21 mm | 0.26 / 0.29 mm | 1.29 mm |
+| 2 mm per row, hold 3 | 4,054 | 0.04 / 0.42 / 1.21 mm | 0.46 / 0.56 mm | 1.29 mm |
+| contours 1 mm per row, hold 6 (default) | 4,288 | 0.01 / 0.32 / 0.62 mm | 0.06 / 0.06 mm | 1.42 mm |
+
+A slower contour alone leaves the landings; the hold removes them. The defaults add 5–10 % rows in replay at the same
+tone (still_life_012 3,936 → 4,288, still_life_002 3,952 → 4,165, Vermeer 8,877 → 9,652, camera 10,303 → 11,322;
+replay dark r unchanged to ±0.01; `runs/sketch/corners/replays4/`).
+
 ### Grades, tip wear and stations
 
 With `grades` (e.g. HB, 2B, 4B; `configs/pencil_layers.json`, `docs/ur3_pencil.md` → Grades) each step takes one
@@ -462,6 +488,32 @@ The executed tip dwelt at least `dwell_rows` rows at every planned station (3 ex
 each), so the arm's pencil ink performed the same visits as the replay. No IK non-convergence, contacts or speed
 violations. The air-row error comes from the transits to and from the stations: the tip lags the target by up to
 25 mm on the 0.15 m moves sideways and catches up during the dwell.
+
+### Camera-fed loop
+
+`write_sketches.py --feedback camera` feeds the loop planner from the arm (`ArmCameraSource`, → Drawing source): each
+group of rows runs on the arm as a segment of one episode, the arm moves to the survey pose, and `cam_high` at
+1920 × 1080 is read through `PaperView` (`docs/paper_view.md`); the episode written is the one that ran, its replay
+the ideal replay of those rows. Each reading is kept with the rig's ink sampled the same way (`FeedbackReading`,
+`<index>_<target>_feedback.jsonl` / `.npz`). The backdrop group is handed to the source like the other groups.
+
+Arm copy of still_life_012 at the defaults before Contour corners (`--run sketch_camera --name still_012_camera_v2`,
+`runs/sketch/camera_loop/arm_still_012_camera_v2/`), against the replay-fed arm copy (→ Holder stiffness, 4,000 N/m):
+
+| Feedback | Strokes | Rows (survey moves) | Images | Arm mean darkness (ideal replay of its rows) | Arm dark r against the goal | Wall / peak GPU / peak RSS |
+|---|---|---|---|---|---|---|
+| replay | 328 | 3,936 | — | 0.0329 (0.0389) | 0.776 | — |
+| camera | 486 | 9,600 (4,276) | 18 | 0.0362 (0.0428) | 0.678 | 30 s / 722 MiB / 4.8 GiB |
+
+Tip error, IK and contacts as with replay feedback (pressed rows mean 1.76 mm, no IK non-convergence or contacts).
+With camera feedback the arm runs inside the planning time. The camera reading against the ink (target grid, 512 ×
+512): the means equal to 0.0001 at every reading, r 0.80 after the contours and 0.967 at the end, MAE 0.0076; over the
+ink's dark pixels (≥ 0.4) the camera reads 0.054–0.15 lighter. The ink blurred by a further Gaussian of 0.6–0.7 mm
+matches the reading (r 0.9957, dark bias 0.002 at 0.7 mm): the camera resolves the paper at about 0.6 mm per pixel and
+averages lines with their gaps. That blur alone accounts for few of the extra strokes: replay feedback blurred by
+0.35 / 0.65 mm plans 336 / 345 strokes against 328 (`runs/sketch/camera_loop/blur_replay.py`). The camera-fed loop
+draws darker than the replay-fed arm copy, making up for the arm drawing lighter than its plan, but after the fifth of
+16 readings each group raises the mean reading by only about 0.0001 while the planner keeps adding lines (ISSUE-054).
 
 ### Holder stiffness
 

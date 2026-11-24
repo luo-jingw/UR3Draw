@@ -73,8 +73,8 @@ class GlideSettings:
     @staticmethod
     def default() -> "GlideSettings":
         return GlideSettings(entry_length=0.001, exit_length=0.001, hop_ratio=0.25, hop_min=0.001, hop_max=0.003,
-                             follow_base=True, extend=0.001, base_offset=-0.11235, contour_spacing=None,
-                             corner_dwell=0, corner_angle=0.5)
+                             follow_base=True, extend=0.001, base_offset=-0.11235, contour_spacing=0.001,
+                             corner_dwell=6, corner_angle=0.5)
 
 
 class GlideTargetBuilder(SketchTargetBuilder):
