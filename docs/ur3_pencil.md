@@ -8,6 +8,7 @@ limits and canvas fit are those of the pen: the pencil tip is the same site at t
 
 Files: `configs/pencil.json`, `ur3_draw/config/pencil_config.py`, `configs/pencil_grades.json`,
 `ur3_draw/config/pencil_grade.py`, `configs/pencil_layers.json`, `ur3_draw/pencil/graphite_canvas.py`,
+`ur3_draw/pencil/pencil_tip.py`, `ur3_draw/runtime/pencil_setup.py`,
 `ur3_draw/runtime/pencil_ink.py`, `ur3_draw/scene/scene_factory.py` (`pencil_scene`),
 `ur3_draw/runtime/drawing_rig.py` (tool `"pencil"`), `ur3_draw/runtime/ink_model.py` (`InkRecord.paper_tone`),
 `ur3_draw/runtime/episode_runner.py`, `ur3_draw/runtime/canonical_output.py`, `scripts/probe_pencil.py`.
@@ -49,6 +50,12 @@ the pencil scene.
 | `max_darkness` | 0.85 | darkness of saturated graphite, below black (graphite sheen) |
 | `graphite_rgb` | (0.10, 0.10, 0.11) | texture colour at darkness 1 |
 | `paper_px_per_m` | 8000 | graphite raster: 0.125 mm per pixel, 2376 × 1680 px over the A4 paper |
+| `wear_model` | "graphite" | how a worn tip grows when tips wear (section Tip wear and stations): "graphite" (per graphite unit, `dull_rate`) or "archard" (worn cone) |
+| `cone_half_angle_deg` | 10.0 | half-angle of the sharpened lead's cone, read by the archard model; assumption inside the references' 8.5–11.5° (`docs/real_references.md` → Pencil) |
+
+Records written before `wear_model` and `cone_half_angle_deg` existed (the `generation` attribute of earlier
+canonical files, read by `scripts/sketch_episode_video.py` and `scripts/check_paper_view.py`) build with the dataclass
+defaults "graphite" and 10.0, the model they were drawn with.
 
 The measurements in the sections below were made with the holder at 2,000 N/m. The graphite model depends on the
 force, not the depth, so the force calibration holds at any stiffness; the depth of a given force halves at
@@ -135,7 +142,10 @@ raise `ValueError`.
 ```python
 # ur3_draw/config/pencil_config.py
 PencilConfig(tip_offset, diameter, length, rgba, holder_stiffness, max_depth, tip_radius, wear_coefficient,
-             min_slide, saturation_graphite, max_darkness, graphite_rgb, paper_px_per_m)
+             min_slide, saturation_graphite, max_darkness, graphite_rgb, paper_px_per_m,
+             wear_model: str = GRAPHITE_WEAR, cone_half_angle_deg: float = CONE_HALF_ANGLE_DEG)
+GRAPHITE_WEAR = "graphite"; ARCHARD_WEAR = "archard"; WEAR_MODELS = (GRAPHITE_WEAR, ARCHARD_WEAR)
+CONE_HALF_ANGLE_DEG = 10.0
     def force(self, depth: float) -> float: ...  # N, holder_stiffness * clip(depth, 0, max_depth)
     def depth_for(self, force: float) -> float: ...  # m, inverse on [0, holder_stiffness * max_depth]
     @staticmethod
@@ -147,10 +157,20 @@ PencilConfig(tip_offset, diameter, length, rgba, holder_stiffness, max_depth, ti
 class PencilGrade:
     name: str; wear_coefficient: float; saturation_graphite: float; max_darkness: float
     graphite_rgb: tuple[float, float, float]; sharp_tip_radius: float; dull_rate: float; max_tip_radius: float
-    sharpen_shortening: float
+    sharpen_shortening: float; archard_rate: float; lead_radius: float
     def apply(self, config: PencilConfig) -> PencilConfig: ...  # graphite fields, tip_radius = sharp_tip_radius
     @staticmethod
     def load_all(path: Path) -> dict[str, "PencilGrade"]: ...
+
+# ur3_draw/pencil/pencil_tip.py
+TipState(grade: str, radius: float, length: float)
+class PencilTip:
+    def __init__(self, grade: PencilGrade, length: float, wear_model: str, cone_half_angle_deg: float) -> None: ...
+    @staticmethod
+    def fixed(config: PencilConfig) -> "PencilTip": ...  # never wears
+    def state(self) -> TipState: ...
+    def wear(self, graphite: float) -> None: ...  # by wear_model (section Tip wear and stations)
+    def sharpen(self) -> None: ...
 
 # ur3_draw/pencil/graphite_canvas.py
 class GraphiteCanvas:
@@ -374,9 +394,11 @@ HB, 2B and 4B are parameter sets in `configs/pencil_grades.json` (`PencilGrade`,
 `apply(config)` puts a grade's graphite fields (`wear_coefficient`, `saturation_graphite`, `max_darkness`,
 `graphite_rgb`) and `tip_radius` = `sharp_tip_radius` into a `PencilConfig`; holder, geometry and raster stay. HB is
 the reference grade: its values are those of `configs/pencil.json`, and `apply` with HB returns that config unchanged.
-`dull_rate`, `max_tip_radius` and `sharpen_shortening` belong to the tip-wear model; the graphite model does not read
-them. Every value in the file carries a `source` string, a URL or "assumption: …" with its reasoning; `load_all`
-requires exactly the eight fields per grade, each as {"value", "source"} with a non-empty source.
+`dull_rate`, `max_tip_radius`, `sharpen_shortening`, `archard_rate` and `lead_radius` belong to the tip wear
+(section Tip wear and stations: `dull_rate` and `max_tip_radius` to the "graphite" wear model, `archard_rate` and
+`lead_radius` to the "archard" wear model); the deposit (section Graphite model) does not read them. Every value in the
+file carries a `source` string, a URL or "assumption: …" with its reasoning; `load_all` requires exactly the ten
+fields per grade, each as {"value", "source"} with a non-empty source.
 
 ### Parameters
 
@@ -390,6 +412,8 @@ requires exactly the eight fields per grade, each as {"value", "source"} with a 
 | `dull_rate` (m per graphite unit) | 1.0e−8 | 1.0e−8 | 1.0e−8 | HB at 6 N reaches 0.6 mm after 2 m of line |
 | `max_tip_radius` | 1.0 mm | 1.0 mm | 1.0 mm | radius of a 2 mm lead |
 | `sharpen_shortening` | 0.5 mm | 0.5 mm | 0.5 mm | fixed length per sharpening |
+| `archard_rate` (mm³ per N per m) | 0.04 | 0.0723 | 0.205 | HB assumed inside the references' range; 2B, 4B: HB · hardness(HB) / hardness(grade) |
+| `lead_radius` | 1.0 mm | 1.0 mm | 1.25 mm | Staedtler Mars Lumograph 100 lead diameters 2.0 / 2.0 / 2.5 mm |
 
 Lead composition (% by mass) behind the 2B and 4B rules:
 
@@ -418,6 +442,8 @@ controlled force):
   Softer pencils needing sharpening more often is reported without numbers in [5].
 - `max_tip_radius`: a tip worn flat to the full radius of a 2 mm lead stops widening.
 - `sharpen_shortening`: 0.5 mm per sharpening, independent of the worn radius.
+- `archard_rate`, `lead_radius`: the "archard" wear model, its values and their reference ranges in section Tip wear
+  and stations → Archard wear model.
 
 Spread the sources leave open:
 
@@ -551,10 +577,24 @@ grade's table:
 
 ## Tip wear and stations
 
-State of the held pencil (`ur3_draw/pencil/pencil_tip.py`, `PencilTip`): its grade, the radius of its graphite
-contact disc and its length. `wear(graphite)` grows the radius by the grade's `dull_rate` per graphite unit that left
-the tip, up to `max_tip_radius`; `sharpen()` returns it to `sharp_tip_radius` and shortens the pencil by
-`sharpen_shortening`. `PencilTip.fixed(config)` is today's pencil as a tip that never wears.
+State of the held pencil (`ur3_draw/pencil/pencil_tip.py`, `PencilTip(grade, length, wear_model,
+cone_half_angle_deg)`): its grade, the radius of its graphite contact disc and its length; `PencilSetup` builds the
+tips with the pencil config's `length`, `wear_model` and `cone_half_angle_deg`. When the setup lets tips wear,
+`wear(graphite)` grows the radius after each deposit of G graphite units, by the pencil's `wear_model`:
+
+- "graphite" (the default of `configs/pencil.json`): by the grade's `dull_rate` per graphite unit, r → min(r +
+  `dull_rate` · G, `max_tip_radius`). The values are set, not measured.
+- "archard": the vertical pencil's tip is a cone of half-angle α = `cone_half_angle_deg` worn to a round flat face.
+  The deposit wears off the volume dV = `archard_rate` · F · s (Archard wear, `docs/real_references.md` → Pencil), with
+  F · s = G / `wear_coefficient` the force times the sliding length the deposit counted (a stationary deposit counts
+  `min_slide`). After a volume V worn since the last sharpening the face radius is
+  r = (r0³ + 3 V tan α / π)^(1/3), r0 = `sharp_tip_radius`, up to `lead_radius` (the cone worn down to the lead);
+  the tip adds 3 tan α dV / π to r³ per deposit.
+
+`sharpen()` returns the radius to `sharp_tip_radius` and shortens the pencil by `sharpen_shortening`.
+`PencilTip.fixed(config)` is today's pencil as a tip that never wears (`dull_rate` and `archard_rate` 0).
+`scripts/write_sketches.py --wear-model graphite|archard` replaces the config's `wear_model` (recorded in the
+episodes' `generation` attribute), and `--sharpen-shortening` (m) every grade's `sharpen_shortening`.
 
 `GraphiteCanvas.deposit(centre_xy, force, slide, grade, radius)` deposits with the tip's grade and current radius
 and returns a `Deposit` (touched slices and the graphite that left the tip). Each pixel keeps a darkness limit, the
@@ -575,7 +615,8 @@ the pad sharpens the held pencil; a slot holding a pencil exchanges it with the 
 A shortened pencil keeps its grip: the tip site moves back along the pencil by the shortening, the body keeps its
 gripper end, and IK follows the moved site.
 
-Measurements (`runs/sketch/wear/check_wear.py`, on the ink and the IK without rendering, `runs/sketch/wear/`):
+Measurements of the "graphite" wear model and the stations (`runs/sketch/wear/check_wear.py`, on the ink and the IK
+without rendering, `runs/sketch/wear/`):
 
 - With `PencilSetup.plain()` the replay of still_life_012 at the loop defaults is byte-identical to the pencil before
   tip state (replay PNG and summary).
@@ -598,6 +639,106 @@ Measurements (`runs/sketch/wear/check_wear.py`, on the ink and the IK without re
 
 The arm's tracking after a sharpening is measured with the sketches that use the stations.
 
+### Archard wear model
+
+Values of the "archard" model. Each is an assumption inside the range the references give (`docs/real_references.md`
+→ Pencil), except the lead radius, a manufacturer's product value:
+
+| Parameter | Value | Reference range | Status |
+|---|---|---|---|
+| `archard_rate` HB (`configs/pencil_grades.json`, m³ per N per m) | 0.04 mm³/(N·m) (4e−11 m³/(N·m)) | 0.0017–0.017 mm³/(N·m) on printer paper (Archard K 10⁻³–10⁻² over the hardness 600 MPa, [S2]); 0.1–0.15 mm³/(N·m) for HB drafting leads on tracing paper, flat lead, 19.6 N, 40 %RH ([S3], read off plots) | assumption between the printer-paper upper end and the tracing-paper values |
+| `archard_rate` 2B | 0.0723 mm³/(N·m) | 0.003–0.03 on printer paper | assumption: HB × 600 / 332 MPa, the same K for every grade with the lead hardness of [S2] Table I |
+| `archard_rate` 4B | 0.205 mm³/(N·m) | 0.0085–0.085 on printer paper | assumption: HB × 600 / 117 MPa, as 2B |
+| `cone_half_angle_deg` (`configs/pencil.json`) | 10° | 8.5° (JIS 17° test cone), 10.4° (robot-drawing pencil, cone slope 5.45), 11.5° (sharpener taper 23° read as the apex angle) | assumption inside 8.5–11.5° |
+| `lead_radius` HB, 2B / 4B | 1.0 / 1.25 mm | Staedtler Mars Lumograph 100 lead diameter 2.0 mm (10H–2B), 2.5 mm (3B–5B); other makers differ | product value of one maker |
+| sharpening shortening (`--sharpen-shortening 0.002`) | 2.0 mm | 1.5–2.3 mm to re-point a 0.6 mm worn radius to 0.25–0.3 mm at 8.5–11.5°, 3.4–4.7 mm from a fully flat 1.0 mm (cone geometry, not measured) | assumption; the files keep 0.5 mm |
+
+The "graphite" model keeps its own values: `max_tip_radius` 1.0 mm for every grade, also 4B. With the "archard"
+values the radius reaches 0.45 mm (the sharpening radius of the sketches) after 3.17 / 1.59 m of line at 3 / 6 N for
+HB, 1.76 / 0.88 m for 2B and 0.62 / 0.31 m for 4B, and the lead after 48 / 24, 27 / 13 and 19 / 9 m (formula).
+
+Measurements (2026-11-24, code at `26c0f49`, `runs/realism/wear/`, replay only, no GPU). Lines: `check_wear_models.py`, 20 lines of
+10 cm (2 m) at 2 mm per row, 10 mm apart, wear on, no stations, per grade, force and model; width, peak and line
+integral across the line at its middle as in `check_wear.py`; the reference is the formula r(s) with the grade's
+values and s the line drawn so far. Tables by `wear_tables.py`.
+
+| Grade | Force | Model | Radius after 0.1 / 1.0 / 2.0 m | Reference r(s) after 0.1 / 1.0 / 2.0 m | Width after 0.1 / 2.0 m | Peak after 0.1 / 2.0 m | Line integral after 0.1 / 2.0 m |
+|---|---|---|---|---|---|---|---|
+| HB | 3 N | graphite | 0.308 / 0.375 / 0.450 mm | 0.307 / 0.361 / 0.407 mm | 0.500 / 1.000 mm | 0.176 / 0.133 | 0.0882 / 0.0931 mm |
+| HB | 3 N | archard | 0.307 / 0.361 / 0.407 mm | 0.307 / 0.361 / 0.407 mm | 0.500 / 0.750 mm | 0.176 / 0.137 | 0.0882 / 0.0922 mm |
+| HB | 6 N | graphite | 0.315 / 0.450 / 0.600 mm | 0.314 / 0.407 / 0.476 mm | 0.500 / 1.250 mm | 0.318 / 0.204 | 0.1588 / 0.1794 mm |
+| HB | 6 N | archard | 0.314 / 0.407 / 0.476 mm | 0.314 / 0.407 / 0.476 mm | 0.500 / 1.000 mm | 0.318 / 0.247 | 0.1588 / 0.1755 mm |
+| 2B | 3 N | graphite | 0.309 / 0.385 / 0.471 mm | 0.313 / 0.399 / 0.464 mm | 0.500 / 1.000 mm | 0.208 / 0.157 | 0.1039 / 0.1108 mm |
+| 2B | 3 N | archard | 0.313 / 0.399 / 0.464 mm | 0.313 / 0.399 / 0.464 mm | 0.500 / 1.000 mm | 0.208 / 0.157 | 0.1039 / 0.1108 mm |
+| 2B | 6 N | graphite | 0.317 / 0.471 / 0.642 mm | 0.325 / 0.464 / 0.557 mm | 0.500 / 1.250 mm | 0.369 / 0.208 | 0.1843 / 0.2127 mm |
+| 2B | 6 N | archard | 0.325 / 0.464 / 0.557 mm | 0.325 / 0.464 / 0.557 mm | 0.500 / 1.000 mm | 0.369 / 0.220 | 0.1843 / 0.2078 mm |
+| 4B | 3 N | graphite | 0.312 / 0.416 / 0.533 mm | 0.334 / 0.507 / 0.616 mm | 0.500 / 1.000 mm | 0.298 / 0.196 | 0.1490 / 0.1608 mm |
+| 4B | 3 N | archard | 0.334 / 0.507 / 0.616 mm | 0.334 / 0.507 / 0.616 mm | 0.500 / 1.250 mm | 0.298 / 0.169 | 0.1490 / 0.1627 mm |
+| 4B | 6 N | graphite | 0.323 / 0.533 / 0.765 mm | 0.363 / 0.616 / 0.761 mm | 0.500 / 1.500 mm | 0.502 / 0.259 | 0.2510 / 0.3108 mm |
+| 4B | 6 N | archard | 0.363 / 0.616 / 0.761 mm | 0.363 / 0.616 / 0.761 mm | 0.750 / 1.500 mm | 0.502 / 0.247 | 0.2706 / 0.3137 mm |
+
+HB with the "archard" model at the ends of the reference range (bounds):
+
+| `archard_rate` | Radius after 0.1 / 1.0 / 2.0 m at 3 N | at 6 N | Width after 2.0 m at 3 / 6 N | Peak after 2.0 m at 3 / 6 N |
+|---|---|---|---|---|
+| 0.0017 mm³/(N·m), printer paper, lower end | 0.300 / 0.303 / 0.306 mm | 0.301 / 0.306 / 0.312 mm | 0.500 / 0.500 mm | 0.176 / 0.318 |
+| 0.017, printer paper, upper end | 0.303 / 0.329 / 0.354 mm | 0.306 / 0.354 / 0.394 mm | 0.750 / 0.750 mm | 0.176 / 0.251 |
+| 0.04, the HB value | 0.307 / 0.361 / 0.407 mm | 0.314 / 0.407 / 0.476 mm | 0.750 / 1.000 mm | 0.137 / 0.247 |
+| 0.1, tracing paper | 0.318 / 0.426 / 0.504 mm | 0.334 / 0.504 / 0.612 mm | 1.000 / 1.250 mm | 0.114 / 0.184 |
+| 0.15, tracing paper | 0.326 / 0.468 / 0.563 mm | 0.348 / 0.563 / 0.691 mm | 1.000 / 1.250 mm | 0.098 / 0.165 |
+
+- The simulated "archard" radius equals the formula: largest relative difference 3.1e−5 over all lines with s the
+  line length, 3.6e−12 when s also counts the `min_slide` (10 µm) of each line's landing.
+- The "archard" radius grows fastest right after sharpening and then as s^(1/3); the "graphite" radius grows linearly
+  in the graphite deposited. Against the "graphite" values the "archard" ones dull HB more slowly (2 m at 6 N: 0.476
+  against 0.600 mm), 2B about equally at 3 N and more slowly at 6 N, and 4B faster over the first metre (1 m at 3 N:
+  0.507 against 0.416 mm), about equally at 2 m and 6 N (0.761 / 0.765 mm).
+- HB at 6 N over 2 m: 0.312–0.394 mm on the printer-paper range and 0.612–0.691 mm on the tracing-paper values; the
+  "graphite" model's 0.600 mm lies at the tracing-paper end, the "archard" HB value's 0.476 mm between the two.
+- A worn tip spreads the same graphite wider in both models: over 2 m the width grows from 0.5 mm to 0.75–1.5 mm and
+  the peak darkness falls by 22–51 %, while the line integral rises by 4–24 % (less saturation on the wider line).
+
+Replays of still_life_012 with `--grades HB,2B,4B --wear on --sharpen-radius 0.00045` and the model and shortening of
+the row (`scripts/write_sketches.py --replay-only`, the job line; planned exchanges and sharpenings are the plan's
+`ToolEvent`s). The ideal-tracking replay (`PlanInkReplay.tips_world`) puts every row at z = paper top − planned depth,
+so the air rows of a station visit, 12–20 mm above the paper, lie at the paper top and no replay ink reaches a
+station: neither the planner's `ReplaySource` nor the final replay performs an exchange or a sharpening, the held HB
+pencil draws every stroke, and the planner, reading an unchanged held pencil, plans an exchange before each group of
+another grade and a sharpening before every group once the HB radius exceeds 0.45 mm. The rows "visits act" come from
+`runs/realism/wear/replay_visits.py`, which runs `write_sketches.py` with the replay's air rows at their commanded
+height max(commanded z, paper top) (pressed rows unchanged), so the visits act in both the planner's source and the
+final replay; it also logs the sharpenings performed and the contact radius of the final replay's deposits.
+
+| Visits | Wear model | Strokes | Rows | Exchanges | Sharpenings planned / performed | Strokes HB / 2B / 4B | Darkest-area layers | Replay dark r | Mean contact radius HB / 4B (largest) |
+|---|---|---|---|---|---|---|---|---|---|
+| (default, no grades) | — | 330 | 4,288 | 0 | 0 / 0 | — | 4.02 | 0.704 | 0.300 mm |
+| replay at the paper top | graphite | 358 | 5,937 | 3 | 11 / 0 | 202 / 55 / 101 | 4.00 | 0.869 | 0.489 (0.677) mm / — |
+| replay at the paper top | archard | 359 | 5,987 | 3 | 11 / 0 | 203 / 55 / 101 | 4.00 | 0.861 | 0.421 (0.507) mm / — |
+| visits act | graphite | 277 | 3,667 | 2 | 0 / 0 | 182 / 0 / 95 | 2.32 | 0.767 | 0.339 (0.388) / 0.401 (0.501) mm |
+| visits act | archard | 285 | 3,814 | 2 | 1 / 1 | 191 / 0 / 94 | 2.45 | 0.788 | 0.334 (0.371) / 0.414 (0.523) mm |
+
+- `--sharpen-shortening 0.002` against the files' 0.5 mm changes no replay (PNGs byte-identical in all four
+  settings): the replay follows the planned tip, and a shortening moves only the tip site that IK follows on the arm.
+  It changes the pencil lengths: with visits acting and the "archard" model the 4B pencil ends at 128.0 mm after its
+  one sharpening, against 129.5 mm at 0.5 mm.
+- With visits acting, both models exchange HB → 4B and back to the other HB of the tray (2 exchanges performed, the
+  final tray holding the worn 4B and HB), and draw no 2B stroke; the "archard" 4B passes 0.45 mm within a group,
+  reaches 0.52 mm and is sharpened before its next group.
+
+Default unchanged (same date and code):
+
+- `scripts/write_sketches.py --replay-only --target-set still_life_v1 --targets still_life_012` without the new
+  options: 330 strokes, 4,288 rows, replay PNG byte-identical to `runs/sketch/corners/replay_new_default/` and to the
+  same run on the main checkout at `bf47096` (SHA-256 80ada29e…).
+- The grades, wear and sharpening replay above with the default model, without `--wear-model`, with
+  `--wear-model graphite`, and with `--sharpen-shortening 0.002`: PNGs byte-identical to the same run on the main
+  checkout (SHA-256 3999c1e6…; 358 strokes, 5,937 rows, 3 exchanges, 11 sharpenings planned).
+- `runs/sketch/wear/check_wear.py runs` and `stations`: `runs.json` byte-identical and `stations.json` equal to the
+  outputs in `runs/sketch/wear/`.
+- `runs/sketch/consolidate/plan_snapshot.py` on still_life_012 (copy run from each code root,
+  `runs/realism/wear/plan_snapshot_cwd.py`): level 38,330, optimised level 38,392 and loop 4,665 rows, targets and
+  depths identical to the main checkout's.
+
 ## Reproduction
 
 From the repository root (worktree: add `PYTHONPATH=<worktree>`):
@@ -613,4 +754,12 @@ MUJOCO_GL=egl .venv/bin/python runs/sketch/phase1/scripts/arm_hatch.py --root . 
 .venv/bin/python runs/sketch/phase1/scripts/rebuild_tone.py --root . \
     data/generated/ur3/sketch_phase1/pencil_hatch.canonical.h5 ep_0
 .venv/bin/python runs/sketch/phase1/scripts/compare_h5.py <a.canonical.h5> <b.canonical.h5> [<a.npz> <b.npz> ...]
+PYTHONPATH=. .venv/bin/python runs/realism/wear/check_wear_models.py runs/realism/wear/models
+.venv/bin/python runs/realism/wear/wear_tables.py runs/realism/wear/models
+.venv/bin/python scripts/write_sketches.py --replay-only --target-set still_life_v1 --targets still_life_012 \
+    --grades HB,2B,4B --wear on --sharpen-radius 0.00045 --wear-model archard --sharpen-shortening 0.002 \
+    --obs-dir runs/realism/wear/wt_gws_archard_s2
+PYTHONPATH=.:scripts .venv/bin/python runs/realism/wear/replay_visits.py runs/realism/wear/visits_act_archard.json act \
+    --replay-only --target-set still_life_v1 --targets still_life_012 --grades HB,2B,4B --wear on \
+    --sharpen-radius 0.00045 --wear-model archard --obs-dir runs/realism/wear/visits_act_archard
 ```

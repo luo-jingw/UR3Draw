@@ -11,5 +11,7 @@
   "saturation_graphite": 1.0,
   "max_darkness": 0.85,
   "graphite_rgb": [0.1, 0.1, 0.11],
-  "paper_px_per_m": 8000.0
+  "paper_px_per_m": 8000.0,
+  "wear_model": "graphite",
+  "cone_half_angle_deg": 10.0
 }

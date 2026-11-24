@@ -18,15 +18,28 @@ Graphite (`ur3_draw.pencil.GraphiteCanvas`), per deposit of the tip at one posit
 
 `graphite_rgb` ([0, 1]) is the colour of the paper texture at D = 1 (`PencilInk`); `paper_px_per_m` is the resolution
 of the graphite raster.
+
+Tip wear (`ur3_draw.pencil.PencilTip`, read when the pencil setup lets tips wear):
+- `wear_model`: how a tip's contact radius grows as it deposits, one of `WEAR_MODELS`: `GRAPHITE_WEAR` ("graphite",
+  the grade's `dull_rate` per graphite unit up to its `max_tip_radius`) or `ARCHARD_WEAR` ("archard", the tip as a
+  cone worn flat by the grade's `archard_rate` x force x sliding length up to its `lead_radius`);
+- `cone_half_angle_deg` (degrees, (0, 90)): half-angle of the sharpened lead's cone, read by the archard model only.
+Records written before these two fields existed (the `generation` attribute of earlier canonical files) build with
+the defaults, the graphite model they were drawn with; `load` requires both in the file.
 """
 
 import json
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
+GRAPHITE_WEAR: str = "graphite"  # tip radius grows per graphite unit deposited (`PencilGrade.dull_rate`)
+ARCHARD_WEAR: str = "archard"  # tip worn as a cone by an Archard volume (`PencilGrade.archard_rate`)
+WEAR_MODELS: tuple[str, str] = (GRAPHITE_WEAR, ARCHARD_WEAR)
+CONE_HALF_ANGLE_DEG: float = 10.0  # degrees, `cone_half_angle_deg` of records without the field
 PENCIL_KEYS: frozenset[str] = frozenset({
     "tip_offset", "diameter", "length", "rgba", "holder_stiffness", "max_depth", "tip_radius", "wear_coefficient",
-    "min_slide", "saturation_graphite", "max_darkness", "graphite_rgb", "paper_px_per_m"})
+    "min_slide", "saturation_graphite", "max_darkness", "graphite_rgb", "paper_px_per_m", "wear_model",
+    "cone_half_angle_deg"})
 
 
 @dataclass(frozen=True)
@@ -44,6 +57,8 @@ class PencilConfig:
     max_darkness: float  # (0, 1], darkness of saturated graphite
     graphite_rgb: tuple[float, float, float]  # [0, 1], texture colour at darkness 1
     paper_px_per_m: float  # graphite raster resolution
+    wear_model: str = GRAPHITE_WEAR  # one of WEAR_MODELS
+    cone_half_angle_deg: float = CONE_HALF_ANGLE_DEG  # degrees, sharpened lead cone (archard model)
 
     def __post_init__(self) -> None:
         if self.holder_stiffness <= 0.0 or self.tip_radius <= 0.0 or self.wear_coefficient <= 0.0:
@@ -56,6 +71,10 @@ class PencilConfig:
             raise ValueError(f"max_darkness {self.max_darkness}, expected (0, 1]")
         if not all(0.0 <= c <= 1.0 for c in self.graphite_rgb):
             raise ValueError(f"graphite_rgb {self.graphite_rgb}, expected components in [0, 1]")
+        if self.wear_model not in WEAR_MODELS:
+            raise ValueError(f"wear_model {self.wear_model!r}, expected one of {WEAR_MODELS}")
+        if not 0.0 < self.cone_half_angle_deg < 90.0:
+            raise ValueError(f"cone_half_angle_deg {self.cone_half_angle_deg}, expected (0, 90)")
 
     def force(self, depth: float) -> float:
         """N at press depth `depth` (m): `holder_stiffness` * clip(depth, 0, `max_depth`)."""
@@ -80,7 +99,8 @@ class PencilConfig:
             tip_radius=float(raw["tip_radius"]), wear_coefficient=float(raw["wear_coefficient"]),
             min_slide=float(raw["min_slide"]), saturation_graphite=float(raw["saturation_graphite"]),
             max_darkness=float(raw["max_darkness"]), graphite_rgb=(gr, gg, gb),
-            paper_px_per_m=float(raw["paper_px_per_m"]))
+            paper_px_per_m=float(raw["paper_px_per_m"]), wear_model=str(raw["wear_model"]),
+            cone_half_angle_deg=float(raw["cone_half_angle_deg"]))
 
     def save(self, path: Path) -> None:
         path.write_text(json.dumps(asdict(self), indent=2) + "\n")
