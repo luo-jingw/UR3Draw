@@ -250,7 +250,7 @@ corner cut of still_life_012 with the current hold.
 
 ## Phase 3
 
-Phase Status: active
+Phase Status: completed
 
 Round: 2
 
@@ -317,7 +317,7 @@ distortion at the two reference sizes.
 
 ## Phase 5
 
-Phase Status: pending
+Phase Status: active
 
 Round: 3
 

@@ -122,8 +122,9 @@ Wear and sharpening:
 
 Not found: the length a sharpener removes, a measured tip-radius growth against distance, facet width, and the effect
 of turning the pencil. A cone worn flat grows its radius as r = (r0³ + 3 V tan α / π)^(1/3) for a worn volume V and
-cone half-angle α; at HB, 6 N and 2 m the printer-paper rate gives r 0.25 → 0.27–0.37 mm and the tracing-paper rate
-about 0.6–0.7 mm (derived), bracketing this simulation's 0.3 → 0.6 mm.
+cone half-angle α; at HB, 6 N and 2 m, from r0 = 0.3 mm with α = 10° (this simulation's sharp tip), the printer-paper
+rate range gives r 0.312–0.394 mm and the tracing-paper range 0.612–0.691 mm (derived, `runs/realism/wear/`), bracketing
+the graphite wear model's 0.600 mm and the Archard model's 0.476 mm (`docs/ur3_pencil.md` → Tip wear).
 
 Hand forces and tilt:
 
