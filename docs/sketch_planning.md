@@ -153,16 +153,17 @@ default planner of `scripts/write_sketches.py` (`--planner loop`); the level pla
 
 Files: `ur3_draw/sketch_planning/tone_goal.py` (`ToneGoalSettings`, `ToneGoal`), `pencil_layer.py` (`PencilLayer`),
 `loop_schedule.py` (`LoopStep`, `LoopSchedule`), `guided_filter.py` (`GuidedFilter`), `region_mask.py`
-(`RegionMask`), `force_regions.py` (`ForceRegions`, `StepRegions`), `region_lines.py` (`RegionLines`, `RegionLine`),
+(`RegionMask`), `force_regions.py` (`ForceRegions`, `StepRegions`), `force_rule.py` (`ForceRule`), `region_lines.py` (`RegionLines`, `RegionLine`),
 `backdrop_hatching.py` (`BackdropSettings`, `BackdropHatching`), `layer_count.py` (`LayerCount`, `LayerScores`),
 `loop_planner.py` (`LoopSettings`, `LoopPlanner`), `stroke_planner.py` (`StrokePlanner`); metrics
 `draw_metrics/tone_overlap.py` and `dark_detail.py` (`docs/blurred_tone.md` → Normalised overlap and dark detail).
 
 ### Flow
 
-1. Ceiling: top = the darkness of `dark_layers` (4) layers at the largest force (6 N) laid at the spacings of the
-   first four steps (`PencilLayer.stacked`, 0.4264) / the goal's base gain 0.85 = 0.5016, so that the goal's flat
-   darkest areas take four layers.
+1. Ceiling: top = the darkness of `dark_layers` (4) layers of the calibration pencil at the largest band force laid
+   at the spacings of the first four steps (`PencilLayer.stacked`) / the goal's base gain 0.85, so that the goal's
+   flat darkest areas take four layers: 0.4264 / 0.85 = 0.5016 with today's pencil at 6 N, 0.5748 / 0.85 = 0.6762
+   with the JIS-fitted HB at 2.4 N (→ Pencil calibration).
 2. Goal (`ToneGoal.goal`, 0 outside the subject): the whole image mapped to [0, 1] by its 0.5th and 99.5th
    percentiles (W); the subject's own curve S, its darkness mapped through its 15th / 50th / 95th percentiles to
    0 / 0.3 / 1; M = clip(G * W + 1.8 (S − G * S), 0, 1), G a 4 mm Gaussian: the whole image's grey levels at the
@@ -173,7 +174,7 @@ Files: `ur3_draw/sketch_planning/tone_goal.py` (`ToneGoalSettings`, `ToneGoal`),
 3. Contours: XDoG line map (`epsilon` −0.005; the level planner's −0.01 drops the nose, the lips and strands of
    hair) of the whole remapped target, traced and simplified as `ContourLines`; the pieces within 1 mm of the
    subject and at least `min_contour_length` long are kept, simplified again at the contour tolerance (0.5 mm) and
-   drawn first at 8 N; direction zones (`HatchDirections`) from them.
+   drawn first at the contour force (8 N with today's pencil); direction zones (`HatchDirections`) from them.
 4. k steps (`LoopSchedule.geometric`): scale from 3 to 0.6 mm (geometric), line spacing from 1.2 to 0.84 mm
    (linear; the mark is 0.625 mm wide), one direction per step (zone angle + 0, 25, −25, 12.5, −12.5, 20, −20, 6
    degrees, cycled), offsets in golden-ratio steps. Each step, the same procedure:
@@ -188,11 +189,11 @@ Files: `ur3_draw/sketch_planning/tone_goal.py` (`ToneGoalSettings`, `ToneGoal`),
       alone made the contour lines and shadows count as tone on the light side, which stayed light (white halos of
       2–3 mm around the still-life objects); a Gaussian of both made the light side near an edge count as lacking
       tone, which was then drawn dark (the Vermeer target's light tones, goal < 0.1, drawn at 0.25). The step's region
-      is where the lightest layer (2.5 N at the step's spacing) brings the drawing closer than 0.03 to the smoothed
-      goal (saturation taken into account, `PencilLayer.darkness`), opened at scale / 2 and closed at scale / 4;
-      components below 4 mm² are kept only where the goal is darker than its surroundings (detail, not specks).
-      Inside it each pixel takes the force (2.5, 4 or 6 N) whose layer darkness is nearest to the need: one force
-      per area, so dark areas are built from several crossing layers. A force per line, from the line's own mean
+      is where the lightest layer (the lightest band force, 2.5 N with today's pencil, at the step's spacing) brings
+      the drawing closer than 0.03 to the smoothed goal (saturation taken into account, `PencilLayer.darkness`),
+      opened at scale / 2 and closed at scale / 4; components below 4 mm² are kept only where the goal is darker than
+      its surroundings (detail, not specks). Inside it each pixel takes the band force (2.5, 4 or 6 N with today's
+      pencil) whose layer darkness is nearest to the need: one force per area, so dark areas are built from several crossing layers. A force per line, from the line's own mean
       deficit, made neighbouring lines differ (dark-interior r 0.29 → 0.20 on the Vermeer target in the experiments
       of `runs/sketch/archive/steps`).
    c. `RegionLines`: the step's lines on each zone's lattice inside the region; a band border cuts the lattice line
@@ -211,9 +212,10 @@ Files: `ur3_draw/sketch_planning/tone_goal.py` (`ToneGoalSettings`, `ToneGoal`),
    growing ×1.3 up to 10 mm; each line 0.92 × the previous one's length, the first 1.3 × the edge's length, all
    shortened by up to 15 % and shifted along the edge by up to 10 % of its length (seeded); a line is kept where it
    is outside the subject, at about its own offset from it (so lines of neighbouring edges do not run into each
-   other at concave corners) and where the background's tone (`ToneGoal.whole`, at most one 6 N layer, fading
-   linearly to 0 at 10 mm) is at least half a 2.5 N layer; its force follows that tone every 1 mm in steps of 0.5 N,
-   with a vertex only where the force changes. Thin parts (a tripod's legs) get no lines of their own, and lines
+   other at concave corners) and where the background's tone (`ToneGoal.whole`, at most one layer at the largest
+   band force, fading linearly to 0 at 10 mm) is at least half a layer at the lightest; its force follows that tone
+   every 1 mm in steps of the backdrop force step (0.5 N with today's pencil), with a vertex only where the force
+   changes. Thin parts (a tripod's legs) get no lines of their own, and lines
    stop at them.
 6. Order: contours, then step by step, then the backdrop, each group in `StrokeOrder` order from the last stroke
    (greedy nearest neighbour with reversal), shortened by `StrokeOrder.improve` (2-opt with reversal). Against the
@@ -231,19 +233,19 @@ The plan is deterministic (two plans of each test target are equal). Planning ta
 | Setting | Value |
 |---|---|
 | `goal` | whole-image percentiles 0.5 / 99.5; subject percentiles 15 / 50 / 95 → 0 / 0.3 / 1; mix Gaussian 4 mm, detail factor 1.8; guided radius 3 mm, eps 0.05, base gain 0.85, detail gain up to 3, detail limit 0.06; noise blur 0.25 mm |
-| `dark_layers` | 4 (ceiling 0.5016 at the defaults) |
+| `dark_layers` | 4 (ceiling 0.5016 with today's pencil) |
 | `line_map`, `contour_reach` | XDoG `epsilon` −0.005, other values of `LineMapSettings()`; 1 mm |
 | `steps`, `scale_max`, `scale_min` | 16, 3 mm, 0.6 mm |
 | `spacing_max`, `spacing_min` | 1.2 mm, 0.84 mm |
-| `forces`, `contour_force` | 2.5, 4, 6 N; 8 N |
+| `forces`, `contour_force` | 2.5, 4, 6 N; 8 N (today's pencil; `ForceRule.scaled` scales them for another calibration pencil, → Pencil calibration) |
 | `margin`, `detail_area`, `detail_delta`, `compare_eps`, `coverage_area` | 0.03, 4 mm², 0.03, 0.0025, 0.5 mm² |
 | `min_line` | 2 mm |
-| `backdrop` | band 10 mm, parts ≥ 1 % of the image and ≥ 3 mm wide, outline smooth 1.5 px, tolerance 0.8 mm, edges ≥ 2.5 mm, first offset 0.6 mm, gap growth 1.3, shrink 0.92, overhang 0.15, length jitter 0.15, shift jitter 0.1, seed 7, force step 0.5 N |
+| `backdrop` | band 10 mm, parts ≥ 1 % of the image and ≥ 3 mm wide, outline smooth 1.5 px, tolerance 0.8 mm, edges ≥ 2.5 mm, first offset 0.6 mm, gap growth 1.3, shrink 0.92, overhang 0.15, length jitter 0.15, shift jitter 0.1, seed 7, force step 0.5 N (today's pencil) |
 | `max_strokes` | 4,000 |
 | `motion` | `SketchSettings.default()`'s with 2 mm per row along a stroke and 10 mm per row in the air (→ Arm speed) |
 | `glide` | entry and exit 1 mm, strokes extended 1 mm, hop height 0.25 × hop length in [1, 3] mm, z at most 1 mm per row, yaw following the base (`base_offset` −0.11235 m); contours 1 mm per row, held 6 rows where they land and on vertices turning by at least 0.5 rad (→ Contour corners) |
 | pencil holder | 4,000 N/m (`configs/pencil.json`, → Holder stiffness) |
-| `grades`, `layer_tables`, `sharpen_radius` | () (one pencil, today's layer calibration), `configs/pencil_layers.json`, 0 (no sharpening) (→ Grades, tip wear and stations) |
+| `grades`, `layer_tables`, `calibration`, `sharpen_radius` | () (one pencil), `configs/pencil_layers.json`, None (today's pencil, `LayerTable.reference()`), 0 (no sharpening) (→ Grades, tip wear and stations; → Pencil calibration) |
 | `min_gain` | 0.01 (→ Camera-fed loop → Stop rule; 0, the earlier default, turns it off: replay of still_life_012 330 strokes / 4,288 rows at 0, 328 / 4,270 at 0.01) |
 | zones, gaps | those of `SketchSettings.default()` |
 
@@ -453,10 +455,11 @@ replay dark r unchanged to ±0.01; `runs/sketch/corners/replays4/`).
 
 With `grades` (e.g. HB, 2B, 4B; their layer tables in the file `layer_tables`, relative to the workcell root,
 `configs/pencil_layers.json` by default; `docs/ur3_pencil.md` → Grades) each step takes one grade: the grade whose
-4 N layer at the step's spacing is nearest to the median deficit of the step's region measured with today's
-calibration (the held grade when the region is empty); its layer table sets the step's force bands
-(`ForceRegions.regions(..., layer)`). Contours and backdrop take the first grade. The goal and its ceiling stay those
-of today's calibration. Before a group whose grade differs from the held pencil's the plan visits the tray slot that
+layer at the middle band force (4 N with today's pencil) at the step's spacing is nearest to the median deficit of the
+step's region measured with the calibration table (the held grade when the region is empty); its layer table sets
+the step's force bands (`ForceRegions.regions(..., layer)`) at the planner's forces. Contours and backdrop take the
+first grade. The goal and its ceiling are those of the calibration table, the plain pencil of the grade set
+(→ Pencil calibration). Before a group whose grade differs from the held pencil's the plan visits the tray slot that
 holds that grade (`ToolEvent` EXCHANGE); with `sharpen_radius` > 0 it visits the sharpening pad before a group whose
 pencil is blunter than that radius (SHARPEN). The planner reads the held pencil and the tray from its drawing source
 (`DrawingSource.held()`, `tray()`), whose pencil ink performs the visits from the tip's dwell (`docs/ur3_pencil.md`
@@ -464,8 +467,9 @@ pencil is blunter than that radius (SHARPEN). The planner reads the held pencil 
 station, across, down onto the station, `dwell_rows` + 3 rows there, up again. `write_sketches.py --grades HB,2B,4B
 --wear on --sharpen-radius 0.00045` sets the pencil setup (the first grade held, the tray and pad of
 `configs/stations.json`) and the planner together; `--grade-set reference` takes the grades from
-`configs/pencil_grades_reference.json` and the layer tables from `configs/pencil_layers_reference.json` (the reference
-grade set, `docs/ur3_pencil.md` → Grades → Reference grade set). With no grades and no sharpening the plans equal
+`configs/pencil_grades_reference.json`, the layer tables from `configs/pencil_layers_reference.json` and the
+calibration from its HB (the reference grade set, `docs/ur3_pencil.md` → Grades → Reference grade set; → Pencil
+calibration). With no grades and no sharpening the plans equal
 those before grades existed (still_life_012, camera, gemini_capsule: level, optimised and loop rows identical, `plan_snapshot.py`).
 
 The ideal-tracking replay (`PlanInkReplay.tips_world`, used by `ReplaySource` and by the episode's replay) places
@@ -505,6 +509,142 @@ That arm copy was planned with the replay that never reached a station. The exec
 the plan had not seen: its second visit to the 4B slot put the HB back in hand, and its pencil was sharpened before
 groups the plan read as drawn with a blunt tip. No IK non-convergence, contacts or speed violations. The air-row error comes from the transits to and from the stations: the tip lags the target by up to
 25 mm on the 0.15 m moves sideways and catches up during the dwell.
+
+### Pencil calibration
+
+What the loop planner takes from the pencil comes from one layer table, the calibration table
+(`LoopSettings.calibration_table`): the table named `calibration` in `layer_tables`, the plain pencil of the grade set,
+or `LayerTable.reference()` (today's pencil, the constants of `pencil_layer.py`) when `calibration` is None. It sets
+
+- the ceiling `top` (Flow 1);
+- without grades, the band darkness and the saturation of `ForceRegions` and the backdrop's tone limits;
+- with grades, the region and the deficit by which a step chooses its grade (a step's bands come from its grade's
+  table, the backdrop's from the first grade's);
+- the forces, through the force rule.
+
+Force rule (`ForceRule(anchor).scaled(settings, table)`, `force_rule.py`, anchor `LayerTable.reference()`): the forces
+of `LoopSettings.default()` (bands 2.5 / 4 / 6 N, contours 8 N, backdrop force step 0.5 N) were chosen for today's
+pencil. For the pencil of another table every force is multiplied by one factor s = F / 2.5 N, F the force at which
+one layer of that pencil is as dark as one layer of today's pencil at 2.5 N (equal line integral,
+`PencilLayer.force_for`), held within the table's forces (1–16 N); each force is rounded to 0.05 N. The lightest band
+of a darker pencil thus lays today's lightest layer as far as the table reaches, and every other force keeps its ratio
+to it (1 : 1.6 : 2.4, contours 3.2). The JIS-fitted HB is darker at 1 N than today's pencil at 2.5 N (one layer at
+1.2 mm: 0.109 against 0.061), so it takes the table's lowest force: s = 0.4, bands 1 / 1.6 / 2.4 N and contours 3.2 N,
+the range of the hand forces in `docs/real_references.md` → Pencil (mean 1.1 N, peaks 2.2–3.8 N). With today's table
+s is 1 and the rounded forces are today's. `write_sketches.py --force-rule fixed` keeps today's forces with any set.
+
+Grade sets of `write_sketches.py --grade-set` (`GRADE_SETS`; values printed by
+`runs/next/grades/scripts/calibration_table.py`):
+
+| Set | Plain pencil | Grades; layer tables | Calibration | s | Bands; contours; backdrop step | Ceiling |
+|---|---|---|---|---|---|---|
+| default (the default) | `configs/pencil.json` | `configs/pencil_grades.json`; `configs/pencil_layers.json` | `LayerTable.reference()` | 1 | 2.5, 4, 6 N; 8 N; 0.5 N | 0.5016 |
+| reference | `configs/pencil_reference.json` (the reference HB) | `configs/pencil_grades_reference.json`; `configs/pencil_layers_reference.json` | its HB | 0.4 | 1, 1.6, 2.4 N; 3.2 N; 0.2 N | 0.6762 |
+
+One layer at the bands on fresh paper at the first and the last step's spacing, and four layers at the largest band at
+the first four steps' spacings (`PencilLayer`, the tables' estimate; for the reference set the estimate is 13–17 %
+below the probe at one layer, `docs/ur3_pencil.md` → Grades → Reference grade set → Layer tables of the reference
+set):
+
+| Set, pencil | Bands | One layer, 1.2 mm | One layer, 0.84 mm | Four layers | Limit |
+|---|---|---|---|---|---|
+| default, plain (`LayerTable.reference()`) | 2.5, 4, 6 N | 0.061 / 0.094 / 0.132 | 0.087 / 0.134 / 0.188 | 0.426 | 0.85 |
+| default, 2B | 2.5, 4, 6 N | 0.071 / 0.109 / 0.152 | 0.102 / 0.156 / 0.217 | 0.481 | 0.892 |
+| default, 4B | 2.5, 4, 6 N | 0.100 / 0.151 / 0.206 | 0.143 / 0.216 / 0.295 | 0.611 | 0.973 |
+| reference, plain = HB | 1, 1.6, 2.4 N | 0.109 / 0.154 / 0.202 | 0.156 / 0.220 / 0.289 | 0.575 | 0.85 |
+| reference, 2B | 1, 1.6, 2.4 N | 0.173 / 0.226 / 0.277 | 0.247 / 0.323 / 0.396 | 0.702 | 0.892 |
+| reference, 4B | 1, 1.6, 2.4 N | 0.325 / 0.361 / 0.388 | 0.465 / 0.515 / 0.554 | 0.856 | 0.973 |
+
+The default set's HB table (`configs/pencil_layers.json`) gives the plain pencil's values within 0.001; the planner
+keeps `LayerTable.reference()` for the default set.
+
+The default set plans as before the calibration table existed (2026-11-24, `runs/next/grades/`): the four test targets
+plain, with `--grades HB,2B,4B` and with `--grades HB,2B,4B --wear on --sharpen-radius 0.00045`, replayed at commit
+28aeecf and with this code (`runs/next/grades/scripts/replay_with_plans.py`, which also saves every job's rows): rows
+(targets, depths, stroke indices), tool events and segment forces identical, job lines equal without wall times, replay
+PNGs byte-identical (`runs/next/grades/scripts/compare_runs.py`, 12 jobs; the same with `--force-rule fixed` plain and
+with grades, wear and sharpening, 8 jobs); `scripts/write_sketches.py --replay-only --target-set still_life_v1 --targets
+still_life_012`, with and without `--grade-set default`, gives the job line and the replay PNG (SHA-256 178b8b7e…) of
+the same command run in the main checkout at 28aeecf.
+
+Replays of the four test targets with each set (`--target-set still_life_v1 --targets still_life_012,still_life_002`,
+`--target-set image_copy_v2 --targets girl_with_a_pearl_earring,camera`; `runs/next/grades/scripts/run_replays.sh`,
+`runs/next/grades/scripts/replay_table.py`; r: the replay's `BlurredTone` correlation with the target at 2 / 4 / 8 mm;
+darkest-area layers: `LayerCount` over the subject's darkest 10 % of the goal). Without grades:
+
+| Target | Set | Strokes | Rows | Darkest-area layers | Replay dark r | Replay r 2 / 4 / 8 mm | Replay mean / target mean |
+|---|---|---|---|---|---|---|---|
+| still_life_012 | default | 328 | 4,270 | 4.02 | 0.704 | 0.205 / 0.062 / −0.184 | 0.039 / 0.398 |
+| still_life_012 | reference | 314 | 3,961 | 4.00 | 0.697 | 0.189 / 0.046 / −0.194 | 0.057 / 0.398 |
+| still_life_002 | default | 324 | 4,165 | 4.06 | 0.350 | 0.775 / 0.747 / 0.675 | 0.042 / 0.332 |
+| still_life_002 | reference | 317 | 3,957 | 4.02 | 0.491 | 0.754 / 0.728 / 0.660 | 0.061 / 0.332 |
+| Vermeer | default | 708 | 9,618 | 4.01 | 0.238 | −0.319 / −0.462 / −0.614 | 0.114 / 0.732 |
+| Vermeer | reference | 679 | 8,720 | 3.74 | 0.289 | −0.329 / −0.473 / −0.622 | 0.165 / 0.732 |
+| camera | default | 703 | 11,258 | 4.04 | 0.442 | 0.937 / 0.946 / 0.952 | 0.129 / 0.494 |
+| camera | reference | 659 | 10,002 | 3.81 | 0.443 | 0.935 / 0.945 / 0.952 | 0.181 / 0.494 |
+
+With `--grades HB,2B,4B --wear on --sharpen-radius 0.00045`:
+
+| Target | Set | Strokes | Rows | Exchanges | Sharpenings | Strokes HB / 2B / 4B | Darkest-area layers | Replay dark r | Replay r 2 / 4 / 8 mm | Replay mean / target mean |
+|---|---|---|---|---|---|---|---|---|---|---|
+| still_life_012 | default | 282 | 3,799 | 2 | 1 | 188 / 0 / 94 | 2.44 | 0.788 | 0.205 / 0.060 / −0.186 | 0.038 / 0.398 |
+| still_life_012 | reference | 251 | 3,179 | 2 | 0 | 208 / 0 / 43 | 1.70 | 0.715 | 0.192 / 0.046 / −0.195 | 0.055 / 0.398 |
+| still_life_002 | default | 265 | 3,607 | 2 | 1 | 181 / 0 / 84 | 2.30 | 0.488 | 0.773 / 0.744 / 0.672 | 0.041 / 0.332 |
+| still_life_002 | reference | 233 | 2,984 | 2 | 0 | 190 / 0 / 43 | 1.58 | 0.406 | 0.759 / 0.734 / 0.665 | 0.062 / 0.332 |
+| Vermeer | default | 559 | 7,961 | 3 | 0 | 340 / 108 / 111 | 2.93 | 0.223 | −0.317 / −0.463 / −0.618 | 0.116 / 0.732 |
+| Vermeer | reference | 462 | 6,187 | 2 | 0 | 347 / 0 / 115 | 1.42 | 0.188 | −0.299 / −0.446 / −0.610 | 0.187 / 0.732 |
+| camera | default | 603 | 9,518 | 2 | 1 | 522 / 0 / 81 | 3.03 | 0.420 | 0.937 / 0.946 / 0.952 | 0.130 / 0.494 |
+| camera | reference | 343 | 5,835 | 2 | 0 | 258 / 0 / 85 | 1.00 | 0.463 | 0.941 / 0.946 / 0.946 | 0.236 / 0.494 |
+
+Means over the four targets (the last rows: the reference set with the force factor set to 0.6 by
+`runs/next/grades/scripts/replay_factor.py`, and with `--force-rule fixed`, s = 1):
+
+| Setting | Set | Dark r | r 2 / 4 / 8 mm | Strokes | Rows | Replay mean ÷ target mean |
+|---|---|---|---|---|---|---|
+| plain | default | 0.434 | 0.399 / 0.323 / 0.207 | 516 | 7,328 | 0.16 |
+| plain | reference | 0.480 | 0.387 / 0.312 / 0.199 | 492 | 6,660 | 0.23 |
+| grades, wear, sharpening | default | 0.480 | 0.399 / 0.322 / 0.205 | 427 | 6,221 | 0.16 |
+| grades, wear, sharpening | reference | 0.443 | 0.398 / 0.320 / 0.201 | 322 | 4,546 | 0.26 |
+| plain | reference, s = 0.6 | 0.491 | 0.389 / 0.313 / 0.200 | 473 | 6,766 | 0.27 |
+| plain | reference, s = 1 | 0.486 | 0.391 / 0.314 / 0.201 | 481 | 6,787 | 0.30 |
+| grades, wear, sharpening | reference, s = 0.6 | 0.431 | 0.396 / 0.317 / 0.194 | 306 | 4,548 | 0.31 |
+| grades, wear, sharpening | reference, s = 1 | 0.427 | 0.396 / 0.320 / 0.203 | 294 | 4,400 | 0.36 |
+
+- Without grades the reference set raises the dark r (0.434 → 0.480) and lowers the blurred r by 0.008–0.012; with
+  grades it lowers both (dark r 0.480 → 0.443, r by 0.001–0.003). Over the force factors 0.4, 0.6 and 1 the means
+  of the reference set move by at most 0.016 (dark r) and 0.009 (r) and the blurred r stays below the default set's:
+  the gap does not come from the forces. Larger factors draw darker (0.27–0.36 of the targets' mean).
+- The reference set draws 1.4–1.7 times as dark (mean replay darkness 0.116 against 0.081 without grades, 0.135
+  against 0.081 with them), with 2–43 % fewer strokes and 5–39 % fewer rows; the camera with grades needs 343
+  strokes instead of 603.
+- Without grades the darkest areas take 3.7–4.1 layers with either set, as the ceiling intends. With grades the
+  reference set takes 4B for the darkest steps, and one 4B layer reaches the goal there (1.0–1.7 layers against
+  2.3–3.0): the reference 4B lays 0.33–0.39 per layer at every band force at 1.2 mm (one pass at 1 N gives a core
+  darkness of 0.878 against its limit 0.973, `docs/ur3_pencil.md` → One pass against force), so its lines show as
+  near-black stripes. No step of the reference set chose 2B with wear and sharpening.
+
+Default: the default set stays the default of `write_sketches.py`. The reference set does not draw at least as well
+in replay: its blurred r is lower on average both without and with grades, and its dark r with grades. It stays
+selectable with `--grade-set reference`, with and without `--grades`.
+
+Arm copy with the reference set, grades, wear and sharpening (still_life_012, whose replay with grades is the better of
+the two reference settings on both dark r and blurred r; `MUJOCO_GL=egl scripts/write_sketches.py --target-set
+still_life_v1 --targets still_life_012 --grade-set reference --grades HB,2B,4B --wear on --sharpen-radius 0.00045 --run
+next_grades --name still_012_ref_gws`; `data/generated/ur3/next_grades/` (145 MB), run 19.9 s, 486 MiB of GPU memory,
+2.7 GiB peak RSS; `runs/next/grades/scripts/arm_table.py`, `runs/next/grades/scripts/station_dwell.py`), beside the
+default set's arm copies of `runs/realism/arm/still_012_d0` (no grades, stop rule off) and
+`runs/sketch/grades_loop/arm_still_012_gws` (grades, earlier planner, → Grades, tip wear and stations):
+
+| Arm copy | Rows | Signed depth error mean / p5 / p50 (force at 4,000 N/m) | Tip error mean / p95 | Arm against replay (2 mm): r | Mean darkness arm / replay | Arm r 2 mm against the target | Dark r arm / replay |
+|---|---|---|---|---|---|---|---|
+| reference, grades, wear, sharpening | 3,179 | −0.072 / −0.232 / −0.055 mm (−0.29 / −0.93 / −0.22 N) | 1.80 / 4.06 mm | 0.9914 | 0.0437 / 0.0549 (−20.4 %) | 0.220 | 0.785 / 0.715 |
+| default, no grades | 4,288 | −0.129 / −0.395 / −0.092 mm (−0.52 / −1.58 / −0.37 N) | 1.61 / 2.83 mm | 0.9973 | 0.0332 / 0.0389 (−14.5 %) | 0.220 | 0.786 / 0.704 |
+| default, grades, wear, sharpening | 5,653 | −0.145 / −0.412 / −0.125 mm (−0.58 / −1.65 / −0.50 N) | 2.54 / 11.18 mm | 0.9958 | 0.0368 / 0.0378 (−2.7 %) | 0.230 | 0.802 / 0.869 |
+
+Both station visits of the plan (4B slot, then the HB slot) were completed (14 rows each, `dwell_rows` 5); no IK
+non-convergence, contacts, speed or limit violations. The shallower presses of the lighter forces (0.25–0.8 mm)
+leave a smaller depth error in mm, but a larger one against the band forces: the arm draws 20 % lighter than its
+replay, against 15 % for the default copy without grades.
 
 ### Camera-fed loop
 
@@ -785,7 +925,10 @@ rule-based and optimised strokes at 300 and 450 strokes the records of `docs/ske
 
 `--planner loop` (the default) runs `LoopPlanner` with `LoopSettings.default()` and `--steps`, `--spacing-max`,
 `--spacing-min`, `--edge-epsilon`, `--max-strokes` (its default 4,000 when not given), the row spacing
-`--spacing` and the stop rule `--min-gain` (0, off, when not given); `--optimize on` needs `--planner level`. The options below are those of `--planner level`. Both log the
+`--spacing` and the stop rule `--min-gain` (0.01 when not given; 0 turns it off), the grade set `--grade-set default|reference`
+(plain pencil, grades, layer tables and calibration, → Loop planner → Pencil calibration) and `--force-rule
+scaled|fixed`; `--optimize on` needs `--planner level`, and `--planner level` the default set. The options below are
+those of `--planner level`. Both log the
 soft IoU at 1 and 2 mm, the missing and excess shares and the dark-interior r and gain with the replay and arm tones.
 
 One run is one planner setting and one pencil; its jobs are the targets of `--target-set` (`--targets` selects names)
@@ -793,7 +936,7 @@ times the optimisation choices `--optimize off`, `on` or `off,on`. The planner s
 with the first `--levels` thresholds and the layers of those levels, every layer spacing `--layer-spacing`, the budget
 `--max-strokes`, `--max-mark-diameter`, the hatch gap spread `--gap-spread`, the layers' turns `--turns`, the direction
 zones `--direction-sigma`, `--direction-min-weight`, `--direction-bin`, `--background-deg`, `--min-zone-area` and the
-row spacing `--spacing`; the pencil is `configs/pencil.json` with `--tip-radius`; `--command-delay N` runs the arm with
+row spacing `--spacing`; the pencil is the grade set's plain pencil with `--tip-radius`; `--command-delay N` runs the arm with
 a command delay of N control steps (`docs/ur3_generator.md` → Command delay, default 0). The optimiser is
 `OptimizerSettings.default()` with `min_gap` set to the planner's minimum gap and `builder_force` to the planner's
 force. Without `--replay-only` the run checks that the GPU has 12,288 + 512 MiB free, builds the pencil `DrawingRig` and
@@ -886,4 +1029,24 @@ MUJOCO_GL=egl .venv/bin/python scripts/write_sketches.py --feedback camera --sen
     --obs-dir runs/realism/loop/arm_still_012_camera_g0.01
 .venv/bin/python runs/realism/loop/table_arm.py runs/realism/loop/arm_*
 .venv/bin/python runs/realism/loop/figures.py g0.01 still_012 gemini
+# pencil calibration: forces and ceilings per set; replays of the four test targets per set (code root, prefix, set
+# options; WHICH="plain g gws" by default) with their rows saved, `base` from a checkout of 28aeecf; plan comparison,
+# tables, sheets; arm copy and its tables
+.venv/bin/python runs/next/grades/scripts/calibration_table.py .
+runs/next/grades/scripts/run_replays.sh <checkout of 28aeecf> base
+runs/next/grades/scripts/run_replays.sh $PWD def
+runs/next/grades/scripts/run_replays.sh $PWD ref --grade-set reference
+RUNNER=replay_factor.py FORCE_FACTOR=0.6 WHICH="plain gws" runs/next/grades/scripts/run_replays.sh $PWD ref06 \
+    --grade-set reference
+.venv/bin/python runs/next/grades/scripts/compare_runs.py runs/next/grades/replays/base_gws_img \
+    runs/next/grades/replays/def_gws_img
+.venv/bin/python runs/next/grades/scripts/replay_table.py gws base ref
+.venv/bin/python runs/next/grades/scripts/sheet.py runs/next/grades/sheet_gws.png gws base ref
+MUJOCO_GL=egl .venv/bin/python scripts/write_sketches.py --target-set still_life_v1 --targets still_life_012 \
+    --grade-set reference --grades HB,2B,4B --wear on --sharpen-radius 0.00045 --run next_grades \
+    --name still_012_ref_gws --obs-dir runs/next/grades/arm_still_012_ref_gws
+.venv/bin/python runs/next/grades/scripts/arm_table.py runs/next/grades/arm_still_012_ref_gws \
+    runs/realism/arm/still_012_d0 runs/sketch/grades_loop/arm_still_012_gws
+.venv/bin/python runs/next/grades/scripts/station_dwell.py . \
+    data/generated/ur3/next_grades/still_012_ref_gws.canonical.h5
 ```

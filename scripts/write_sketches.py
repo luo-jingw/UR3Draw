@@ -9,8 +9,8 @@ Settings of a run:
   `--travel-step` and of the plunge and rise `--press-step` (m) and the depth lead `--depth-lead` (rows; each the
   planner's own `LoopSettings` motion when not given), `--follow-base on|off` (`GlideSettings.follow_base`: the round
   pencil's yaw turns with the arm's base; the planner's when not given) and the stop rule `--min-gain` (darkness,
-  `LoopSettings.min_gain`: a hatched area whose group lowered the step's deficit by less takes no more lines; 0, the
-  default, turns it off); or `level` (`SketchPlanner`), described next.
+  `LoopSettings.min_gain`: a hatched area whose group lowered the step's deficit by less takes no more lines; 0.01
+  by default, 0 turns it off); or `level` (`SketchPlanner`), described next.
 - level planner: `SketchSettings.default()` with the first `--levels` tone thresholds and the hatch layers of those levels,
   every layer spacing `--layer-spacing` (m), the stroke budget `--max-strokes`, `--max-mark-diameter` (m), the
   spread of the hatch line gaps `--gap-spread` (`Hatching`), the layers' turns `--turns` (degrees, comma-separated),
@@ -20,15 +20,22 @@ Settings of a run:
   (m, `MotionSettings.spacing`); the defaults are those of
   `SketchSettings.default()`. The planner refuses a pencil mark (2 `tip_radius`) above `--max-mark-diameter` and a
   layer spacing below `min_spacing_factor` (2) times the mark (`SketchPlanner`).
-- pencil: `configs/pencil.json` with `--tip-radius` (m), `--holder-stiffness` (N/m) and `--wear-model graphite|archard`
-  (`PencilConfig.wear_model`, how worn tips grow) when given; the canonical file's `generation` attribute records the
-  pencil used.
+- grade set `--grade-set` (`GRADE_SETS`, `GradeSet`): the plain pencil, the grades, their layer tables and the table
+  the loop planner is calibrated on. `default`: today's pencils, `configs/pencil.json`, `configs/pencil_grades.json`,
+  `configs/pencil_layers.json`, calibrated on `LayerTable.reference()`; `reference`: the JIS-fitted pencils,
+  `configs/pencil_reference.json` (the reference HB), `configs/pencil_grades_reference.json`,
+  `configs/pencil_layers_reference.json`, calibrated on its HB table (`LoopSettings.layer_tables`,
+  `LoopSettings.calibration`). The level planner is calibrated on today's pencil and refuses a set other than
+  `default`.
+- pencil: the grade set's plain pencil with `--tip-radius` (m), `--holder-stiffness` (N/m) and `--wear-model
+  graphite|archard` (`PencilConfig.wear_model`, how worn tips grow) when given; the canonical file's `generation`
+  attribute records the pencil used.
+- forces (loop planner, `--force-rule`): `scaled` (the default) scales the planner's forces for the grade set's
+  calibration table (`ForceRule.scaled` with today's table as the anchor; the default set keeps its forces), `fixed`
+  keeps the forces of `LoopSettings.default()` with any set.
 - pencil setup (`PencilSetup`): `--grades` (loop planner; the first is held at the start), `--wear on|off`,
   `--stations on|off` (on by default with grades or sharpening) and `--sharpen-radius` (m, loop planner), with the
-  grades of the grade set `--grade-set` (`GRADE_SETS`): `default` reads `configs/pencil_grades.json` and the loop
-  planner's layer tables `configs/pencil_layers.json`, `reference` `configs/pencil_grades_reference.json` and
-  `configs/pencil_layers_reference.json` (`LoopSettings.layer_tables`); a set other than `default` needs `--grades`.
-  `--sharpen-shortening` (m) replaces every grade's `sharpen_shortening` when given.
+  grades of the grade set. `--sharpen-shortening` (m) replaces every grade's `sharpen_shortening` when given.
 - arm: `--command-delay` (control steps, default 0) delays every joint command of the arm (`UR3DrawingEnv`): the
   command of step t becomes the servo setpoint at step t + d; the canonical file's `backend_config` records it.
 - optimisation, per job: `--optimize off` (the default: rule-based strokes, `docs/sketch_level_planner.md` → Chosen
@@ -127,7 +134,7 @@ from ur3_draw.config.pencil_grade import PencilGrade
 from ur3_draw.config.station_config import StationLayout
 from ur3_draw.runtime.canonical_output import UR3CanonicalOutput
 from ur3_draw.runtime.drawing_rig import (BRUSH, PENCIL, PENCIL_GRADES, PENCIL_GRADES_REFERENCE, PENCIL_LAYERS,
-                                          PENCIL_LAYERS_REFERENCE, STATIONS, DrawingRig, Workcell)
+                                          PENCIL_LAYERS_REFERENCE, PENCIL_REFERENCE, STATIONS, DrawingRig, Workcell)
 from ur3_draw.runtime.pencil_setup import PencilSetup
 from ur3_draw.runtime.episode_runner import EpisodeMetrics
 from ur3_draw.runtime.gpu_sampler import GpuSampler
@@ -135,8 +142,10 @@ from ur3_draw.runtime.pencil_ink import PencilInk
 from ur3_draw.sketch_planning.sketch_episode import (LANGUAGE, SIGMAS, TONE_SCALE, SketchEpisode,
                                                      SketchEpisodeFactory, SketchJob)
 from ur3_draw.sketch_planning.glide_target_builder import GlideTargetBuilder
+from ur3_draw.sketch_planning.force_rule import ForceRule
 from ur3_draw.sketch_planning.layer_count import LayerCount, LayerScores
 from ur3_draw.sketch_planning.loop_planner import LoopPlanner, LoopSettings
+from ur3_draw.sketch_planning.pencil_layer import LayerTable
 from ur3_draw.sketch_planning.sketch_planner import HATCH, SketchPlanner, SketchSettings, SketchStrokes
 from ur3_draw.sketch_planning.stroke_planner import StrokePlanner
 from ur3_draw.sketch_planning.sketch_target_builder import SketchTargetBuilder
@@ -182,13 +191,18 @@ PERCENTILES: tuple[float, float, float] = (10.0, 50.0, 90.0)
 
 @dataclass(frozen=True)
 class GradeSet:
-    grades: str  # grade parameters (`PencilGrade.load_all`), relative to the repository root
+    pencil: str  # the plain pencil (`PencilConfig.load`), relative to the repository root
+    grades: str  # grade parameters (`PencilGrade.load_all`)
     layers: str  # the loop planner's layer tables of those grades (`LayerTable.load_all`)
+    calibration: str | None  # table in `layers` of the plain pencil (`LoopSettings.calibration`); None: today's
 
 
+DEFAULT_SET: str = "default"
+FORCE_RULES: tuple[str, str] = ("scaled", "fixed")
 GRADE_SETS: dict[str, GradeSet] = {
-    "default": GradeSet(grades=PENCIL_GRADES, layers=PENCIL_LAYERS),
-    "reference": GradeSet(grades=PENCIL_GRADES_REFERENCE, layers=PENCIL_LAYERS_REFERENCE)}
+    DEFAULT_SET: GradeSet(pencil=PENCIL, grades=PENCIL_GRADES, layers=PENCIL_LAYERS, calibration=None),
+    "reference": GradeSet(pencil=PENCIL_REFERENCE, grades=PENCIL_GRADES_REFERENCE, layers=PENCIL_LAYERS_REFERENCE,
+                          calibration="HB")}
 
 
 @dataclass(frozen=True)
@@ -451,21 +465,28 @@ def sketch_settings(args: argparse.Namespace) -> SketchSettings:
 
 
 def loop_settings_of(args: argparse.Namespace) -> LoopSettings:
+    """`LoopSettings.default()` with the options of the module docstring; with `--force-rule scaled` its forces scaled
+    for the grade set's calibration table."""
     base = LoopSettings.default()
-    return dataclasses.replace(base, steps=args.steps, spacing_max=args.spacing_max, spacing_min=args.spacing_min,
-                               line_map=dataclasses.replace(base.line_map, epsilon=args.edge_epsilon),
-                               max_strokes=base.max_strokes if args.max_strokes is None else args.max_strokes,
-                               max_mark_diameter=args.max_mark_diameter, motion=loop_motion(base.motion, args),
-                               glide=dataclasses.replace(
-                                   base.glide,
-                                   follow_base=base.glide.follow_base if args.follow_base is None
-                                   else args.follow_base == "on",
-                                   contour_spacing=base.glide.contour_spacing if args.contour_spacing is None
-                                   else args.contour_spacing,
-                                   corner_dwell=base.glide.corner_dwell if args.corner_dwell is None
-                                   else args.corner_dwell),
-                               grades=grades_of(args), layer_tables=GRADE_SETS[args.grade_set].layers,
-                               sharpen_radius=args.sharpen_radius, min_gain=args.min_gain)
+    grade_set = GRADE_SETS[args.grade_set]
+    settings = dataclasses.replace(base, steps=args.steps, spacing_max=args.spacing_max, spacing_min=args.spacing_min,
+                                   line_map=dataclasses.replace(base.line_map, epsilon=args.edge_epsilon),
+                                   max_strokes=base.max_strokes if args.max_strokes is None else args.max_strokes,
+                                   max_mark_diameter=args.max_mark_diameter, motion=loop_motion(base.motion, args),
+                                   glide=dataclasses.replace(
+                                       base.glide,
+                                       follow_base=base.glide.follow_base if args.follow_base is None
+                                       else args.follow_base == "on",
+                                       contour_spacing=base.glide.contour_spacing if args.contour_spacing is None
+                                       else args.contour_spacing,
+                                       corner_dwell=base.glide.corner_dwell if args.corner_dwell is None
+                                       else args.corner_dwell),
+                                   grades=grades_of(args), layer_tables=grade_set.layers,
+                                   calibration=grade_set.calibration, sharpen_radius=args.sharpen_radius,
+                                   min_gain=args.min_gain)
+    if args.force_rule == "fixed":
+        return settings
+    return ForceRule(LayerTable.reference()).scaled(settings, settings.calibration_table(REPOSITORY_ROOT))
 
 
 def grades_of(args: argparse.Namespace) -> tuple[str, ...]:
@@ -504,8 +525,8 @@ def loop_motion(base: MotionSettings, args: argparse.Namespace) -> MotionSetting
 
 
 def pencil_of(args: argparse.Namespace) -> PencilConfig:
-    """`configs/pencil.json` with `--tip-radius`, `--holder-stiffness` and `--wear-model` where given."""
-    pencil = PencilConfig.load(REPOSITORY_ROOT / PENCIL)
+    """The grade set's plain pencil with `--tip-radius`, `--holder-stiffness` and `--wear-model` where given."""
+    pencil = PencilConfig.load(REPOSITORY_ROOT / GRADE_SETS[args.grade_set].pencil)
     if args.tip_radius is not None:
         pencil = dataclasses.replace(pencil, tip_radius=args.tip_radius)
     if args.holder_stiffness is not None:
@@ -582,11 +603,13 @@ def main() -> None:
     parser.add_argument("--command-delay", type=int, default=0,
                         help="control steps from a joint command to its servo setpoint on the arm")
     parser.add_argument("--grades", default="", help="loop planner: comma-separated pencil grades (first held); none")
-    parser.add_argument("--grade-set", choices=tuple(GRADE_SETS), default="default",
-                        help="grade parameters and layer tables of --grades")
+    parser.add_argument("--grade-set", choices=tuple(GRADE_SETS), default=DEFAULT_SET,
+                        help="plain pencil, grades, layer tables and the loop planner's calibration")
+    parser.add_argument("--force-rule", choices=FORCE_RULES, default=FORCE_RULES[0],
+                        help="loop planner: forces scaled for the grade set's calibration table, or fixed")
     parser.add_argument("--wear", choices=("on", "off"), default="off", help="pencil tips dull as they deposit")
     parser.add_argument("--wear-model", choices=WEAR_MODELS,
-                        help="how worn tips grow; configs/pencil.json when not given")
+                        help="how worn tips grow; the plain pencil's when not given")
     parser.add_argument("--sharpen-shortening", type=float,
                         help="m per sharpening, every grade; the grade set's when not given")
     parser.add_argument("--stations", choices=("on", "off"), help="tray and sharpening pad (on with grades or sharpening)")
@@ -610,8 +633,8 @@ def main() -> None:
         args.sensor = "on" if args.feedback == "camera" else "off"
     if args.sensor == "on" and args.feedback != "camera":
         raise SystemExit("--sensor on needs --feedback camera")
-    if args.grade_set != "default" and not grades_of(args):
-        raise SystemExit(f"--grade-set {args.grade_set} needs --grades")
+    if args.planner == "level" and args.grade_set != DEFAULT_SET:
+        raise SystemExit(f"--planner level is calibrated on today's pencil: --grade-set {DEFAULT_SET} required")
     choices = [c for c in args.optimize.split(",") if c]
     if not choices or any(c not in OPTIMIZE_CHOICES for c in choices):
         raise SystemExit(f"--optimize {args.optimize!r}, expected choices of {sorted(OPTIMIZE_CHOICES)}")

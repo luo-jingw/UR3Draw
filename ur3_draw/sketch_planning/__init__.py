@@ -1,6 +1,7 @@
 from ur3_draw.sketch_planning.backdrop_hatching import BackdropHatching, BackdropSettings
 from ur3_draw.sketch_planning.contour_lines import ContourLines
 from ur3_draw.sketch_planning.force_regions import ForceRegions, StepRegions
+from ur3_draw.sketch_planning.force_rule import ForceRule
 from ur3_draw.sketch_planning.glide_target_builder import GlideSettings, GlideTargetBuilder
 from ur3_draw.sketch_planning.guided_filter import GuidedFilter
 from ur3_draw.sketch_planning.hatch_directions import DirectionZones, HatchDirections
@@ -26,6 +27,7 @@ __all__ = [
     "ContourLines",
     "DirectionZones",
     "ForceRegions",
+    "ForceRule",
     "GlideSettings",
     "GlideTargetBuilder",
     "GuidedFilter",
