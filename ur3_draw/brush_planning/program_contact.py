@@ -1,0 +1,176 @@
+"""Handle rows of a contact stroke of a stroke program: the keypoints are the dragged model's ink contact, and the
+handle is placed so that the contact follows them (`ContactPathPlanner`, `ur3_draw/brush_planning/contact_path.py`).
+
+`ContactStrokeLayout(brush, paper_top_z, plunge_step, rise_step, arcs).layout(points, kept)` -> `ContactStroke`.
+
+Inputs: the stroke's keypoints in the painter frame (`ContactPoint`: contact xy, depth, pose, dwell, step), in
+writing order, all at depth >= 0, and `kept`, the unit deflection the brush keeps from the previous stroke.
+
+1. Contact samples. Keypoint 0 is sample 0. The segment into keypoint i is split as `ProgramRows.segment` splits a
+   handle segment: n = ceil(max(|xy move|, |depth change|) / step) parts (one with step None), linear in xy, depth
+   and pose, the last exactly at the keypoint. A keypoint at the position of the previous one (xy move at most
+   `SAME_POINT`) adds no sample: its n parts are rows held at the current sample, the depth going to the keypoint's
+   (a press or a lift in place). A keypoint's `dwell` adds rows held at its sample at its depth.
+2. Handle rows: `ContactPathPlanner.handle_rows` of the samples with their depths and the lag r(d) = lag_touch +
+   k_lag min(d, max_depth), then the construction of `BrushTargetBuilder` with a contact path (`docs/ur3_brush.md` ->
+   Contact path, steps 1-4): touch-down at h = c_0 - r(d_t) u (u = `kept`, d_t = min(`plunge_step`, d_0)), the swing
+   about c_0 at d_t from -u to the lead t_0, the plunge to d_0 at `plunge_step` per row with the handle at
+   c_0 + r(d) t_0; per sample its row (sample 0: the last plunge row), the rows held at it (handle at c_k + r(d') t_k)
+   and its corner-arc rows; the rise in place from the last row's depth to 0 at `rise_step` per row with the handle at
+   c + r(d) t of the last sample. A stroke whose first sample has depth 0 starts at its first row, without touch-down.
+   The slow step of `ArmLagSettings` is not applied: a program sets the speed through its keypoints' steps.
+3. Poses: the touch-down, swing and plunge rows take sample 0's pose, held rows their own, arc rows their sample's,
+   the rise rows the pose of the stroke's last row.
+
+`ContactStroke.kept` is the deflection the next stroke starts from: -t of the last pressed row (as the builder).
+"""
+
+from dataclasses import dataclass
+
+import numpy as np
+
+from ur3_draw.brush_planning.contact_path import ContactPathPlanner
+from ur3_draw.brush_planning.program_rows import ROW_EPS, SAME_POINT, ProgramPose
+from ur3_draw.config.brush_config import BrushConfig
+
+NO_KEYPOINT: int = -1  # `HandleRow.keypoint` of a row that reaches no keypoint
+
+
+@dataclass(frozen=True)
+class ContactPoint:
+    xy: np.ndarray  # (2,) painter m, the ink contact
+    depth: float  # m, >= 0
+    pose: ProgramPose
+    dwell: int
+    step: float | None  # m, largest xy move or depth change per part of the segment into the point; None: one part
+
+
+@dataclass(frozen=True)
+class HandleRow:
+    xyz: np.ndarray  # (3,) painter m, handle (tip site)
+    pose: ProgramPose
+    keypoint: int  # index of the keypoint this row reaches, `NO_KEYPOINT` otherwise
+
+
+@dataclass(frozen=True)
+class ContactStroke:
+    rows: tuple[HandleRow, ...]  # in writing order, from the touch-down to the end of the rise
+    contact_xy: np.ndarray  # (N, 2) painter m, the contact samples
+    kept: np.ndarray  # (2,) unit deflection kept for the next stroke
+
+
+@dataclass(frozen=True)
+class _Held:
+    depth: float
+    pose: ProgramPose
+    keypoint: int
+
+
+class ContactStrokeLayout:
+    def __init__(self, brush: BrushConfig, paper_top_z: float, plunge_step: float, rise_step: float,
+                 arcs: ContactPathPlanner) -> None:
+        if brush.dragged is None:
+            raise ValueError("contact positions need the dragged model's lag (BrushConfig.dragged)")
+        self.brush = brush
+        self.top = paper_top_z
+        self.plunge_step = plunge_step
+        self.rise_step = rise_step
+        self.arcs = arcs
+
+    def lag(self, depth: np.ndarray | float) -> np.ndarray:
+        """Dragged contact lag (m) at press depth `depth` (m): lag_touch + k_lag min(max(d, 0), max_depth)."""
+        dragged = self.brush.dragged
+        if dragged is None:
+            raise ValueError("the lag needs the dragged model")
+        d = np.clip(np.asarray(depth, dtype=float), 0.0, self.brush.max_depth)
+        return dragged.lag_touch + dragged.k_lag * d
+
+    def layout(self, points: list[ContactPoint], kept: np.ndarray) -> ContactStroke:
+        xy, depth, pose, held, sample_keypoint = self._samples(points)
+        cr = self.arcs.handle_rows(xy, depth, self.lag(depth))
+        top = self.top
+        lead = (cr.handle_xy - xy[cr.sample_of_row]) / self.lag(cr.depth)[:, None]
+        rows: list[HandleRow] = []
+        d0 = float(cr.depth[0])
+        if d0 > 0.0:
+            touch = min(self.plunge_step, d0)
+            start = xy[0] - float(self.lag(touch)) * kept
+            rows.append(HandleRow(np.array([start[0], start[1], top - touch]), pose[0], NO_KEYPOINT))
+            radius = float(self.lag(touch))
+            turn = ContactPathPlanner.signed_angle(-kept, lead[0])
+            for direction in self.arcs.arc_directions(-kept, turn, radius):
+                p = xy[0] + radius * direction
+                rows.append(HandleRow(np.array([p[0], p[1], top - touch]), pose[0], NO_KEYPOINT))
+            n = int(np.ceil((d0 - touch) / self.plunge_step - ROW_EPS))
+            for j in range(1, n + 1):
+                d = touch + (d0 - touch) * j / n
+                p = xy[0] + float(self.lag(d)) * lead[0]
+                rows.append(HandleRow(np.array([p[0], p[1], top - d]), pose[0], NO_KEYPOINT))
+            last = rows[-1]
+            rows[-1] = HandleRow(last.xyz, last.pose, sample_keypoint[0])
+        else:
+            h = cr.handle_xy[0]
+            rows.append(HandleRow(np.array([h[0], h[1], top - d0]), pose[0], sample_keypoint[0]))
+        pressed_lead = kept * -1.0
+        for k in range(len(xy)):
+            served = np.flatnonzero(cr.sample_of_row == k)
+            main = int(served[0])
+            if k > 0:
+                h = cr.handle_xy[main]
+                rows.append(HandleRow(np.array([h[0], h[1], top - cr.depth[main]]), pose[k], sample_keypoint[k]))
+            if cr.depth[main] > 0.0:
+                pressed_lead = lead[main]
+            for row in held[k]:
+                p = xy[k] + float(self.lag(row.depth)) * lead[main]
+                rows.append(HandleRow(np.array([p[0], p[1], top - row.depth]), row.pose, row.keypoint))
+                if row.depth > 0.0:
+                    pressed_lead = lead[main]
+            for i in served[1:]:
+                h = cr.handle_xy[i]
+                rows.append(HandleRow(np.array([h[0], h[1], top - cr.depth[i]]), pose[k], NO_KEYPOINT))
+                if cr.depth[i] > 0.0:
+                    pressed_lead = lead[i]
+        last_row = rows[-1]
+        last_depth = max(0.0, top - float(last_row.xyz[2]))
+        end = xy[cr.sample_of_row[-1]]
+        end_lead = lead[-1]
+        n = int(np.ceil(last_depth / self.rise_step - ROW_EPS))
+        for j in range(1, n + 1):
+            d = last_depth * (1.0 - j / n)
+            p = end + float(self.lag(d)) * end_lead
+            rows.append(HandleRow(np.array([p[0], p[1], top - d]), last_row.pose, NO_KEYPOINT))
+        if n > 0:
+            pressed_lead = end_lead
+        return ContactStroke(rows=tuple(rows), contact_xy=xy, kept=-pressed_lead)
+
+    @staticmethod
+    def _samples(points: list[ContactPoint]) -> tuple[np.ndarray, np.ndarray, list[ProgramPose], list[list[_Held]],
+                                                     list[int]]:
+        """Contact samples (xy, depth, pose), the rows held at each and the keypoint each sample reaches (step 1)."""
+        first = points[0]
+        xy: list[np.ndarray] = [np.asarray(first.xy, dtype=float)]
+        depth: list[float] = [first.depth]
+        pose: list[ProgramPose] = [first.pose]
+        held: list[list[_Held]] = [[_Held(first.depth, first.pose, NO_KEYPOINT) for _ in range(first.dwell)]]
+        keypoint: list[int] = [0]
+        prev = first
+        for i, point in enumerate(points[1:], start=1):
+            move = float(np.linalg.norm(point.xy - prev.xy))
+            n = 1
+            if point.step is not None:
+                n = max(1, int(np.ceil(max(move, abs(point.depth - prev.depth)) / point.step - ROW_EPS)))
+            for j in range(1, n + 1):
+                d = point.depth if j == n else prev.depth + (point.depth - prev.depth) * j / n
+                p = point.pose if j == n else prev.pose.toward(point.pose, j / n)
+                reached = i if j == n else NO_KEYPOINT
+                if move <= SAME_POINT:
+                    held[-1].append(_Held(d, p, reached))
+                    continue
+                xy.append(np.asarray(point.xy, dtype=float) if j == n else prev.xy + (point.xy - prev.xy) * j / n)
+                depth.append(d)
+                pose.append(p)
+                held.append([])
+                keypoint.append(reached)
+            held[-1].extend(_Held(point.depth, point.pose, NO_KEYPOINT) for _ in range(point.dwell))
+            prev = point
+        return np.array(xy), np.array(depth), pose, held, keypoint
