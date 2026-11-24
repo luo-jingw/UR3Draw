@@ -170,7 +170,7 @@ Arm head-disc IoU and arm-judged automatic rounds on 永我心天风大.
 
 ## Phase 4
 
-Phase Status: pending
+Phase Status: active
 
 Round: 3
 
