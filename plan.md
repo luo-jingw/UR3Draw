@@ -218,7 +218,7 @@ Every value has a source and its conditions; values without one are listed as as
 
 ## Phase 2
 
-Phase Status: pending
+Phase Status: active
 
 Round: 2
 
@@ -250,7 +250,7 @@ corner cut of still_life_012 with the current hold.
 
 ## Phase 3
 
-Phase Status: pending
+Phase Status: active
 
 Round: 2
 
@@ -284,7 +284,7 @@ new wear off, deposits equal today's.
 
 ## Phase 4
 
-Phase Status: pending
+Phase Status: active
 
 Round: 2
 
