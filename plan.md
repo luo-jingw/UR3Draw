@@ -521,7 +521,7 @@ agent and the automatic correction differ most.
 
 ## Phase 8
 
-Phase Status: active
+Phase Status: completed
 
 Round: 3
 
@@ -555,7 +555,7 @@ and sharpening: strokes, rows (stations included), exchanges, sharpenings, darke
 
 ## Phase 9
 
-Phase Status: pending
+Phase Status: active
 
 Round: 4
 

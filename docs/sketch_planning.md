@@ -448,6 +448,21 @@ Replays of still_life_012 (`runs/sketch/grades_loop/`, `replays.png`; first pass
 A station visit costs about 100 rows: the stations stand 12–20 mm above the paper and the rows move at most 1 mm of z
 per row. Worn tips draw wider, lighter lines (the replays look softer).
 
+Arm copy with grades, wear and sharpening (`MUJOCO_GL=egl scripts/write_sketches.py --target-set still_life_v1
+--targets still_life_012 --grades HB,2B,4B --wear on --sharpen-radius 0.00045 --run sketch_grades --name
+still_012_gws`; `data/generated/ur3/sketch_grades/`, run 44.5 s; figures `runs/sketch/grades_loop/figures.py`:
+`compare.png`, `stations_arm.png`), against the default arm copy at 4,000 N/m (→ Holder stiffness):
+
+| Setting | Rows | Station visits completed | Tip error, pressed rows p50 / p95 | Tip error, air rows p95 | Arm against replay (PNG, 2 mm): r, MAE |
+|---|---|---|---|---|---|
+| default | 3,936 | — | 2.96 / 4.68 mm | 5.8 mm | 0.9966, 0.0060 |
+| grades, wear, sharpen above 0.45 mm | 5,653 | 14 of 14 | 2.80 / 4.61 mm | 23.7 mm | 0.9958, 0.0036 |
+
+The executed tip dwelt at least `dwell_rows` rows at every planned station (3 exchanges, 11 sharpenings; 14 rows
+each), so the arm's pencil ink performed the same visits as the replay. No IK non-convergence, contacts or speed
+violations. The air-row error comes from the transits to and from the stations: the tip lags the target by up to
+25 mm on the 0.15 m moves sideways and catches up during the dwell.
+
 ### Holder stiffness
 
 The pencil holder turns press depth into force (`configs/pencil.json`). At 2,000 N/m the forces 2.5–6 N need
