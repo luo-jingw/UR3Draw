@@ -70,6 +70,16 @@ Constraints checked against the goal:
 1. References come from published and community measurements and from the real arm's deployment code (read only),
    unless real samples are provided.
 2. Each phase changes one model and re-measures; tuning beyond the reference is not part of this plan.
+3. Flow first: every model change is an option whose default keeps today's behaviour; each is measured against
+   today's, and which become defaults is decided afterwards.
+4. Arm (G1): the real rig's only recorded control is speedJ at 30 Hz (`docs/real_references.md`); the simulated arm
+   gets a command delay matching its measured response, an assumption until the drawing controller of the real rig is
+   chosen.
+5. Tip wear (G3): the simulated pencil is vertical, so a worn tip stays a round flat face; the elliptical facet of the
+   references needs a tilted pencil and is left out. The radius grows by the cone geometry of a wear volume ∝ force ×
+   sliding length (Archard), at a per-grade rate from the references (assumed within their range).
+6. Camera (G4): the stored distortion coefficients of the real camera are zero, so `PaperView` cannot undistort from
+   them; it flat-fields with a blank-paper image, and the distortion's effect is measured.
 
 # Structure
 
@@ -181,7 +191,7 @@ Round: 1
 
 ### Goal
 
-References (G0): graphite pencil grades (darkness or reflectance against pressure and layers, HB to 4B), lead wear
+References (G0), done: graphite pencil grades (darkness or reflectance against pressure and layers, HB to 4B), lead wear
 (lead used per length of line, tip and facet growth, length a sharpener removes), the D435i colour sensor (noise,
 distortion coefficients, vignetting, exposure behaviour), the UR3's tracking of streamed joint or pose targets (servo
 gain, look-ahead time, delay; the real arm's deployment settings read without running anything).
@@ -246,8 +256,9 @@ Round: 2
 
 ### Goal
 
-Tip wear (G3): wear rate and sharpening from the references; a facet that grows across the stroke direction and turns
-with the pencil's yaw; the deposit footprint of that facet.
+Tip wear (G3): the tip radius grows as a worn cone, r = (r0³ + 3 V tan α / π)^(1/3), with the wear volume
+V = rate(grade) × force × sliding length; rates, cone half-angle, largest radius and sharpening shortening from the
+references (Decision 5).
 
 ### Files
 
@@ -256,7 +267,7 @@ with the pencil's yaw; the deposit footprint of that facet.
 
 ### Structures
 
-`TipState.facet_width`, `facet_angle`.
+Wear parameters of the grade (`PencilGrade`) and the pencil (`configs/pencil.json`).
 
 ### Affected Modules
 
@@ -268,8 +279,8 @@ Phase 1.
 
 ### Observation
 
-Line width and darkness along a 2 m run per stroke direction, against the references; with wear off, deposits equal
-today's.
+Line width and darkness along a 2 m run at 3 and 6 N per grade, against the radius the references give; with the
+new wear off, deposits equal today's.
 
 ## Phase 4
 
@@ -279,8 +290,8 @@ Round: 2
 
 ### Goal
 
-Camera sensor (G4): a sensor model from the D435i references applied to feedback images; `PaperView` undistortion and
-flat field.
+Camera sensor (G4): a sensor model from the references applied to feedback images (tone range, noise, uneven light,
+blur, lens distortion); a `PaperView` flat field from a blank-paper image (Decision 6).
 
 ### Files
 
@@ -301,8 +312,8 @@ Phase 1.
 
 ### Observation
 
-Corner error and darkness accuracy (r, MAE, dark bias) with the sensor model off, on, and on with undistortion and
-flat field.
+Corner error and darkness accuracy (r, MAE, dark bias) with the sensor model off, on, and on with the flat field;
+distortion at the two reference sizes.
 
 ## Phase 5
 
