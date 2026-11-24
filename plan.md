@@ -380,7 +380,7 @@ strokes, rows, tone against the goal; replay-fed plans with `min_gain` 0 equal t
 
 ## Phase 7
 
-Phase Status: pending
+Phase Status: active
 
 Round: 3
 
