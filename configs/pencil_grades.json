@@ -31,6 +31,14 @@
     "sharpen_shortening": {
       "value": 0.0005,
       "source": "assumption: fixed length taken off per sharpening, the same for every grade; not measured"
+    },
+    "archard_rate": {
+      "value": 4e-11,
+      "source": "assumption: 0.04 mm^3 of lead per N per m of sliding (4e-11 m^3 per N m), inside the range of the references (docs/real_references.md -> Pencil): above the printer-paper upper end 0.017 mm^3/(N m) (Archard K 1e-3 to 1e-2 over the HB hardness 600 MPa, 70 g/m2 paper, https://doi.org/10.21203/rs.3.rs-10448967/v1) and below 0.1-0.15 mm^3/(N m) of HB drafting leads on tracing paper at 40 %RH (https://www.jstage.jst.go.jp/article/jsgs1967/7/2/7_2_1/_article/-char/ja/, Figs 11-13, read off the plots)"
+    },
+    "lead_radius": {
+      "value": 0.001,
+      "source": "Staedtler Mars Lumograph 100 lead diameter 2.0 mm for 10H-2B (https://www.staedtler.com/intl/en/products/pencils-and-accessories/graphite-pencils/mars-lumograph-100-drawing-pencil-m100/); a cone worn down to the lead stops widening"
     }
   },
   "2B": {
@@ -65,6 +73,14 @@
     "sharpen_shortening": {
       "value": 0.0005,
       "source": "assumption: as HB"
+    },
+    "archard_rate": {
+      "value": 7.2289e-11,
+      "source": "assumption: HB's 0.04 mm^3/(N m) times the lead hardness ratio HB / 2B = 600 / 332 MPa (nanoindentation, https://doi.org/10.21203/rs.3.rs-10448967/v1 Table I; Archard volume K F s / hardness with the same K for every grade): 0.0723 mm^3/(N m)"
+    },
+    "lead_radius": {
+      "value": 0.001,
+      "source": "Staedtler Mars Lumograph 100 lead diameter 2.0 mm for 10H-2B (https://www.staedtler.com/intl/en/products/pencils-and-accessories/graphite-pencils/mars-lumograph-100-drawing-pencil-m100/)"
     }
   },
   "4B": {
@@ -99,6 +115,14 @@
     "sharpen_shortening": {
       "value": 0.0005,
       "source": "assumption: as HB"
+    },
+    "archard_rate": {
+      "value": 2.0513e-10,
+      "source": "assumption: HB's 0.04 mm^3/(N m) times the lead hardness ratio HB / 4B = 600 / 117 MPa (nanoindentation, https://doi.org/10.21203/rs.3.rs-10448967/v1 Table I; Archard volume K F s / hardness with the same K for every grade): 0.205 mm^3/(N m)"
+    },
+    "lead_radius": {
+      "value": 0.00125,
+      "source": "Staedtler Mars Lumograph 100 lead diameter 2.5 mm for 3B-5B (https://www.staedtler.com/intl/en/products/pencils-and-accessories/graphite-pencils/mars-lumograph-100-drawing-pencil-m100/)"
     }
   }
 }

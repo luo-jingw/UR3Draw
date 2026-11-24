@@ -6,7 +6,12 @@ A grade holds the graphite fields of `PencilConfig` (`wear_coefficient`, `satura
 - `dull_rate` (m per graphite unit): growth of the tip radius per graphite unit the tip deposits, graphite units as
   in `GraphiteCanvas` (a deposit adds `wear_coefficient` * F * slide units);
 - `max_tip_radius` (m): the radius the tip stops growing at;
-- `sharpen_shortening` (m): length a sharpening takes off the pencil.
+- `sharpen_shortening` (m): length a sharpening takes off the pencil;
+- `archard_rate` (m^3 per N per m, i.e. m^2 / N): volume of lead worn off per N of normal force per m of sliding
+  (Archard wear), read by the archard wear model (`PencilConfig.wear_model`); 1 mm^3 / (N m) = 1e-9 m^3 / (N m);
+- `lead_radius` (m): radius of the lead; a cone worn down to it stops widening (archard wear model).
+`dull_rate` and `max_tip_radius` are read by the graphite wear model only, `archard_rate` and `lead_radius` by the
+archard model only.
 
 `apply(config)` returns `config` with the grade's graphite fields and `tip_radius` = `sharp_tip_radius`; every other
 field (holder, geometry, raster) is kept. The reference grade "HB" equals `configs/pencil.json`, so `apply` with it
@@ -26,7 +31,7 @@ from ur3_draw.config.pencil_config import PencilConfig
 
 GRADE_FIELDS: frozenset[str] = frozenset({
     "wear_coefficient", "saturation_graphite", "max_darkness", "graphite_rgb", "sharp_tip_radius", "dull_rate",
-    "max_tip_radius", "sharpen_shortening"})
+    "max_tip_radius", "sharpen_shortening", "archard_rate", "lead_radius"})
 ENTRY_KEYS: frozenset[str] = frozenset({"value", "source"})
 
 
@@ -41,6 +46,8 @@ class PencilGrade:
     dull_rate: float  # m of tip radius per graphite unit deposited
     max_tip_radius: float  # m, largest tip radius
     sharpen_shortening: float  # m taken off the pencil length per sharpening
+    archard_rate: float  # m^3 of lead worn per N per m of sliding (archard wear model)
+    lead_radius: float  # m, radius of the lead, largest tip radius of the archard wear model
 
     def __post_init__(self) -> None:
         if self.wear_coefficient <= 0.0 or self.saturation_graphite <= 0.0:
@@ -52,8 +59,12 @@ class PencilGrade:
         if not 0.0 < self.sharp_tip_radius <= self.max_tip_radius:
             raise ValueError(f"grade {self.name}: sharp_tip_radius {self.sharp_tip_radius}, expected "
                              f"(0, max_tip_radius {self.max_tip_radius}]")
-        if self.dull_rate < 0.0 or self.sharpen_shortening < 0.0:
-            raise ValueError(f"grade {self.name}: dull_rate and sharpen_shortening must be non-negative")
+        if self.dull_rate < 0.0 or self.sharpen_shortening < 0.0 or self.archard_rate < 0.0:
+            raise ValueError(f"grade {self.name}: dull_rate, sharpen_shortening and archard_rate must be "
+                             f"non-negative")
+        if self.lead_radius < self.sharp_tip_radius:
+            raise ValueError(f"grade {self.name}: lead_radius {self.lead_radius}, expected at least "
+                             f"sharp_tip_radius {self.sharp_tip_radius}")
 
     def apply(self, config: PencilConfig) -> PencilConfig:
         """`config` with this grade's graphite fields and `tip_radius` = `sharp_tip_radius`."""
@@ -82,5 +93,6 @@ class PencilGrade:
                 saturation_graphite=float(values["saturation_graphite"]), max_darkness=float(values["max_darkness"]),
                 graphite_rgb=(r, g, b), sharp_tip_radius=float(values["sharp_tip_radius"]),
                 dull_rate=float(values["dull_rate"]), max_tip_radius=float(values["max_tip_radius"]),
-                sharpen_shortening=float(values["sharpen_shortening"]))
+                sharpen_shortening=float(values["sharpen_shortening"]),
+                archard_rate=float(values["archard_rate"]), lead_radius=float(values["lead_radius"]))
         return grades

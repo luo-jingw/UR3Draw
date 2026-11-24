@@ -1,11 +1,12 @@
 """What the pencil ink starts with: the held pencil's grade, whether tips wear, and the stations beside the paper.
 
 `PencilSetup(held, wear, stations, grades)` is immutable; each `PencilInk` builds its own tip state from it:
-- `held_tip(config)`: the held pencil's `PencilTip`: of the grade `held` (`grades[held]`, length `config.length`), or
-  `PencilTip.fixed(config)` when `held` is None;
-- `tray_tips(config)`: one `PencilTip` (length `config.length`) or None per tray slot of `stations` (empty without
+- `held_tip(config)`: the held pencil's `PencilTip`: of the grade `held` (`grades[held]`, length `config.length`, the
+  config's `wear_model` and `cone_half_angle_deg`), or `PencilTip.fixed(config)` when `held` is None;
+- `tray_tips(config)`: one `PencilTip` (as the held one) or None per tray slot of `stations` (empty without
   stations);
-- `wear`: True lets the tips dull with the graphite they deposit (`PencilTip.wear`); False keeps every radius;
+- `wear`: True lets the tips dull with the graphite they deposit (`PencilTip.wear`, by the config's `wear_model`);
+  False keeps every radius;
 - `stations`: the tray and the sharpening area (`StationLayout`), or None.
 
 `PencilSetup.plain()`: today's pencil: the config's own fixed tip, no wear, no stations; a pencil ink with it draws
@@ -42,10 +43,11 @@ class PencilSetup:
     def held_tip(self, config: PencilConfig) -> PencilTip:
         if self.held is None:
             return PencilTip.fixed(config)
-        return PencilTip(self.grades[self.held], config.length)
+        return PencilTip(self.grades[self.held], config.length, config.wear_model, config.cone_half_angle_deg)
 
     def tray_tips(self, config: PencilConfig) -> tuple[PencilTip | None, ...]:
         if self.stations is None:
             return ()
-        return tuple(None if s.grade is None else PencilTip(self.grades[s.grade], config.length)
+        return tuple(None if s.grade is None else PencilTip(self.grades[s.grade], config.length, config.wear_model,
+                                                            config.cone_half_angle_deg)
                      for s in self.stations.slots)

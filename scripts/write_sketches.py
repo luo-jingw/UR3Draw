@@ -18,8 +18,13 @@ Settings of a run:
   (m, `MotionSettings.spacing`); the defaults are those of
   `SketchSettings.default()`. The planner refuses a pencil mark (2 `tip_radius`) above `--max-mark-diameter` and a
   layer spacing below `min_spacing_factor` (2) times the mark (`SketchPlanner`).
-- pencil: `configs/pencil.json` with `--tip-radius` (m) and `--holder-stiffness` (N/m) when given; the canonical file's `generation` attribute
-  records the pencil used.
+- pencil: `configs/pencil.json` with `--tip-radius` (m), `--holder-stiffness` (N/m) and `--wear-model graphite|archard`
+  (`PencilConfig.wear_model`, how worn tips grow) when given; the canonical file's `generation` attribute records the
+  pencil used.
+- pencil setup (`PencilSetup`): `--grades` (loop planner; the first is held at the start), `--wear on|off`,
+  `--stations on|off` (on by default with grades or sharpening) and `--sharpen-radius` (m, loop planner), with the
+  grades of `configs/pencil_grades.json`; `--sharpen-shortening` (m) replaces every grade's `sharpen_shortening` when
+  given.
 - optimisation, per job: `--optimize off` (the default: rule-based strokes, `docs/sketch_level_planner.md` → Chosen
   defaults), `on` or `off,on`. `on` draws the strokes of `StrokeOptimizer` with
   `OptimizerSettings.default()`, its `min_gap` set to the planner's minimum gap (`min_spacing_factor` x mark
@@ -105,7 +110,7 @@ from sketch_targets.target_set import TargetSet
 from ur3_draw.brush_planning.glyph_placement import GlyphPlacement
 from ur3_draw.brush_planning.target_builder import MotionSettings
 from ur3_draw.config.brush_config import BrushConfig
-from ur3_draw.config.pencil_config import PencilConfig
+from ur3_draw.config.pencil_config import WEAR_MODELS, PencilConfig
 from ur3_draw.config.pencil_grade import PencilGrade
 from ur3_draw.config.station_config import StationLayout
 from ur3_draw.runtime.canonical_output import UR3CanonicalOutput
@@ -439,14 +444,18 @@ def grades_of(args: argparse.Namespace) -> tuple[str, ...]:
 
 def pencil_setup_of(args: argparse.Namespace) -> PencilSetup:
     """`--grades` (the first is held at the start), `--wear` and `--stations` (on by default with grades or sharpening);
-    `PencilSetup.plain()` without any of them."""
+    `PencilSetup.plain()` without any of them. `--sharpen-shortening` replaces every grade's `sharpen_shortening`."""
     grades = grades_of(args)
     stations = args.stations == "on" or (args.stations is None and (bool(grades) or args.sharpen_radius > 0.0))
     if not grades and args.wear == "off" and not stations:
         return PencilSetup.plain()
+    loaded = PencilGrade.load_all(REPOSITORY_ROOT / PENCIL_GRADES)
+    if args.sharpen_shortening is not None:
+        loaded = {name: dataclasses.replace(grade, sharpen_shortening=args.sharpen_shortening)
+                  for name, grade in loaded.items()}
     return PencilSetup(held=grades[0] if grades else None, wear=args.wear == "on",
                        stations=StationLayout.load(REPOSITORY_ROOT / STATIONS) if stations else None,
-                       grades=PencilGrade.load_all(REPOSITORY_ROOT / PENCIL_GRADES))
+                       grades=loaded)
 
 
 def loop_motion(base: MotionSettings, args: argparse.Namespace) -> MotionSettings:
@@ -464,12 +473,14 @@ def loop_motion(base: MotionSettings, args: argparse.Namespace) -> MotionSetting
 
 
 def pencil_of(args: argparse.Namespace) -> PencilConfig:
-    """`configs/pencil.json` with `--tip-radius` and `--holder-stiffness` where given."""
+    """`configs/pencil.json` with `--tip-radius`, `--holder-stiffness` and `--wear-model` where given."""
     pencil = PencilConfig.load(REPOSITORY_ROOT / PENCIL)
     if args.tip_radius is not None:
         pencil = dataclasses.replace(pencil, tip_radius=args.tip_radius)
     if args.holder_stiffness is not None:
         pencil = dataclasses.replace(pencil, holder_stiffness=args.holder_stiffness)
+    if args.wear_model is not None:
+        pencil = dataclasses.replace(pencil, wear_model=args.wear_model)
     return pencil
 
 
@@ -539,6 +550,10 @@ def main() -> None:
     parser.add_argument("--holder-stiffness", type=float, help="N/m; configs/pencil.json when not given")
     parser.add_argument("--grades", default="", help="loop planner: comma-separated pencil grades (first held); none")
     parser.add_argument("--wear", choices=("on", "off"), default="off", help="pencil tips dull as they deposit")
+    parser.add_argument("--wear-model", choices=WEAR_MODELS,
+                        help="how worn tips grow; configs/pencil.json when not given")
+    parser.add_argument("--sharpen-shortening", type=float,
+                        help="m per sharpening, every grade; configs/pencil_grades.json when not given")
     parser.add_argument("--stations", choices=("on", "off"), help="tray and sharpening pad (on with grades or sharpening)")
     parser.add_argument("--sharpen-radius", type=float, default=0.0, help="m, loop planner: sharpen above it; 0 never")
     parser.add_argument("--feedback", choices=("replay", "camera"), default="replay",

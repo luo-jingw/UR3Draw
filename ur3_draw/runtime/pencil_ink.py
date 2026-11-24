@@ -11,7 +11,8 @@ the post-step tip (the yaw is not used: the pencil is round and vertical):
 2. Each pressed sub-step deposits at its tip xy (`GraphiteCanvas.deposit`) with F = `force(sub-step depth)` and
    slide = |xy - xy_prev| / `INK_SUBSTEPS`, the xy length of each sub-step (0 for the first update after `reset`,
    so its deposit counts `min_slide`), with the held tip's grade and contact radius (`PencilTip`); with
-   `setup.wear` the held tip then wears by the graphite that left it (`PencilTip.wear`).
+   `setup.wear` the held tip then wears by the graphite that left it (`PencilTip.wear`, by the pencil's
+   `wear_model`).
 3. The texels over the touched pixels' bounding box are written into the paper texture, `model.tex_data` of
    `texture_id`: each texel shows the raster pixel under its centre (texel columns along world +x, rows along world
    -y, `SheetSpecBuilder.add_textured_paper`, the mapping of `BrushInk`), with T = `GraphiteCanvas.tone_uint8` of that
