@@ -84,13 +84,16 @@ Measures, one `episodes.jsonl` line per job (`SketchLog`):
 `<target>_target.png` (the target on the box's raster pixels) and per job `<index>_<target>_replay.png` and
 `_arm.png`, 8-bit grey of 255 - round(255 D), paper white. With `--feedback camera`, per job
 `<index>_<target>_feedback.jsonl` (one line per reading of the loop: `FeedbackReading` without its arrays) and
-`_feedback.npz` (`camera`, `ink`: (readings, H, W) uint8 darkness on the target's grid).
+`_feedback.npz` (`camera`: (readings, H, W) int16 round(255 x the reading handed to the planner), `ink`: uint8 the
+same of the ink, on the target's grid).
 
 Camera sensor (`--sensor`, with `--feedback camera`, where it defaults to `on`): `off` reads the ideal render with the map of
 `PAPER_VIEW`; `on` passes each feedback image through the sensor model (`SENSOR`, `SensorModel` seeded
 `FEEDBACK_SEED` per episode) and reads it with the flat field `SENSOR_FLAT_IMAGE` and the map of flat-corrected grey
 `SENSOR_FLAT_MAP`, both written by `scripts/check_paper_view.py calibrate --sensor on` (`docs/paper_view.md` → Sensor
-model). `summary.json` records the sensor settings (`sensor`, None when off).
+model). `summary.json` records the sensor settings (`sensor`, None when off). Reading (`--reading`, with `--feedback
+camera`; `ArmCameraSource` `reading`): `signed` (the default) hands the planner the camera's darkness on the target's
+grid as sampled, `clip` the same clipped to [0, 1] (`ur3_draw/sketch_planning/camera_source.py`).
 
 GPU: without `--replay-only`, the run stops before building the rig when the device has less than `MIN_FREE_MIB` +
 `PROCESS_MIB` (+ `FEEDBACK_MIB` with `--feedback camera`) free (`PROJECT.md`).
@@ -153,7 +156,7 @@ from ur3_draw.sketch_planning.stroke_optimizer import OptimizerSettings, StrokeO
 from ur3_draw.runtime.drawing_env import CAM_HIGH
 from ur3_draw.runtime.paper_view import PaperView, PhotometricMap
 from ur3_draw.runtime.sensor_model import SensorSettings
-from ur3_draw.sketch_planning.camera_source import FEEDBACK_SIZE, ArmCameraSource
+from ur3_draw.sketch_planning.camera_source import FEEDBACK_SIZE, READINGS, SIGNED, ArmCameraSource
 from ur3_draw.sketch_planning.drawing_source import DrawingSource, ReplaySource
 from ur3_draw.sketch_planning.tool_events import EXCHANGE, SHARPEN
 
@@ -621,6 +624,9 @@ def main() -> None:
     parser.add_argument("--sensor", choices=("off", "on"),
                         help="feedback images through the sensor model, read with its flat field; default on with "
                              "--feedback camera, else off")
+    parser.add_argument("--reading", choices=READINGS,
+                        help="camera feedback: the camera's darkness on the target grid as sampled (signed) or "
+                             f"clipped to [0, 1]; {SIGNED} when not given")
     parser.add_argument("--optimize", default="off", help="comma-separated choices of off, on")
     parser.add_argument("--replay-only", action="store_true")
     parser.add_argument("--run", help="output run directory (not with --replay-only)")
@@ -633,6 +639,10 @@ def main() -> None:
         args.sensor = "on" if args.feedback == "camera" else "off"
     if args.sensor == "on" and args.feedback != "camera":
         raise SystemExit("--sensor on needs --feedback camera")
+    if args.reading is not None and args.feedback != "camera":
+        raise SystemExit("--reading needs --feedback camera")
+    if args.reading is None and args.feedback == "camera":
+        args.reading = SIGNED
     if args.planner == "level" and args.grade_set != DEFAULT_SET:
         raise SystemExit(f"--planner level is calibrated on today's pencil: --grade-set {DEFAULT_SET} required")
     choices = [c for c in args.optimize.split(",") if c]
@@ -710,7 +720,7 @@ def main() -> None:
             else:
                 view = PaperView(CAM_HIGH, FEEDBACK_SIZE, PhotometricMap.load(REPOSITORY_ROOT / PAPER_VIEW, CAM_HIGH,
                                                                              FEEDBACK_SIZE), replay_ink.raster_shape())
-            camera = ArmCameraSource(rig, cell, builder, view, CAMERA_CAPACITY, sensor, FEEDBACK_SEED)
+            camera = ArmCameraSource(rig, cell, builder, view, CAMERA_CAPACITY, sensor, FEEDBACK_SEED, args.reading)
             source = camera
         else:
             source = ReplaySource(cell)

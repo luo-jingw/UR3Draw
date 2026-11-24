@@ -1,6 +1,6 @@
 """Drawing source that draws on the arm and reads the drawing back from the top camera (`DrawingSource`).
 
-`ArmCameraSource(rig, cell, builder, view, capacity, sensor=None, sensor_seed=0)`:
+`ArmCameraSource(rig, cell, builder, view, capacity, sensor=None, sensor_seed=0, reading=SIGNED)`:
 - `reset()`: a new episode on the rig (`EpisodeRunner.segments(capacity)`); no rows yet; with `sensor` settings a new
   `SensorModel(sensor, sensor_seed)`, so the noise of an episode's images does not depend on the episodes before.
 - `add(plan)`: the arm runs, as one more segment of the episode (`SegmentRunner.run`): the transit from where the
@@ -12,11 +12,18 @@
   passed through the sensor model when `sensor` is given (`ur3_draw/runtime/sensor_model.py`; its settings must be of
   `FEEDBACK_SIZE` and of the model's `cam_high` field of view). `view` reads the image: with the sensor, a view
   calibrated through the same sensor (and its flat field, `docs/paper_view.md` → Sensor model).
-- `drawn(box, shape)`: `PaperView.darkness` of the last image on the box grid, blurred and sampled on the target's
-  grid like `ReplaySource` (`sample_on_grid`), then clipped to [0, 1]; zeros before the first image. Each call after an image also samples
-  the rig's ink (`paper_tone` of the box, the graphite actually on the paper) the same way and keeps both as a
-  `FeedbackReading` (`readings()`, reset with the episode): the means, MAE and correlation of camera against ink,
-  and the mean camera - ink over the ink's dark pixels (>= `DARK_INK`).
+- `drawn(box, shape)`: `on_grid(PaperView.darkness of the last image on the box grid, ..., reading)`; zeros before
+  the first image. `on_grid(darkness, px_per_m, shape, reading)` blurs and samples the darkness on the target's grid
+  like `ReplaySource` (`sample_on_grid`); `reading` (`READINGS`) is what the planner is handed: `SIGNED` that
+  sample as it is, which leaves [0, 1] by the sensor's noise (the photometric map is linear past its end knots, so
+  noise about blank paper keeps a zero mean, `docs/paper_view.md` → Sensor model), or `CLIP` that sample clipped to
+  [0, 1], which turns the noise of blank and lightly drawn paper into a positive offset. The loop planner's
+  consumers of the reading take any value (`docs/sketch_planning.md` → Camera-fed loop → Reading). Each call after
+  an image also samples the rig's ink (`paper_tone` of the box, the graphite actually on the paper) the same way and
+  keeps both as a `FeedbackReading` (`readings()`, reset with the episode): the means, MAE and correlation of the
+  reading handed to the planner against the ink, the mean reading - ink over the ink's dark pixels (>= `DARK_INK`),
+  and both as images of round(255 x darkness): the reading as int16 (negative where a signed reading is), the ink as
+  uint8.
 - `held()` / `tray()`: the rig's pencil ink (`PencilInk`).
 - `finish(source, index, strokes)` -> (`Episode`, `EpisodeMetrics`, `SketchPlan`): the episode of every row run and
   those rows as a plan of `strokes` (the planner's strokes): BURGER-frame targets, planned depth, stroke index (the
@@ -49,6 +56,9 @@ SURVEY_HEIGHT: float = 0.10  # m above the paper top
 SETTLE_ROWS: int = 10  # rows held at the survey pose before the image
 FEEDBACK_SIZE: tuple[int, int] = (1080, 1920)  # height, width
 DARK_INK: float = 0.4  # darkness of the ink above which `FeedbackReading.dark_bias` is taken
+SIGNED: str = "signed"  # the reading on the target's grid as sampled (`ArmCameraSource.on_grid`)
+CLIP: str = "clip"  # the same clipped to [0, 1]
+READINGS: tuple[str, str] = (SIGNED, CLIP)
 
 
 @dataclass(frozen=True)
@@ -59,7 +69,7 @@ class FeedbackReading:
     mae: float
     correlation: float
     dark_bias: float  # mean camera - ink where the ink is at least DARK_INK; nan without such pixels
-    camera: np.ndarray  # (H, W) uint8, round(255 * camera darkness) on the target's grid
+    camera: np.ndarray  # (H, W) int16, round(255 * the reading handed to the planner) on the target's grid
     ink: np.ndarray  # (H, W) uint8, the same of the ink
 
 
@@ -73,9 +83,13 @@ class _Rows:
 
 class ArmCameraSource:
     def __init__(self, rig: DrawingRig, cell: Workcell, builder: GlideTargetBuilder, view: PaperView,
-                 capacity: int, sensor: SensorSettings | None = None, sensor_seed: int = 0) -> None:
+                 capacity: int, sensor: SensorSettings | None = None, sensor_seed: int = 0,
+                 reading: str = SIGNED) -> None:
         if not isinstance(rig.ink, PencilInk):
             raise TypeError("the camera source needs a pencil rig")
+        if reading not in READINGS:
+            raise ValueError(f"reading {reading!r}, expected one of {READINGS}")
+        self.reading = reading
         self.ink: PencilInk = rig.ink
         self.rig = rig
         self.cell = cell
@@ -138,7 +152,7 @@ class ArmCameraSource:
     def drawn(self, box: SketchBox, shape: tuple[int, int]) -> np.ndarray:
         if self._image is None:
             return np.zeros(shape)
-        camera = np.clip(sample_on_grid(self.view.darkness(self._image, box), box.px_per_m, shape), 0.0, 1.0)
+        camera = ArmCameraSource.on_grid(self.view.darkness(self._image, box), box.px_per_m, shape, self.reading)
         tone = self.ink.record().paper_tone
         if tone is None:
             raise TypeError("the rig's ink records no paper tone")
@@ -148,9 +162,18 @@ class ArmCameraSource:
             image=self._images, camera_mean=float(camera.mean()), ink_mean=float(ink.mean()),
             mae=float(np.abs(camera - ink).mean()), correlation=float(np.corrcoef(camera.ravel(), ink.ravel())[0, 1]),
             dark_bias=float((camera - ink)[dark].mean()) if dark.any() else float("nan"),
-            camera=np.rint(255 * np.clip(camera, 0, 1)).astype(np.uint8),
+            camera=np.rint(255 * camera).astype(np.int16),
             ink=np.rint(255 * np.clip(ink, 0, 1)).astype(np.uint8)))
         return camera
+
+    @staticmethod
+    def on_grid(darkness: np.ndarray, px_per_m: float, shape: tuple[int, int], reading: str) -> np.ndarray:
+        """(H, W) float64: a camera's darkness on the box grid sampled on the target's grid, signed or clipped to
+        [0, 1] (`reading`, module docstring)."""
+        if reading not in READINGS:
+            raise ValueError(f"reading {reading!r}, expected one of {READINGS}")
+        sampled = sample_on_grid(darkness, px_per_m, shape)
+        return sampled if reading == SIGNED else np.clip(sampled, 0.0, 1.0)
 
     def held(self) -> TipState:
         return self.ink.held()
