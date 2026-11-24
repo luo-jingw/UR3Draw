@@ -284,7 +284,7 @@ new wear off, deposits equal today's.
 
 ## Phase 4
 
-Phase Status: active
+Phase Status: completed
 
 Round: 2
 

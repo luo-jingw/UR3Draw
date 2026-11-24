@@ -707,9 +707,10 @@ class Measurement:
         dark = ink >= DARK_INK
         out = []
         for reading, view_of in self.views.items():
-            view = view_of.darkness(image, episode.box)
+            signed = view_of.darkness(image, episode.box)  # the map is linear past its end knots: noise leaves [0, 1]
+            view = np.clip(signed, 0.0, 1.0)
             scores = self.metric.compare(view, raster, px_per_m).scales
-            camera = sample_on_grid(view, px_per_m, episode.shape)
+            camera = np.clip(sample_on_grid(signed, px_per_m, episode.shape), 0.0, 1.0)  # as ArmCameraSource.drawn
             record = RowRecord(
                 episode=episode.name, reading=reading, fraction=float(fraction), row=row, rows=len(episode.tips),
                 corners=corners, view_mean=float(view.mean()), raster_mean=float(raster.mean()),

@@ -13,7 +13,7 @@
   `FEEDBACK_SIZE` and of the model's `cam_high` field of view). `view` reads the image: with the sensor, a view
   calibrated through the same sensor (and its flat field, `docs/paper_view.md` → Sensor model).
 - `drawn(box, shape)`: `PaperView.darkness` of the last image on the box grid, blurred and sampled on the target's
-  grid like `ReplaySource` (`sample_on_grid`); zeros before the first image. Each call after an image also samples
+  grid like `ReplaySource` (`sample_on_grid`), then clipped to [0, 1]; zeros before the first image. Each call after an image also samples
   the rig's ink (`paper_tone` of the box, the graphite actually on the paper) the same way and keeps both as a
   `FeedbackReading` (`readings()`, reset with the episode): the means, MAE and correlation of camera against ink,
   and the mean camera - ink over the ink's dark pixels (>= `DARK_INK`).
@@ -138,7 +138,7 @@ class ArmCameraSource:
     def drawn(self, box: SketchBox, shape: tuple[int, int]) -> np.ndarray:
         if self._image is None:
             return np.zeros(shape)
-        camera = sample_on_grid(self.view.darkness(self._image, box), box.px_per_m, shape)
+        camera = np.clip(sample_on_grid(self.view.darkness(self._image, box), box.px_per_m, shape), 0.0, 1.0)
         tone = self.ink.record().paper_tone
         if tone is None:
             raise TypeError("the rig's ink records no paper tone")

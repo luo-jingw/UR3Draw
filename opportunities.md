@@ -1033,3 +1033,32 @@ camera-free process.
 
 Arm measurements are again held up by GPU contention, or measurement grids larger than a few runs are planned.
 
+# OPT-035
+
+Status: proposed
+
+Area: paper view flat field (`ur3_draw/runtime/paper_view.py`, `configs/paper_view_sensor_flat_1920x1080.png`)
+
+## Observation
+
+The flat field is one noisy blank-paper frame: it raises the mapped std per raster pixel from 0.017–0.019 to
+0.018–0.023 and the darkness offset by about 0.002. The frame is a 3.9 MB PNG in git, and every recalibration adds
+another.
+
+## Opportunity
+
+Average several blank frames into the flat field, and keep it under `data/` (not in git) with its checksum in the
+calibration file.
+
+## Expected Mechanism
+
+Hypothesis: n frames divide the flat's noise by √n; the repository stops growing per calibration.
+
+## Required Evidence
+
+`check_paper_view.py measure --sensor on` with flats of 1, 4 and 16 frames: offset, MAE and std per pixel.
+
+## Promotion Condition
+
+The camera-fed loop's readings of light areas matter (light tones, ISSUE-049), or calibrations are redone often.
+

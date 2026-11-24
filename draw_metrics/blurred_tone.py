@@ -78,6 +78,18 @@ class BlurredTone:
         return BlurredTone._blur(BlurredTone._darkness(darkness, "darkness"), sigma_m * px_per_m)
 
     @staticmethod
+    def blur_values(values: np.ndarray, sigma_m: float, px_per_m: float) -> np.ndarray:
+        """(H, W) float64: any finite values (e.g. a camera's darkness reading, which noise takes below 0) blurred as
+        `blur` blurs darkness, without the [0, 1] check."""
+        BlurredTone._check_scale(px_per_m)
+        if not np.isfinite(sigma_m) or sigma_m <= 0.0:
+            raise ValueError(f"sigma must be finite and positive, got {sigma_m}")
+        v = np.asarray(values, dtype=np.float64)
+        if v.ndim != 2 or not np.all(np.isfinite(v)):
+            raise ValueError(f"values must be a finite (H, W) array, got shape {v.shape}")
+        return BlurredTone._blur(v, sigma_m * px_per_m)
+
+    @staticmethod
     def _blur(darkness: np.ndarray, sigma_px: float) -> np.ndarray:
         summed = gaussian_filter(darkness, sigma_px, mode="constant", cval=0.0, truncate=TRUNCATE_SIGMAS)
         rows, cols = darkness.shape

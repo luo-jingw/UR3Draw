@@ -103,8 +103,16 @@ class PhotometricMap:
         return float(self.grey[-1])
 
     def darkness_of(self, grey: np.ndarray) -> np.ndarray:
-        """float64 darkness of grey values, any shape."""
-        return np.interp(np.asarray(grey, dtype=float), np.asarray(self.grey), np.asarray(self.darkness))
+        """float64 darkness of grey values, any shape: linear between the knots and, beyond the end knots, along the
+        end segments, so that pixel noise about the paper's grey keeps a zero mean (not clipped; readers clip after
+        blurring)."""
+        g = np.asarray(grey, dtype=float)
+        k, d = np.asarray(self.grey), np.asarray(self.darkness)
+        out = np.interp(g, k, d)
+        low, high = g < k[0], g > k[-1]
+        out[low] = d[0] + (g[low] - k[0]) * (d[1] - d[0]) / (k[1] - k[0])
+        out[high] = d[-1] + (g[high] - k[-1]) * (d[-1] - d[-2]) / (k[-1] - k[-2])
+        return out
 
     @staticmethod
     def fit(camera: str, size: tuple[int, int], grey: np.ndarray, darkness: np.ndarray) -> "PhotometricMap":

@@ -150,7 +150,7 @@ real camera at 1920 × 1080 is in the repository); the reference and what is ass
 | Optical blur | Gaussian, σ 0.6 px per channel (FWHM 1.4 px) | no MTF published; diffraction (Airy diameter about 1.9 px at f/2) and defocus (≤ 1.3 px at 0.97 m) give 1–2 px FWHM | the value inside the range |
 | Uneven light | multiplicative S = (1 + 0.05 u + 0.08 v)(1 − 0.10 ρ²), u, v from −1 to 1 across the image (right, down), ρ = 1 at the corners, S = 1 at the centre: 0.78–1.06 over the image (±15 %), 0.93–0.99 over the paper, 0.946–0.974 over the calibration box | real top frames: the table's brightness varies about ±15 % across the image away from the right edge, brighter downwards and to the right | the shape (plane times radial falloff); the real field mixes room light and lens shading |
 | Tone | linear gain 184 / 149.13 = 1.234 on every channel: blank paper (render grey 0.5848, 149.1 DN) → 184 DN, 176 DN with the uneven light at the calibration box; graphite at darkness 0.85 (36.0 DN) → 44 DN; the dark table (40 DN) → 49 DN | printed chart under auto exposure (10 cameras): white 183–186 DN, black 46–50 DN; the curve between is not published | linear (no gamma); fixed exposure (real drift within an episode 0.16 / 0.64 DN p50 / p95) |
-| Noise | Gaussian, σ 5.4 DN, independent per pixel and channel; the k-th image of a model draws from `np.random.default_rng([seed, k])` | temporal noise of the real 640 × 360 JPEG frames 1.78 DN (median, grey), a 640 × 360 pixel averaging about 3 × 3 sensor pixels: 3 × 1.8 DN | independent channels, no dependence on the signal |
+| Noise | Gaussian, σ 8.0 DN, independent per pixel and channel; the k-th image of a model draws from `np.random.default_rng([seed, k])` | temporal noise of the real 640 × 360 JPEG frames 1.78 DN (median, grey); independent channels average down to 0.669 σ in grey and a 640 × 360 pixel averages about 3 × 3 sensor pixels: 1.78 × 3 / 0.669 ≈ 8.0 DN | independent channels, no dependence on the signal |
 | Quantisation | round to nearest, clip to 0–255 (always: the output is uint8) | 8-bit YUY2 output | — |
 
 Not modelled: the YUY2 4:2:2 chroma subsampling and its BT.601 conversion, ISP sharpening, the spread of the
@@ -484,6 +484,26 @@ noise.
 
 Time per image (median of 20, CPU of one process): `SensorModel.apply` 191 ms; `PaperView.darkness` 99–101 ms plain
 and 118–130 ms with the flat field; render 2.9 ms; GPU memory of the process 346 MiB as without the sensor.
+
+The tables above were measured with noise σ 5.4 DN and a map held constant past its end knots. Two changes followed:
+`PhotometricMap.darkness_of` is linear past its end knots along the end segments (pixel noise about the paper's grey
+keeps a zero mean, so blank paper no longer reads as drawn; values may leave [0, 1]), and the sensor's noise is 8.0 DN
+per channel, so that the grey after 3 × 3 block means matches the real 1.78 DN. Readers clip after blurring:
+`ArmCameraSource.drawn` and the grid measures of `check_paper_view.py measure` take clip(sample_on_grid(darkness), 0, 1)
+(`sample_on_grid` blurs with `BlurredTone.blur_values`, the same blur without the range check); the blurred-tone
+scores of `measure` are of the darkness clipped before blurring. Recalibrated and measured again
+(`runs/realism/camera/on8/`, `recal_noise8.sh`):
+
+| Sensor setting | Reading | Grid MAE | Grid r | Dark bias (ink ≥ 0.4) |
+|---|---|---|---|---|
+| noise 5.4 DN, clamped map | plain | 0.0142–0.0328 | 0.842–0.955 | −0.219 … −0.057 |
+| noise 5.4 DN, clamped map | flat | 0.0159–0.0331 | 0.828–0.952 | −0.216 … −0.057 |
+| noise 8.0 DN, unclamped map | plain | 0.0155–0.0340 | 0.813–0.949 | −0.227 … −0.057 |
+| noise 8.0 DN, unclamped map | flat | 0.0178–0.0351 | 0.780–0.946 | −0.224 … −0.056 |
+
+Grid measures: the reading and the ink sampled on the target's grid (`sample_on_grid`, 0.25 mm blur), as the loop
+planner sees them. Blank-paper noise at 8.0 DN: 5.21 / 6.08 DN median / p90 at 1920 × 1080, 1.77 / 2.06 DN after 3 × 3
+block means (real 1.78 / 2.19). With the sensor off the measurement is unchanged (every non-timing field equal).
 
 ## Reproduction
 

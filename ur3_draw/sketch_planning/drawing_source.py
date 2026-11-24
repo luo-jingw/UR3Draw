@@ -70,9 +70,9 @@ class ReplaySource:
 
 
 def sample_on_grid(window: np.ndarray, px_per_m: float, shape: tuple[int, int]) -> np.ndarray:
-    """`window` (darkness on the box's raster grid) blurred with `SAMPLE_SIGMA` and sampled bilinearly at the pixel
-    centres of a grid of `shape` spanning the same window."""
-    blurred = BlurredTone.blur(window, SAMPLE_SIGMA, px_per_m)
+    """`window` (darkness on the box's raster grid, or a camera's reading of it, which may leave [0, 1]) blurred with
+    `SAMPLE_SIGMA` and sampled bilinearly at the pixel centres of a grid of `shape` spanning the same window."""
+    blurred = BlurredTone.blur_values(window, SAMPLE_SIGMA, px_per_m)
     rows = (np.arange(shape[0]) + 0.5) * window.shape[0] / shape[0] - 0.5
     cols = (np.arange(shape[1]) + 0.5) * window.shape[1] / shape[1] - 0.5
     rr, cc = np.meshgrid(rows, cols, indexing="ij")
