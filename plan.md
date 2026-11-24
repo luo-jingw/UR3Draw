@@ -107,7 +107,7 @@ New defaults equal the earlier optional runs; the old flags reproduce the earlie
 
 ## Phase 2
 
-Phase Status: pending
+Phase Status: active
 
 Round: 2
 
@@ -139,7 +139,7 @@ target; one arm copy.
 
 ## Phase 3
 
-Phase Status: pending
+Phase Status: active
 
 Round: 2
 
