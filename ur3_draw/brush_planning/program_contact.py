@@ -21,12 +21,13 @@ writing order, all at depth >= 0, and `kept`, the unit deflection the brush keep
    The slow step of `ArmLagSettings` is not applied: a program sets the speed through its keypoints' steps.
    The corner arc of a sample swings at the depth of the sample's last row before it: the sample's depth, or the depth
    of its last held row when held rows change the depth (a press or a lift in place before the turn, 顿笔 or 提 then
-   折), with the handle on the circle of the lag at that depth in the arc's directions. Without such held rows the arc
-   rows are those of `ContactPathPlanner`, as in the builder. When the segment that made the sample has a step below
+   折), with the handle on the circle of the lag at that depth in the arc's directions and in that row's pose (a twist
+   or lean set at the press or lift is kept through the turn). Without such held rows the arc rows are those of
+   `ContactPathPlanner`, as in the builder. When the segment that made the sample has a step below
    the arc spacing, the move into each arc row is split into rows of at most that step (on the chord, inside the
    arc's circle), as the builder splits the arc rows of a sample at its slow step.
-3. Poses: the touch-down, swing and plunge rows take sample 0's pose, held rows their own, arc rows their sample's,
-   the rise rows the pose of the stroke's last row.
+3. Poses: the touch-down, swing and plunge rows take sample 0's pose, held rows their own, arc rows the pose of the
+   row before the arc (the sample's, or its last held row's), the rise rows the pose of the stroke's last row.
 
 Lean. The dragged model pursues the contact with the lean anchor A, where the handle axis meets the paper plane
 (`DraggedFootprintModel`: A = h + t d tan(beta) for the tip site h at depth d, the top leaning by beta towards
@@ -135,10 +136,12 @@ class ContactStrokeLayout:
             if cr.depth[main] > 0.0:
                 pressed_lead = lead[main]
             arc_depth = float(cr.depth[main])
+            arc_pose = pose[k]
             for row in held[k]:
                 p = xy[k] + float(self.lag(row.depth)) * lead[main]
                 rows.append(HandleRow(np.array([p[0], p[1], top - row.depth]), row.pose, row.keypoint))
                 arc_depth = row.depth
+                arc_pose = row.pose
                 if row.depth > 0.0:
                     pressed_lead = lead[main]
             for i in served[1:]:
@@ -151,8 +154,8 @@ class ContactStrokeLayout:
                     start = rows[-1].xyz
                     n = max(1, int(np.ceil(float(np.linalg.norm(arc_row[:2] - start[:2])) / step - ROW_EPS)))
                     for j in range(1, n):
-                        rows.append(HandleRow(start + (arc_row - start) * j / n, pose[k], NO_KEYPOINT))
-                rows.append(HandleRow(arc_row, pose[k], NO_KEYPOINT))
+                        rows.append(HandleRow(start + (arc_row - start) * j / n, arc_pose, NO_KEYPOINT))
+                rows.append(HandleRow(arc_row, arc_pose, NO_KEYPOINT))
                 if arc_depth > 0.0:
                     pressed_lead = lead[i]
         last_row = rows[-1]

@@ -1389,8 +1389,9 @@ Contact strokes (`ContactStrokeLayout`, the dragged model; lag r(d) = lag_touch 
    `plunge_step_mm`, per sample its
    `ContactPathPlanner` row, its held rows (handle at c_k + r(d′) t_k) and its corner-arc rows (a turn above
    `arc_threshold_deg`, rows `arc_step_mm` apart), the rise in place;
-3. a corner arc swings at the depth of the sample's last row: its own, or the last held row's when a press or a lift
-   in place comes before the turn (顿笔 or 提 before 折); when the segment into the sample has a step below the arc
+3. a corner arc swings at the depth and in the pose of the sample's last row: its own, or the last held row's when a
+   press or a lift in place comes before the turn (顿笔 or 提 before 折, a twist or lean set there is kept through the
+   turn); when the segment into the sample has a step below the arc
    spacing, the move into each arc row is split into rows of at most that step, as the builder splits the arc rows of
    a sample at its slow step.
 Between keypoints the contact path is straight, so a turn concentrates at its keypoint: at or below the arc threshold
