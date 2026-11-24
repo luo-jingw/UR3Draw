@@ -1,0 +1,10 @@
+{
+  "height": 1080,
+  "width": 1920,
+  "fovy_deg": 42.57,
+  "distortion": {"on": true, "k1": -0.0014},
+  "blur": {"on": true, "sigma_px": 0.6},
+  "shading": {"on": true, "gradient_x": 0.05, "gradient_y": 0.08, "falloff": 0.1},
+  "tone": {"on": true, "render_white_dn": 149.13, "paper_white_dn": 184.0},
+  "noise": {"on": true, "sigma_dn": 5.4}
+}
