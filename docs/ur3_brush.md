@@ -1321,7 +1321,7 @@ y_mm = em y · size. The em box is placed as `GlyphPlanner.placement` places it 
 
 | Keypoint field | Unit | Meaning |
 |---|---|---|
-| `x_mm`, `y_mm` | mm | position: the ink contact (contact positions) or the handle (handle positions) |
+| `x_mm`, `y_mm` | mm | position: the ink contact (contact positions) or the handle where its axis meets the paper plane (handle positions; the tip site for a vertical handle) |
 | `depth_mm` | mm | press depth below the paper top; 0 touching, negative in the air above the paper |
 | `twist_deg` | deg | handle twist about its own axis from `CanvasConfig.pen_yaw`, counter-clockwise in world xy, in [−90, 90]; compiled to `yaw` |
 | `lean_deg` | deg | handle lean from vertical, in [0, 90); 0 is the vertical handle |
@@ -1370,13 +1370,23 @@ the next stroke's first, the descent and lift-off rows hold it. Per row: depth m
 stroke's running number while pressed (−1 in the air), `yaw` = radians(twist), `lean`, `azimuth` (rad). Refused
 (`ValueError`): a keypoint deeper than the brush's `max_depth`, contact positions without the dragged model.
 
+Lean. The rows above place the handle axis where it meets the paper plane: for a contact stroke the dragged model's
+lean anchor A, which the contact pursues (section Brush in the scene → Lean), for a handle stroke the keypoints'
+positions. The IK places the tip site, d tan β from the anchor against the lean, so every pressed row with a lean
+β > 0 moves its xy by −t d tan β, t = (cos φ, sin φ) of its azimuth and d its planned depth (clipped to `max_depth`);
+rows in the air and vertical rows keep their xy, and a program without a lean compiles to the rows it gave before, bit
+for bit. A contact stroke's keypoints therefore stay where the contact runs at any lean.
+
 Contact strokes (`ContactStrokeLayout`, the dragged model; lag r(d) = lag_touch + k_lag min(d, max_depth)):
 1. contact samples: the segment into a keypoint is split as in step 2 into samples on the straight line between the
    keypoints (depth and pose linear); a keypoint at the previous one's position adds rows held at that sample, its
    depth ramped in at most `step` per row (a press or a lift in place); `dwell` adds held rows;
 2. the handle rows of section Contact path: touch-down at h = c_0 − r(d_t) u with the kept deflection u (the planning
-   model's after `reset` for the first contact stroke, then −t of the last pressed row, or the reverse of the last
-   pressed move after a handle stroke), the swing about c_0, the plunge at `plunge_step_mm`, per sample its
+   model's after `reset` for the first contact stroke, then the model's deflection after the previous contact
+   stroke's last pressed row: −t of that row for a vertical handle, for a leaned one the direction from the ferrule's
+   xy F = A + t (0.03 sin β − d tan β) through the contact, which the rise holds at the last contact sample; after a
+   handle stroke the reverse of its last pressed move at any lean), the swing about c_0, the plunge at
+   `plunge_step_mm`, per sample its
    `ContactPathPlanner` row, its held rows (handle at c_k + r(d′) t_k) and its corner-arc rows (a turn above
    `arc_threshold_deg`, rows `arc_step_mm` apart), the rise in place;
 3. a corner arc swings at the depth of the sample's last row: its own, or the last held row's when a press or a lift
@@ -1433,7 +1443,9 @@ direction of travel; a square and "xN" for N dwell rows; "t±deg" for a twist an
   compared with the builder's plan, `export.jsonl` records the rows, keypoints and comparison, and the export stops on a
   difference;
 - `compile --programs`: `compiled/<stem>.npz` (painter rows, targets, depth, stroke index, yaw, lean, azimuth);
-- `replay --programs`: the ink under ideal tracking; `replay/<stem>_overlay.png`, `_ink.png` (the paper mask) and
+- `replay --programs`: the ink under ideal tracking (`PlanInkReplay`; a program with a lean on any row passes every
+  row's planned lean and azimuth to `InkModel.update(tip, yaw, lean, azimuth)`, otherwise the vertical handle as
+  before); `replay/<stem>_overlay.png`, `_ink.png` (the paper mask) and
   `_diagnostics.json` (glyph measures and `GlyphDiagnostics.measure_paths` per glyph stroke, excess ink attributed to
   the compiled paths), one line in `measures.jsonl`;
 - `arm --programs --name`: one episode per program on the brush rig, in
@@ -1441,7 +1453,9 @@ direction of travel; a square and "xN" for N dwell rows; "t±deg" for a twist an
   `arrays/yaw_planned`, `arrays/stroke_index`, attributes `char`, `font`, `placement`, `program` (its JSON text) and
   `glyph_overlap`); the outputs of `replay` for the arm's ink under `arm_<NAME>/` with `episodes.jsonl`, and the
   replay IoU of the same rows in `measures.jsonl`. It needs `MUJOCO_GL=egl` and 12,288 + 512 MiB of free GPU memory.
-  The handle is vertical: a program with a lean other than 0 is refused before the rig is built;
+  The runner gets every row's twist, lean and azimuth (`EpisodeRunner.run(sequence, index, yaw, lean, azimuth)`): a
+  program with a lean on any row runs as a leaned episode (the ink reads the simulated tool's lean, the episode
+  records `arrays/lean_planned`, `lean_azimuth_planned`, `lean`, `lean_azimuth`), one without as before leans existed;
 - `overlay --programs [--ink-mask]`: `overlay/<stem>.png`.
 
 ### Interfaces
@@ -1635,7 +1649,8 @@ class PlanInkReplay:
     def __init__(self, canvas: CanvasConfig, frame: PainterFrame) -> None: ...
     def tips_world(self, plan: BrushPlan) -> np.ndarray: ...  # (T, 3)
     def yaws(self, plan: BrushPlan) -> np.ndarray: ...  # (T,) rad, pen_yaw + plan.yaw
-    def replay(self, plan: BrushPlan, ink: InkModel) -> InkRecord: ...
+    def replay(self, plan: BrushPlan, ink: InkModel, lean: np.ndarray | None = None,
+               lean_azimuth: np.ndarray | None = None) -> InkRecord: ...  # (T,) rad each, both or neither
 
 # draw_metrics/glyph_overlap.py
 GlyphOverlap(iou: float, precision: float, recall: float)

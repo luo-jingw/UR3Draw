@@ -28,7 +28,15 @@ writing order, all at depth >= 0, and `kept`, the unit deflection the brush keep
 3. Poses: the touch-down, swing and plunge rows take sample 0's pose, held rows their own, arc rows their sample's,
    the rise rows the pose of the stroke's last row.
 
-`ContactStroke.kept` is the deflection the next stroke starts from: -t of the last pressed row (as the builder).
+Lean. The dragged model pursues the contact with the lean anchor A, where the handle axis meets the paper plane
+(`DraggedFootprintModel`: A = h + t d tan(beta) for the tip site h at depth d, the top leaning by beta towards
+t = (cos phi, sin phi)), so the rows above place A: `HandleRow.xyz` holds the anchor's xy and the tip site's z, which
+for a vertical handle is the tip site itself. `ProgramCompiler` moves each pressed row's tip site to A - t d tan(beta).
+
+`ContactStroke.kept` is the deflection the next stroke starts from, the model's deflection after the last pressed row
+(it is kept in the air): -t of that row for a vertical handle there (as the builder); for a leaned one the direction
+from the ferrule's xy F = A + t (L sin(beta) - d tan(beta)) (L the brush's `tuft_length`) to the contact, which then
+lies at the last contact sample (the rise holds it there), the row's own lean, depth and anchor.
 """
 
 from dataclasses import dataclass
@@ -53,7 +61,7 @@ class ContactPoint:
 
 @dataclass(frozen=True)
 class HandleRow:
-    xyz: np.ndarray  # (3,) painter m, handle (tip site)
+    xyz: np.ndarray  # (3,) painter m: xy of the handle axis at the paper plane (the lean anchor), z of the tip site
     pose: ProgramPose
     keypoint: int  # index of the keypoint this row reaches, `NO_KEYPOINT` otherwise
 
@@ -158,7 +166,23 @@ class ContactStrokeLayout:
             rows.append(HandleRow(np.array([p[0], p[1], top - d]), last_row.pose, NO_KEYPOINT))
         if n > 0:
             pressed_lead = end_lead
-        return ContactStroke(rows=tuple(rows), contact_xy=xy, kept=-pressed_lead)
+        return ContactStroke(rows=tuple(rows), contact_xy=xy, kept=self._kept(rows, end, -pressed_lead))
+
+    def _kept(self, rows: list[HandleRow], contact: np.ndarray, vertical: np.ndarray) -> np.ndarray:
+        """Deflection after the stroke (module docstring, Lean): `vertical` (-t of the last pressed row) when that row's
+        handle is vertical, else the direction from its ferrule to `contact`."""
+        pressed = [r for r in rows if self.top - float(r.xyz[2]) > 0.0]
+        if not pressed or pressed[-1].pose.lean_deg == 0.0:
+            return vertical
+        last = pressed[-1]
+        depth = min(self.top - float(last.xyz[2]), self.brush.max_depth)
+        beta = float(np.radians(last.pose.lean_deg))
+        phi = float(np.radians(last.pose.azimuth_deg))
+        towards = np.array([np.cos(phi), np.sin(phi)])
+        ferrule = last.xyz[:2] + (self.brush.tuft_length * np.sin(beta) - depth * np.tan(beta)) * towards
+        trail = np.asarray(contact, dtype=float) - ferrule
+        norm = float(np.linalg.norm(trail))
+        return vertical if norm <= SAME_POINT else trail / norm
 
     @staticmethod
     def _samples(points: list[ContactPoint]) -> tuple[np.ndarray, np.ndarray, list[ProgramPose], list[list[_Held]],

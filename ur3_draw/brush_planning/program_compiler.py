@@ -31,6 +31,15 @@ Per row: planned depth max(0, paper top - z); stroke index the running number of
 row where the depth is positive, -1 (`AIR`) elsewhere; yaw = radians(twist), lean = radians(lean), azimuth =
 radians(azimuth). Checks (`ValueError`): every keypoint depth at most the brush's `max_depth`; contact positions need
 the dragged model.
+
+Lean. The rows above place the handle axis where it meets the paper plane: the dragged model's lean anchor, which
+the contact pursues (`program_contact.py`), and for a handle stroke the position its keypoints give. The tip site,
+which the IK places, lies d tan(beta) from it against the lean: each row with a lean beta > 0 and a planned depth
+d > 0 moves its xy by -t d tan(beta), t = (cos phi, sin phi) of its azimuth (d clipped to `max_depth`, as the model
+clips it), so `painter` holds the tip site. Rows in the air (d = 0) and vertical rows are not moved, and a program
+without a lean compiles to the rows it gave before leans were compensated, bit for bit. `CompiledStroke.path_xy` of a
+handle stroke is the anchor path. The deflection kept after a contact stroke includes the lean
+(`ContactStroke.kept`); the one after a handle stroke is the reverse of its last pressed anchor move at any lean.
 """
 
 from dataclasses import dataclass
@@ -145,12 +154,23 @@ class ProgramCompiler:
         painter = np.array(rows.xyz)
         depth = np.maximum(0.0, top - painter[:, 2])
         stroke_index = np.where(depth > 0.0, np.array(rows.stroke, dtype=np.int64), AIR)
+        lean = np.radians(np.array([p.lean_deg for p in rows.pose], dtype=float))
+        azimuth = np.radians(np.array([p.azimuth_deg for p in rows.pose], dtype=float))
+        self._tip_sites(painter, depth, lean, azimuth)
         return ProgramPlan(painter=painter, targets_burger=self.canvas.canvas_map.to_burger(painter), depth=depth,
                            stroke_index=stroke_index,
                            yaw=np.radians(np.array([p.twist_deg for p in rows.pose], dtype=float)),
-                           lean=np.radians(np.array([p.lean_deg for p in rows.pose], dtype=float)),
-                           azimuth=np.radians(np.array([p.azimuth_deg for p in rows.pose], dtype=float)),
-                           strokes=tuple(compiled))
+                           lean=lean, azimuth=azimuth, strokes=tuple(compiled))
+
+    def _tip_sites(self, painter: np.ndarray, depth: np.ndarray, lean: np.ndarray, azimuth: np.ndarray) -> None:
+        """Moves the xy of every pressed, leaned row of `painter` (T, 3) in place from the anchor to the tip site
+        (module docstring, Lean)."""
+        moved = (lean > 0.0) & (depth > 0.0)
+        if not moved.any():
+            return
+        reach = np.minimum(depth[moved], self.brush.max_depth) * np.tan(lean[moved])
+        towards = np.stack([np.cos(azimuth[moved]), np.sin(azimuth[moved])], axis=1)
+        painter[moved, :2] -= reach[:, None] * towards
 
     @staticmethod
     def _handle_targets(stroke: StrokeProgram, frame: ProgramFrame) -> list[_Target]:

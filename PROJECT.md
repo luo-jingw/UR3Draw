@@ -239,8 +239,9 @@ What a new contributor must read or know before making the first change.
     direction in painter xy towards which the handle's top leans, from +x towards +y; β = 0 vertical) are
     `ToolOrientation` (`ur3_draw/kinematics/tool_orientation.py`). Only an episode with a non-zero commanded lean
     gives the ink the simulated lean and records lean arrays, so episodes without one are bitwise those of `49a23c2`.
-    `write_glyphs.py --lean-deg B --lean-azimuth-deg A` leans a whole arm run; the ideal-tracking replay
-    (`PlanInkReplay`) passes no lean. Scratch tools of the lean measurements: `runs/brush/tilt/scripts/` (arm
+    `write_glyphs.py --lean-deg B --lean-azimuth-deg A` leans a whole arm run; stroke programs lean per row
+    (`program_glyphs.py`, whose replay passes the leans to the ink, `PlanInkReplay.replay(plan, ink, lean,
+    lean_azimuth)`); `write_glyphs.py`'s ideal-tracking replay passes no lean. Scratch tools of the lean measurements: `runs/brush/tilt/scripts/` (arm
     scripts take the GPU lock); `scripts/scan_lean_reachability.py` takes about 10 s for 49 orientations × 609
     points with 14 processes (CPU only). Brush
     episodes from `c0df3f7` on carry `arrays/yaw` (executed), glyph episodes `arrays/yaw_planned`, `rows.npz` both
