@@ -86,6 +86,10 @@ layout matches the real rig. The literature context is the `vla-drawing-writing`
     - Isaac Sim 2,892–4,342 MiB per tuft process, of which Kit holds 2,784 MiB before physics;
     - Isaac Sim 6.x requires a GPU with at least 16 GB and 32 GB of RAM.
   - Another Linux user runs GPU jobs of about 2.3–4.8 GB on this machine.
+  - Several processes of this project (e.g. parallel phase worktrees) serialise their arm and rendering runs through one
+    lock file, `runs/realism/gpu.lock`: `flock runs/realism/gpu.lock bash -c 'until [ "$(nvidia-smi
+    --query-gpu=memory.free --format=csv,noheader,nounits | head -1)" -ge <MIN_FREE_MIB + the run's MiB + 100> ]; do
+    sleep 20; done; <run>'`, so two runs never pass their free-memory checks at the same moment.
 
 ## Credentials
 

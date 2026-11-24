@@ -123,23 +123,24 @@ Constraints checked against the goal:
 tables of values with source, unit, conditions; assumptions marked
 
 # ur3_draw/pencil/pencil_tip.py (changed)
-TipState(grade, radius, length, facet_width, facet_angle)
-PencilTip.wear(graphite, direction)   # facet grows across the stroke direction
+PencilTip(grade, length, wear_model, cone_half_angle_deg)   # wear_model "graphite" (today) | "archard"
+PencilGrade.archard_rate, lead_radius ; PencilConfig.wear_model, cone_half_angle_deg
 
-# ur3_draw/pencil/graphite_canvas.py (changed)
-GraphiteCanvas.deposit(centre, force, slide, grade, tip: TipState) -> Deposit   # footprint of the facet
+# ur3_draw/runtime/drawing_env.py (changed)
+UR3DrawingEnv(..., command_delay: int) ; UR3BackendConfig.command_delay
 
 # ur3_draw/runtime/sensor_model.py (new)
 SensorSettings.load(path) ; SensorModel(settings, seed).apply(image) -> image
 
 # ur3_draw/runtime/paper_view.py (changed)
-PaperView(camera, size, calibration, paper_shape, lens: LensModel | None, flat: np.ndarray | None)
+PaperView(camera, size, calibration, paper_shape, flat: np.ndarray | None)   # LensModel in sensor_model.py
+ArmCameraSource(..., sensor: SensorSettings | None, sensor_seed)
 
 # ur3_draw/sketch_planning/loop_planner.py (changed)
 LoopSettings.min_gain: float   # a step's area stops when the previous group lowered its deficit by less
 
 # ur3_draw/brush_planning/target_builder.py (changed)
-MotionSettings.landing_dwell, bend_dwell, bend_angle   # as GlideSettings.corner_dwell for the pencil
+ArmLagSettings(landing_dwell, bend_dwell, bend_angle, bend_window, bend_spacing) ; BrushTargetBuilder(..., arm_lag)
 
 # scripts/refine_glyphs.py (changed)
 next --ink replay|arm   # rounds judged by the arm's ink
