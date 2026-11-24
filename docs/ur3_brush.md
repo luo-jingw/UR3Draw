@@ -2862,6 +2862,143 @@ step t against row t's target; held rows track well, so holds lower the means by
   and 我 3 and stops short in the hook of 我 5; with the slow step it reaches the corners as in the replay. The outer
   foot of the hooks (永 2, 我 3) is missing in every row, the replay included (ISSUE-053).
 
+#### Rounds judged by the arm
+
+Measured on 2026-11-24 with `refine_glyphs.py --ink arm` (section Adjustments, diagnostics and refinement rounds).
+Scripts (gitignored) and raw output: `runs/realism/brush_rounds/` (`scripts/settings.sh` holds the rows,
+`run_locked.sh`, `agent_round.py`, `write_agent_record.py`, `show_round.py`, `measure_rounds.py`, `tables_rounds.py`,
+`compare_default.py`, `compare_order.py`; run directories `auto_arm/`, `agent_arm/`, `auto_replay/`, `identity/`; the
+agent's decisions `agent_decisions/round{1,2,3}.json` and the values they give `agent_specs/round{1,2,3}.json`;
+`measures_rounds.json`, `tables_rounds.md`, `logs/`); arm episodes `data/generated/ur3/brush_refine/`
+`p8_auto_arm.canonical.h5` (426 MB, 24 episodes: per character rounds 0–3), `p8_agent_arm_r{0,1,2,3}.canonical.h5`,
+`p8_auto_replay_r3.canonical.h5` (107–111 MB each). Rows: the setting of the agent rounds (`configs/brush_dragged.json`,
+contact path, `ends` with reverse 1 b, return 1 b and head factor 1.2, direction planner, `ADOPTED_MOTION`, em box 7 cm
+centred on the canvas centre, 5 stations) with the slow step through bends of section Arm lag (`--bend-spacing 0.001
+--bend-window 0.006`: 1 mm per row within 6 mm of arc of a bend from 45°); 永我心天风大 in `makemeahanzi`. Runs, three
+rounds each after round 0:
+- automatic correction judged by the arm: `auto --ink arm --rounds 3` (gains 0.5, one process, 23 s for 24 arm
+  episodes, 1.6 GB resident memory);
+- agent judged by the arm: `prepare --ink arm --round 0`, then per round the agent's record and `next --ink arm`
+  (7 s per round);
+- automatic correction judged by replay with the same rows: `auto --rounds 3`, then `arm --round 3`.
+Every arm invocation ran alone inside the shared GPU lock (`runs/realism/gpu.lock`) after 12,900 MiB were free.
+
+Default unchanged: with `--ink` in the code, `auto --rounds 3` and the agent rounds of section Agent rounds in
+regular Kai (`prepare --round 0`, then `runs/brush_refine/phase7/scripts/write_agent_record.py` with
+`agent_specs/round{1,2,3}.json` there and `next`), both without `--ink` and with the rows of that section, give every
+field of the 24 replay lines of each run's `measures.jsonl` equal to those of `runs/brush_refine/phase7/`
+(384 of 384 each) and every record, diagnostics JSON and Markdown table and overlay image byte-equal (96 and 102 files;
+`identity/compare_{auto,agent}_default.txt`). `arm --round 3` on the reproduced automatic records gives the 20 datasets
+of each of the six episodes bitwise equal to `auto_dragged_path_moves_7cm_r3.canonical.h5` (file attribute
+`backend_config` differs by `command_delay`, as in section Arm lag at landings and bends) and its `measures.jsonl` line
+fields equal (96 of 96). Round 0 under `--ink arm` equals the arm round 0 of the slow-bend setting of that section
+field for field except the author (90 of 90 per run). Arm episodes do not depend on what ran before them on the rig:
+the round-0 episodes of `p8_auto_arm` (each after another character's rounds) equal those of the one-round files in 119
+of 120 datasets; the other, the wrist image of 天, differs in one pixel by 1 of 255
+(`identity/order_independence.txt`). In every episode the plan rebuilt from the episode's attributes (its record
+included) equals the stored targets bitwise.
+
+The agent is an agent session of this workspace with the convention of section Agent rounds in regular Kai: hidden
+heads (藏锋) for 横 and 竖 and the pressed heads (顿笔) of 撇 and 提, exposed heads (露锋) for 点, 捺 and 卧钩, returning
+tails (回锋) for 横 and 点, tapered tails (出锋) for 撇, 提, 捺 and hooks. Before each round it read the arm overlay and
+the table of every character (`agent_arm/rounds/r<r>_arm/`) and decided per stroke: the kinds, the gains with which
+the station width and offset errors of the arm are corrected (0.8 in round 1, mostly 0.7 in rounds 2 and 3; 0.8–1.0
+where a station had responded weakly, 0.3 at a station on a crossing, 0 where it kept a value), explicit station values
+where the image and the table disagree, and head and tail cuts; one note line per stroke gives the reason.
+`agent_round.py` turns the decisions into station values (the arithmetic of the gains on the previous record, then the
+explicit values, clipped to the bounds and rounded to 0.01) and `write_agent_record.py` writes them into the record.
+No plan was run outside the recorded rounds. The kinds differ from `StrokeEndAnalyzer(StrokeEndSettings.default())` on
+the same 5 of 27 entries as in the replay-judged agent rounds (the 横 heads of 永 2 and 3, 天 1, 风 2 and 大 1, exposed →
+hidden), and on no exit. Examples of note lines:
+
+- 天 2, round 1: "横: hidden entry, returning exit (藏锋, 回锋); station 3 lies on the crossing with the heads of 3 and
+  4 (+1.16 mm, -0.62 there is their ink, the image shows this stroke on its outline): damped to gain 0.3; tail narrow:
+  widen"
+- 永 4, round 2: "短撇 (啄): pressed head (顿笔, hidden), tapered tail (出锋); the press blob beyond the head end grew
+  with the 0.5 mm cut and the -0.6 mm head move towards it (head station +2.07 wide, head IoU 0.56): cut 1.0 mm, head
+  scale 0.6, head offset back to -0.3; body from the table" (head disc IoU 0.56 → 0.80, excess 186 → 43 px)
+- 风 4, round 2: "长点: exposed entry (露锋), returning exit (回锋); the head offset responds weakly (+0.61 -> +0.43
+  for -0.49; head IoU 0.47, excess above the head): head offset to -1.0, widen the head" (head disc IoU 0.27, 0.47,
+  0.66, 0.71 over rounds 0–3)
+- 我 5, round 3: "斜钩: hidden head (藏锋), tapered hook (出锋); moving the hook tip right (-0.2, -0.45) lowered the
+  tail IoU (0.84 -> 0.59 -> 0.41) although the station table asked for it: hook tip offset back to 0; the corner
+  station back to its round-1 values (0.94, +0.03; the round-2 move did not lower the excess below the corner)"
+  (tail disc IoU 0.85)
+
+Means over the six characters (pixels and rows summed; bend recall as in section Arm lag at landings and bends, the
+pixels within 2 mm of the 13 bends of 45° pooled; replay: the ideal replay of the same plan; the previous rows are the
+plans of section Agent rounds in regular Kai, without the slow step; round 0 of the slow-bend rows is the same plan
+for all three runs):
+
+| Plan | Rows | Arm IoU | Arm precision | Arm recall | Mean \|width error\| arm mm | Head / tail disc IoU arm | Bend recall arm | Missing / excess px arm | Replay IoU | Arm − replay IoU |
+|---|---|---|---|---|---|---|---|---|---|---|
+| previous rows, round 0 | 2,238 | 0.812 | 0.957 | 0.843 | 0.488 | 0.647 / 0.803 | 0.784 | 9,648 / 2,371 | 0.885 | −0.073 |
+| previous rows, auto round 3, judged by replay | 2,240 | 0.839 | 0.952 | 0.875 | 0.421 | 0.687 / 0.820 | 0.841 | 7,711 / 2,779 | 0.906 | −0.067 |
+| previous rows, agent round 3, judged by replay | 2,265 | 0.835 | 0.950 | 0.873 | 0.425 | 0.715 / 0.807 | 0.815 | 7,900 / 2,855 | 0.905 | −0.070 |
+| slow bends, round 0 | 2,622 | 0.841 | 0.959 | 0.872 | 0.412 | 0.674 / 0.825 | 0.970 | 7,810 / 2,339 | 0.885 | −0.044 |
+| slow bends, auto judged by the arm, round 1 | 2,620 | 0.880 | 0.965 | 0.909 | 0.325 | 0.746 / 0.862 | 0.986 | 5,595 / 2,158 | 0.891 | −0.011 |
+| slow bends, auto judged by the arm, round 2 | 2,617 | 0.899 | 0.964 | 0.930 | 0.283 | 0.782 / 0.871 | 0.992 | 4,383 / 2,300 | 0.883 | +0.016 |
+| slow bends, auto judged by the arm, round 3 | 2,626 | 0.907 | 0.961 | 0.940 | 0.263 | 0.803 / 0.872 | 0.995 | 3,756 / 2,452 | 0.875 | +0.031 |
+| slow bends, agent judged by the arm, round 1 | 2,719 | 0.896 | 0.958 | 0.932 | 0.293 | 0.766 / 0.864 | 0.992 | 4,242 / 2,638 | 0.876 | +0.020 |
+| slow bends, agent judged by the arm, round 2 | 2,720 | 0.905 | 0.960 | 0.940 | 0.262 | 0.816 / 0.855 | 0.997 | 3,803 / 2,529 | 0.871 | +0.034 |
+| slow bends, agent judged by the arm, round 3 | 2,711 | 0.912 | 0.960 | 0.948 | 0.246 | 0.825 / 0.893 | 0.991 | 3,360 / 2,554 | 0.870 | +0.042 |
+| slow bends, auto judged by replay, round 3 | 2,619 | 0.866 | 0.953 | 0.904 | 0.343 | 0.711 / 0.841 | 0.991 | 5,908 / 2,857 | 0.905 | −0.039 |
+
+The automatic rounds judged by replay with the slow-bend rows reach replay IoU 0.885 / 0.899 / 0.903 / 0.905 in rounds
+0–3 (head / tail disc IoU 0.818 / 0.807 in round 3), as with the previous rows (0.885 / 0.899 / 0.904 / 0.906).
+
+Per character, arm IoU (replay IoU of the same plan):
+
+| Plan | 永 | 我 | 心 | 天 | 风 | 大 |
+|---|---|---|---|---|---|---|
+| previous rows, round 0 | 0.767 (0.844) | 0.805 (0.846) | 0.761 (0.876) | 0.859 (0.925) | 0.812 (0.878) | 0.869 (0.941) |
+| previous rows, auto round 3, judged by replay | 0.795 (0.861) | 0.816 (0.864) | 0.807 (0.912) | 0.891 (0.954) | 0.834 (0.891) | 0.891 (0.955) |
+| previous rows, agent round 3, judged by replay | 0.795 (0.869) | 0.805 (0.862) | 0.797 (0.914) | 0.890 (0.946) | 0.830 (0.888) | 0.893 (0.953) |
+| slow bends, round 0 | 0.804 (0.843) | 0.842 (0.845) | 0.805 (0.877) | 0.872 (0.925) | 0.840 (0.878) | 0.882 (0.942) |
+| slow bends, auto judged by the arm, round 1 | 0.843 (0.846) | 0.868 (0.860) | 0.866 (0.888) | 0.913 (0.928) | 0.872 (0.887) | 0.919 (0.940) |
+| slow bends, auto judged by the arm, round 2 | 0.857 (0.837) | 0.875 (0.863) | 0.899 (0.868) | 0.937 (0.921) | 0.888 (0.881) | 0.935 (0.928) |
+| slow bends, auto judged by the arm, round 3 | 0.862 (0.827) | 0.882 (0.864) | 0.912 (0.856) | 0.946 (0.913) | 0.896 (0.873) | 0.942 (0.917) |
+| slow bends, agent judged by the arm, round 1 | 0.848 (0.815) | 0.875 (0.858) | 0.897 (0.865) | 0.929 (0.915) | 0.889 (0.881) | 0.938 (0.923) |
+| slow bends, agent judged by the arm, round 2 | 0.856 (0.832) | 0.877 (0.856) | 0.917 (0.847) | 0.945 (0.912) | 0.894 (0.869) | 0.943 (0.912) |
+| slow bends, agent judged by the arm, round 3 | 0.866 (0.829) | 0.884 (0.858) | 0.922 (0.841) | 0.950 (0.909) | 0.900 (0.870) | 0.949 (0.912) |
+| slow bends, auto judged by replay, round 3 | 0.830 (0.859) | 0.850 (0.862) | 0.847 (0.910) | 0.906 (0.954) | 0.858 (0.889) | 0.904 (0.955) |
+
+Round 3 on the arm, per character, IoU / precision / recall / mean |width error| (mm) / head / tail disc IoU:
+
+| Char | Auto judged by the arm | Agent judged by the arm | Auto judged by replay |
+|---|---|---|---|
+| 永 | 0.862 / 0.937 / 0.915 / 0.445 / 0.751 / 0.851 | 0.866 / 0.939 / 0.918 / 0.419 / 0.808 / 0.849 | 0.830 / 0.934 / 0.882 / 0.522 / 0.617 / 0.790 |
+| 我 | 0.882 / 0.946 / 0.929 / 0.281 / 0.829 / 0.792 | 0.884 / 0.945 / 0.931 / 0.278 / 0.837 / 0.871 | 0.850 / 0.938 / 0.900 / 0.343 / 0.783 / 0.764 |
+| 心 | 0.912 / 0.972 / 0.936 / 0.227 / 0.841 / 0.926 | 0.922 / 0.970 / 0.949 / 0.200 / 0.859 / 0.923 | 0.847 / 0.960 / 0.877 / 0.348 / 0.716 / 0.895 |
+| 天 | 0.946 / 0.979 / 0.966 / 0.160 / 0.853 / 0.912 | 0.950 / 0.976 / 0.972 / 0.141 / 0.855 / 0.912 | 0.906 / 0.971 / 0.931 / 0.253 / 0.781 / 0.885 |
+| 风 | 0.896 / 0.955 / 0.936 / 0.291 / 0.736 / 0.845 | 0.900 / 0.954 / 0.941 / 0.284 / 0.775 / 0.897 | 0.858 / 0.943 / 0.905 / 0.338 / 0.648 / 0.828 |
+| 大 | 0.942 / 0.980 / 0.960 / 0.173 / 0.809 / 0.905 | 0.949 / 0.974 / 0.973 / 0.151 / 0.814 / 0.907 | 0.904 / 0.972 / 0.928 / 0.252 / 0.721 / 0.886 |
+
+- Judged by the arm, three automatic rounds raise the arm's IoU from 0.841 to 0.907 and the agent's to 0.912; judged
+  by replay, the same correction on the same rows reaches 0.866 on the arm. The best replay-judged plan of the previous
+  rows reached 0.839, so the slow step through bends and the arm-judged rounds together add 0.073 IoU, mostly recall
+  (0.875 → 0.948).
+- Arm-judged records fit the arm, not the ideal replay: their replay IoU falls (0.885 in round 0, 0.875 and 0.870 in
+  round 3) while the arm's rises above it (arm − replay +0.031 and +0.042). The records widen the strokes and shift
+  them outwards to make up for the arm's lag, which overshoots without it. They are specific to the simulated servo.
+- The agent's round 1 (gain 0.8 and the hidden 横 heads) reaches 0.896, where the automatic correction takes two rounds
+  (0.899); after three rounds the agent is ahead by 0.005 IoU, with higher recall, the lowest width error and the
+  highest head and tail disc IoU (0.825 / 0.893 against 0.803 / 0.872). Its plans have about 90 more rows (the
+  reverse moves and presses of the hidden heads).
+- On the arm the hidden 横 head first leaves a blob before the start and below it (round 1, head disc IoU of the five
+  heads 0.54–0.79); a 0.5 mm head cut on four of them (风 2 kept its head) brought the five to 0.61–0.81 in round 2 and
+  0.67–0.82 in round 3 (exposed heads under the automatic correction: 0.53–0.90; round 0: 0.45–0.68). The effect of
+  the kinds alone is not separated: no plan ran outside the recorded rounds.
+- The station offset at a hook tip and the tail disc disagree on the arm: following the table there lowers the tail
+  disc IoU of 我 3, 我 5 and 风 2 under the automatic correction (0.76 / 0.84 / 0.78 in round 0 → 0.55 / 0.61 / 0.69 in
+  round 3) and did the same for the agent in round 2 (0.49 / 0.41 / 0.48); the agent's round-3 offsets of 0 at those
+  tips gave 0.73 / 0.85 / 0.88. The probe measures the ink across the tapering hook near the tip, the disc the tip.
+- Left in every run: the outer foot of the hooks (永 横折钩, 我 竖钩 and 斜钩, 风 横斜钩) and the outer corner of 心's 卧钩 stay
+  missing, with excess outside the hook corners (ISSUE-053); 永's 横撇 cuts its outer corner on the arm. Bend recall is
+  0.986–0.997 in every arm-judged round.
+- Tracking: tip error 2.41–2.50 mm mean (1.55–1.61 mm pressed), at most 6.1 mm; no unconverged IK step, contact or
+  limit violation in the 54 episodes of this section.
+
 ## Reproduction
 
 From the repository root (worktree: add `PYTHONPATH=<worktree>`):
@@ -3195,3 +3332,54 @@ S="--brush configs/brush_dragged.json --contact-path --reverse-length 1 --return
 MUJOCO_GL=egl .venv/bin/python scripts/refine_glyphs.py arm --chars 永我心天风大 --fonts makemeahanzi --round 0 $S \
     --bend-spacing 0.001 --bend-window 0.006 --name realism_lag_S1w6_r0 --out-dir runs/realism/brush/S1w6
 ```
+
+Rounds judged by the arm (`P=runs/realism/brush_rounds`, `G=data/generated/ur3/brush_refine`; worktree code through
+`PYTHONPATH`; `$P/scripts/settings.sh` sets the rows `S` and `LAG`, `CHARS` and `FONT`; `run_locked.sh <code root>
+<log> <refine_glyphs.py arguments>` runs one arm invocation from the code root inside the shared GPU lock
+`runs/realism/gpu.lock` after 12,900 MiB are free):
+
+```bash
+source $P/scripts/settings.sh
+.venv/bin/python scripts/refine_glyphs.py auto --chars $CHARS --fonts $FONT --rounds 3 $S \
+    --out-dir $P/identity/auto_default
+.venv/bin/python scripts/refine_glyphs.py prepare --chars $CHARS --fonts $FONT --round 0 $S \
+    --out-dir $P/identity/agent_default
+.venv/bin/python runs/brush_refine/phase7/scripts/write_agent_record.py \
+    runs/brush_refine/phase7/agent_specs/round1.json $P/identity/agent_default
+.venv/bin/python scripts/refine_glyphs.py next --chars $CHARS --fonts $FONT --round 0 $S \
+    --out-dir $P/identity/agent_default
+.venv/bin/python $P/scripts/compare_default.py $P/identity/auto_default \
+    runs/brush_refine/phase7/auto_dragged_path_moves_7cm > $P/identity/compare_auto_default.txt
+.venv/bin/python $P/scripts/compare_default.py $P/identity/agent_default \
+    runs/brush_refine/phase7/agent_dragged_path_moves_7cm > $P/identity/compare_agent_default.txt
+bash $P/scripts/run_locked.sh $PWD $P/logs/identity_arm_auto_default_r3.log arm --chars $CHARS --fonts $FONT \
+    --round 3 $S --name p8_identity_auto_default_r3 --out-dir $P/identity/auto_default
+.venv/bin/python runs/brush_model_eval/phase6/scripts/compare_canonical.py \
+    $G/auto_dragged_path_moves_7cm_r3.canonical.h5 $G/p8_identity_auto_default_r3.canonical.h5
+bash $P/scripts/run_locked.sh $PWD $P/logs/auto_arm.log auto --ink arm --chars $CHARS --fonts $FONT --rounds 3 \
+    $S $LAG --name p8_auto_arm --out-dir $P/auto_arm
+.venv/bin/python scripts/refine_glyphs.py auto --chars $CHARS --fonts $FONT --rounds 3 $S $LAG --out-dir $P/auto_replay
+bash $P/scripts/run_locked.sh $PWD $P/logs/auto_replay_arm_r3.log arm --chars $CHARS --fonts $FONT --round 3 \
+    $S $LAG --name p8_auto_replay_r3 --out-dir $P/auto_replay
+bash $P/scripts/run_locked.sh $PWD $P/logs/agent_arm_r0.log prepare --ink arm --chars $CHARS --fonts $FONT \
+    --round 0 $S $LAG --name p8_agent_arm_r0 --out-dir $P/agent_arm
+.venv/bin/python $P/scripts/show_round.py $P/agent_arm 0
+.venv/bin/python $P/scripts/agent_round.py $P/agent_decisions/round1.json $P/agent_arm $P/agent_specs/round1.json
+.venv/bin/python $P/scripts/write_agent_record.py $P/agent_specs/round1.json $P/agent_arm
+bash $P/scripts/run_locked.sh $PWD $P/logs/agent_arm_r1.log next --ink arm --chars $CHARS --fonts $FONT \
+    --round 0 $S $LAG --name p8_agent_arm_r1 --out-dir $P/agent_arm
+.venv/bin/python $P/scripts/measure_rounds.py $P/measures_rounds.json \
+    prev_r0=$G/agent_dragged_path_moves_7cm_r0.canonical.h5 \
+    prev_auto_r3=$G/auto_dragged_path_moves_7cm_r3.canonical.h5 \
+    prev_agent_r3=$G/agent_dragged_path_moves_7cm_r3.canonical.h5 slow_r0=$G/realism_lag_S1w6_r0.canonical.h5 \
+    auto_arm=$G/p8_auto_arm.canonical.h5 agent_arm_r0=$G/p8_agent_arm_r0.canonical.h5 \
+    agent_arm_r1=$G/p8_agent_arm_r1.canonical.h5 agent_arm_r2=$G/p8_agent_arm_r2.canonical.h5 \
+    agent_arm_r3=$G/p8_agent_arm_r3.canonical.h5 auto_replay_r3=$G/p8_auto_replay_r3.canonical.h5
+.venv/bin/python $P/scripts/tables_rounds.py $P/measures_rounds.json > $P/tables_rounds.md
+.venv/bin/python $P/scripts/compare_order.py > $P/identity/order_independence.txt
+```
+
+The identity agent rounds 2 and 3 repeat the record and `next` steps with `round2.json` / `--round 1` and
+`round3.json` / `--round 2`; the agent rounds judged by the arm repeat `show_round.py` (the previous round), reading the
+overlays, the decisions file, `agent_round.py`, `write_agent_record.py` and `next --ink arm` with `--round 1` /
+`p8_agent_arm_r2` and `--round 2` / `p8_agent_arm_r3`.
