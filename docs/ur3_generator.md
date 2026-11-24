@@ -32,12 +32,14 @@ The arm and gripper ids (`ArmIndex`) and `gripper_pen_ctrl` are those of the arm
   width). `render(data, camera)` returns (H, W, 3) uint8 with row 0 at the top of the image.
   `upload_texture(texture_id)` copies one texture of `model.tex_data` to every camera's context. `close()` releases
   the OpenGL contexts.
-- `InkModel` (`ink_model.py`): the ink interface, `reset()` and `update(tip_world, tip_yaw)` return an `InkChange`
-  (`kinematics`: geom poses changed; `texture_id`: a texture changed), `count()`, `coverage(pressed_targets_xy)`,
-  `record()` → `InkRecord`. `tip_yaw` is the tool's yaw about world z (rad): the angle of the tip site's y axis in
-  world xy, the convention of `PenIK.pen_down_quat` and `CanvasConfig.pen_yaw`. Implementations: `InkPool` (pen,
-  ignores the yaw), `BrushInk` (brush, `docs/ur3_brush.md`) and `PencilInk` (pencil, ignores the yaw,
-  `docs/ur3_pencil.md`).
+- `InkModel` (`ink_model.py`): the ink interface, `reset()` and `update(tip_world, tip_yaw, tip_lean,
+  tip_lean_azimuth)` return an `InkChange` (`kinematics`: geom poses changed; `texture_id`: a texture changed),
+  `count()`, `coverage(pressed_targets_xy)`, `record()` → `InkRecord`. `tip_yaw` is the tool's yaw about world z
+  (rad): the angle of the tip site's y axis in world xy, the convention of `PenIK.pen_down_quat` and
+  `CanvasConfig.pen_yaw` (for a leaned tool the twist of `ToolOrientation`); `tip_lean` and `tip_lean_azimuth` (rad,
+  default 0: the vertical tool) are the lean of `ToolOrientation` (`docs/ur3_kinematics.md` → Tool orientation).
+  Implementations: `InkPool` (pen, ignores the yaw and the lean), `BrushInk` (brush, `docs/ur3_brush.md`) and
+  `PencilInk` (pencil, ignores the yaw and the lean, `docs/ur3_pencil.md`).
 - `InkPool(model, geom_ids, canvas, frame)`: owns the ink count, the dot positions and the pool geoms' `geom_pos` and
   alpha. `update(tip_world, tip_yaw)` places one dot when the tip lies below paper top + s × 15 mm (world z
   0.758 m; BURGER: dot thickness 3 mm + touch tolerance 12 mm above the canvas top): geom `ink_<count>` moves to (tip
@@ -50,26 +52,30 @@ The arm and gripper ids (`ArmIndex`) and `gripper_pen_ctrl` are those of the arm
     the pen closure (`left_main_joint` = `gripper_pen_ctrl` = 0.861731, the coupled finger joints from the model's
     joint equalities); servo controls equal to these joints; the command queue holds `command_delay` copies of
     `q_right`; `InkModel.reset`; `mj_forward`; `upload_texture` when the reset changed a texture.
-  - `step(q_target_right)`: the command joins the end of the queue and the queue's oldest entry becomes the right
-    arm's six servo controls (with `command_delay` 0, the command itself); `substeps` × `mj_step`, `mj_forward`
-    (sites, cameras and contacts of the post-step state), `InkModel.update` with the post-step tool tip and
-    `tool_yaw()`, then `mj_kinematics` when the change has `kinematics` set and `CameraRenderer.upload_texture` when
-    it has a `texture_id`, so the next observation shows the ink.
+  - `step(q_target_right, leaned=False)`: the command joins the end of the queue and the queue's oldest entry becomes
+    the right arm's six servo controls (with `command_delay` 0, the command itself); `substeps` × `mj_step`,
+    `mj_forward` (sites, cameras and contacts of the post-step state), `InkModel.update` with the post-step tool tip
+    and, with `leaned` False, `tool_yaw()` and lean 0 (the vertical-tool reading), with `leaned` True the twist, lean
+    and azimuth of `tool_orientation()`; then `mj_kinematics` when the change has `kinematics` set and
+    `CameraRenderer.upload_texture` when it has a `texture_id`, so the next observation shows the ink.
   - `tool_yaw()`: the tip site's yaw in the current state, atan2 of the world y and x components of its y axis, in
     (−π, π].
+  - `tool_orientation()`: `ToolOrientation.from_rotation` of the tip site in the current state (twist, lean, lean
+    azimuth).
   - `observe()` → `StepObservation`: `cam_high` and `right/wrist_cam` images, the right pinch site position and
     quaternion (wxyz), the pen-tip site position, the 14-D joint state and the ink count.
   - `command(q_target_right)` → (14,): the joint targets and gripper commands `step` receives (as commanded, before
     the delay).
   - `arm_contacts()`: contacts of the right arm's 17 collision geoms with `table_top` or the left arm's collision
     geoms in the post-step state.
-- `EpisodeRunner(env, ik, monitor, canvas, frame, ink)`: `run(sequence, index, yaw_offset)` → (`canonical.Episode`,
-  `EpisodeMetrics`), `yaw_offset` (T,) rad the tool yaw of each step relative to `pen_yaw` (zeros in
-  `scripts/generate_ur3.py` and `scripts/check_brush.py`; `BrushPlan.yaw` in the glyph episodes): one segment of all
-  T targets. `segments(capacity)` → a `SegmentRunner` on the same environment, IK, monitor and ink.
+- `EpisodeRunner(env, ik, monitor, canvas, frame, ink)`: `run(sequence, index, yaw_offset, lean=None,
+  lean_azimuth=None)` → (`canonical.Episode`, `EpisodeMetrics`), `yaw_offset` (T,) rad the tool yaw of each step
+  relative to `pen_yaw` (zeros in `scripts/generate_ur3.py` and `scripts/check_brush.py`; `BrushPlan.yaw` in the
+  glyph episodes), `lean` and `lean_azimuth` (T,) rad the tool's lean and its azimuth per step (zeros when None; a
+  constant through `write_glyphs.py --lean-deg`): one segment of all T targets. `segments(capacity)` → a `SegmentRunner` on the same environment, IK, monitor and ink.
 - `SegmentRunner(env, ik, monitor, canvas, frame, ink, capacity)` (`episode_runner.py`): the same episode run in
-  segments, so a caller can look at the scene between them. `run(targets, yaw_offset)` executes the next segment's
-  targets ((n, 3), BURGER painter frame) on the state the previous one left (the first segment resets the
+  segments, so a caller can look at the scene between them. `run(targets, yaw_offset, lean=None, lean_azimuth=None)`
+  executes the next segment's targets ((n, 3), BURGER painter frame) on the state the previous one left (the first segment resets the
   environment at the IK solution of its first target); `rows()`; `finish(source, index)` → (`canonical.Episode`,
   `EpisodeMetrics`) of all rows. It owns the IK warm start and the episode record, whose buffers hold `capacity`
   rows and double when full. A pencil sketch of 774 rows (image_copy_v2 rocket, loop defaults) run by the
@@ -108,12 +114,17 @@ divided by its upper control limit 0.931244. The lookup's `left_main_joint` colu
 
 ### Episode flow
 
-`EpisodeRunner.run(sequence, index, yaw_offset)` for a sequence of T targets in BURGER's painter frame and T yaw
-offsets:
+`EpisodeRunner.run(sequence, index, yaw_offset, lean, lean_azimuth)` for a sequence of T targets in BURGER's painter
+frame, T yaw offsets and T leans and lean azimuths (zeros by default):
 
 1. `CanvasMap.to_ur3` → UR3 painter frame (`arrays/waypoints_painter`) → `PainterFrame.to_world`
-   (`arrays/targets_world`). The orientation target of step t is `pen_down_quat(ψ + yaw_offset[t])`, ψ = `pen_yaw` =
-   90°: the tool vertical, turned about its own axis by the offset.
+   (`arrays/targets_world`). The orientation target of step t is `ToolOrientation(ψ + yaw_offset[t], lean[t],
+   lean_azimuth[t]).quat()`, ψ = `pen_yaw` = 90°: the tool turned about its own axis by the offset and its top leaned
+   by lean[t] towards the painter-xy azimuth lean_azimuth[t]; with lean 0 it is `pen_down_quat(ψ + yaw_offset[t])`,
+   the vertical tool. An episode with a non-zero lean on a row is leaned from the first segment with one: the
+   environment gives the ink the simulated lean (`step(q, leaned=True)`), and the episode gets `arrays/lean_planned`,
+   `lean_azimuth_planned` (the commanded rows), `lean` and `lean_azimuth` (as given to the ink after each step,
+   `docs/ur3_brush.md` → Episode outputs); an episode without a lean is run and recorded as before the lean existed.
 2. `PenIK.solve_from_seeds(targets_world[0], quat of step 0)`; `reset` at its q. The warm start begins at this
    solution.
 3. For t = 0 … T − 1, in the order of BURGER's LIBERO backend: `observe()` is row t (the state before step t);
@@ -326,7 +337,8 @@ InkRecord(dots_xyz, press_depth, bristle_dir, footprint_radius, paper_mask, yaw,
           paper_tone)  # None where the tool has no such data
 class InkModel(Protocol):
     def reset(self) -> InkChange: ...
-    def update(self, tip_world: np.ndarray, tip_yaw: float) -> InkChange: ...  # post-step tip (3,) m, yaw rad
+    def update(self, tip_world: np.ndarray, tip_yaw: float, tip_lean: float = 0.0,
+               tip_lean_azimuth: float = 0.0) -> InkChange: ...  # post-step tip (3,) m, yaw, lean, azimuth rad
     def count(self) -> int: ...
     def coverage(self, pressed_targets_xy: np.ndarray) -> float: ...
     def record(self) -> InkRecord: ...
@@ -341,9 +353,11 @@ class UR3DrawingEnv:
     def __init__(self, scene: DrawingScene, renderer: CameraRenderer, ink: InkModel, substeps: int,
                  left_home: np.ndarray, command_delay: int) -> None: ...  # control steps, >= 0
     def reset(self, q_right: np.ndarray) -> None: ...
-    def step(self, q_target_right: np.ndarray) -> None: ...  # setpoint: the command of command_delay steps before
+    def step(self, q_target_right: np.ndarray, leaned: bool = False) -> None: ...  # setpoint: the command of
+                                                                                 # command_delay steps before
     def command(self, q_target_right: np.ndarray) -> np.ndarray: ...  # (14,), as commanded
     def tool_yaw(self) -> float: ...  # rad, (-pi, pi], tip site y axis in world xy
+    def tool_orientation(self) -> ToolOrientation: ...  # twist, lean, lean azimuth of the tip site
     def observe(self) -> StepObservation: ...
     def arm_contacts(self) -> int: ...
 
@@ -354,13 +368,15 @@ EpisodeMetrics(tip_error_mean, tip_error_p95, tip_error_max, tip_error_pen_down_
 class EpisodeRunner:
     def __init__(self, env: UR3DrawingEnv, ik: PenIK, monitor: LimitMonitor, canvas: CanvasConfig,
                  frame: PainterFrame, ink: InkModel) -> None: ...
-    def run(self, sequence: TargetSequence, index: int,
-            yaw_offset: np.ndarray) -> tuple[canonical.Episode, EpisodeMetrics]: ...  # (T,) rad from pen_yaw
+    def run(self, sequence: TargetSequence, index: int, yaw_offset: np.ndarray, lean: np.ndarray | None = None,
+            lean_azimuth: np.ndarray | None = None) -> tuple[canonical.Episode, EpisodeMetrics]: ...
+            # (T,) rad: yaw from pen_yaw, lean from vertical, lean azimuth (zeros when None)
     def segments(self, capacity: int) -> SegmentRunner: ...
 class SegmentRunner:
     def __init__(self, env: UR3DrawingEnv, ik: PenIK, monitor: LimitMonitor, canvas: CanvasConfig,
                  frame: PainterFrame, ink: InkModel, capacity: int) -> None: ...
-    def run(self, targets: np.ndarray, yaw_offset: np.ndarray) -> None: ...  # (n, 3) BURGER frame, (n,) rad
+    def run(self, targets: np.ndarray, yaw_offset: np.ndarray, lean: np.ndarray | None = None,
+            lean_azimuth: np.ndarray | None = None) -> None: ...  # (n, 3) BURGER frame, (n,) rad each
     def rows(self) -> int: ...
     def finish(self, source: TargetSource, index: int) -> tuple[canonical.Episode, EpisodeMetrics]: ...
 

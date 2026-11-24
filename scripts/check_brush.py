@@ -530,9 +530,10 @@ class TimedInk:
     def reset(self) -> InkChange:
         return self._inner.reset()
 
-    def update(self, tip_world: np.ndarray, tip_yaw: float) -> InkChange:
+    def update(self, tip_world: np.ndarray, tip_yaw: float, tip_lean: float = 0.0,
+               tip_lean_azimuth: float = 0.0) -> InkChange:
         t0 = time.perf_counter()
-        change = self._inner.update(tip_world, tip_yaw)
+        change = self._inner.update(tip_world, tip_yaw, tip_lean, tip_lean_azimuth)
         self.update_s += time.perf_counter() - t0
         return change
 
