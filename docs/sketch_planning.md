@@ -203,6 +203,8 @@ Files: `ur3_draw/sketch_planning/tone_goal.py` (`ToneGoalSettings`, `ToneGoal`),
       largest deficit are kept and the loop ends. There is no per-step cap: with caps of 2 × (remaining budget /
       steps left), spacings below 1.2 mm were widened up to 9× (experiments), and with half the steps gated to target
       detail flat dark areas stayed unfilled.
+   e. stop rule (`min_gain`, off at the default 0, → Camera-fed loop → Stop rule): the pixels a group hatched whose
+      deficit that group lowered by less than `min_gain` take no lines in later steps.
 5. Backdrop (`BackdropHatching`, after the steps, not compared with the goal): the outline of the subject's parts at
    least 3 mm wide (opened with a 3 mm disk; components of at least 1 % of the image) simplified into straight
    edges (0.8 mm tolerance, edges ≥ 2.5 mm); outside each edge, lines parallel to it at offsets 0.6 mm, then gaps
@@ -242,6 +244,7 @@ The plan is deterministic (two plans of each test target are equal). Planning ta
 | `glide` | entry and exit 1 mm, strokes extended 1 mm, hop height 0.25 × hop length in [1, 3] mm, z at most 1 mm per row, yaw following the base (`base_offset` −0.11235 m); contours 1 mm per row, held 6 rows where they land and on vertices turning by at least 0.5 rad (→ Contour corners) |
 | pencil holder | 4,000 N/m (`configs/pencil.json`, → Holder stiffness) |
 | `grades`, `layer_tables`, `sharpen_radius` | () (one pencil, today's layer calibration), `configs/pencil_layers.json`, 0 (no sharpening) (→ Grades, tip wear and stations) |
+| `min_gain` | 0 (no stop rule; → Camera-fed loop → Stop rule) |
 | zones, gaps | those of `SketchSettings.default()` |
 
 ### Subject sketch
@@ -514,7 +517,7 @@ the ideal replay of those rows. Each reading is kept with the rig's ink sampled 
 Arm copy of still_life_012 at the defaults before Contour corners (`--run sketch_camera --name still_012_camera_v2`,
 `runs/sketch/camera_loop/arm_still_012_camera_v2/`), against the replay-fed arm copy (→ Holder stiffness, 4,000 N/m):
 
-| Feedback | Strokes | Rows (survey moves) | Images | Arm mean darkness (ideal replay of its rows) | Arm dark r against the goal | Wall / peak GPU / peak RSS |
+| Feedback | Strokes | Rows (survey moves) | Images | Arm mean darkness (ideal replay of its rows) | Arm dark r | Wall / peak GPU / peak RSS |
 |---|---|---|---|---|---|---|
 | replay | 328 | 3,936 | — | 0.0329 (0.0389) | 0.776 | — |
 | camera | 486 | 9,600 (4,276) | 18 | 0.0362 (0.0428) | 0.678 | 30 s / 722 MiB / 4.8 GiB |
@@ -528,6 +531,110 @@ averages lines with their gaps. That blur alone accounts for few of the extra st
 0.35 / 0.65 mm plans 336 / 345 strokes against 328 (`runs/sketch/camera_loop/blur_replay.py`). The camera-fed loop
 draws darker than the replay-fed arm copy, making up for the arm drawing lighter than its plan, but after the fifth of
 16 readings each group raises the mean reading by only about 0.0001 while the planner keeps adding lines (ISSUE-054).
+Those groups hatch the darkest areas, where the ink under their lines is already near the goal (median 0.34–0.43
+against a goal of 0.42–0.44) and the camera reads it 0.01–0.09 lighter (0.29–0.40); each group adds at most 0.012 of
+ink there (median under its lines; steps 4–14, `runs/realism/loop/recorded_regions.py`, which feeds today's planner
+the stored readings and re-plans 484 strokes against the copy's 486). Dark r here and below is `DarkDetail`'s
+dark-interior r of the arm's tone against the target, the blurred r `BlurredTone`'s at 2 mm, both as `episodes.jsonl`
+records them.
+
+#### Stop rule
+
+`LoopSettings.min_gain` (`write_sketches.py --min-gain`, darkness; 0, the default, turns it off) stops the lines of an
+area whose last group barely changed the reading there (`loop_planner.py` step 1f):
+
+1. After a group of step s, the area it hatched: the pixels of step s's region within half the step's spacing of the
+   group's lines (`LayerCount.counts`, the strip a line represents in a uniform hatch).
+2. At the next reading, the gain `ForceRegions.gain(step, goal, before, after, px_per_m)` = S(after) − S(before), S
+   the guided filter of the step's comparison at step s's scale: how much the group lowered step s's deficit.
+3. The hatched pixels whose gain is below `min_gain` are stalled. `ForceRegions.regions(..., stalled)` removes the
+   stalled pixels from the thresholded region of every later step before its opening, which removes the slivers they
+   leave (the closing at scale / 4 may fill a stalled hole narrower than about scale / 2); the grade choice reads the
+   same region. The stalled mask belongs to one `LoopPlanner.plan`.
+
+The rule judges only where the group drew: the late groups of the camera-fed copy hatch 33–77 % of their region (the
+rest are pieces where no line fits), and the gain on the rest is about 0 (median ≤ 0.0006 at steps 5–14), so a rule
+over the whole region would stall areas no line has reached.
+
+The first value, 0.01, comes from the stored readings of the camera-fed copy above (sensor off): per step, the gain
+over the area the group hatched, from today's planner fed those readings (`runs/realism/loop/recorded_hatched.py`).
+The sensor-on rows are the readings of the sensor-on copy below at `min_gain` 0, read the same way:
+
+| Readings | Steps | Region hatched | Gain p10 / p50 / p90 | Hatched pixels below 0.01 / 0.02 | Mean gain, camera / ink |
+|---|---|---|---|---|---|
+| sensor off | 0–3 | 95–99 % | 0.035–0.049 / 0.061–0.103 / 0.080–0.126 | 0–1 % / 1–4 % | 0.059–0.095 / 0.059–0.096 |
+| sensor off | 4–14 | 33–77 % | 0.000–0.005 / 0.002–0.009 / 0.006–0.018 | 61–100 % / 97–100 % | 0.002–0.010 / 0.003–0.011 |
+| sensor on | 0–3 | 95–99 % | 0.028–0.045 / 0.064–0.095 / 0.084–0.120 | 0–3 % / 3–6 % | 0.061–0.089 / 0.060–0.094 |
+| sensor on | 4–14 | 39–77 % | −0.017–0.001 / 0.002–0.021 / 0.021–0.047 | 25–62 % / 47–87 % | 0.006–0.019 / 0.005–0.016 |
+
+Steps 0–3 take the drawing from paper to the goal's dark tones; at 0.01 they keep at least 99 % of their hatched
+pixels (sensor off), and every later group's median lies below it. 0.02 is measured beside it.
+
+With the sensor the gain carries two errors. Noise: where no group drew (more than 2 mm from the step's region), the
+gain's 5th–95th percentiles are ±0.005–0.007 at the scales of 3–2 mm, ±0.010 at 1.4 mm and ±0.018 at 0.67 mm
+(`group_gain.py`). Selection: a region is chosen where the reading before the group was light, partly by that
+reading's noise, and the next reading's noise is independent, so the camera's gain over a late area exceeds the
+ink's (steps 11–14: 0.016–0.019 against 0.007–0.009). One late group therefore stalls 25–62 % of its hatched pixels
+with the sensor against 61–100 % without; an area hatched again by later groups still stalls.
+
+The sensor also leaves a positive offset in the reading: `ArmCameraSource.drawn` clips after the 0.25 mm sampling
+blur, which leaves pixel noise of about 0.03 (blank paper after the contours: 53 % of its pixels read 0, the 90th /
+99th percentiles 0.035 / 0.067), so blank paper reads 0.011 on average and the camera's mean exceeds the ink's by
+0.008–0.010 at every reading.
+
+Replay-fed plans (`write_sketches.py --replay-only [--min-gain G]`, `runs/realism/loop/replay_*`, table
+`table_replay.py`; steps = strokes − contours − backdrop, darkest-area layers as → Subject sketch):
+
+| Target | `min_gain` | Strokes (steps) | Rows | Darkest-area layers, mean / max | Replay dark r |
+|---|---|---|---|---|---|
+| still_life_012 | 0 | 330 (197) | 4,288 | 4.02 / 5 | 0.704 |
+| | 0.005 | 330 (197) | 4,288 | 4.02 / 5 | 0.704 |
+| | 0.01 | 328 (195) | 4,270 | 4.02 / 5 | 0.704 |
+| | 0.02 | 322 (189) | 4,246 | 4.02 / 5 | 0.703 |
+| camera (`image_copy_v2`) | 0 | 713 (485) | 11,322 | 4.07 / 6 | 0.454 |
+| | 0.005 | 713 (485) | 11,320 | 4.07 / 6 | 0.454 |
+| | 0.01 | 703 (475) | 11,258 | 4.04 / 5 | 0.442 |
+| | 0.02 | 681 (453) | 11,069 | 4.03 / 5 | 0.432 |
+| gemini_capsule (`museum_v2`) | 0 | 381 (202) | 5,071 | 3.60 / 6 | −0.030 |
+| | 0.01 | 373 (194) | 4,994 | 3.43 / 7 | −0.037 |
+
+At 0.01 the rule takes 2, 10 and 8 strokes from the replay-fed plans. With `min_gain` 0 the plans are those before
+the rule: the replay of still_life_012 at the defaults equals `runs/sketch/corners/replay_new_default` (PNG
+byte-identical, every field of `episodes.jsonl` but the wall times equal), and the plan snapshots of still_life_012,
+camera and gemini_capsule (level, optimised and loop rows) equal those of the code before
+(`plan_snapshot.py`, `runs/realism/loop/snapshot/`).
+
+Arm copies with the sensor (`MUJOCO_GL=egl write_sketches.py --target-set <set> --targets <target> --run realism_loop
+--name <name>`, camera-fed with `--feedback camera --sensor on [--min-gain G]`; episodes
+`data/generated/ur3/realism_loop/`, observations `runs/realism/loop/arm_*`, table `table_arm.py`, figure
+`compare.png` from `figures.py`: target, replay-fed, camera-fed at 0 and 0.01):
+
+| Target | Feedback, `min_gain` | Strokes (steps) | Rows (survey moves) | Images | Darkest-area layers | Arm mean darkness (ideal replay of its rows) | Arm dark r | Arm blurred r | Wall |
+|---|---|---|---|---|---|---|---|---|---|
+| still_life_012 | replay | 330 (197) | 4,288 | — | 4.02 / 5 | 0.0332 (0.0389) | 0.786 | 0.220 | 20 s |
+| | camera, 0 | 555 (422) | 10,482 (4,280) | 18 | 5.32 / 11 | 0.0371 (0.0440) | 0.626 | 0.220 | 37 s |
+| | camera, 0.01 | 440 (307) | 9,544 (4,291) | 18 | 4.88 / 8 | 0.0362 (0.0426) | 0.705 | 0.220 | 35 s |
+| | camera, 0.02 | 432 (299) | 8,960 (3,817) | 16 | 4.92 / 7 | 0.0359 (0.0424) | 0.696 | 0.222 | 34 s |
+| gemini_capsule | replay | 381 (202) | 5,071 | — | 3.60 / 6 | 0.0417 (0.0494) | −0.088 | −0.238 | 22 s |
+| | camera, 0 | 638 (459) | 11,482 (4,275) | 18 | 6.36 / 15 | 0.0477 (0.0566) | −0.109 | −0.250 | 39 s |
+| | camera, 0.01 | 421 (242) | 9,815 (4,280) | 18 | 4.17 / 7 | 0.0447 (0.0531) | −0.072 | −0.241 | 35 s |
+| | camera, 0.02 | 400 (221) | 9,651 (4,290) | 18 | 3.84 / 5 | 0.0442 (0.0526) | −0.073 | −0.238 | 34 s |
+
+- The rule at 0.01 removes 115 of the 225 strokes the camera-fed still_life_012 adds to the replay-fed copy and 217
+  of 257 on gemini_capsule; the darkest areas take 4.88 / 8 and 4.17 / 7 layers instead of 5.32 / 11 and 6.36 / 15
+  (replay-fed 4.02 / 5 and 3.60 / 6), and the arm's dark r rises from 0.626 to 0.705 and from −0.109 to −0.072
+  (replay-fed 0.786 and −0.088). 0.02 removes 8 and 21 strokes more. Rows fall less: the survey moves (about 240 rows
+  per image) stay; with 0.02 two steps of still_life_012 had no lines, so no image.
+- The camera-fed copies still draw darker than the replay-fed ones (mean 0.0362 and 0.0447 against 0.0332 and
+  0.0417).
+- With the sensor and `min_gain` 0, still_life_012 takes 555 strokes against 486 without it (copy above, earlier
+  contour rows): the regions of steps 5–14 cover 0.8–1.5 % of the image against 0.6–1.1 %.
+- Camera against ink at each reading (about the same in every run of a target): still_life_012 MAE 0.016–0.019, r 0.54
+  after the contours and 0.94 at the end, dark bias −0.23 … −0.06; gemini_capsule MAE 0.020–0.023, r 0.66 → 0.91,
+  dark bias −0.27 … −0.09.
+- Tip error over pressed rows 1.37–1.62 mm (mean) in every run; no IK non-convergence or contacts. Peak GPU memory
+  486 MiB (replay-fed) and 722 MiB (camera-fed), peak RSS 3.0–3.3 and 4.8–5.8 GiB; wall times are whole runs on an
+  otherwise idle RTX 5090.
 
 ### Holder stiffness
 
@@ -677,8 +784,8 @@ rule-based and optimised strokes at 300 and 450 strokes the records of `docs/ske
 ### `scripts/write_sketches.py`
 
 `--planner loop` (the default) runs `LoopPlanner` with `LoopSettings.default()` and `--steps`, `--spacing-max`,
-`--spacing-min`, `--edge-epsilon`, `--max-strokes` (its default 4,000 when not given) and the row spacing
-`--spacing`; `--optimize on` needs `--planner level`. The options below are those of `--planner level`. Both log the
+`--spacing-min`, `--edge-epsilon`, `--max-strokes` (its default 4,000 when not given), the row spacing
+`--spacing` and the stop rule `--min-gain` (0, off, when not given); `--optimize on` needs `--planner level`. The options below are those of `--planner level`. Both log the
 soft IoU at 1 and 2 mm, the missing and excess shares and the dark-interior r and gain with the replay and arm tones.
 
 One run is one planner setting and one pencil; its jobs are the targets of `--target-set` (`--targets` selects names)
@@ -769,4 +876,14 @@ MUJOCO_GL=egl .venv/bin/python scripts/write_sketches.py --run sketch_subject --
 .venv/bin/python runs/sketch/consolidate/depth_at_changes.py data/generated/ur3/sketch_subject/still_012.canonical.h5
 MUJOCO_GL=egl .venv/bin/python scripts/sketch_episode_video.py data/generated/ur3/sketch_subject/still_012.canonical.h5 \
     ep_0 TITLE SUBTITLE OUT.mp4 --every 6 --plain
+# stop rule (Camera-fed loop → Stop rule): gains per group from stored readings, replay-fed and arm copies, figure
+.venv/bin/python runs/realism/loop/recorded_hatched.py \
+    runs/sketch/camera_loop/arm_still_012_camera_v2/000_still_life_012_feedback.npz
+.venv/bin/python scripts/write_sketches.py --replay-only --target-set image_copy_v2 --targets camera --min-gain 0.01 \
+    --obs-dir runs/realism/loop/replay_camera_g0.01
+MUJOCO_GL=egl .venv/bin/python scripts/write_sketches.py --feedback camera --sensor on --min-gain 0.01 \
+    --target-set still_life_v1 --targets still_life_012 --run realism_loop --name still_012_camera_g0.01 \
+    --obs-dir runs/realism/loop/arm_still_012_camera_g0.01
+.venv/bin/python runs/realism/loop/table_arm.py runs/realism/loop/arm_*
+.venv/bin/python runs/realism/loop/figures.py g0.01 still_012 gemini
 ```

@@ -1,4 +1,5 @@
-"""Hatch layers over each target pixel of a loop plan: how many steps put lines over it (an observation of a plan).
+"""Hatch layers over each target pixel of a loop plan: how many steps put lines over it (an observation of a plan;
+the loop planner's stop rule takes the area one group hatched from it, `LoopSettings.min_gain`).
 
 `LayerCount.counts(strokes, spacings, shape, placement)` -> (H, W) int32 on the target grid: for each step s (hatch
 strokes with `layer` = s < len(spacings)), the pixels whose centre lies within half the step's spacing `spacings[s]`
