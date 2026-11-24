@@ -31,11 +31,16 @@ ink on the glyph dark grey, glyph pixels without ink orange (missing), ink outsi
 stroke's own outline as a green line; each stroke's median as a thin red line with a dot at each station; each
 stroke's number (1-based, writing order) in red at the head of its median. A header holds `title` and the legend.
 
-`AutoCorrection(width_gain, offset_gain).adjust(previous, diagnostics)` -> the next round's record (`author` "auto",
-`round` + 1): per stroke and station with a measured target width and width error, width scale s <- s (1 - g_w e / W)
-(e the width error, W the target width); with a measured offset o, normal offset <- normal offset - g_o o; both
-clipped to the bounds of `StrokeAdjustment` and rounded to `DIGITS` decimals. Stations without a measure, the
-extensions and the kinds are kept; a stroke without an adjustment in `previous` starts from the neutral one.
+`AutoCorrection(width_gain, offset_gain, hook_tips).adjust(previous, diagnostics, glyph, placement)` -> the next
+round's record (`author` "auto", `round` + 1): per stroke and station with a measured target width and width error,
+width scale s <- s (1 - g_w e / W) (e the width error, W the target width); with a measured offset o, normal offset <-
+normal offset - g_o o, where g_o is `offset_gain` times `HookTipSettings.offset_factor` at the hook-tip stations of
+`hook_tips` (`draw_metrics/hook_tips.py`, the glyph placed with `placement`) and `offset_gain` elsewhere; both clipped
+to the bounds of `StrokeAdjustment` and rounded to `DIGITS` decimals. Stations without a measure, the extensions and
+the kinds are kept; a stroke without an adjustment in `previous` starts from the neutral one. With `hook_tips` None
+every station has `offset_gain` (the glyph and placement are not read) and the record's note is that of the
+correction before hook tips existed; with hook tips the note also gives their settings and the strokes with a hook
+tip.
 """
 
 from dataclasses import dataclass, replace
@@ -45,6 +50,7 @@ from PIL import Image, ImageDraw, ImageFont
 from scipy.spatial import cKDTree
 
 from draw_metrics.glyph_overlap import GlyphRasterizer
+from draw_metrics.hook_tips import HookTips
 from draw_metrics.stroke_end_overlap import stroke_end_overlap
 from draw_metrics.stroke_width import StrokeWidthProbe
 from glyph_sources.glyph import Glyph
@@ -267,15 +273,22 @@ class GlyphDiagnostics:
 
 
 class AutoCorrection:
-    def __init__(self, width_gain: float, offset_gain: float) -> None:
+    def __init__(self, width_gain: float, offset_gain: float, hook_tips: HookTips | None) -> None:
+        """`hook_tips`: the hook-tip stations and their offset factor, or None (every station corrected alike)."""
         if not 0.0 < width_gain <= 1.0 or not 0.0 < offset_gain <= 1.0:
             raise ValueError(f"gains {width_gain}, {offset_gain}, expected in (0, 1]")
         self.width_gain = width_gain
         self.offset_gain = offset_gain
+        self.hook_tips = hook_tips
 
-    def adjust(self, previous: GlyphAdjustment, diagnostics: tuple[StrokeDiagnostics, ...]) -> GlyphAdjustment:
+    def adjust(self, previous: GlyphAdjustment, diagnostics: tuple[StrokeDiagnostics, ...], glyph: Glyph,
+               placement: GlyphPlacement) -> GlyphAdjustment:
         corrected = {s.stroke: s for s in previous.strokes}
         low, high = WIDTH_SCALE_BOUNDS
+        tips = None if self.hook_tips is None else self.hook_tips.stations(glyph, placement)
+        tip_gain = None if self.hook_tips is None else self.offset_gain * self.hook_tips.settings.offset_factor
+        if tips is not None and len(tips) != len(diagnostics):
+            raise ValueError(f"{len(tips)} strokes with hook-tip stations, {len(diagnostics)} measured")
         for d in diagnostics:
             k = len(d.width_error_mm)
             before = previous.stroke(d.stroke)
@@ -287,12 +300,24 @@ class AutoCorrection:
             width = np.isfinite(d.width_error_mm) & np.isfinite(d.target_width_mm) & (d.target_width_mm > 0.0)
             scale[width] *= 1.0 - self.width_gain * d.width_error_mm[width] / d.target_width_mm[width]
             centre = np.isfinite(d.offset_mm)
-            offset[centre] -= self.offset_gain * d.offset_mm[centre]
+            if tips is None or tip_gain is None:
+                offset[centre] -= self.offset_gain * d.offset_mm[centre]
+            else:
+                if len(tips[d.stroke]) != k:
+                    raise ValueError(f"stroke {d.stroke}: {len(tips[d.stroke])} hook-tip stations, {k} measured")
+                gain = np.where(tips[d.stroke], tip_gain, self.offset_gain)
+                offset[centre] -= gain[centre] * d.offset_mm[centre]
             scale = np.clip(scale, low, high)
             offset = np.clip(offset, -OFFSET_BOUND_MM, OFFSET_BOUND_MM)
             corrected[d.stroke] = replace(start, width_scale=tuple(round(float(v), DIGITS) for v in scale),
                                           normal_offset_mm=tuple(round(float(v), DIGITS) for v in offset))
+        note = f"AutoCorrection(width_gain={self.width_gain}, offset_gain={self.offset_gain}) of round {previous.round}"
+        if tips is not None and self.hook_tips is not None:
+            h = self.hook_tips.settings
+            strokes = [str(k + 1) for k, t in enumerate(tips) if t.any()]
+            note = (f"AutoCorrection(width_gain={self.width_gain}, offset_gain={self.offset_gain}, hook tips: bend "
+                    f"{np.degrees(h.bend_angle):g} deg over {h.bend_window * MM_PER_M:g} mm, offset factor "
+                    f"{h.offset_factor:g}) of round {previous.round}; hook tips at strokes "
+                    f"{', '.join(strokes) if strokes else 'none'}")
         return GlyphAdjustment(font=previous.font, char=previous.char, round=previous.round + 1, author="auto",
-                               strokes=tuple(corrected[i] for i in sorted(corrected)),
-                               note=f"AutoCorrection(width_gain={self.width_gain}, offset_gain={self.offset_gain}) "
-                                    f"of round {previous.round}")
+                               strokes=tuple(corrected[i] for i in sorted(corrected)), note=note)

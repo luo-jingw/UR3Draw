@@ -17,7 +17,12 @@ stroke_adjustment.py`). Round r of a glyph:
 
 Modes:
 - `auto --rounds N`: round 0 with a neutral record (author "auto": the unrefined plan), then rounds 1 ... N, record
-  r + 1 = `AutoCorrection(WIDTH_GAIN, OFFSET_GAIN).adjust(record r, diagnostics of round r)`.
+  r + 1 = `AutoCorrection(WIDTH_GAIN, OFFSET_GAIN, hook tips).adjust(record r, diagnostics of round r, glyph,
+  placement)`. Hook tips (`--hook-tips on|off`, default `HOOK_TIPS` "on", and `--hook-tip-factor F`; mode auto only):
+  with `on` the offset gain at the hook-tip stations (`draw_metrics/hook_tips.py`: the tail station of a stroke whose
+  median turns by at least `HOOK_TIP_ANGLE_DEG` over `HOOK_TIP_WINDOW` of arc on each side between its last two
+  stations) is OFFSET_GAIN times F (default `HOOK_TIP_FACTOR`; 0 keeps their offsets); with `off` every station is
+  corrected alike, the correction before hook tips existed.
 - `prepare --round R`: round R with record R (for R = 0 a neutral record with author "agent" is written first), then
   the template of round R + 1: record R with round R + 1, author "agent" and an empty note, for an agent session to
   edit after reading the overlay and the table.
@@ -42,7 +47,8 @@ arm-lag options `--arm-lag on|off` (default on), `--touch-dwell`, `--landing-dwe
 `--bend-angle-deg`, `--bend-window`, `--bend-spacing` (as `scripts/write_glyphs.py`: by default the slower step
 through bends and `ARM_LAG_TOUCH_DWELL` rows held at the paper top before each touch-down) the `ArmLagSettings`;
 none with `--arm-lag off`.
-Each invocation appends its arguments, the brush, planner and motion records to `<out-dir>/invocations.jsonl`.
+Each invocation appends its arguments, the brush, planner and motion records, the gains and the hook-tip settings (None
+without hook tips) to `<out-dir>/invocations.jsonl`.
 
 Measures per line of `measures.jsonl`: `ink` ("replay" | "arm"); `iou`, `precision`, `recall`; `abs_width_error_mm`,
 the mean |ink width - own outline run| over the counted probe lines of all strokes (`GlyphDiagnostics`);
@@ -77,6 +83,7 @@ from PIL import Image
 from burger_repro.target_sequence import TargetSequence, TargetSource
 from draw_metrics.glyph_diagnostics import AutoCorrection, GlyphDiagnostics, StrokeDiagnostics
 from draw_metrics.glyph_overlap import GlyphOverlap, glyph_overlap
+from draw_metrics.hook_tips import HookTips, HookTipSettings
 from glyph_sources.glyph import Glyph
 from glyph_sources.source_set import GlyphSourceSet
 from ur3_draw.brush_planning.contact_path import ContactPathSettings
@@ -105,6 +112,10 @@ GLYPH_ROOT: Path = REPOSITORY_ROOT / "data/glyph_sources"
 ARM_OUTPUT: Path = REPOSITORY_ROOT / "data/generated/ur3/brush_refine"
 WIDTH_GAIN: float = 0.5
 OFFSET_GAIN: float = 0.5
+HOOK_TIPS: str = "on"  # `--hook-tips` of mode auto when not given
+HOOK_TIP_FACTOR: float = 0.0  # factor of OFFSET_GAIN at hook-tip stations when `--hook-tip-factor` is not given
+HOOK_TIP_ANGLE_DEG: float = 45.0  # least turn of a hook's bend
+HOOK_TIP_WINDOW: float = 0.002  # m of arc on each side of a median point over which its turn is measured
 MODES: tuple[str, str, str, str] = ("auto", "prepare", "next", "arm")
 INKS: tuple[str, str] = ("replay", "arm")
 CAM_HIGH_SIZE: tuple[int, int] = (180, 320)  # as scripts/write_glyphs.py
@@ -181,10 +192,11 @@ class RefinementRun:
         record.save(path)
         return path
 
-    def log_invocation(self, args: argparse.Namespace) -> None:
+    def log_invocation(self, args: argparse.Namespace, hook_tips: HookTipSettings | None) -> None:
         line = dict(args={k: str(v) for k, v in vars(args).items()}, brush=UR3CanonicalOutput.brush_record(self.brush),
                     planner=self.planner.planner_record, motion=self.planner.motion_record,
-                    stations=DEFAULT_STATIONS, width_gain=WIDTH_GAIN, offset_gain=OFFSET_GAIN)
+                    stations=DEFAULT_STATIONS, width_gain=WIDTH_GAIN, offset_gain=OFFSET_GAIN,
+                    hook_tips=None if hook_tips is None else asdict(hook_tips))
         with open(self.out_dir / "invocations.jsonl", "a", encoding="utf-8") as log:
             log.write(json.dumps(line, ensure_ascii=False) + "\n")
 
@@ -382,6 +394,23 @@ def arm_lag_of(args: argparse.Namespace) -> ArmLagSettings | None:
                           bend_spacing=ARM_LAG_SPACING if args.bend_spacing is None else args.bend_spacing)
 
 
+def hook_tips_of(args: argparse.Namespace) -> HookTipSettings | None:
+    """The hook-tip settings of mode auto: with `--hook-tips on` (default `HOOK_TIPS`) bends of at least
+    `HOOK_TIP_ANGLE_DEG` over `HOOK_TIP_WINDOW` and the offset factor `--hook-tip-factor` (default `HOOK_TIP_FACTOR`);
+    None with `--hook-tips off` (which refuses `--hook-tip-factor`) and in the other modes (which refuse both
+    options)."""
+    if args.mode != "auto":
+        if args.hook_tips is not None or args.hook_tip_factor is not None:
+            raise SystemExit("--hook-tips and --hook-tip-factor apply to mode auto only")
+        return None
+    if (HOOK_TIPS if args.hook_tips is None else args.hook_tips) == "off":
+        if args.hook_tip_factor is not None:
+            raise SystemExit("--hook-tips off takes no --hook-tip-factor")
+        return None
+    return HookTipSettings(bend_angle=float(np.radians(HOOK_TIP_ANGLE_DEG)), bend_window=HOOK_TIP_WINDOW,
+                           offset_factor=HOOK_TIP_FACTOR if args.hook_tip_factor is None else args.hook_tip_factor)
+
+
 def template(record: GlyphAdjustment) -> GlyphAdjustment:
     """Record of the next round for an agent session to edit: the values of `record`."""
     return GlyphAdjustment(font=record.font, char=record.char, round=record.round + 1, author="agent",
@@ -416,6 +445,10 @@ def main() -> None:
     parser.add_argument("--bend-window", type=float, help=f"m of arc on each side; default {ARM_LAG_WINDOW}")
     parser.add_argument("--bend-spacing", type=float,
                         help=f"m per row in xy within the window of a bend; default {ARM_LAG_SPACING}")
+    parser.add_argument("--hook-tips", choices=("on", "off"),
+                        help=f"auto: damp the offset correction at hook-tip stations; default {HOOK_TIPS}")
+    parser.add_argument("--hook-tip-factor", type=float,
+                        help=f"auto, --hook-tips on: offset gain factor at hook tips; default {HOOK_TIP_FACTOR}")
     parser.add_argument("--cache-dir", type=Path, help="registration cache root; registers anew without it")
     args = parser.parse_args()
     if (args.mode == "auto") != (args.rounds is not None) or (args.mode != "auto") != (args.round is not None):
@@ -431,10 +464,12 @@ def main() -> None:
     fonts = [f for f in args.fonts.split(",") if f]
     technique = replace(TechniqueSettings.default(), reverse_length=args.reverse_length,
                         return_length=args.return_length, head_factor=args.head_factor)
+    hook_tips = hook_tips_of(args)
+    tips = None if hook_tips is None else HookTips(hook_tips, DEFAULT_STATIONS)
     run = RefinementRun(args.out_dir.resolve(), args.brush, args.planner, technique,
                         ContactPathSettings.default() if args.contact_path else None, arm_lag_of(args), args.size,
                         fonts, args.cache_dir.resolve() if args.cache_dir else None)
-    run.log_invocation(args)
+    run.log_invocation(args, hook_tips)
     if args.mode == "arm":
         arm(run, fonts, args.chars, args.round, args.name)
         return
@@ -450,12 +485,12 @@ def main() -> None:
             if args.mode == "auto":
                 record = GlyphAdjustment.neutral(font, char, 0, "auto", len(glyph.strokes), DEFAULT_STATIONS)
                 run.save_new(record)
-                correction = AutoCorrection(WIDTH_GAIN, OFFSET_GAIN)
+                correction = AutoCorrection(WIDTH_GAIN, OFFSET_GAIN, tips)
                 for r in range(args.rounds + 1):
                     result = judge(glyph, record)
                     print(json.dumps(asdict(result.measures), ensure_ascii=False))
                     if r < args.rounds:
-                        record = correction.adjust(record, result.diagnostics)
+                        record = correction.adjust(record, result.diagnostics, glyph, run.planner.placement(run.size))
                         run.save_new(record)
                 continue
             current = args.round if args.mode == "prepare" else args.round + 1
