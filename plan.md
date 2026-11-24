@@ -175,7 +175,7 @@ specification under `ur3_draw/scene/`; loop deficit history: `ur3_draw/sketch_pl
 
 ## Phase 1
 
-Phase Status: pending
+Phase Status: completed
 
 Round: 1
 

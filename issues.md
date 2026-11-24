@@ -1792,3 +1792,38 @@ group lowered the region's deficit by less than a threshold), compared on the ar
 
 ## Resolution
 
+# ISSUE-055
+
+Status: open
+
+Area: values of the pencil and camera models without a real reference (`docs/real_references.md`)
+
+## Observation
+
+The reference search found no source for: darkness against overlapping layers and the darkest value of any grade;
+a force–darkness curve for 2B or softer on drawing paper; the soft-grade scaling (three sources disagree: × 1.14 /
+1.8 / 2.6 for 2B); the tip-radius growth rate (only its shape); facet width and the effect of turning the pencil; the
+length a sharpener removes; the D435i colour sensor's noise, vignetting and tone curve (the real frames give noise
+and light non-uniformity after JPEG at 640 × 360 only); the size of its lens distortion (≤ 1.5 % in the datasheet,
+"about 1 pixel" from the maintainer).
+
+## Impact
+
+These stay assumptions in the models of Phases 3–5; their values set darkness, wear and the camera reading.
+
+## Evidence
+
+`runs/realism/refs/pencil.md`, `runs/realism/refs/d435i.md`.
+
+## Hypotheses
+
+Measurements on the real rig would settle most of them: swatches of each grade at set forces and layers scanned or
+photographed by the top camera; a long run with the tip photographed; a flat field and a noise series of the paper
+from the real D435i at 1920 × 1080.
+
+## Next Experiment
+
+Ask for those samples; until then keep the values as stated assumptions.
+
+## Resolution
+
