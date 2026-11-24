@@ -650,8 +650,9 @@ replay, against 15 % for the default copy without grades.
 
 `write_sketches.py --feedback camera` feeds the loop planner from the arm (`ArmCameraSource`, → Drawing source): each
 group of rows runs on the arm as a segment of one episode, the arm moves to the survey pose, and `cam_high` at
-1920 × 1080 is read through `PaperView` (`docs/paper_view.md`); the episode written is the one that ran, its replay
-the ideal replay of those rows. Each reading is kept with the rig's ink sampled the same way (`FeedbackReading`,
+1920 × 1080 is read through `PaperView` (`docs/paper_view.md`) and handed to the planner on the target's grid, signed
+by default (`--reading signed|clip`, → Reading); the episode written is the one that ran, its replay the ideal replay
+of those rows. Each reading is kept with the rig's ink sampled the same way (`FeedbackReading`,
 `<index>_<target>_feedback.jsonl` / `.npz`). The backdrop group is handed to the source like the other groups.
 
 Arm copy of still_life_012 at the defaults before Contour corners (`--run sketch_camera --name still_012_camera_v2`,
@@ -698,7 +699,8 @@ over the whole region would stall areas no line has reached.
 
 The first value, 0.01, comes from the stored readings of the camera-fed copy above (sensor off): per step, the gain
 over the area the group hatched, from today's planner fed those readings (`runs/realism/loop/recorded_hatched.py`).
-The sensor-on rows are the readings of the sensor-on copy below at `min_gain` 0, read the same way:
+The sensor-on rows are the readings of the sensor-on copy below at `min_gain` 0, read the same way. The sensor-on
+readings of this section are clipped to [0, 1] (`--reading clip`, → Reading), which reproduces these copies exactly:
 
 | Readings | Steps | Region hatched | Gain p10 / p50 / p90 | Hatched pixels below 0.01 / 0.02 | Mean gain, camera / ink |
 |---|---|---|---|---|---|
@@ -717,10 +719,9 @@ reading's noise, and the next reading's noise is independent, so the camera's ga
 ink's (steps 11–14: 0.016–0.019 against 0.007–0.009). One late group therefore stalls 25–62 % of its hatched pixels
 with the sensor against 61–100 % without; an area hatched again by later groups still stalls.
 
-The sensor also leaves a positive offset in the reading: `ArmCameraSource.drawn` clips after the 0.25 mm sampling
-blur, which leaves pixel noise of about 0.03 (blank paper after the contours: 53 % of its pixels read 0, the 90th /
-99th percentiles 0.035 / 0.067), so blank paper reads 0.011 on average and the camera's mean exceeds the ink's by
-0.008–0.010 at every reading.
+The clipped reading also carries a positive offset: the 0.25 mm sampling blur leaves pixel noise of about 0.03
+(blank paper after the contours: 53 % of its pixels read 0, the 90th / 99th percentiles 0.035 / 0.067), so blank
+paper reads 0.011 on average and the camera's mean exceeds the ink's by 0.008–0.010 at every reading (→ Reading).
 
 Replay-fed plans (`write_sketches.py --replay-only [--min-gain G]`, `runs/realism/loop/replay_*`, table
 `table_replay.py`; steps = strokes − contours − backdrop, darkest-area layers as → Subject sketch):
@@ -745,7 +746,7 @@ camera and gemini_capsule (level, optimised and loop rows) equal those of the co
 (`plan_snapshot.py`, `runs/realism/loop/snapshot/`).
 
 Arm copies with the sensor (`MUJOCO_GL=egl write_sketches.py --target-set <set> --targets <target> --run realism_loop
---name <name>`, camera-fed with `--feedback camera --sensor on [--min-gain G]`; episodes
+--name <name>`, camera-fed with `--feedback camera --sensor on --reading clip [--min-gain G]`; episodes
 `data/generated/ur3/realism_loop/`, observations `runs/realism/loop/arm_*`, table `table_arm.py`, figure
 `compare.png` from `figures.py`: target, replay-fed, camera-fed at 0 and 0.01):
 
@@ -768,13 +769,123 @@ Arm copies with the sensor (`MUJOCO_GL=egl write_sketches.py --target-set <set> 
 - The camera-fed copies still draw darker than the replay-fed ones (mean 0.0362 and 0.0447 against 0.0332 and
   0.0417).
 - With the sensor and `min_gain` 0, still_life_012 takes 555 strokes against 486 without it (copy above, earlier
-  contour rows): the regions of steps 5–14 cover 0.8–1.5 % of the image against 0.6–1.1 %.
+  contour rows): the regions of steps 5–14 cover 0.8–1.5 % of the image against 0.6–1.1 %. The signed reading takes
+  555 strokes as well (→ Reading).
 - Camera against ink at each reading (about the same in every run of a target): still_life_012 MAE 0.016–0.019, r 0.54
   after the contours and 0.94 at the end, dark bias −0.23 … −0.06; gemini_capsule MAE 0.020–0.023, r 0.66 → 0.91,
   dark bias −0.27 … −0.09.
 - Tip error over pressed rows 1.37–1.62 mm (mean) in every run; no IK non-convergence or contacts. Peak GPU memory
   486 MiB (replay-fed) and 722 MiB (camera-fed), peak RSS 3.0–3.3 and 4.8–5.8 GiB; wall times are whole runs on an
   otherwise idle RTX 5090.
+
+#### Reading
+
+`ArmCameraSource` hands the planner the camera's darkness on the target's grid, `ArmCameraSource.on_grid`:
+`PaperView.darkness` on the box grid blurred by 0.25 mm and sampled bilinearly at the target's pixel centres
+(`sample_on_grid`), in one of two forms (`reading`, `write_sketches.py --reading`):
+
+- `signed` (the default): the sample as it is. The photometric map is linear past its end knots (`docs/paper_view.md`
+  → Sensor model), so the sensor's noise about blank paper keeps a zero mean and the reading leaves [0, 1] on both
+  sides.
+- `clip`: the sample clipped to [0, 1]. On blank and lightly drawn paper the clip turns the pixel noise left after the
+  0.25 mm blur (about 0.03) into a positive offset.
+
+No consumer of the reading needs it inside [0, 1], and the loop clips it nowhere:
+
+- `ForceRegions.regions`: the comparison S (guided filter) is linear in the reading and the deficit is clipped at 0;
+  the need's headroom 1 − S(drawn) / saturation is floored at `MIN_HEADROOM` and exceeds 1 where S(drawn) < 0, by
+  2.5 % at one standard deviation of blank paper at the finest scale (0.021 / 0.85). S leaves [0, 1] with ideal
+  feedback as well (down to −0.005 at step 0 of still_life_012, `runs/next/camera/replay_smoothed_range.py`).
+- `ForceRegions.gain` (stop rule): S(after − before), linear in the readings. Clipped readings make it smaller where
+  the paper is light.
+- the grade choice (`LoopPlanner._grade`): the median deficit of the step's region.
+- `FeedbackReading`: its means, MAE, r and dark bias are of the reading handed to the planner, and `camera`
+  (`_feedback.npz`) stores it as int16 round(255 × reading); the ink is stored as uint8.
+
+Blank paper (`runs/next/camera/blank_paper.py`: the rig and source as `--feedback camera` builds them, one plan of
+air rows, then the blank paper at the survey pose rendered once and passed through the sensor 32 times, seed 4; read
+on the 512 × 512 grid of still_life_012's 10 cm box with the flat field). The rows with k > 1 average k consecutive
+sensor images, rounded to uint8, before reading, as a camera averaging frames would pass them on (measured here only,
+not an option of the source). Box means: windows of the loop's comparison at its finest and coarsest scale (0.6 mm:
+7 px, 3 mm: 31 px; the guided filter on a flat goal):
+
+| Reading | k | Readings | Mean (per image) | Pixel std | p1 / p10 / p50 / p90 / p99 | Pixels ≤ 0 | Std of box means, 0.6 / 3 mm |
+|---|---|---|---|---|---|---|---|
+| signed | 1 | 32 | −0.0002 (−0.0009 … +0.0005) | 0.0286 | −0.069 / −0.037 / +0.0002 / +0.036 / +0.065 | 49.7 % | 0.0210 / 0.0070 |
+| clip | 1 | 32 | +0.0113 (+0.0108 … +0.0116) | 0.0164 | 0 / 0 / +0.0002 / +0.036 / +0.065 | 49.7 % | 0.0114 / 0.0037 |
+| signed | 2 | 16 | −0.0002 (−0.0008 … +0.0002) | 0.0248 | −0.060 / −0.032 / +0.0002 / +0.031 / +0.056 | 49.7 % | 0.0182 / 0.0060 |
+| clip | 2 | 16 | +0.0097 (+0.0094 … +0.0100) | 0.0141 | 0 / 0 / +0.0002 / +0.031 / +0.056 | 49.7 % | 0.0099 / 0.0032 |
+| signed | 4 | 8 | −0.0002 (−0.0006 … +0.0002) | 0.0227 | −0.055 / −0.029 / +0.0002 / +0.028 / +0.051 | 49.7 % | 0.0166 / 0.0055 |
+| clip | 4 | 8 | +0.0089 (+0.0087 … +0.0091) | 0.0129 | 0 / 0 / +0.0002 / +0.028 / +0.051 | 49.7 % | 0.0090 / 0.0029 |
+
+- The signed reading of blank paper is 0 within 0.001 in every image; clipped, it is +0.011.
+- Averaging k images lowers the spread by less than √k: about half of its variance (standard deviation 0.020 of
+  0.029 at k = 1) is the flat field's own noise (`configs/paper_view_sensor_flat_1920x1080.png` is one sensor frame
+  of blank paper), a pattern that every reading shares. The clipped offset falls only to 0.0097 (k = 2) and 0.0089
+  (k = 4), at 188 ms of sensor model per extra image (3.4 s per extra image over the 18 images of a copy; reading an
+  image takes 118 ms). The pattern cancels in the stop rule's gain (a difference of two readings) and stays in the
+  deficit.
+
+Camera-fed arm copies at the defaults (sensor on, `min_gain` 0.01; sensor seed 4) per reading, against the replay-fed
+copies (`runs/next/camera/arm_*`, `arm_run.sh`, `table_arm.py`; figure `compare.png` from `figures.py`: target,
+replay-fed, clipped, signed). Camera − ink: the difference of the means of the reading and of the rig's ink on the
+target's grid at each of the 16 readings (`_feedback.jsonl`), range / median over the readings after the first:
+
+| Target | Feedback, `min_gain` | Strokes (steps) | Rows (survey moves) | Darkest-area layers | Arm mean (ideal replay of its rows) | Arm dark r | Arm blurred r | Camera − ink | Camera MAE |
+|---|---|---|---|---|---|---|---|---|---|
+| still_life_012 | replay, 0.01 | 328 (195) | 4,270 | 4.02 / 5 | 0.0332 (0.0388) | 0.785 | 0.220 | — | — |
+| | clip, 0.01 | 440 (307) | 9,544 (4,291) | 4.88 / 8 | 0.0362 (0.0426) | 0.705 | 0.220 | +0.0093 … +0.0101 / +0.0097 | 0.016–0.019 |
+| | signed, 0.01 | 456 (323) | 9,649 (4,277) | 4.93 / 7 | 0.0365 (0.0429) | 0.688 | 0.220 | −0.0008 … +0.0005 / −0.0002 | 0.026–0.029 |
+| | clip, 0 | 555 (422) | 10,482 (4,280) | 5.32 / 11 | 0.0371 (0.0440) | 0.626 | 0.220 | +0.0093 … +0.0101 / +0.0097 | 0.016–0.019 |
+| | signed, 0 | 555 (422) | 10,455 (4,276) | 5.26 / 11 | 0.0374 (0.0441) | 0.649 | 0.219 | −0.0008 … +0.0005 / −0.0002 | 0.026–0.029 |
+| gemini_capsule | replay, 0.01 | 373 (194) | 4,994 | 3.43 / 7 | 0.0417 (0.0493) | −0.092 | −0.239 | — | — |
+| | clip, 0.01 | 421 (242) | 9,815 (4,280) | 4.17 / 7 | 0.0447 (0.0531) | −0.072 | −0.241 | +0.0085 … +0.0095 / +0.0090 | 0.020–0.023 |
+| | signed, 0.01 | 428 (249) | 9,891 (4,283) | 4.13 / 7 | 0.0450 (0.0534) | −0.087 | −0.245 | −0.0008 … +0.0006 / −0.0000 | 0.029–0.032 |
+
+Over sensor seeds 4–7 (seeds 5–7 through `runs/next/camera/seeded_run.py`, which sets `write_sketches.py`'s
+`FEEDBACK_SEED`; `seed_runs.sh`, `table_seeds.py`), defaults otherwise; signed − clip is the difference per seed:
+
+| Target | Reading | Strokes, seeds 4 / 5 / 6 / 7 (mean) | Darkest-area layers (mean) | Arm mean | Arm dark r, seeds 4 / 5 / 6 / 7 (mean) | Arm blurred r (mean) | Camera − ink (median) |
+|---|---|---|---|---|---|---|---|
+| still_life_012 | clip | 440 / 455 / 446 / 446 (447) | 4.92 | 0.0363 | 0.705 / 0.681 / 0.684 / 0.675 (0.686) | 0.221 | +0.0097 |
+| | signed | 456 / 455 / 439 / 447 (449) | 4.97 | 0.0365 | 0.688 / 0.680 / 0.708 / 0.687 (0.691) | 0.221 | −0.0002 |
+| | signed − clip | −7 … +16 (+2) | +0.02 … +0.08 | +0.0001 … +0.0003 | −0.016 … +0.024 (+0.005) | −0.002 … 0.000 | |
+| gemini_capsule | clip | 421 / 429 / 436 / 435 (430) | 4.20 | 0.0448 | −0.072 / −0.088 / −0.078 / −0.109 (−0.087) | −0.242 | +0.0090 |
+| | signed | 428 / 441 / 439 / 441 (437) | 4.23 | 0.0451 | −0.087 / −0.115 / −0.070 / −0.100 (−0.093) | −0.245 | 0.0000 |
+| | signed − clip | +3 … +12 (+7) | −0.05 … +0.14 | 0.0000 … +0.0008 | −0.028 … +0.009 (−0.007) | −0.005 … −0.001 | |
+
+Stop-rule gains of the still_life_012 copies at `min_gain` 0 (as → Stop rule, `runs/next/camera/recorded_gain.py`):
+
+| Reading | Steps | Region hatched | Gain p10 / p50 / p90 | Hatched pixels below 0.01 / 0.02 | Mean gain, camera / ink |
+|---|---|---|---|---|---|
+| clip | 0–3 | 95–99 % | 0.028–0.045 / 0.064–0.095 / 0.084–0.120 | 0–3 % / 3–6 % | 0.061–0.089 / 0.060–0.094 |
+| clip | 4–14 | 39–77 % | −0.016–0.000 / 0.002–0.021 / 0.021–0.047 | 25–62 % / 47–87 % | 0.006–0.019 / 0.005–0.016 |
+| signed | 0–3 | 95–99 % | 0.031–0.049 / 0.064–0.100 / 0.084–0.127 | 0–2 % / 3–6 % | 0.061–0.094 / 0.060–0.095 |
+| signed | 4–14 | 48–81 % | −0.018–−0.001 / 0.005–0.020 / 0.022–0.047 | 27–63 % / 50–85 % | 0.004–0.019 / 0.005–0.017 |
+
+- The signed reading removes the offset: in every copy and seed its mean equals the ink's within 0.001 at every
+  reading (median −0.0003 … +0.0001 per copy), against +0.009–0.010 clipped. Its per-pixel MAE against the ink is
+  higher (0.026–0.032 against 0.016–0.023) because the clip sets the negative half of the noise on light pixels to 0;
+  the noise is the same.
+- Removing the offset does not remove the lines the sensor adds: at `min_gain` 0 still_life_012 takes 555 strokes
+  with either reading (486 without the sensor). With either reading a late group's camera gain exceeds the ink's (the
+  selection of → Stop rule) and the late regions are as large: the extra lines come from the noise, not from the
+  offset.
+- With the stop rule the clipped reading lowers the gain on light paper, and the signed one does not: at seed 4 the
+  hatched pixels below 0.01 in steps 4–14 are 11–62 % signed against 18–75 % clipped (re-plans from the stored
+  readings at `min_gain` 0.01). The copies take about as many strokes: still_life_012 2 more on average over four
+  seeds (−7 … +16, inside the seeds' spread of 440–455), gemini_capsule 7 more in every seed (+3 … +12, 1.6 %).
+  Arm dark r stays within the seeds' spread (+0.005 and −0.007 on average); blurred r is 0–0.002 lower on
+  still_life_012 and 0.001–0.005 lower on gemini_capsule; the darkest areas take 0.03–0.05 more layers.
+- Default `signed`: it removes the offset at no cost, the arm copies differ from the clipped reading's by less than
+  the seeds' spread on still_life_012 and by 1.6 % of the strokes and 0.003 of blurred r on gemini_capsule, and
+  `min_gain` 0.01 was chosen on readings without an offset (sensor off). Averaging images is not needed for the
+  offset; it would lower only the image's share of the noise, at 188 ms per extra image.
+
+`--reading clip` reproduces the camera-fed copies of → Stop rule exactly (still_life_012 at `min_gain` 0.01 and 0,
+gemini_capsule at 0.01: every line of `_feedback.jsonl`, the stored readings and the arm PNG equal those of
+`runs/realism/loop/`). The replay-fed plans do not read the camera: the default replay of still_life_012 equals
+`runs/realism/defaults/new_default` (PNG byte-identical, every field of `episodes.jsonl` but the wall times equal).
 
 ### Holder stiffness
 
@@ -1024,7 +1135,7 @@ MUJOCO_GL=egl .venv/bin/python scripts/sketch_episode_video.py data/generated/ur
     runs/sketch/camera_loop/arm_still_012_camera_v2/000_still_life_012_feedback.npz
 .venv/bin/python scripts/write_sketches.py --replay-only --target-set image_copy_v2 --targets camera --min-gain 0.01 \
     --obs-dir runs/realism/loop/replay_camera_g0.01
-MUJOCO_GL=egl .venv/bin/python scripts/write_sketches.py --feedback camera --sensor on --min-gain 0.01 \
+MUJOCO_GL=egl .venv/bin/python scripts/write_sketches.py --feedback camera --sensor on --reading clip --min-gain 0.01 \
     --target-set still_life_v1 --targets still_life_012 --run realism_loop --name still_012_camera_g0.01 \
     --obs-dir runs/realism/loop/arm_still_012_camera_g0.01
 .venv/bin/python runs/realism/loop/table_arm.py runs/realism/loop/arm_*
@@ -1049,4 +1160,18 @@ MUJOCO_GL=egl .venv/bin/python scripts/write_sketches.py --target-set still_life
     runs/realism/arm/still_012_d0 runs/sketch/grades_loop/arm_still_012_gws
 .venv/bin/python runs/next/grades/scripts/station_dwell.py . \
     data/generated/ur3/next_grades/still_012_ref_gws.canonical.h5
+# camera reading (Camera-fed loop → Reading; GPU jobs inside the shared lock, code root $CODE, default this checkout):
+# blank paper per reading and k; replay range; arm copies per reading; seeds 5-7; stop-rule gains; tables; figure
+runs/next/camera/gpu_run.sh runs/next/camera/blank_paper.log .venv/bin/python runs/next/camera/blank_paper.py . \
+    runs/next/camera/blank_paper.json
+PYTHONPATH=. .venv/bin/python runs/next/camera/replay_smoothed_range.py .
+runs/next/camera/arm_run.sh still_012_signed still_life_v1 still_life_012 --feedback camera --reading signed
+runs/next/camera/arm_run.sh still_012_clip still_life_v1 still_life_012 --feedback camera --reading clip
+runs/next/camera/arm_run.sh still_012_replay still_life_v1 still_life_012
+runs/next/camera/seed_runs.sh still_012 still_life_v1 still_life_012
+runs/next/camera/seed_runs.sh gemini museum_v2 gemini_capsule
+PYTHONPATH=. .venv/bin/python runs/next/camera/recorded_gain.py runs/next/camera/arm_still_012_signed_g0
+.venv/bin/python runs/next/camera/table_arm.py runs/next/camera/arm_still_012_* runs/next/camera/arm_gemini_*
+.venv/bin/python runs/next/camera/table_seeds.py still_012 gemini
+.venv/bin/python runs/next/camera/figures.py still_012 gemini
 ```
