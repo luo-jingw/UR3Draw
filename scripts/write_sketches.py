@@ -23,8 +23,10 @@ Settings of a run:
   pencil used.
 - pencil setup (`PencilSetup`): `--grades` (loop planner; the first is held at the start), `--wear on|off`,
   `--stations on|off` (on by default with grades or sharpening) and `--sharpen-radius` (m, loop planner), with the
-  grades of `configs/pencil_grades.json`; `--sharpen-shortening` (m) replaces every grade's `sharpen_shortening` when
-  given.
+  grades of the grade set `--grade-set` (`GRADE_SETS`): `default` reads `configs/pencil_grades.json` and the loop
+  planner's layer tables `configs/pencil_layers.json`, `reference` `configs/pencil_grades_reference.json` and
+  `configs/pencil_layers_reference.json` (`LoopSettings.layer_tables`); a set other than `default` needs `--grades`.
+  `--sharpen-shortening` (m) replaces every grade's `sharpen_shortening` when given.
 - arm: `--command-delay` (control steps, default 0) delays every joint command of the arm (`UR3DrawingEnv`): the
   command of step t becomes the servo setpoint at step t + d; the canonical file's `backend_config` records it.
 - optimisation, per job: `--optimize off` (the default: rule-based strokes, `docs/sketch_level_planner.md` → Chosen
@@ -122,7 +124,8 @@ from ur3_draw.config.pencil_config import WEAR_MODELS, PencilConfig
 from ur3_draw.config.pencil_grade import PencilGrade
 from ur3_draw.config.station_config import StationLayout
 from ur3_draw.runtime.canonical_output import UR3CanonicalOutput
-from ur3_draw.runtime.drawing_rig import BRUSH, PENCIL, PENCIL_GRADES, STATIONS, DrawingRig, Workcell
+from ur3_draw.runtime.drawing_rig import (BRUSH, PENCIL, PENCIL_GRADES, PENCIL_GRADES_REFERENCE, PENCIL_LAYERS,
+                                          PENCIL_LAYERS_REFERENCE, STATIONS, DrawingRig, Workcell)
 from ur3_draw.runtime.pencil_setup import PencilSetup
 from ur3_draw.runtime.episode_runner import EpisodeMetrics
 from ur3_draw.runtime.gpu_sampler import GpuSampler
@@ -173,6 +176,17 @@ PAIR_SHARE: float = 0.5  # share of the shorter stroke's samples within the dist
 OUTSIDE_STEP: float = 0.00025  # m, cell length along a hatch stroke for the outside share
 PIXEL_CENTRE: float = 0.5  # px, offset of a target pixel centre from its corner
 PERCENTILES: tuple[float, float, float] = (10.0, 50.0, 90.0)
+
+
+@dataclass(frozen=True)
+class GradeSet:
+    grades: str  # grade parameters (`PencilGrade.load_all`), relative to the repository root
+    layers: str  # the loop planner's layer tables of those grades (`LayerTable.load_all`)
+
+
+GRADE_SETS: dict[str, GradeSet] = {
+    "default": GradeSet(grades=PENCIL_GRADES, layers=PENCIL_LAYERS),
+    "reference": GradeSet(grades=PENCIL_GRADES_REFERENCE, layers=PENCIL_LAYERS_REFERENCE)}
 
 
 @dataclass(frozen=True)
@@ -448,7 +462,8 @@ def loop_settings_of(args: argparse.Namespace) -> LoopSettings:
                                    else args.contour_spacing,
                                    corner_dwell=base.glide.corner_dwell if args.corner_dwell is None
                                    else args.corner_dwell),
-                               grades=grades_of(args), sharpen_radius=args.sharpen_radius)
+                               grades=grades_of(args), layer_tables=GRADE_SETS[args.grade_set].layers,
+                               sharpen_radius=args.sharpen_radius)
 
 
 def grades_of(args: argparse.Namespace) -> tuple[str, ...]:
@@ -457,12 +472,13 @@ def grades_of(args: argparse.Namespace) -> tuple[str, ...]:
 
 def pencil_setup_of(args: argparse.Namespace) -> PencilSetup:
     """`--grades` (the first is held at the start), `--wear` and `--stations` (on by default with grades or sharpening);
-    `PencilSetup.plain()` without any of them. `--sharpen-shortening` replaces every grade's `sharpen_shortening`."""
+    `PencilSetup.plain()` without any of them. The grades are those of `--grade-set`; `--sharpen-shortening` replaces
+    every grade's `sharpen_shortening`."""
     grades = grades_of(args)
     stations = args.stations == "on" or (args.stations is None and (bool(grades) or args.sharpen_radius > 0.0))
     if not grades and args.wear == "off" and not stations:
         return PencilSetup.plain()
-    loaded = PencilGrade.load_all(REPOSITORY_ROOT / PENCIL_GRADES)
+    loaded = PencilGrade.load_all(REPOSITORY_ROOT / GRADE_SETS[args.grade_set].grades)
     if args.sharpen_shortening is not None:
         loaded = {name: dataclasses.replace(grade, sharpen_shortening=args.sharpen_shortening)
                   for name, grade in loaded.items()}
@@ -564,11 +580,13 @@ def main() -> None:
     parser.add_argument("--command-delay", type=int, default=0,
                         help="control steps from a joint command to its servo setpoint on the arm")
     parser.add_argument("--grades", default="", help="loop planner: comma-separated pencil grades (first held); none")
+    parser.add_argument("--grade-set", choices=tuple(GRADE_SETS), default="default",
+                        help="grade parameters and layer tables of --grades")
     parser.add_argument("--wear", choices=("on", "off"), default="off", help="pencil tips dull as they deposit")
     parser.add_argument("--wear-model", choices=WEAR_MODELS,
                         help="how worn tips grow; configs/pencil.json when not given")
     parser.add_argument("--sharpen-shortening", type=float,
-                        help="m per sharpening, every grade; configs/pencil_grades.json when not given")
+                        help="m per sharpening, every grade; the grade set's when not given")
     parser.add_argument("--stations", choices=("on", "off"), help="tray and sharpening pad (on with grades or sharpening)")
     parser.add_argument("--sharpen-radius", type=float, default=0.0, help="m, loop planner: sharpen above it; 0 never")
     parser.add_argument("--feedback", choices=("replay", "camera"), default="replay",
@@ -585,6 +603,8 @@ def main() -> None:
         raise SystemExit("episodes need --run, --name and MUJOCO_GL=egl")
     if args.sensor == "on" and args.feedback != "camera":
         raise SystemExit("--sensor on needs --feedback camera")
+    if args.grade_set != "default" and not grades_of(args):
+        raise SystemExit(f"--grade-set {args.grade_set} needs --grades")
     choices = [c for c in args.optimize.split(",") if c]
     if not choices or any(c not in OPTIMIZE_CHOICES for c in choices):
         raise SystemExit(f"--optimize {args.optimize!r}, expected choices of {sorted(OPTIMIZE_CHOICES)}")

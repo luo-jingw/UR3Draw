@@ -1,0 +1,140 @@
+{
+  "HB": {
+    "wear_coefficient": {
+      "value": 13920.0,
+      "source": "fitted to JIS S 6006 method A (https://kikakurui.com/s/S6006-2020-01.html, Tables 6 and 8: HB, 3 N, 0.5 mm spiral pitch, 17 deg cone cut to a 0.6 mm tip, Kent paper, spot 3.4-4.0 mm, optical density 0.25-0.45): a 30 mm square of parallel lines at 0.5 mm pitch drawn once at 3 N by the vertical pencil, reflectance relative to paper of the rendered texels (luminance 0.2125 R + 0.7154 G + 0.0721 B of the texel values taken as reflectances) over a 4.0 mm spot in its middle; 13920 gives OD 0.350, the middle of the range (docs/ur3_pencil.md -> Grades -> Reference grade set); the other HB fields are configs/pencil.json's"
+    },
+    "saturation_graphite": {
+      "value": 1.0,
+      "source": "configs/pencil.json saturation_graphite: the reference grade"
+    },
+    "max_darkness": {
+      "value": 0.85,
+      "source": "configs/pencil.json max_darkness, kept: no reference gives the darkest value of any grade (docs/real_references.md -> Pencil); the JIS fit reaches its target with it"
+    },
+    "graphite_rgb": {
+      "value": [
+        0.1,
+        0.1,
+        0.11
+      ],
+      "source": "configs/pencil.json graphite_rgb: the reference grade"
+    },
+    "sharp_tip_radius": {
+      "value": 0.0003,
+      "source": "configs/pencil.json tip_radius; a disc 0.6 mm across, the tip of JIS S 6006 method A (0.6 +- 0.1 mm, https://kikakurui.com/s/S6006-2020-01.html Table 8)"
+    },
+    "dull_rate": {
+      "value": 1.796e-09,
+      "source": "assumption of configs/pencil_grades.json kept per metre of line: HB at 6 N doubles the sharp radius (0.3 -> 0.6 mm) over 2 m of line; with this set's HB deposit 0.0003 m / (13920 * 6 N * 2 m) = 1.796e-09 m per graphite unit; not measured"
+    },
+    "max_tip_radius": {
+      "value": 0.001,
+      "source": "assumption: radius of a 2 mm wood-pencil lead; a tip worn flat to the full lead stops widening"
+    },
+    "sharpen_shortening": {
+      "value": 0.0005,
+      "source": "assumption: fixed length taken off per sharpening, the same for every grade; not measured"
+    },
+    "archard_rate": {
+      "value": 4e-11,
+      "source": "assumption: 0.04 mm^3 of lead per N per m of sliding (4e-11 m^3 per N m), inside the range of the references (docs/real_references.md -> Pencil): above the printer-paper upper end 0.017 mm^3/(N m) (Archard K 1e-3 to 1e-2 over the HB hardness 600 MPa, 70 g/m2 paper, https://doi.org/10.21203/rs.3.rs-10448967/v1) and below 0.1-0.15 mm^3/(N m) of HB drafting leads on tracing paper at 40 %RH (https://www.jstage.jst.go.jp/article/jsgs1967/7/2/7_2_1/_article/-char/ja/, Figs 11-13, read off the plots)"
+    },
+    "lead_radius": {
+      "value": 0.001,
+      "source": "Staedtler Mars Lumograph 100 lead diameter 2.0 mm for 10H-2B (https://www.staedtler.com/intl/en/products/pencils-and-accessories/graphite-pencils/mars-lumograph-100-drawing-pencil-m100/); a cone worn down to the lead stops widening"
+    }
+  },
+  "2B": {
+    "wear_coefficient": {
+      "value": 25156.6,
+      "source": "HB's fitted 13920 times the lead hardness ratio HB / 2B = 600 / 332 MPa (nanoindentation, https://doi.org/10.21203/rs.3.rs-10448967/v1 Table I): the same source finds the covered paper fraction about 6.6 F / (hardness x nominal contact area), and graphite units count coverage, so the deposit per N per m scales as 1 / hardness at low coverage"
+    },
+    "saturation_graphite": {
+      "value": 1.0,
+      "source": "assumption: graphite units count lead coverage of the paper, whose capacity is a property of the paper (https://graphicsinterface.org/wp-content/uploads/gi1999-21.pdf section 2.3, TotalLead), so the same for every grade"
+    },
+    "max_darkness": {
+      "value": 0.892,
+      "source": "kept from configs/pencil_grades.json (graphite-share rule, an assumption there): no reference gives the darkest value of any grade (docs/real_references.md -> Pencil)"
+    },
+    "graphite_rgb": {
+      "value": [
+        0.1,
+        0.1,
+        0.11
+      ],
+      "source": "assumption: the same graphite colour for every grade; the grade changes the graphite share, carried by max_darkness (https://graphicsinterface.org/wp-content/uploads/gi1999-21.pdf section 2.3)"
+    },
+    "sharp_tip_radius": {
+      "value": 0.0003,
+      "source": "assumption: the same sharpening for every grade, HB's 0.3 mm"
+    },
+    "dull_rate": {
+      "value": 1.796e-09,
+      "source": "assumption: the same tip growth per graphite unit as this set's HB; a softer grade deposits more units per N per m and so dulls faster per metre of line"
+    },
+    "max_tip_radius": {
+      "value": 0.001,
+      "source": "assumption: radius of a 2 mm wood-pencil lead, as HB"
+    },
+    "sharpen_shortening": {
+      "value": 0.0005,
+      "source": "assumption: as HB"
+    },
+    "archard_rate": {
+      "value": 7.2289e-11,
+      "source": "assumption: HB's 0.04 mm^3/(N m) times the lead hardness ratio HB / 2B = 600 / 332 MPa (nanoindentation, https://doi.org/10.21203/rs.3.rs-10448967/v1 Table I; Archard volume K F s / hardness with the same K for every grade): 0.0723 mm^3/(N m)"
+    },
+    "lead_radius": {
+      "value": 0.001,
+      "source": "Staedtler Mars Lumograph 100 lead diameter 2.0 mm for 10H-2B (https://www.staedtler.com/intl/en/products/pencils-and-accessories/graphite-pencils/mars-lumograph-100-drawing-pencil-m100/)"
+    }
+  },
+  "4B": {
+    "wear_coefficient": {
+      "value": 71384.6,
+      "source": "HB's fitted 13920 times the lead hardness ratio HB / 4B = 600 / 117 MPa (nanoindentation, https://doi.org/10.21203/rs.3.rs-10448967/v1 Table I): the same source finds the covered paper fraction about 6.6 F / (hardness x nominal contact area), and graphite units count coverage, so the deposit per N per m scales as 1 / hardness at low coverage"
+    },
+    "saturation_graphite": {
+      "value": 1.0,
+      "source": "assumption: graphite units count lead coverage of the paper, whose capacity is a property of the paper (https://graphicsinterface.org/wp-content/uploads/gi1999-21.pdf section 2.3, TotalLead), so the same for every grade"
+    },
+    "max_darkness": {
+      "value": 0.973,
+      "source": "kept from configs/pencil_grades.json (graphite-share rule, an assumption there): no reference gives the darkest value of any grade (docs/real_references.md -> Pencil)"
+    },
+    "graphite_rgb": {
+      "value": [
+        0.1,
+        0.1,
+        0.11
+      ],
+      "source": "assumption: the same graphite colour for every grade; the grade changes the graphite share, carried by max_darkness (https://graphicsinterface.org/wp-content/uploads/gi1999-21.pdf section 2.3)"
+    },
+    "sharp_tip_radius": {
+      "value": 0.0003,
+      "source": "assumption: the same sharpening for every grade, HB's 0.3 mm"
+    },
+    "dull_rate": {
+      "value": 1.796e-09,
+      "source": "assumption: the same tip growth per graphite unit as this set's HB; a softer grade deposits more units per N per m and so dulls faster per metre of line"
+    },
+    "max_tip_radius": {
+      "value": 0.001,
+      "source": "assumption: radius of a 2 mm wood-pencil lead, as HB"
+    },
+    "sharpen_shortening": {
+      "value": 0.0005,
+      "source": "assumption: as HB"
+    },
+    "archard_rate": {
+      "value": 2.0513e-10,
+      "source": "assumption: HB's 0.04 mm^3/(N m) times the lead hardness ratio HB / 4B = 600 / 117 MPa (nanoindentation, https://doi.org/10.21203/rs.3.rs-10448967/v1 Table I; Archard volume K F s / hardness with the same K for every grade): 0.205 mm^3/(N m)"
+    },
+    "lead_radius": {
+      "value": 0.00125,
+      "source": "Staedtler Mars Lumograph 100 lead diameter 2.5 mm for 3B-5B (https://www.staedtler.com/intl/en/products/pencils-and-accessories/graphite-pencils/mars-lumograph-100-drawing-pencil-m100/)"
+    }
+  }
+}

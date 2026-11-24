@@ -108,7 +108,8 @@ class LoopSettings:
     glide: GlideSettings  # rows: landing and lifting in motion, arc hops (`GlideTargetBuilder`)
     max_mark_diameter: float  # m
     motion: MotionSettings
-    grades: tuple[str, ...]  # pencil grades a step may take (`configs/pencil_layers.json`); () one pencil, no visits
+    grades: tuple[str, ...]  # pencil grades a step may take (tables in `layer_tables`); () one pencil, no visits
+    layer_tables: str  # the grades' layer tables (`LayerTable.load_all`), relative to the workcell root
     sharpen_radius: float  # m, the held tip is sharpened before a group when its radius exceeds this; 0: never
 
     @staticmethod
@@ -127,7 +128,7 @@ class LoopSettings:
             backdrop=BackdropSettings.default(), glide=GlideSettings.default(),
             max_mark_diameter=level.max_mark_diameter,
             motion=dataclasses.replace(level.motion, spacing=MOTION_SPACING, travel_step=MOTION_TRAVEL_STEP),
-            grades=(), sharpen_radius=0.0)
+            grades=(), layer_tables=PENCIL_LAYERS, sharpen_radius=0.0)
 
     def schedule(self) -> tuple[LoopStep, ...]:
         return LoopSchedule.geometric(self.steps, self.scale_max, self.scale_min, self.spacing_max, self.spacing_min,
@@ -165,10 +166,10 @@ class LoopPlanner:
         self.reference = PencilLayer(LayerTable.reference())
         self.layers: dict[str, PencilLayer] = {}
         if settings.grades:
-            tables = LayerTable.load_all(cell.root / PENCIL_LAYERS)
+            tables = LayerTable.load_all(cell.root / settings.layer_tables)
             missing = set(settings.grades) - set(tables)
             if missing:
-                raise ValueError(f"grades {sorted(missing)} have no layer table in {PENCIL_LAYERS}")
+                raise ValueError(f"grades {sorted(missing)} have no layer table in {settings.layer_tables}")
             self.layers = {g: PencilLayer(tables[g]) for g in settings.grades}
         if settings.sharpen_radius < 0.0:
             raise ValueError("sharpen_radius must be non-negative")

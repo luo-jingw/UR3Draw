@@ -1,4 +1,5 @@
-"""Pencil grades: graphite and tip parameter sets of one pencil grade each, read from `configs/pencil_grades.json`.
+"""Pencil grades: graphite and tip parameter sets of one pencil grade each, read from a grade set file
+(`configs/pencil_grades.json`, the default set, or `configs/pencil_grades_reference.json`, the reference set).
 
 A grade holds the graphite fields of `PencilConfig` (`wear_coefficient`, `saturation_graphite`, `max_darkness`,
 `graphite_rgb`) and the tip parameters of the grade's pencil:
