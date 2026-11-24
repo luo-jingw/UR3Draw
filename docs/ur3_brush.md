@@ -617,11 +617,13 @@ character each.
 
 Files: `ur3_draw/brush_planning/` (`glyph_placement.py`, `stroke_profile.py`, `press_planner.py`,
 `stroke_ends.py`, `stroke_technique.py`, `contact_path.py`, `target_builder.py`, `plan_replay.py`, `glyph_planner.py`,
-`glyph_episode.py`, `stroke_adjustment.py`), `draw_metrics/glyph_overlap.py`, `draw_metrics/stroke_width.py`,
+`glyph_episode.py`, `stroke_adjustment.py`; stroke programs: `stroke_program.py`, `program_frame.py`,
+`program_rows.py`, `program_contact.py`, `program_compiler.py`, `program_export.py`, `technique_macros.py`),
+`draw_metrics/glyph_overlap.py`, `draw_metrics/stroke_width.py`, `draw_metrics/program_overlay.py`,
 `draw_metrics/stroke_end_overlap.py`, `draw_metrics/brush_episode_measures.py`, `draw_metrics/glyph_diagnostics.py`,
 `ur3_draw/runtime/drawing_rig.py` (`Workcell`, `DrawingRig`, `docs/ur3_generator.md`), `scripts/write_glyphs.py`,
 `scripts/report_stroke_ends.py`, `scripts/report_planning.py`, `scripts/brush_episode_video.py`,
-`scripts/refine_glyphs.py`. The episode of one glyph (`GlyphEpisodeFactory`) is
+`scripts/refine_glyphs.py`, `scripts/program_glyphs.py`. The episode of one glyph (`GlyphEpisodeFactory`) is
 shared with the batch generator (`docs/glyph_batch.md`).
 
 ### Placement
@@ -1158,6 +1160,148 @@ episode starts from the reset of the environment at the IK solution of its first
 An existing record is never overwritten; `invocations.jsonl` holds each invocation's arguments and the brush, planner
 and motion records.
 
+### Stroke programs
+
+A stroke program is a glyph's plan written as keypoints that an agent edits directly: per stroke an ordered list of
+positions with the press depth, the handle's twist and tilt, dwells and the speed. `ProgramCompiler` turns it into rows
+that run where a `BrushPlan` runs (`PlanInkReplay`, `EpisodeRunner.run`), with a lean and an azimuth per row for a
+tilted handle. The builder's plan exports to a program that compiles back to its rows bit for bit, and to a simplified
+program of few keypoints per stroke; technique macros write 逆锋入笔 / 藏锋, 顿笔, 回锋 and 折笔 as keypoints.
+
+Files: `ur3_draw/brush_planning/` `stroke_program.py` (schema, JSON), `program_frame.py` (glyph frame against the
+painter frame), `program_rows.py` (rows and poses), `program_contact.py` (contact strokes), `program_compiler.py`,
+`program_export.py`, `technique_macros.py`; `draw_metrics/program_overlay.py`; `scripts/program_glyphs.py`.
+
+Frame and units. Positions are millimetres in the glyph frame: origin at the em box's top-left corner, x to the right
+and y down in the top-down view (the view of `arrays/paper_mask`, `cam_high` and the overlays), x_mm = em x · size,
+y_mm = em y · size. The em box is placed as `GlyphPlanner.placement` places it (centred on the canvas centre, side
+`size_mm`): painter x = top-left x + y_mm / 1000, painter y = top-left y + x_mm / 1000.
+
+| Keypoint field | Unit | Meaning |
+|---|---|---|
+| `x_mm`, `y_mm` | mm | position: the ink contact (contact positions) or the handle (handle positions) |
+| `depth_mm` | mm | press depth below the paper top; 0 touching, negative in the air above the paper |
+| `twist_deg` | deg | handle twist about its own axis from `CanvasConfig.pen_yaw`, counter-clockwise in world xy, in [−90, 90]; compiled to `yaw` |
+| `lean_deg` | deg | handle lean from vertical, in [0, 90); 0 is the vertical handle |
+| `azimuth_deg` | deg | direction in the painter xy plane towards which the handle's top leans, from painter +x towards +y (in the view 0° points down, 90° right) |
+| `dwell` | rows | rows held at the keypoint once it is reached |
+| `step_mm` | mm | largest move per row on the segment into the keypoint, in xy distance and in depth change (2 mm per row is 4 cm/s); null: one row |
+
+A stroke (`StrokeProgram`) has `stroke` (the glyph stroke it writes, 0-based in the glyph's stroke order; several
+program strokes may write one glyph stroke), `positions` ("contact" or "handle"), `air` ("auto": the compiler adds the
+travel, approach and lift-off; "explicit": the keypoints hold every row, air rows included) and its keypoints. A
+contact stroke has auto air, depths ≥ 0 and a path of nonzero length; a dot pressed in place is a handle stroke. The
+program (`GlyphProgram`) holds `font`, `char`, `size_mm`, `author` ("export" | "agent"), `note`, the air moves and
+contact landing (`ProgramMotion`: `lift_height_mm`, `approach_height_mm`, `travel_step_mm`, `approach_step_mm`,
+`rise_step_mm`, `touch_dwell`, `plunge_step_mm`, `arc_step_mm`, `arc_threshold_deg`) and the strokes in writing order.
+JSON has one keypoint per line and every key is required; the 横折钩 of 永 in the simplified export, shortened:
+
+```json
+{"stroke": 1, "positions": "contact", "air": "auto", "keypoints": [
+ {"x_mm": 20.409, "y_mm": 21.958, "depth_mm": 1, "twist_deg": 0, "lean_deg": 0, "azimuth_deg": 0, "dwell": 0, "step_mm": null},
+ {"x_mm": 24.287, "y_mm": 21.879, "depth_mm": 2.426, "twist_deg": 0, "lean_deg": 0, "azimuth_deg": 0, "dwell": 0, "step_mm": 2},
+ {"x_mm": 34.524, "y_mm": 52.859, "depth_mm": 4.454, "twist_deg": 0, "lean_deg": 0, "azimuth_deg": 0, "dwell": 0, "step_mm": 2},
+ {"x_mm": 32.413, "y_mm": 59.767, "depth_mm": 5.997, "twist_deg": 0, "lean_deg": 0, "azimuth_deg": 0, "dwell": 0, "step_mm": 1},
+ {"x_mm": 23.533, "y_mm": 55.869, "depth_mm": 1, "twist_deg": 0, "lean_deg": 0, "azimuth_deg": 0, "dwell": 4, "step_mm": 2}
+]}
+```
+
+Exact numbers. Positions and depths are decimals: read from JSON as `Decimal` and converted in exact decimal
+arithmetic (80 significant digits) with one rounding to float64 (`ProgramFrame`), from the shortest decimals (`repr`)
+of the placement's corner and the paper top. The inverse writes the exact decimal difference to a painter float, so a
+painter float written into a program compiles back to itself. Millimetres held as float64 cannot do this: the painter y
+of the canvas centre is 4.4e-16 m, a float near 35 mm resolves 7e-18 m, and dividing by 1000 alone misses about 2 % of
+the floats of every binade. The other values are floats.
+
+Compiler: `ProgramCompiler(canvas, brush, model).compile(program)` → `ProgramPlan` (`model`: the brush's planning
+footprint model). Each stroke becomes a list of handle targets: one per keypoint for handle positions, the rows of
+`ContactStrokeLayout` (below) for contact positions. Rows per stroke:
+1. air "auto": travel at the lift height to above the first target (the episode starts there), descent to the
+   approach height, slow approach to the paper top (to the first target's height when it lies in the air), and
+   `touch_dwell` rows held there; air "explicit": nothing (the first keypoint of a program starts the episode);
+2. per target the rows into it: n = ⌈max(|xy move|, |depth change|) / step⌉ rows (one with step null), linear in
+   position, depth and pose, the last exactly at the target; then `dwell` rows held at it;
+3. air "auto": rise to the approach height at `rise_step_mm` per row, then to the lift height.
+The air moves use the arithmetic of `BrushTargetBuilder`. Poses: twist and lean are linear between keypoints, the
+azimuth turns the shorter way and an end with lean 0 takes the other end's azimuth; the travel rows move the pose to
+the next stroke's first, the descent and lift-off rows hold it. Per row: depth max(0, paper top − z), the program
+stroke's running number while pressed (−1 in the air), `yaw` = radians(twist), `lean`, `azimuth` (rad). Refused
+(`ValueError`): a keypoint deeper than the brush's `max_depth`, contact positions without the dragged model.
+
+Contact strokes (`ContactStrokeLayout`, the dragged model; lag r(d) = lag_touch + k_lag min(d, max_depth)):
+1. contact samples: the segment into a keypoint is split as in step 2 into samples on the straight line between the
+   keypoints (depth and pose linear); a keypoint at the previous one's position adds rows held at that sample, its
+   depth ramped in at most `step` per row (a press or a lift in place); `dwell` adds held rows;
+2. the handle rows of section Contact path: touch-down at h = c_0 − r(d_t) u with the kept deflection u (the planning
+   model's after `reset` for the first contact stroke, then −t of the last pressed row, or the reverse of the last
+   pressed move after a handle stroke), the swing about c_0, the plunge at `plunge_step_mm`, per sample its
+   `ContactPathPlanner` row, its held rows (handle at c_k + r(d′) t_k) and its corner-arc rows (a turn above
+   `arc_threshold_deg`, rows `arc_step_mm` apart), the rise in place;
+3. a corner arc swings at the depth of the sample's last row: its own, or the last held row's when a press or a lift
+   in place comes before the turn (顿笔 or 提 before 折); when the segment into the sample has a step below the arc
+   spacing, the move into each arc row is split into rows of at most that step, as the builder splits the arc rows of
+   a sample at its slow step.
+Between keypoints the contact path is straight, so a turn concentrates at its keypoint: at or below the arc threshold
+the handle turns its lead within a row and the contact is pulled off the path by an amount growing with the turn. A
+slow stretch is written as keypoint steps (contact samples 1 mm apart), not as the builder's split of the handle moves
+between 2 mm samples. Twist rotates the pressed contact (`set_yaw`); the contact-path compensation does not include
+it.
+
+Export (`ProgramExporter`):
+- `dense`: every row of the builder's plan a keypoint in handle positions, one row each.
+  `BrushTargetBuilder.painter_rows` gives the rows before their conversion to BURGER's frame, i.e. the exact floats. Air
+  "explicit": every row; air "auto": per stroke the rows from its first pressed row up to the row from which the
+  compiler's lift-off gives the plan's following rows; the travel, approach, touch-down hold and lift-off are the
+  compiler's.
+- `simplified`: few keypoints per stroke from the written paths (`BrushTargetBuilder.written_strokes`: the written
+  samples, the depth of their rows, the rows held at each, the slow-step samples), in contact positions for a plan with
+  a contact path, else in handle positions. Kept samples: the first and the last, every sample with held rows and the
+  sample after a press, every reversal (consecutive moves more than 90° apart), the ends of the slow-step stretches,
+  and between them the samples that Ramer–Douglas–Peucker keeps on (x_mm, y_mm, depth_mm) within the tolerance
+  (`--tolerance-mm`, default 0.2 mm). Positions and depths are rounded to 1 µm; each segment takes the plan's step
+  (2 mm, 1 mm where the plan takes the slow step); held rows become the sample's dwell and keypoints at its position (a
+  press ramp with its dwell is one keypoint). The simplification is position and depth linear between kept samples.
+
+Technique macros (`TechniqueMacros`, glyph frame; a body is a stroke's keypoints written forward, its path the
+polyline through them):
+
+| Macro | Keypoints | With `StrokeTechniquePlanner`'s values |
+|---|---|---|
+| `hidden_entry(body, reverse_mm, depth_mm, step_mm, press_mm, press_step_mm, press_dwell)`, 逆锋入笔 / 藏锋 | land on the path `reverse_mm` ahead of its start A at `depth_mm`, optionally press in place there (GUO25), move back along the path to A through the body keypoints passed; the body follows forward from A | `reverse_mm` the arc length of the touch-down sample q, `depth_mm` = `contact_depth`: the entry rows q, q − 1 … 1 |
+| `press(at, depth_mm, step_mm, dwell)`, 顿笔 | a keypoint at `at`'s position that presses (or lifts) in place to `depth_mm`, `step_mm` per row, then holds `dwell` rows | d_h = min(`head_factor` × inverted depth, `max_depth`), `press_step`, `head_dwell_rows`: the press rows after sample p |
+| `return_exit(body, return_mm, step_mm)`, 回锋 | back along the path from its end by `return_mm`, keypoint j of n at the path's depth there × (1 − j / n) | `return_mm` the arc length back to the last return sample: the return rows |
+| `fold_arc(corner, into_xy, out_xy, radius_mm, step_mm)`, 折笔 in handle positions | the handle on the circle of `radius_mm` (the lag) about the planted contact from the incoming to the outgoing direction, ⌈radius · turn / step⌉ keypoints | the corner-arc rows of `ContactPathPlanner`; a turning keypoint of a contact stroke gets them from the compiler |
+
+A tail hold (`tail_hold_rows`) is a keypoint's dwell. The technique planner takes the samples nearest to its lengths;
+the macros take lengths and interpolate where a length falls between keypoints.
+
+Overlay: `ProgramOverlay(cell, brush).image(program, plan, frame, glyph, ink_mask, title)` draws the program over the
+glyph outline, and over the ink when given (coloured as `GlyphDiagnostics.overlay`): per stroke the compiled path
+(contact samples, or the pressed handle rows) in black and a contact stroke's pressed handle rows in grey; keypoints as
+discs growing with the depth, yellow (touching) to dark red (8 mm and deeper), air keypoints as blue rings; the keypoint
+numbers per stroke (every tenth above 40 keypoints), several at one position joined by "/"; the stroke number in a red
+box ("2:s3" when program stroke 2 writes glyph stroke 3); an arrowhead on each segment longer than 1.5 mm in the
+direction of travel; a square and "xN" for N dwell rows; "t±deg" for a twist and an arrow towards the lean's azimuth.
+
+`scripts/program_glyphs.py` (`--brush`, `--cache-dir`; outputs under `--out-dir`, each invocation's arguments in
+`invocations.jsonl`):
+- `export --chars --fonts` with the planner options of `refine_glyphs.py` (`--size`, `--planner`, `--reverse-length`,
+  `--return-length`, `--head-factor`, `--contact-path`, the arm-lag options) and `--tolerance-mm`:
+  `programs/<font>_<char>_dense.json` (air explicit) and `_simple.json`; the dense program is compiled from its file and
+  compared with the builder's plan, `export.jsonl` records the rows, keypoints and comparison, and the export stops on a
+  difference;
+- `compile --programs`: `compiled/<stem>.npz` (painter rows, targets, depth, stroke index, yaw, lean, azimuth);
+- `replay --programs`: the ink under ideal tracking; `replay/<stem>_overlay.png`, `_ink.png` (the paper mask) and
+  `_diagnostics.json` (glyph measures and `GlyphDiagnostics.measure_paths` per glyph stroke, excess ink attributed to
+  the compiled paths), one line in `measures.jsonl`;
+- `arm --programs --name`: one episode per program on the brush rig, in
+  `data/generated/ur3/brush_program/<NAME>.canonical.h5` (never overwritten; `arrays/press_depth_planned`,
+  `arrays/yaw_planned`, `arrays/stroke_index`, attributes `char`, `font`, `placement`, `program` (its JSON text) and
+  `glyph_overlap`); the outputs of `replay` for the arm's ink under `arm_<NAME>/` with `episodes.jsonl`, and the
+  replay IoU of the same rows in `measures.jsonl`. It needs `MUJOCO_GL=egl` and 12,288 + 512 MiB of free GPU memory.
+  The handle is vertical: a program with a lean other than 0 is refused before the rig is built;
+- `overlay --programs [--ink-mask]`: `overlay/<stem>.png`.
+
 ### Interfaces
 
 ```python
@@ -1225,6 +1369,7 @@ ArmLagSettings(touch_dwell, landing_dwell, bend_dwell, bend_angle, bend_window,
 DEFAULT_BEND_ANGLE_DEG = 45.0; DEFAULT_BEND_WINDOW = 0.002  # m; the scripts' defaults of the bend options
 PlannedStroke(glyph, stroke, samples, profile, rows)
 BrushPlan(targets_burger, depth, stroke_index, strokes, yaw)  # yaw (T,) rad offset from CanvasConfig.pen_yaw
+WrittenStroke(glyph, stroke, xy, depth, held, slow, body)  # written path: (K, 2) m, (K,) m, K x (H,) m, (K,) bool, (N,)
 class BrushTargetBuilder:
     def __init__(self, profiler: StrokeProfiler, planner: PressPlanner, model: FootprintModel,
                  canvas: CanvasConfig, motion: MotionSettings, technique: StrokeTechniquePlanner | None = None,
@@ -1233,6 +1378,11 @@ class BrushTargetBuilder:
                  arm_lag: ArmLagSettings | None = None) -> None: ...  # None: no arm-lag rows
     def build(self, glyphs: list[tuple[Glyph, GlyphPlacement]],
               adjustments: list[GlyphAdjustment | None] | None = None) -> BrushPlan: ...  # one record per glyph
+    def painter_rows(self, glyphs: list[tuple[Glyph, GlyphPlacement]],
+                     adjustments: list[GlyphAdjustment | None] | None = None
+                     ) -> tuple[np.ndarray, tuple[PlannedStroke, ...]]: ...  # (T, 3) UR3 painter rows of `build`
+    def written_strokes(self, glyphs: list[tuple[Glyph, GlyphPlacement]],
+                        adjustments: list[GlyphAdjustment | None] | None = None) -> tuple[WrittenStroke, ...]: ...
     def bend_samples(self, xy: np.ndarray) -> np.ndarray: ...  # (B,) int bend samples of a written path (K, 2)
 
 # ur3_draw/brush_planning/glyph_planner.py
@@ -1275,6 +1425,69 @@ class GlyphAdjustment:
     def ends(self, stroke: int, stroke_ends: StrokeEnds) -> StrokeEnds: ...
     def check_glyph(self, font: str, char: str, stroke_count: int) -> None: ...
 
+# ur3_draw/brush_planning/stroke_program.py
+ProgramKeypoint(x_mm, y_mm, depth_mm, twist_deg, lean_deg, azimuth_deg, dwell,
+                step_mm)  # Decimal x 3 (glyph frame mm), float x 3 (deg), int (rows), float | None (mm)
+    @staticmethod
+    def of(x_mm, y_mm, depth_mm, twist_deg=0.0, lean_deg=0.0, azimuth_deg=0.0, dwell=0,
+           step_mm=None) -> "ProgramKeypoint": ...  # from floats
+    def moved(self, x_mm, y_mm) -> "ProgramKeypoint": ...
+    def with_values(self, depth_mm, dwell: int, step_mm: float | None) -> "ProgramKeypoint": ...
+StrokeProgram(stroke, positions, air, keypoints)  # positions "contact" | "handle", air "auto" | "explicit"
+ProgramMotion(lift_height_mm, approach_height_mm, travel_step_mm, approach_step_mm, rise_step_mm, touch_dwell,
+              plunge_step_mm, arc_step_mm, arc_threshold_deg)
+@dataclass(frozen=True)
+class GlyphProgram:
+    font: str; char: str; size_mm: Decimal; author: str; note: str  # author "export" | "agent"
+    motion: ProgramMotion; strokes: tuple[StrokeProgram, ...]
+    @staticmethod
+    def load(path: Path) -> "GlyphProgram": ...  # loads(text) for the text
+    def save(self, path: Path) -> None: ...  # dumps() for the text
+    def check_glyph(self, font: str, char: str, stroke_count: int) -> None: ...
+    def with_strokes(self, strokes: tuple[StrokeProgram, ...], author: str, note: str) -> "GlyphProgram": ...
+
+# ur3_draw/brush_planning/program_frame.py
+class ProgramFrame:
+    def __init__(self, placement: GlyphPlacement, paper_top_z: float) -> None: ...
+    def painter_xy(self, x_mm: Decimal, y_mm: Decimal) -> np.ndarray: ...  # (2,) m, exact decimal transform
+    def painter_z(self, depth_mm: Decimal) -> float: ...
+    def glyph_xy(self, painter_xy: np.ndarray) -> tuple[Decimal, Decimal]: ...  # painter_xy(glyph_xy(p)) == p
+    def depth_mm(self, z: float) -> Decimal: ...  # painter_z(depth_mm(z)) == z
+    @staticmethod
+    def metres(mm: float | Decimal) -> float: ...  # millimetres(m) -> Decimal is the exact inverse
+
+# ur3_draw/brush_planning/program_compiler.py
+CompiledStroke(program_stroke, stroke, positions, first_row, last_row, keypoint_rows, path_xy)
+ProgramPlan(painter, targets_burger, depth, stroke_index, yaw, lean, azimuth,
+            strokes)  # (T, 3) m x 2, (T,) m, int, rad x 3; a row plan of `PlanInkReplay`
+class ProgramCompiler:
+    def __init__(self, canvas: CanvasConfig, brush: BrushConfig, model: FootprintModel) -> None: ...
+    def placement(self, program: GlyphProgram) -> GlyphPlacement: ...
+    def frame(self, program: GlyphProgram) -> ProgramFrame: ...
+    def compile(self, program: GlyphProgram) -> ProgramPlan: ...
+
+# ur3_draw/brush_planning/program_export.py
+class ProgramExporter:
+    def __init__(self, canvas: CanvasConfig) -> None: ...
+    @staticmethod
+    def motion(motion: MotionSettings, arm_lag: ArmLagSettings | None,
+               contact_path: ContactPathSettings | None) -> ProgramMotion: ...
+    def dense(self, font: str, char: str, placement: GlyphPlacement, painter: np.ndarray, stroke_index: np.ndarray,
+              glyph_strokes: list[int], motion: ProgramMotion, air: str) -> GlyphProgram: ...
+    def simplified(self, font: str, char: str, placement: GlyphPlacement, written: tuple[WrittenStroke, ...],
+                   motion: ProgramMotion, positions: str, spacing: float, slow_spacing: float | None,
+                   plunge_step: float, tolerance_mm: float) -> GlyphProgram: ...
+
+# ur3_draw/brush_planning/technique_macros.py
+class TechniqueMacros:  # static methods, glyph-frame mm
+    def hidden_entry(body, reverse_mm: float, depth_mm, step_mm: float | None, press_mm=None, press_step_mm=None,
+                     press_dwell: int = 0) -> list[ProgramKeypoint]: ...
+    def press(at: ProgramKeypoint, depth_mm, step_mm: float, dwell: int) -> ProgramKeypoint: ...
+    def return_exit(body, return_mm: float, step_mm: float | None) -> list[ProgramKeypoint]: ...
+    def fold_arc(corner: ProgramKeypoint, into_xy: np.ndarray, out_xy: np.ndarray, radius_mm: float,
+                 step_mm: float) -> list[ProgramKeypoint]: ...
+    def arc_lengths(body) -> np.ndarray: ...  # (K,) mm along the body's path
+
 # ur3_draw/brush_planning/plan_replay.py
 class PlanInkReplay:
     def __init__(self, canvas: CanvasConfig, frame: PainterFrame) -> None: ...
@@ -1308,13 +1521,22 @@ class GlyphDiagnostics:
     def __init__(self, cell: Workcell, brush: BrushConfig, stations: int) -> None: ...
     def masks(self, glyph: Glyph, placement: GlyphPlacement) -> tuple[np.ndarray, list[np.ndarray]]: ...
     def measure(self, ink_mask: np.ndarray, glyph: Glyph, placement: GlyphPlacement,
-                plan: BrushPlan) -> tuple[StrokeDiagnostics, ...]: ...
+                plan: BrushPlan) -> tuple[StrokeDiagnostics, ...]: ...  # measure_paths of the plan's samples
+    def measure_paths(self, ink_mask: np.ndarray, glyph: Glyph, placement: GlyphPlacement,
+                      paths: tuple[StrokePath, ...]) -> tuple[StrokeDiagnostics, ...]: ...
     def overlay(self, ink_mask: np.ndarray, glyph: Glyph, placement: GlyphPlacement, title: str) -> np.ndarray: ...
+StrokePath(stroke, xy)  # glyph stroke index, (N, 2) painter m: the planned points that excess ink is attributed to
 class AutoCorrection:
     def __init__(self, width_gain: float, offset_gain: float,
                  hook_tips: HookTips | None) -> None: ...  # gains in (0, 1]; None: no hook tips
     def adjust(self, previous: GlyphAdjustment, diagnostics: tuple[StrokeDiagnostics, ...], glyph: Glyph,
                placement: GlyphPlacement) -> GlyphAdjustment: ...
+
+# draw_metrics/program_overlay.py
+class ProgramOverlay:
+    def __init__(self, cell: Workcell, brush: BrushConfig) -> None: ...
+    def image(self, program: GlyphProgram, plan: ProgramPlan, frame: ProgramFrame, glyph: Glyph,
+              ink_mask: np.ndarray | None, title: str) -> np.ndarray: ...  # (H, W, 3) uint8
 
 # draw_metrics/hook_tips.py
 HookTipSettings(bend_angle, bend_window, offset_factor)  # rad, m, in [0, 1]
@@ -1336,6 +1558,9 @@ separate from the one `BrushInk` stamps with.
 episode are its `motion` attribute. With a contact path the deflection kept between strokes is predicted inside one
 `build` (from the planning model after `reset`, then from the plan's own rows) and not stored; the contact path
 settings of an episode are `motion.contact_path`.
+A stroke program (`<run>/programs/<font>_<char>_<name>.json`) is written by `ProgramExporter` or by an agent and read by
+`ProgramCompiler`, which never changes it; `ProgramPlan` owns the rows of a program, with the per-row lean and azimuth,
+and is written only by `ProgramCompiler.compile`. A program episode's `program` attribute is the program's JSON text.
 
 ### Measurements
 
@@ -3214,6 +3439,122 @@ measure of `episodes.jsonl`; at the default touch-down hold too, with 2,757 rows
 --hook-tips on --hook-tip-factor 0` byte for byte, judged by the arm (24 episodes, every dataset and attribute) and by
 replay (`run_defaults_check.sh`, `identity/compare_defaults_*.txt`).
 
+#### Stroke programs
+
+Measured on 2026-11-24 with the stroke programs (section Stroke programs). Scripts (gitignored) and raw output:
+`runs/brush/program/` (`scripts/settings.py` holds the settings below; `dense_check.py`, `macro_check.py`,
+`simple_sweep.py`, `plan_dump.py`, `plan_compare.py`, `compare_outputs.py`, `compare_arm.py`, `make_edits.py`,
+`foot_measure.py`, `run_locked.sh`; outputs `dense/`, `macro/`, `simple/` (`table.md`), `identity/`, `agent_7cm/`,
+`tol_{0.05,0.1,0.2}/`, `demo/`, `arm1/`, `arm2/`, `logs/`); arm episodes
+`data/generated/ur3/brush_program/prog1_arm{1,2}.canonical.h5` (17 and 23 episodes). Settings, at 7 and 15 cm boxes
+centred on the canvas centre:
+- agent: the agent-round setting (`configs/brush_dragged.json`, contact path, `ends` with reverse 1 b, return 1 b and
+  head factor 1.2, direction planner, `ADOPTED_MOTION`) with the default arm lag (slow step 1 mm within 6 mm of bends
+  from 45°, touch-down hold 5 rows);
+- agent_nolag: the same with `--arm-lag off`;
+- plain: `refine_glyphs.py`'s defaults (`configs/brush.json`, direction planner, `ends` with
+  `TechniqueSettings.default()`, default arm lag);
+- none: `configs/brush.json`, naive planner, technique `none`, `--arm-lag off`;
+- dragged_none: `configs/brush_dragged.json`, contact path, technique `none`, direction planner, default arm lag.
+Arm runs ran one invocation at a time inside the shared GPU lock after 12,900 MiB were free, from frozen copies of the
+code (18.5 s for 17 episodes, 24.8 s for 23, 1.8 GB resident memory); no episode has an unconverged IK step, a contact
+or a speed, elbow or wrist limit violation; tip error 2.16–2.63 mm mean per episode (1.33–1.78 mm pressed), at most
+6.0 mm.
+
+Dense export: 永我心天风大你好世界 × `makemeahanzi`, `ma_shan_zheng`, `lxgw_wenkai`, `noto_serif_sc` × 7 / 15 cm per
+setting, each program written to JSON, read back and compiled; compared bitwise with the builder's plan (painter rows,
+`targets_burger`, `depth`, `stroke_index`, `yaw`):
+
+| Setting | Air | Programs | Equal | Rows | Keypoints | JSON per program |
+|---|---|---|---|---|---|---|
+| agent | explicit | 80 | 80 | 52,788 | 52,788 | 107 KiB |
+| agent | auto | 80 | 80 | 52,788 | 29,057 | 59 KiB |
+| agent_nolag | explicit / auto | 80 / 80 | 80 / 80 | 43,651 | 43,651 / 22,080 | 89 / 45 KiB |
+| plain | explicit / auto | 80 / 80 | 80 / 80 | 43,768 | 43,768 / 19,046 | 89 / 40 KiB |
+| none | explicit / auto | 80 / 80 | 80 / 80 | 40,912 | 40,912 / 16,922 | 85 / 36 KiB |
+| dragged_none | explicit / auto | 80 / 80 | 80 / 80 | 47,815 | 47,815 / 24,142 | 98 / 50 KiB |
+
+With auto air the compiler makes 44–59 % of the rows (travel, approach, touch-down hold and lift-off). On the arm the
+dense programs of 永我心天风大 (agent) give arm IoU 0.810 / 0.846 / 0.816 / 0.883 / 0.851 / 0.897 (mean 0.851), those of
+section Touch-down hold with the default hold; against its episodes (`next3_touch_P5_r0`) 114 of 120 datasets are
+bitwise equal, the other six camera images by 1 of 255 in 1–83 pixels (an episode's rendering depends on the episodes
+recorded before it on the rig; paper mask, joints, tips and press depths are equal).
+
+Technique macros, agent_nolag, the same 80 glyphs: for each stroke the body keypoints are its written body samples
+(contact positions, exact, one row each) and the macros take the technique planner's values. `hidden_entry` gives the
+written entry samples (positions and depths) in 155 of 155 hidden entries, `press` the rows held at the press sample in
+155 of 155 (one of them, Noto Serif SC 天 3 at 7 cm, lifts: its inverted depth 0.39 mm lies below `contact_depth`, so d_h
+= 1.2 × 0.39 = 0.47 mm < D_p = 1 mm), `return_exit` the written return samples in 230 of 230. The whole glyphs as
+contact programs of these keypoints (auto air, `touch_dwell` 0) compile to the builder's rows bit for bit in 71 of 80;
+in the other 9 the head press falls on a corner sample, whose arc the builder swings at the sample's depth after the
+press and the program at the press depth (2–8 rows differ by at most 1.95 mm; replay IoU −0.0066 to +0.0015, 6–493 of
+11,831–73,812 ink pixels differ). The arm-lag slow step is not reproduced by contact programs (section Stroke programs,
+contact strokes).
+
+Simplified export against the builder's plan under ideal tracking (40 glyphs: the 10 characters × 4 sources, 7 cm):
+
+| Setting | Tolerance mm | Keypoints per stroke mean (max) | Written samples per stroke | Rows builder / program | Replay IoU builder / program | \|ΔIoU\| mean / max | Ink pixels differing |
+|---|---|---|---|---|---|---|---|
+| agent | 0.05 | 20.2 (46) | 23.6 | 22,491 / 22,180 | 0.8808 / 0.8815 | 0.0013 / 0.0064 | 0.7 % |
+| agent | 0.1 | 18.0 (42) | 23.6 | 22,491 / 22,177 | 0.8808 / 0.8812 | 0.0014 / 0.0067 | 1.0 % |
+| agent | 0.2 | 14.7 (33) | 23.6 | 22,491 / 22,182 | 0.8808 / 0.8785 | 0.0026 / 0.0096 | 1.7 % |
+| agent | 0.4 | 11.5 (24) | 23.6 | 22,491 / 22,234 | 0.8808 / 0.8688 | 0.0122 / 0.0219 | 3.7 % |
+| plain | 0.05 | 18.7 (48) | 22.6 | 18,513 / 18,711 | 0.8587 / 0.8584 | 0.0004 / 0.0020 | 0.2 % |
+| plain | 0.1 | 16.2 (43) | 22.6 | 18,513 / 18,709 | 0.8587 / 0.8577 | 0.0014 / 0.0033 | 0.5 % |
+| plain | 0.2 | 13.1 (35) | 22.6 | 18,513 / 18,701 | 0.8587 / 0.8539 | 0.0048 / 0.0104 | 1.4 % |
+| plain | 0.4 | 9.9 (22) | 22.6 | 18,513 / 18,686 | 0.8587 / 0.8431 | 0.0156 / 0.0370 | 3.4 % |
+
+The samples kept without Ramer–Douglas–Peucker (held rows, reversals, slow-step ends, the first and last) are 5.9 per
+stroke (2–12) for agent and 3.7 (2–7) for plain. Ink pixels differing: replay pixels where the two inks differ, over
+the builder's ink pixels. On the arm (agent, 永我心天风大):
+
+| Program | Rows | 永 | 我 | 心 | 天 | 风 | 大 | Mean arm IoU (replay) |
+|---|---|---|---|---|---|---|---|---|
+| dense (the builder's rows) | 2,757 | 0.810 | 0.846 | 0.816 | 0.883 | 0.851 | 0.897 | 0.851 (0.885) |
+| simplified 0.05 mm | 2,703 | 0.806 | 0.840 | 0.809 | 0.882 | 0.846 | 0.894 | 0.846 (0.886) |
+| simplified 0.1 mm | 2,703 | 0.807 | 0.841 | 0.809 | 0.881 | 0.845 | 0.894 | 0.846 (0.885) |
+| simplified 0.2 mm | 2,704 | 0.805 | 0.838 | 0.806 | 0.877 | 0.841 | 0.891 | 0.843 (0.882) |
+
+- The simplified programs match the builder's replay within 0.003 IoU on average up to 0.2 mm, and lose 0.005–0.008 on
+  the arm. Their slow stretches are contact samples 1 mm apart where the builder splits the handle's moves (54 rows
+  fewer), and turns of the median gather at kept samples (sharper turns of the handle).
+- With the arc rows of slow corner samples not split (rows 2 mm apart), the simplified 0.2 mm programs have 2,572 rows
+  and arm IoU 0.838 (replay 0.882): the split arcs gain 0.005 on the arm.
+
+Demonstration edit, 永 stroke 2 (横折钩), the agent setting at 7 cm: the outline's foot reaches y = 64.2 mm, the
+median's last bend (keypoint 13 of the simplified program, (32.41, 59.77) mm, 6.0 mm deep) 4.4 mm above it, and
+the foot is missing in every earlier round (ISSUE-053). Edits of the simplified 0.2 mm program (`make_edits.py`): a
+turning point F at the foot in place of keypoint 13 (step 1 mm), then on to keypoint 14 on the hook. Foot disc: IoU of
+the ink against the glyph in a disc of 0.04 em (2.8 mm) around the foot's lowest outline point (33.26, 64.20) mm; tail
+disc: around the median's last point (the hook tip). Arm, with the ideal replay in parentheses:
+
+| 永 program | Rows | IoU | Stroke 2 foot disc IoU | Stroke 2 tail disc IoU | Stroke 2 missing / excess px |
+|---|---|---|---|---|---|
+| exported, dense (the builder's rows) | 496 | 0.810 (0.843) | 0.25 (0.49) | 0.78 (0.69) | 465 / 147 (357 / 210) |
+| exported, simplified 0.2 mm | 487 | 0.805 (0.841) | 0.17 (0.49) | 0.80 (0.70) | 468 / 153 (347 / 214) |
+| F (33.3, 61.5) 5.5 mm | 493 | 0.806 (0.832) | 0.81 (0.63) | 0.80 (0.70) | 364 / 268 (307 / 389) |
+| F (33.3, 61.5) 5.0 mm | 493 | 0.807 (0.837) | 0.75 (0.71) | 0.80 (0.70) | 394 / 213 (317 / 307) |
+| F (33.3, 61.5) 5.0 mm, lift in place to 2.5 mm | 498 | 0.810 (0.847) | 0.64 (0.83) | 0.79 (0.70) | 458 / 98 (348 / 142) |
+| F (33.3, 61.5) 5.5 mm held 1 row, lift in place to 2.0 mm | 501 | 0.812 (0.846) | 0.80 (0.75) | 0.79 (0.70) | 427 / 110 (329 / 172) |
+| no F, lift in place to 2.5 mm at keypoint 13 | 488 | 0.799 (0.843) | 0.06 (0.37) | 0.79 (0.70) | 574 / 99 (415 / 109) |
+
+- A turning point at the foot writes the foot: foot disc IoU 0.17 → 0.75–0.81 on the arm. Turned at its full depth,
+  the corner arc sweeps the bristle tip (reach k_tip d, 4.5–5 mm) round the outer side of the foot and adds excess
+  ink there (153 → 213–268 px), so the IoU gains only 0.001–0.002.
+- Pressing at F, lifting in place and then turning (顿笔, 提, 折: two keypoints at F) keeps the foot and removes most of the
+  outer sweep: 永 arm IoU 0.812 against 0.805 for the exported simplified program and 0.810 for the builder's rows, foot
+  disc IoU 0.80 against 0.17 and 0.25, excess 110 px against 153 and 147. The lift alone, without the foot point,
+  removes the sweep and the foot with it (foot disc 0.06).
+- The hook tip (tail disc) changes by at most 0.01 on the arm; the hook's lower edge stays partly missing.
+
+Default unchanged (`identity/`): with the builder split into `painter_rows` and `build` and the diagnostics into
+`measure_paths` and `measure`, the plan arrays (targets, depth, stroke index, yaw, and per stroke samples, rows and
+profile) of 永我心天风大你好世界 × `makemeahanzi`, `lxgw_wenkai` × 7 / 15 cm × agent, plain, none, dragged_none equal those
+of master (`49a23c2`, a `git archive` copy) in 9,280 of 9,280 arrays; `refine_glyphs.py auto --rounds 2` (agent, the
+six characters) writes the same 73 files byte for byte; `write_glyphs.py --replay-only` (agent, the 10 characters ×
+`makemeahanzi`, `lxgw_wenkai` × 7 / 15 cm) gives 25 of 25 arrays of `samples.npz` and `ends.npz` and 440 of 440 episode
+fields (wall times excluded) equal.
+
 ## Reproduction
 
 From the repository root (worktree: add `PYTHONPATH=<worktree>`). The commands run with the scripts' current
@@ -3641,3 +3982,45 @@ CODE=$CODE bash $B/scripts/run_identity_write.sh
 The touch-depth variant of the hold (rows `touch/T<N>/`, `next3_touch_T<N>_r0`) is
 `$B/scripts/touch_depth_variant.patch` applied to `ur3_draw/brush_planning/target_builder.py` of a snapshot, run with
 `run_touch.sh N ...`.
+
+Stroke programs (`P=runs/brush/program`, `C=data/generated/ur3/phase5_glyph_cache`, `R` the repository root;
+`$P/scripts/settings.py` defines the settings and reads the code at `CODE_ROOT`; `run_locked.sh <code copy> <log>
+<program_glyphs.py arguments>` runs one arm invocation from a frozen copy of the code inside the shared GPU lock after
+12,900 MiB are free; the master baseline is a `git archive 49a23c2` copy with `data` and `third_party` linked; the
+check scripts run once per setting and source as below):
+
+```bash
+S="--brush configs/brush_dragged.json --contact-path --reverse-length 1 --return-length 1 --head-factor 1.2"
+for t in 0.05 0.1 0.2; do
+  .venv/bin/python scripts/program_glyphs.py export --chars 永我心天风大 --fonts makemeahanzi $S --tolerance-mm $t \
+      --cache-dir $C --out-dir $P/tol_$t
+  .venv/bin/python scripts/program_glyphs.py replay --brush configs/brush_dragged.json --cache-dir $C \
+      --programs $P/tol_$t/programs/*.json --out-dir $P/tol_$t
+done
+cd $P/scripts
+CODE_ROOT=$R $R/.venv/bin/python dense_check.py ../dense/agent_makemeahanzi.jsonl agent 永我心天风大你好世界 \
+    makemeahanzi 0.07,0.15
+CODE_ROOT=$R $R/.venv/bin/python macro_check.py ../macro/makemeahanzi.json 永我心天风大你好世界 makemeahanzi 0.07,0.15
+CODE_ROOT=$R $R/.venv/bin/python simple_sweep.py ../simple/agent_makemeahanzi.jsonl agent 永我心天风大你好世界 \
+    makemeahanzi 0.07 0.05,0.1,0.2,0.4
+CODE_ROOT=$R $R/.venv/bin/python make_edits.py ../tol_0.2/programs/makemeahanzi_永_simple.json ../demo/programs
+M=<master copy>
+CODE_ROOT=$M PYTHONPATH=$M $R/.venv/bin/python plan_dump.py ../identity/plans_master/agent_makemeahanzi.npz agent \
+    永我心天风大你好世界 makemeahanzi 0.07,0.15          # and with CODE_ROOT=$R into plans_worktree
+$R/.venv/bin/python plan_compare.py ../identity/plans_master ../identity/plans_worktree
+$R/.venv/bin/python compare_outputs.py ../identity      # after refine_glyphs.py auto --rounds 2 $S and
+                                                        # write_glyphs.py --replay-only from both code roots
+cd $R
+bash $P/scripts/run_locked.sh <code copy> $P/logs/arm1.log arm --name prog1_arm1 --brush configs/brush_dragged.json \
+    --cache-dir $C --out-dir $P/arm1 --programs $P/tol_0.2/programs/*_dense.json
+bash $P/scripts/run_locked.sh <code copy> $P/logs/arm2.log arm --name prog1_arm2 --brush configs/brush_dragged.json \
+    --cache-dir $C --out-dir $P/arm2 --programs $P/tol_{0.05,0.1,0.2}/programs/*_simple.json \
+    $P/demo/programs/makemeahanzi_永_{foot_a,foot_e,foot_f,foot_g,lift_13}.json
+.venv/bin/python $P/scripts/compare_arm.py data/generated/ur3/brush_program/prog1_arm1.canonical.h5 \
+    data/generated/ur3/brush_refine/next3_touch_P5_r0.canonical.h5 0,1,2,3,4,5
+(cd $P/scripts && CODE_ROOT=$R $R/.venv/bin/python foot_measure.py ../arm2 arm_prog1_arm2 makemeahanzi_永_simple \
+    makemeahanzi_永_foot_g)
+```
+
+`prog1_arm1` also holds the simplified 0.2 mm programs and the 永 edits compiled with the arc rows of slow corner
+samples not split (the variant measured under Stroke programs), `prog1_arm2` those with the split.
