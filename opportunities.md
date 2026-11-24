@@ -430,37 +430,6 @@ bends and whole-glyph IoU at 15 and 7 cm with the contact path, against the cali
 
 Accepted as a model-revision phase before the corner technique.
 
-# OPT-016
-
-Status: proposed
-
-Area: brush handle pose
-
-## Observation
-
-The handle is held vertical. Human writing deviates the trail from straight behind the motion at entries and in
-侧锋, which the evidence ties to a lean of the handle of at least 10–26° (`docs/brush_reference_evidence.md` →
-Mechanisms that need a tilted handle). A vertical handle can only twist about its axis.
-
-## Opportunity
-
-A tilted handle: the scene's brush mount and IK with a lean, and the lean-offset anchor in the footprint model; or a
-virtual lean applied to the footprint only.
-
-## Expected Mechanism
-
-Hypothesis: a lean offsets the contact sideways from the pursuit direction, giving the trail deviations seen at entries
-and in 侧锋.
-
-## Required Evidence
-
-Trail deviation against lean on the probe; reachability of the leaned pose on the canvas; stroke-end shapes against
-the brush-written statistics.
-
-## Promotion Condition
-
-The twist-only technique (handle twist and OPT-020) leaves the entry trail deviation or 侧锋 shapes outside the evidence.
-
 # OPT-017
 
 Status: proposed
@@ -1150,4 +1119,35 @@ Agent rounds with marked tables; arm round 0 with a slower approach against the 
 ## Promotion Condition
 
 More agent rounds are planned, or the brush episodes' row budget becomes tight.
+
+# OPT-039
+
+Status: proposed
+
+Area: leaned brush footprint (`ur3_draw/brush/dragged_footprint.py`)
+
+## Observation
+
+The leaned handle moves the contact anchor to where the axis meets the paper; the tip length does not change with
+the tilt and the footprint stays the upright model's outline. The references describe both: static presses at tilts
+of 0–10° change the tip length by as much as 2 mm of depth (WM21), and the footprint of a leaned cone is an oblique,
+asymmetric section (CCD23, assumption). `EpisodeMetrics` has no lean tracking measure.
+
+## Opportunity
+
+Tip length against tilt, an oblique footprint along the lean plane, and the executed lean against the planned one in
+`EpisodeMetrics`.
+
+## Expected Mechanism
+
+Hypothesis: a leaned press lengthens the trailing tip and widens the footprint on the lean side, so 侧锋 strokes widen
+as written by hand.
+
+## Required Evidence
+
+Footprint shapes against lean from the references; probe strokes before and after.
+
+## Promotion Condition
+
+Agent stroke programs use leans above 10° and their widths disagree with the targets.
 

@@ -1957,3 +1957,36 @@ Separate 卧钩 from end hooks in `HookTips` and rerun the arm-judged automatic 
 
 ## Resolution
 
+# ISSUE-061
+
+Status: open
+
+Area: leaned brush handle (`docs/ur3_brush.md` → Dragged model → Lean)
+
+## Observation
+
+With the handle leaned against the writing direction, the anchor runs ahead of the handle once k_o tan β exceeds the
+lag (from 20° at 8 mm depth, 10° at 4 mm): the tip leads the contact, heads come out round and tails pointed. This
+follows from the evidence's anchor formula; no reference measures it. A constant lean also shifts the ink by
+d tan β towards the lean: on 永我心天风大 (7 cm, lean towards painter +x +y) arm IoU 0.877 / 0.818 / 0.704 at 0 / 10 /
+20° unless the tips are moved back (ink alone 0.902 / 0.887 / 0.879 at 10 / 20 / 30° against 0.913 vertical).
+
+## Impact
+
+Programs with leans need the compiler's offset and should avoid leans against the motion until the model is checked.
+
+## Evidence
+
+`runs/brush/tilt/probe/`, `runs/brush/tilt/` CLI runs.
+
+## Hypotheses
+
+The real tuft resists running ahead of the ferrule; the anchor form holds for leans across and along the motion only.
+
+## Next Experiment
+
+Bound the anchor's lead by the lag in the model, or restrict leans against the motion in the programs; compare with
+any brush-tilt footage in the references.
+
+## Resolution
+

@@ -113,7 +113,7 @@ export); macros reproduce today's technique rows; replay and arm IoU of edited p
 
 ## Phase 2
 
-Phase Status: active
+Phase Status: completed
 
 Round: 1
 
@@ -153,6 +153,10 @@ Round: 2
 ### Goal
 
 Agent rounds with stroke programs on the arm (正楷 永我心天风大, 7 cm), using turning points, press, twist and tilt.
+Wiring from Phase 2: the glyph episode passes the program's per-row lean and azimuth to `EpisodeRunner.run(...,
+lean, lean_azimuth)`; the replay (`PlanInkReplay`) carries them to `ink.update(tip, yaw, lean, azimuth)`; the compiler
+places pressed tips at plan − t̂ d tan β (the leaned axis meets the paper on the plan). Leans within 15° anywhere in the
+15 cm box; above 20° avoid azimuths along painter ±x or return to vertical in the air.
 
 ### Files
 
