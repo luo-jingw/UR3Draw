@@ -11,7 +11,7 @@ calls) and `profile.pstats`.
 
 Usage (repository root):
   MUJOCO_GL=egl OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 .venv/bin/python scripts/profile_glyph_episodes.py \
-      --chars 16 --out runs/phase5_batch/profile/p1
+      --chars 16 --out runs/brush/batch/profile/p1
 """
 
 import argparse

@@ -2,10 +2,10 @@
 
 Usage (Isaac Sim venv third_party/engines/isaacsim/.venv, PYTHONPATH = repository root, OMNI_KIT_ACCEPT_EULA=YES):
     python experiments/engine_compare/isaac_bench.py traces --variant chains --cases reduced \
-        --out runs/engine_isaac/traces/chains/reduced
+        --out runs/engines/isaac/traces/chains/reduced
     python experiments/engine_compare/isaac_bench.py traces --variant fem --fem-layers 21 --cases reduced \
-        --out runs/engine_isaac/traces/fem_r3_l21/reduced
-    python experiments/engine_compare/isaac_bench.py throughput --variant chains --out runs/engine_isaac/throughput
+        --out runs/engines/isaac/traces/fem_r3_l21/reduced
+    python experiments/engine_compare/isaac_bench.py throughput --variant chains --out runs/engines/isaac/throughput
 
 Importing this module starts the headless Kit app (`APP`); other Isaac modules are imported after it.
 

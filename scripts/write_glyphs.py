@@ -61,7 +61,7 @@ Outputs: `data/generated/ur3/<run>/<name>.canonical.h5`; under `--obs-dir`: `epi
 Usage (repository root):
   MUJOCO_GL=egl .venv/bin/python scripts/write_glyphs.py --chars 永你好世界 --fonts makemeahanzi,lxgw_wenkai \
       --sizes 0.07 --planner direction --technique ends --cache-dir data/generated/ur3/phase5_glyph_cache \
-      --run phase4_demo --name demo --obs-dir runs/phase4_planning/demo
+      --run phase4_demo --name demo --obs-dir runs/brush/planning/demo
 """
 
 import argparse

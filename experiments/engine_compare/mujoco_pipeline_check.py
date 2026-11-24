@@ -2,7 +2,7 @@
 update, and deterministic replay of a tuft case.
 
 Usage (project venv, PYTHONPATH = repository root, MUJOCO_GL=egl):
-    python experiments/engine_compare/mujoco_pipeline_check.py --out runs/phase3_engines/mujoco_pipeline
+    python experiments/engine_compare/mujoco_pipeline_check.py --out runs/engines/comparison/mujoco_pipeline
 """
 
 import argparse

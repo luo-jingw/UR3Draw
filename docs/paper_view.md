@@ -197,7 +197,7 @@ deviation over the inner box of the fitted map applied to the level's own frame;
 Feedback in the loop: `write_sketches.py --feedback camera` (with `--sensor on`, its default) passes every feedback
 image through the sensor (`configs/sensor.json`, seed 4 per episode) and reads it with the flat field and the map of
 flat-corrected grey; `--sensor off` is the ideal render read with `configs/paper_view.json`. A wiring check of
-`ArmCameraSource` (one plan of air rows, blank paper; `runs/realism/camera/smoke_arm_camera_sensor.py`): the ideal
+`ArmCameraSource` (one plan of air rows, blank paper; `runs/realism/round1/camera/smoke_arm_camera_sensor.py`): the ideal
 paper patch is RGB (152, 149, 142) with no spread, the sensor's (179.8, 176.3, 168.0) with a standard deviation of
 5.5–5.7 DN, and the blank paper reads 0.0000 without the sensor and 0.0093 on average with it. With noise 8.0 DN and
 the map linear past its end knots, blank paper on the 512 × 512 grid of a 10 cm box reads −0.0002 on average as the
@@ -390,7 +390,7 @@ is one `mjr_uploadTexture` of the 2048 × 2048 paper texture into that context. 
 ### With the sensor model
 
 Measured on 2026-11-24 with MuJoCo 3.17.0 (`.venv`), EGL on the RTX 5090 with about 32 GB of it free, at
-1920 × 1080 on the episodes and rows above. Raw output: `runs/realism/camera/` (`off/`: sensor off; `on/`: the sensor
+1920 × 1080 on the episodes and rows above. Raw output: `runs/realism/round1/camera/` (`off/`: sensor off; `on/`: the sensor
 of `configs/sensor.json`, k1 = −0.0014; `k024/`: the same with k1 = −0.024, `sensor_k1_-0.024.json`, calibrated into
 its own files there; tables `phase4_tables.py`, clamp share `clip_bias.py`). Each sensor setting has its own
 calibration through the same sensor (→ Sensor model); `measure --sensor on` reads every frame twice, plain (map of
@@ -501,7 +501,7 @@ the default) or clipped to [0, 1] (`--reading clip`; `docs/sketch_planning.md` �
 the grid measures of `check_paper_view.py measure` read it the same way (`--grid-reading signed|clip`, signed by
 default); `sample_on_grid` blurs with `BlurredTone.blur_values`, the same blur without the range check. The
 blurred-tone scores of `measure` are of the darkness clipped before blurring. Recalibrated and measured again, the
-grid measures with the clipped reading (`runs/realism/camera/on8/`, `recal_noise8.sh`):
+grid measures with the clipped reading (`runs/realism/round1/camera/on8/`, `recal_noise8.sh`):
 
 | Sensor setting | Reading | Grid MAE | Grid r | Dark bias (ink ≥ 0.4) |
 |---|---|---|---|---|
@@ -526,12 +526,12 @@ MUJOCO_GL=egl .venv/bin/python scripts/check_paper_view.py measure --height 1080
 MUJOCO_GL=egl .venv/bin/python scripts/check_paper_view.py calibrate --height 360 --width 640 --out-dir runs/sketch/camera
 MUJOCO_GL=egl .venv/bin/python scripts/check_paper_view.py measure --height 360 --width 640 --out-dir runs/sketch/camera
 # sensor model (1920 x 1080 only): writes configs/paper_view_sensor.json, _sensor_flat.json, _sensor_flat_1920x1080.png
-MUJOCO_GL=egl .venv/bin/python scripts/check_paper_view.py calibrate --height 1080 --width 1920 --out-dir runs/realism/camera/on --sensor on
-MUJOCO_GL=egl .venv/bin/python scripts/check_paper_view.py measure --height 1080 --width 1920 --out-dir runs/realism/camera/on --sensor on
+MUJOCO_GL=egl .venv/bin/python scripts/check_paper_view.py calibrate --height 1080 --width 1920 --out-dir runs/realism/round1/camera/on --sensor on
+MUJOCO_GL=egl .venv/bin/python scripts/check_paper_view.py measure --height 1080 --width 1920 --out-dir runs/realism/round1/camera/on --sensor on
 # another sensor setting into its own calibration files
-MUJOCO_GL=egl .venv/bin/python scripts/check_paper_view.py calibrate --height 1080 --width 1920 --out-dir runs/realism/camera/k024 \
-    --sensor on --sensor-config runs/realism/camera/k024/sensor_k1_-0.024.json --map runs/realism/camera/k024/paper_view_sensor.json \
-    --flat-map runs/realism/camera/k024/paper_view_sensor_flat.json --flat-image runs/realism/camera/k024/paper_view_sensor_flat_1920x1080.png
+MUJOCO_GL=egl .venv/bin/python scripts/check_paper_view.py calibrate --height 1080 --width 1920 --out-dir runs/realism/round1/camera/k024 \
+    --sensor on --sensor-config runs/realism/round1/camera/k024/sensor_k1_-0.024.json --map runs/realism/round1/camera/k024/paper_view_sensor.json \
+    --flat-map runs/realism/round1/camera/k024/paper_view_sensor_flat.json --flat-image runs/realism/round1/camera/k024/paper_view_sensor_flat_1920x1080.png
 ```
 
 `calibrate` takes about 130 s (160–165 s on 2026-11-24, with or without the sensor), `measure` about 20 s per mode

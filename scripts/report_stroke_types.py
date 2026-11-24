@@ -2,7 +2,7 @@
 
 Usage:
   PYTHONPATH=<repository> .venv/bin/python scripts/report_stroke_types.py [--data-root data/glyph_sources]
-      [--out runs/stroke_types] [--random 12] [--seed 0]
+      [--out runs/brush/stroke_types] [--random 12] [--seed 0]
 
 Writes into --out:
   summary.json    coverage, per stroke type (code and chosen name), per limb kind, merged-code resolution with the
@@ -467,7 +467,7 @@ def text_tables(summary: Summary) -> str:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--data-root", type=Path, default=Path("data/glyph_sources"))
-    parser.add_argument("--out", type=Path, default=Path("runs/stroke_types"))
+    parser.add_argument("--out", type=Path, default=Path("runs/brush/stroke_types"))
     parser.add_argument("--random", type=int, default=12)
     parser.add_argument("--seed", type=int, default=0)
     args = parser.parse_args()

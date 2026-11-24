@@ -6,7 +6,7 @@ set -u
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 P="${PYTHON:-.venv/bin/python}"
 B=experiments/engine_compare/mujoco_bench.py
-O=runs/phase3_engines/mujoco
+O=runs/engines/comparison/mujoco
 export PYTHONPATH=$PWD
 # wave speed 0.33, 0.66, 1.32 m/s at a constant wave speed x timestep
 for cfg in "0.3 0.0005" "0.075 0.00025" "0.019 0.000125"; do set -- $cfg

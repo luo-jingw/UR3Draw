@@ -474,7 +474,7 @@ those before grades existed (still_life_012, camera, gemini_capsule: level, opti
 
 The ideal-tracking replay (`PlanInkReplay.tips_world`, used by `ReplaySource` and by the episode's replay) places
 rows with a planned depth at paper top − depth and air rows at their commanded height, at least the paper top, so the
-replay's tip reaches the stations. Replays of still_life_012 at the current defaults (`runs/realism/replay_fix/`;
+replay's tip reaches the stations. Replays of still_life_012 at the current defaults (`runs/realism/round1/replay_fix/`;
 first pass, not tuned):
 
 | Setting | Strokes | Rows | Exchanges | Sharpenings | Strokes HB / 2B / 4B | Darkest-area layers | Replay dark r |
@@ -534,7 +534,7 @@ the range of the hand forces in `docs/real_references.md` → Pencil (mean 1.1 N
 s is 1 and the rounded forces are today's. `write_sketches.py --force-rule fixed` keeps today's forces with any set.
 
 Grade sets of `write_sketches.py --grade-set` (`GRADE_SETS`; values printed by
-`runs/next/grades/scripts/calibration_table.py`):
+`runs/realism/round2/grades/scripts/calibration_table.py`):
 
 | Set | Plain pencil | Grades; layer tables | Calibration | s | Bands; contours; backdrop step | Ceiling |
 |---|---|---|---|---|---|---|
@@ -558,18 +558,18 @@ set):
 The default set's HB table (`configs/pencil_layers.json`) gives the plain pencil's values within 0.001; the planner
 keeps `LayerTable.reference()` for the default set.
 
-The default set plans as before the calibration table existed (2026-11-24, `runs/next/grades/`): the four test targets
+The default set plans as before the calibration table existed (2026-11-24, `runs/realism/round2/grades/`): the four test targets
 plain, with `--grades HB,2B,4B` and with `--grades HB,2B,4B --wear on --sharpen-radius 0.00045`, replayed at commit
-28aeecf and with this code (`runs/next/grades/scripts/replay_with_plans.py`, which also saves every job's rows): rows
+28aeecf and with this code (`runs/realism/round2/grades/scripts/replay_with_plans.py`, which also saves every job's rows): rows
 (targets, depths, stroke indices), tool events and segment forces identical, job lines equal without wall times, replay
-PNGs byte-identical (`runs/next/grades/scripts/compare_runs.py`, 12 jobs; the same with `--force-rule fixed` plain and
+PNGs byte-identical (`runs/realism/round2/grades/scripts/compare_runs.py`, 12 jobs; the same with `--force-rule fixed` plain and
 with grades, wear and sharpening, 8 jobs); `scripts/write_sketches.py --replay-only --target-set still_life_v1 --targets
 still_life_012`, with and without `--grade-set default`, gives the job line and the replay PNG (SHA-256 178b8b7e…) of
 the same command run in the main checkout at 28aeecf.
 
 Replays of the four test targets with each set (`--target-set still_life_v1 --targets still_life_012,still_life_002`,
-`--target-set image_copy_v2 --targets girl_with_a_pearl_earring,camera`; `runs/next/grades/scripts/run_replays.sh`,
-`runs/next/grades/scripts/replay_table.py`; r: the replay's `BlurredTone` correlation with the target at 2 / 4 / 8 mm;
+`--target-set image_copy_v2 --targets girl_with_a_pearl_earring,camera`; `runs/realism/round2/grades/scripts/run_replays.sh`,
+`runs/realism/round2/grades/scripts/replay_table.py`; r: the replay's `BlurredTone` correlation with the target at 2 / 4 / 8 mm;
 darkest-area layers: `LayerCount` over the subject's darkest 10 % of the goal). Without grades:
 
 | Target | Set | Strokes | Rows | Darkest-area layers | Replay dark r | Replay r 2 / 4 / 8 mm | Replay mean / target mean |
@@ -597,7 +597,7 @@ With `--grades HB,2B,4B --wear on --sharpen-radius 0.00045`:
 | camera | reference | 343 | 5,835 | 2 | 0 | 258 / 0 / 85 | 1.00 | 0.463 | 0.941 / 0.946 / 0.946 | 0.236 / 0.494 |
 
 Means over the four targets (the last rows: the reference set with the force factor set to 0.6 by
-`runs/next/grades/scripts/replay_factor.py`, and with `--force-rule fixed`, s = 1):
+`runs/realism/round2/grades/scripts/replay_factor.py`, and with `--force-rule fixed`, s = 1):
 
 | Setting | Set | Dark r | r 2 / 4 / 8 mm | Strokes | Rows | Replay mean ÷ target mean |
 |---|---|---|---|---|---|---|
@@ -631,8 +631,8 @@ Arm copy with the reference set, grades, wear and sharpening (still_life_012, wh
 the two reference settings on both dark r and blurred r; `MUJOCO_GL=egl scripts/write_sketches.py --target-set
 still_life_v1 --targets still_life_012 --grade-set reference --grades HB,2B,4B --wear on --sharpen-radius 0.00045 --run
 next_grades --name still_012_ref_gws`; `data/generated/ur3/next_grades/` (145 MB), run 19.9 s, 486 MiB of GPU memory,
-2.7 GiB peak RSS; `runs/next/grades/scripts/arm_table.py`, `runs/next/grades/scripts/station_dwell.py`), beside the
-default set's arm copies of `runs/realism/arm/still_012_d0` (no grades, stop rule off) and
+2.7 GiB peak RSS; `runs/realism/round2/grades/scripts/arm_table.py`, `runs/realism/round2/grades/scripts/station_dwell.py`), beside the
+default set's arm copies of `runs/realism/round1/arm/still_012_d0` (no grades, stop rule off) and
 `runs/sketch/grades_loop/arm_still_012_gws` (grades, earlier planner, → Grades, tip wear and stations):
 
 | Arm copy | Rows | Signed depth error mean / p5 / p50 (force at 4,000 N/m) | Tip error mean / p95 | Arm against replay (2 mm): r | Mean darkness arm / replay | Arm r 2 mm against the target | Dark r arm / replay |
@@ -674,7 +674,7 @@ draws darker than the replay-fed arm copy, making up for the arm drawing lighter
 16 readings each group raises the mean reading by only about 0.0001 while the planner keeps adding lines (ISSUE-054).
 Those groups hatch the darkest areas, where the ink under their lines is already near the goal (median 0.34–0.43
 against a goal of 0.42–0.44) and the camera reads it 0.01–0.09 lighter (0.29–0.40); each group adds at most 0.012 of
-ink there (median under its lines; steps 4–14, `runs/realism/loop/recorded_regions.py`, which feeds today's planner
+ink there (median under its lines; steps 4–14, `runs/realism/round1/loop/recorded_regions.py`, which feeds today's planner
 the stored readings and re-plans 484 strokes against the copy's 486). Dark r here and below is `DarkDetail`'s
 dark-interior r of the arm's tone against the target, the blurred r `BlurredTone`'s at 2 mm, both as `episodes.jsonl`
 records them.
@@ -698,7 +698,7 @@ rest are pieces where no line fits), and the gain on the rest is about 0 (median
 over the whole region would stall areas no line has reached.
 
 The first value, 0.01, comes from the stored readings of the camera-fed copy above (sensor off): per step, the gain
-over the area the group hatched, from today's planner fed those readings (`runs/realism/loop/recorded_hatched.py`).
+over the area the group hatched, from today's planner fed those readings (`runs/realism/round1/loop/recorded_hatched.py`).
 The sensor-on rows are the readings of the sensor-on copy below at `min_gain` 0, read the same way. The sensor-on
 readings of this section are clipped to [0, 1] (`--reading clip`, → Reading), which reproduces these copies exactly:
 
@@ -723,7 +723,7 @@ The clipped reading also carries a positive offset: the 0.25 mm sampling blur le
 (blank paper after the contours: 53 % of its pixels read 0, the 90th / 99th percentiles 0.035 / 0.067), so blank
 paper reads 0.011 on average and the camera's mean exceeds the ink's by 0.008–0.010 at every reading (→ Reading).
 
-Replay-fed plans (`write_sketches.py --replay-only [--min-gain G]`, `runs/realism/loop/replay_*`, table
+Replay-fed plans (`write_sketches.py --replay-only [--min-gain G]`, `runs/realism/round1/loop/replay_*`, table
 `table_replay.py`; steps = strokes − contours − backdrop, darkest-area layers as → Subject sketch):
 
 | Target | `min_gain` | Strokes (steps) | Rows | Darkest-area layers, mean / max | Replay dark r |
@@ -743,11 +743,11 @@ At 0.01 the rule takes 2, 10 and 8 strokes from the replay-fed plans. With `min_
 the rule: the replay of still_life_012 at the defaults equals `runs/sketch/corners/replay_new_default` (PNG
 byte-identical, every field of `episodes.jsonl` but the wall times equal), and the plan snapshots of still_life_012,
 camera and gemini_capsule (level, optimised and loop rows) equal those of the code before
-(`plan_snapshot.py`, `runs/realism/loop/snapshot/`).
+(`plan_snapshot.py`, `runs/realism/round1/loop/snapshot/`).
 
 Arm copies with the sensor (`MUJOCO_GL=egl write_sketches.py --target-set <set> --targets <target> --run realism_loop
 --name <name>`, camera-fed with `--feedback camera --sensor on --reading clip [--min-gain G]`; episodes
-`data/generated/ur3/realism_loop/`, observations `runs/realism/loop/arm_*`, table `table_arm.py`, figure
+`data/generated/ur3/realism_loop/`, observations `runs/realism/round1/loop/arm_*`, table `table_arm.py`, figure
 `compare.png` from `figures.py`: target, replay-fed, camera-fed at 0 and 0.01):
 
 | Target | Feedback, `min_gain` | Strokes (steps) | Rows (survey moves) | Images | Darkest-area layers | Arm mean darkness (ideal replay of its rows) | Arm dark r | Arm blurred r | Wall |
@@ -795,14 +795,14 @@ No consumer of the reading needs it inside [0, 1], and the loop clips it nowhere
 - `ForceRegions.regions`: the comparison S (guided filter) is linear in the reading and the deficit is clipped at 0;
   the need's headroom 1 − S(drawn) / saturation is floored at `MIN_HEADROOM` and exceeds 1 where S(drawn) < 0, by
   2.5 % at one standard deviation of blank paper at the finest scale (0.021 / 0.85). S leaves [0, 1] with ideal
-  feedback as well (down to −0.005 at step 0 of still_life_012, `runs/next/camera/replay_smoothed_range.py`).
+  feedback as well (down to −0.005 at step 0 of still_life_012, `runs/realism/round2/camera/replay_smoothed_range.py`).
 - `ForceRegions.gain` (stop rule): S(after − before), linear in the readings. Clipped readings make it smaller where
   the paper is light.
 - the grade choice (`LoopPlanner._grade`): the median deficit of the step's region.
 - `FeedbackReading`: its means, MAE, r and dark bias are of the reading handed to the planner, and `camera`
   (`_feedback.npz`) stores it as int16 round(255 × reading); the ink is stored as uint8.
 
-Blank paper (`runs/next/camera/blank_paper.py`: the rig and source as `--feedback camera` builds them, one plan of
+Blank paper (`runs/realism/round2/camera/blank_paper.py`: the rig and source as `--feedback camera` builds them, one plan of
 air rows, then the blank paper at the survey pose rendered once and passed through the sensor 32 times, seed 4; read
 on the 512 × 512 grid of still_life_012's 10 cm box with the flat field). The rows with k > 1 average k consecutive
 sensor images, rounded to uint8, before reading, as a camera averaging frames would pass them on (measured here only,
@@ -827,7 +827,7 @@ not an option of the source). Box means: windows of the loop's comparison at its
   deficit.
 
 Camera-fed arm copies at the defaults (sensor on, `min_gain` 0.01; sensor seed 4) per reading, against the replay-fed
-copies (`runs/next/camera/arm_*`, `arm_run.sh`, `table_arm.py`; figure `compare.png` from `figures.py`: target,
+copies (`runs/realism/round2/camera/arm_*`, `arm_run.sh`, `table_arm.py`; figure `compare.png` from `figures.py`: target,
 replay-fed, clipped, signed). Camera − ink: the difference of the means of the reading and of the rig's ink on the
 target's grid at each of the 16 readings (`_feedback.jsonl`), range / median over the readings after the first:
 
@@ -842,7 +842,7 @@ target's grid at each of the 16 readings (`_feedback.jsonl`), range / median ove
 | | clip, 0.01 | 421 (242) | 9,815 (4,280) | 4.17 / 7 | 0.0447 (0.0531) | −0.072 | −0.241 | +0.0085 … +0.0095 / +0.0090 | 0.020–0.023 |
 | | signed, 0.01 | 428 (249) | 9,891 (4,283) | 4.13 / 7 | 0.0450 (0.0534) | −0.087 | −0.245 | −0.0008 … +0.0006 / −0.0000 | 0.029–0.032 |
 
-Over sensor seeds 4–7 (seeds 5–7 through `runs/next/camera/seeded_run.py`, which sets `write_sketches.py`'s
+Over sensor seeds 4–7 (seeds 5–7 through `runs/realism/round2/camera/seeded_run.py`, which sets `write_sketches.py`'s
 `FEEDBACK_SEED`; `seed_runs.sh`, `table_seeds.py`), defaults otherwise; signed − clip is the difference per seed:
 
 | Target | Reading | Strokes, seeds 4 / 5 / 6 / 7 (mean) | Darkest-area layers (mean) | Arm mean | Arm dark r, seeds 4 / 5 / 6 / 7 (mean) | Arm blurred r (mean) | Camera − ink (median) |
@@ -854,7 +854,7 @@ Over sensor seeds 4–7 (seeds 5–7 through `runs/next/camera/seeded_run.py`, w
 | | signed | 428 / 441 / 439 / 441 (437) | 4.23 | 0.0451 | −0.087 / −0.115 / −0.070 / −0.100 (−0.093) | −0.245 | 0.0000 |
 | | signed − clip | +3 … +12 (+7) | −0.05 … +0.14 | 0.0000 … +0.0008 | −0.028 … +0.009 (−0.007) | −0.005 … −0.001 | |
 
-Stop-rule gains of the still_life_012 copies at `min_gain` 0 (as → Stop rule, `runs/next/camera/recorded_gain.py`):
+Stop-rule gains of the still_life_012 copies at `min_gain` 0 (as → Stop rule, `runs/realism/round2/camera/recorded_gain.py`):
 
 | Reading | Steps | Region hatched | Gain p10 / p50 / p90 | Hatched pixels below 0.01 / 0.02 | Mean gain, camera / ink |
 |---|---|---|---|---|---|
@@ -884,8 +884,8 @@ Stop-rule gains of the still_life_012 copies at `min_gain` 0 (as → Stop rule, 
 
 `--reading clip` reproduces the camera-fed copies of → Stop rule exactly (still_life_012 at `min_gain` 0.01 and 0,
 gemini_capsule at 0.01: every line of `_feedback.jsonl`, the stored readings and the arm PNG equal those of
-`runs/realism/loop/`). The replay-fed plans do not read the camera: the default replay of still_life_012 equals
-`runs/realism/defaults/new_default` (PNG byte-identical, every field of `episodes.jsonl` but the wall times equal).
+`runs/realism/round1/loop/`). The replay-fed plans do not read the camera: the default replay of still_life_012 equals
+`runs/realism/round1/defaults/new_default` (PNG byte-identical, every field of `episodes.jsonl` but the wall times equal).
 
 ### Holder stiffness
 
@@ -1131,47 +1131,47 @@ MUJOCO_GL=egl .venv/bin/python scripts/write_sketches.py --run sketch_subject --
 MUJOCO_GL=egl .venv/bin/python scripts/sketch_episode_video.py data/generated/ur3/sketch_subject/still_012.canonical.h5 \
     ep_0 TITLE SUBTITLE OUT.mp4 --every 6 --plain
 # stop rule (Camera-fed loop → Stop rule): gains per group from stored readings, replay-fed and arm copies, figure
-.venv/bin/python runs/realism/loop/recorded_hatched.py \
+.venv/bin/python runs/realism/round1/loop/recorded_hatched.py \
     runs/sketch/camera_loop/arm_still_012_camera_v2/000_still_life_012_feedback.npz
 .venv/bin/python scripts/write_sketches.py --replay-only --target-set image_copy_v2 --targets camera --min-gain 0.01 \
-    --obs-dir runs/realism/loop/replay_camera_g0.01
+    --obs-dir runs/realism/round1/loop/replay_camera_g0.01
 MUJOCO_GL=egl .venv/bin/python scripts/write_sketches.py --feedback camera --sensor on --reading clip --min-gain 0.01 \
     --target-set still_life_v1 --targets still_life_012 --run realism_loop --name still_012_camera_g0.01 \
-    --obs-dir runs/realism/loop/arm_still_012_camera_g0.01
-.venv/bin/python runs/realism/loop/table_arm.py runs/realism/loop/arm_*
-.venv/bin/python runs/realism/loop/figures.py g0.01 still_012 gemini
+    --obs-dir runs/realism/round1/loop/arm_still_012_camera_g0.01
+.venv/bin/python runs/realism/round1/loop/table_arm.py runs/realism/round1/loop/arm_*
+.venv/bin/python runs/realism/round1/loop/figures.py g0.01 still_012 gemini
 # pencil calibration: forces and ceilings per set; replays of the four test targets per set (code root, prefix, set
 # options; WHICH="plain g gws" by default) with their rows saved, `base` from a checkout of 28aeecf; plan comparison,
 # tables, sheets; arm copy and its tables
-.venv/bin/python runs/next/grades/scripts/calibration_table.py .
-runs/next/grades/scripts/run_replays.sh <checkout of 28aeecf> base
-runs/next/grades/scripts/run_replays.sh $PWD def
-runs/next/grades/scripts/run_replays.sh $PWD ref --grade-set reference
-RUNNER=replay_factor.py FORCE_FACTOR=0.6 WHICH="plain gws" runs/next/grades/scripts/run_replays.sh $PWD ref06 \
+.venv/bin/python runs/realism/round2/grades/scripts/calibration_table.py .
+runs/realism/round2/grades/scripts/run_replays.sh <checkout of 28aeecf> base
+runs/realism/round2/grades/scripts/run_replays.sh $PWD def
+runs/realism/round2/grades/scripts/run_replays.sh $PWD ref --grade-set reference
+RUNNER=replay_factor.py FORCE_FACTOR=0.6 WHICH="plain gws" runs/realism/round2/grades/scripts/run_replays.sh $PWD ref06 \
     --grade-set reference
-.venv/bin/python runs/next/grades/scripts/compare_runs.py runs/next/grades/replays/base_gws_img \
-    runs/next/grades/replays/def_gws_img
-.venv/bin/python runs/next/grades/scripts/replay_table.py gws base ref
-.venv/bin/python runs/next/grades/scripts/sheet.py runs/next/grades/sheet_gws.png gws base ref
+.venv/bin/python runs/realism/round2/grades/scripts/compare_runs.py runs/realism/round2/grades/replays/base_gws_img \
+    runs/realism/round2/grades/replays/def_gws_img
+.venv/bin/python runs/realism/round2/grades/scripts/replay_table.py gws base ref
+.venv/bin/python runs/realism/round2/grades/scripts/sheet.py runs/realism/round2/grades/sheet_gws.png gws base ref
 MUJOCO_GL=egl .venv/bin/python scripts/write_sketches.py --target-set still_life_v1 --targets still_life_012 \
     --grade-set reference --grades HB,2B,4B --wear on --sharpen-radius 0.00045 --run next_grades \
-    --name still_012_ref_gws --obs-dir runs/next/grades/arm_still_012_ref_gws
-.venv/bin/python runs/next/grades/scripts/arm_table.py runs/next/grades/arm_still_012_ref_gws \
-    runs/realism/arm/still_012_d0 runs/sketch/grades_loop/arm_still_012_gws
-.venv/bin/python runs/next/grades/scripts/station_dwell.py . \
+    --name still_012_ref_gws --obs-dir runs/realism/round2/grades/arm_still_012_ref_gws
+.venv/bin/python runs/realism/round2/grades/scripts/arm_table.py runs/realism/round2/grades/arm_still_012_ref_gws \
+    runs/realism/round1/arm/still_012_d0 runs/sketch/grades_loop/arm_still_012_gws
+.venv/bin/python runs/realism/round2/grades/scripts/station_dwell.py . \
     data/generated/ur3/next_grades/still_012_ref_gws.canonical.h5
 # camera reading (Camera-fed loop → Reading; GPU jobs inside the shared lock, code root $CODE, default this checkout):
 # blank paper per reading and k; replay range; arm copies per reading; seeds 5-7; stop-rule gains; tables; figure
-runs/next/camera/gpu_run.sh runs/next/camera/blank_paper.log .venv/bin/python runs/next/camera/blank_paper.py . \
-    runs/next/camera/blank_paper.json
-PYTHONPATH=. .venv/bin/python runs/next/camera/replay_smoothed_range.py .
-runs/next/camera/arm_run.sh still_012_signed still_life_v1 still_life_012 --feedback camera --reading signed
-runs/next/camera/arm_run.sh still_012_clip still_life_v1 still_life_012 --feedback camera --reading clip
-runs/next/camera/arm_run.sh still_012_replay still_life_v1 still_life_012
-runs/next/camera/seed_runs.sh still_012 still_life_v1 still_life_012
-runs/next/camera/seed_runs.sh gemini museum_v2 gemini_capsule
-PYTHONPATH=. .venv/bin/python runs/next/camera/recorded_gain.py runs/next/camera/arm_still_012_signed_g0
-.venv/bin/python runs/next/camera/table_arm.py runs/next/camera/arm_still_012_* runs/next/camera/arm_gemini_*
-.venv/bin/python runs/next/camera/table_seeds.py still_012 gemini
-.venv/bin/python runs/next/camera/figures.py still_012 gemini
+runs/realism/round2/camera/gpu_run.sh runs/realism/round2/camera/blank_paper.log .venv/bin/python runs/realism/round2/camera/blank_paper.py . \
+    runs/realism/round2/camera/blank_paper.json
+PYTHONPATH=. .venv/bin/python runs/realism/round2/camera/replay_smoothed_range.py .
+runs/realism/round2/camera/arm_run.sh still_012_signed still_life_v1 still_life_012 --feedback camera --reading signed
+runs/realism/round2/camera/arm_run.sh still_012_clip still_life_v1 still_life_012 --feedback camera --reading clip
+runs/realism/round2/camera/arm_run.sh still_012_replay still_life_v1 still_life_012
+runs/realism/round2/camera/seed_runs.sh still_012 still_life_v1 still_life_012
+runs/realism/round2/camera/seed_runs.sh gemini museum_v2 gemini_capsule
+PYTHONPATH=. .venv/bin/python runs/realism/round2/camera/recorded_gain.py runs/realism/round2/camera/arm_still_012_signed_g0
+.venv/bin/python runs/realism/round2/camera/table_arm.py runs/realism/round2/camera/arm_still_012_* runs/realism/round2/camera/arm_gemini_*
+.venv/bin/python runs/realism/round2/camera/table_seeds.py still_012 gemini
+.venv/bin/python runs/realism/round2/camera/figures.py still_012 gemini
 ```

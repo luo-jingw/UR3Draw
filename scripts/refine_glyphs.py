@@ -58,15 +58,15 @@ strokes; `rows` of the plan.
 
 Usage (repository root; worktree: add `PYTHONPATH=<worktree>`):
   .venv/bin/python scripts/refine_glyphs.py auto --chars 永我心天风大 --fonts makemeahanzi --rounds 3 \
-      --out-dir runs/brush_refine/auto_7cm
+      --out-dir runs/brush/refine/auto_7cm
   .venv/bin/python scripts/refine_glyphs.py prepare --chars 永 --fonts makemeahanzi --round 0 \
-      --out-dir runs/brush_refine/agent_7cm
+      --out-dir runs/brush/refine/agent_7cm
   .venv/bin/python scripts/refine_glyphs.py next --chars 永 --fonts makemeahanzi --round 0 \
-      --out-dir runs/brush_refine/agent_7cm
+      --out-dir runs/brush/refine/agent_7cm
   MUJOCO_GL=egl .venv/bin/python scripts/refine_glyphs.py arm --chars 永 --fonts makemeahanzi --round 1 \
-      --name agent_7cm_r1 --out-dir runs/brush_refine/agent_7cm
+      --name agent_7cm_r1 --out-dir runs/brush/refine/agent_7cm
   MUJOCO_GL=egl .venv/bin/python scripts/refine_glyphs.py next --ink arm --chars 永 --fonts makemeahanzi --round 0 \
-      --name agent_arm_7cm_r1 --out-dir runs/brush_refine/agent_arm_7cm
+      --name agent_arm_7cm_r1 --out-dir runs/brush/refine/agent_arm_7cm
 """
 
 import argparse

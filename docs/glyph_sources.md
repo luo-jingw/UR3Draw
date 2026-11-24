@@ -27,7 +27,7 @@ The same script fetches the cnchar stroke-type data into `data/glyph_sources/cnc
 
 ## Coverage
 
-Measured by `scripts/profile_glyph_sources.py` (`runs/phase2_glyphs/coverage.json`). GB2312 level 1 is the 3,755
+Measured by `scripts/profile_glyph_sources.py` (`runs/brush/glyphs/coverage.json`). GB2312 level 1 is the 3,755
 characters of bytes 0xB0A1–0xD7F9 decoded with Python's gb2312 codec (rows B0–D7; D7FA–D7FE are rejected by the
 codec).
 
@@ -153,7 +153,7 @@ Zhi Mang Xing), with the same failures and share-ratio distributions, and adds a
 
 ### Sample of 300 characters
 
-`scripts/profile_glyph_sources.py --sample 300 --workers 7` (`runs/phase2_glyphs/`): the fixed set 永你好世界 plus
+`scripts/profile_glyph_sources.py --sample 300 --workers 7` (`runs/brush/glyphs/`): the fixed set 永你好世界 plus
 295 characters drawn with seed 0 from GB2312 level 1 (all of which every source covers), the same 300 characters for
 every font. 32-thread host shared with two other jobs; 7 worker processes, one BLAS thread each.
 
@@ -185,13 +185,13 @@ every font. 32-thread host shared with two other jobs; 7 worker processes, one B
 Share ratio = (stroke area / target ink area) / (template stroke area / template ink area), 1 when the stroke takes
 the same share of the ink as in the template. The area ratio's median above 1 is the fonts' heavier ink: the target
 ink area is larger than the template's. The flags are observations with the thresholds of the profiling script. The
-per-glyph reports are `runs/phase2_glyphs/reports_<font>.jsonl`, the failures and flags with reasons
+per-glyph reports are `runs/brush/glyphs/reports_<font>.jsonl`, the failures and flags with reasons
 `flags_<font>.txt`, and the overlays `overlays/<font>_fixed.png` (永你好世界) and `overlays/<font>_flagged.png` (the
 eight most severe: failures first, then the largest share-ratio deviation).
 
 ### GB2312 level 1
 
-The same script with `--sample 3755` (`runs/phase2_glyphs/gb2312_level1/`, 25 MB): every GB2312 level-1 character
+The same script with `--sample 3755` (`runs/brush/glyphs/gb2312_level1/`, 25 MB): every GB2312 level-1 character
 in every font, 7 worker processes, 13 min 50 s wall time for the four fonts.
 
 | Measure | Ma Shan Zheng | LXGW WenKai | Noto Serif SC (wght 400) | Zhi Mang Xing |
@@ -263,7 +263,7 @@ Both JSON files are untrusted input: `StrokeTypeTable` reads them with `json.loa
 
 ### Coverage
 
-`scripts/report_stroke_types.py` (`runs/stroke_types/`), over the 9,574 Make Me a Hanzi characters:
+`scripts/report_stroke_types.py` (`runs/brush/stroke_types/`), over the 9,574 Make Me a Hanzi characters:
 
 | Characters | Count |
 |---|---|
@@ -458,7 +458,7 @@ for 20°. Of the 47:
 
 ### Observed in the overlays
 
-`runs/stroke_types/overlays/` (88 panels, 85 characters: 永 and fixed sets, the failure-prone types of the
+`runs/brush/stroke_types/overlays/` (88 panels, 85 characters: 永 and fixed sets, the failure-prone types of the
 turning-angle probe, merged codes, order flags, the lowest fit scores, out-of-range strokes and 12 random characters):
 - Corners land at the 折 of 横折, 横折钩, 竖折折钩 and 横折折折钩 (乃, 仍), at the ear corners of 阝, at the turn of
   竖弯钩 (光, 见, 儿) and at the 撇–点 turn of 撇点 (女, 好, 巡); where the median cuts a corner diagonally, the

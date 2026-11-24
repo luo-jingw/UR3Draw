@@ -39,10 +39,10 @@ Numbers are observations; nothing is asserted.
 Usage (repository root; in a worktree add PYTHONPATH=<worktree>):
   OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 .venv/bin/python scripts/report_stroke_ends.py measure \
       --fonts makemeahanzi,ma_shan_zheng,lxgw_wenkai,noto_serif_sc --workers 14 \
-      --cache-dir data/generated/ur3/phase5_glyph_cache --out runs/technique_ends
-  .venv/bin/python scripts/report_stroke_ends.py report --out runs/technique_ends
+      --cache-dir data/generated/ur3/phase5_glyph_cache --out runs/brush/technique_ends
+  .venv/bin/python scripts/report_stroke_ends.py report --out runs/brush/technique_ends
   .venv/bin/python scripts/report_stroke_ends.py overlays --fonts makemeahanzi,ma_shan_zheng,lxgw_wenkai,noto_serif_sc \
-      --cache-dir data/generated/ur3/phase5_glyph_cache --count 48 --extremes 12 --out runs/technique_ends
+      --cache-dir data/generated/ur3/phase5_glyph_cache --count 48 --extremes 12 --out runs/brush/technique_ends
 """
 
 import argparse

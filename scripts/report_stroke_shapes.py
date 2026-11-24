@@ -60,10 +60,10 @@ Sections:
 
 Usage (repository root):
   OMP_NUM_THREADS=1 PYTHONPATH=. .venv/bin/python scripts/report_stroke_shapes.py bcss --images <BCSS>/instances \
-      --out runs/brush_model_eval/phase2/bcss.json
+      --out runs/brush/model_eval/phase2/bcss.json
   OMP_NUM_THREADS=1 PYTHONPATH=. .venv/bin/python scripts/report_stroke_shapes.py glyphs \
-      --chars runs/technique_eval/phase5/chars300_seed0.txt --cache-dir data/generated/ur3/phase5_glyph_cache \
-      --dirs runs/technique_eval/phase5/ideal/*_* --workers 8 --out-dir runs/brush_model_eval/phase2
+      --chars runs/brush/technique_eval/phase5/chars300_seed0.txt --cache-dir data/generated/ur3/phase5_glyph_cache \
+      --dirs runs/brush/technique_eval/phase5/ideal/*_* --workers 8 --out-dir runs/brush/model_eval/phase2
 """
 
 import argparse

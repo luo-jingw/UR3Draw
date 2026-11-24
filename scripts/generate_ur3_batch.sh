@@ -6,7 +6,7 @@
 # Commands:
 #   project            Projected size before the batch: the rows of the first EPISODES episodes per category
 #                      (meta/episodes.jsonl) times the bytes per row of the Phase 6 published-source run
-#                      (runs/phase6/published_check/generate_summary.json: canonical bytes per row, LeRobot export bytes
+#                      (runs/burger/generator/published_check/generate_summary.json: canonical bytes per row, LeRobot export bytes
 #                      per frame). Writes $OBS_ROOT/projection.json; exits with status 2 when the projection (canonical
 #                      + export) is not below STOP_BYTES (150 GB), the stop rule of plan.md Phase 7.
 #   run [category...]  project, then for each category (default all 10, in CATEGORIES order):
@@ -33,7 +33,7 @@
 #                      free over the batch.
 #
 # Usage (repository root): MUJOCO_GL=egl bash scripts/generate_ur3_batch.sh run
-#   RUN (default libero_real10) and OBS_ROOT (default runs/phase7) override the output locations, EPISODES (default
+#   RUN (default libero_real10) and OBS_ROOT (default runs/burger/batch) override the output locations, EPISODES (default
 #   100) the episodes per category.
 set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -41,10 +41,10 @@ PY="$ROOT_DIR/.venv/bin/python"
 EXPORT_PY="$ROOT_DIR/third_party/BURGER/.venv-lerobot-export/bin/python"
 LIBERO_DIR="$ROOT_DIR/data/burger_hf/painter-libero-single-v6"
 REAL_TASKS="$ROOT_DIR/data/burger_hf/painter-real/real_10class_100/meta/tasks.jsonl"
-PHASE6_SUMMARY="$ROOT_DIR/runs/phase6/published_check/generate_summary.json"
+PHASE6_SUMMARY="$ROOT_DIR/runs/burger/generator/published_check/generate_summary.json"
 RUN="${RUN:-libero_real10}"
 RUN_DIR="$ROOT_DIR/data/generated/ur3/$RUN"
-OBS_ROOT="${OBS_ROOT:-$ROOT_DIR/runs/phase7}"
+OBS_ROOT="${OBS_ROOT:-$ROOT_DIR/runs/burger/batch}"
 CATEGORIES=(alarm_clock backpack bicycle birthday_cake butterfly elephant guitar horse police_car train)
 EPISODES="${EPISODES:-100}"
 MAX_WORKERS=9

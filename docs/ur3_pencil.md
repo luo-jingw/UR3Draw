@@ -617,7 +617,7 @@ to the deposit, and the per-grade darkness limits add their own factor (2B 1.049
 
 [S1] method A writes HB at 3 N, 75° and 50 mm/s in a spiral of 0.5 mm pitch with a 17° cone cut to a 0.6 mm tip on
 Kent paper and reads the optical density OD = −log10 R (R the reflectance relative to the paper) over a spot of
-3.4–4.0 mm; HB must lie at 0.25–0.45 (1 − R = 0.44–0.65). The simulated measurement (`runs/realism/grades/`,
+3.4–4.0 mm; HB must lie at 0.25–0.45 (1 − R = 0.44–0.65). The simulated measurement (`runs/realism/round1/grades/`,
 `jis_density.py` on `grade_bench.py`, the probe's `PencilBench` with ideal tips, CPU only):
 
 - a 30 × 30 mm square of 61 lines along view right (world +y), 0.5 mm apart across, drawn once at 3 N in alternating
@@ -677,7 +677,7 @@ Line core:
 | 16 | 0.624 / 0.559 | 0.694 / 0.621 | 0.847 / 0.757 | 0.851 / 0.760 | 0.890 / 0.797 | 0.973 / 0.871 |
 
 The 0.5 mm square (4.0 mm spot) reads 0–0.021 lower in darkness than the line core
-(`runs/realism/grades/sweep_*.json`). The reference HB reaches 0.97 of its 16 N darkness at 8 N, its 2B its limit
+(`runs/realism/round1/grades/sweep_*.json`). The reference HB reaches 0.97 of its 16 N darkness at 8 N, its 2B its limit
 at 8 N and its 4B its limit at 3 N: from these forces on, one pass of the reference set is at its grade's limit.
 
 HB's shape against [S3] (HB, one pass, flat lead ⌀ 2.20 mm (brand A) and 2.10 mm (brand B), 100 mm/s, tracing
@@ -706,7 +706,7 @@ puts the [S3] pressure on the 0.6 mm contact disc (0.29, 0.58, 0.88, 1.17 N for 
 #### Layer tables of the reference set
 
 `configs/pencil_layers_reference.json`, probed on 2026-11-24 with code at the commit of this section, 10.7–11.4 s per
-grade on the CPU (`runs/realism/grades/probe_reference/<grade>/`). Single-line cross integral, one pass (mm):
+grade on the CPU (`runs/realism/round1/grades/probe_reference/<grade>/`). Single-line cross integral, one pass (mm):
 
 | Force (N) | HB | 2B | 4B |
 |---|---|---|---|
@@ -743,7 +743,7 @@ Stack check (6 N, 1.2 mm, layers 1–4), blurred darkness measured / `estimate`:
   The table's scaling carries this to every force, and the estimate is low by 13.1 % (HB), 16.0 % (2B) and 16.8 %
   (4B) at one layer and 5.2–5.6 % at four.
 - The plain reference pencil probed as such (`scripts/probe_pencil.py --pencil configs/pencil_reference.json --grades
-  configs/pencil_grades_reference.json --grade HB`, 2026-11-24, `runs/next/grades/probe_plain/`) gives the HB entry's
+  configs/pencil_grades_reference.json --grade HB`, 2026-11-24, `runs/realism/round2/grades/probe_plain/`) gives the HB entry's
   `max_darkness`, `force_integral_m`, `line_integral_8n_m` and `line_integral_spacings_mm` exactly: the HB entry is
   the plain pencil's table. The entries' `grade` records hold the `sharpen_shortening` they were probed with (0.5 mm),
   which the probe does not use.
@@ -853,7 +853,7 @@ The "graphite" model keeps its own values: `max_tip_radius` 1.0 mm for every gra
 values the radius reaches 0.45 mm (the sharpening radius of the sketches) after 3.17 / 1.59 m of line at 3 / 6 N for
 HB, 1.76 / 0.88 m for 2B and 0.62 / 0.31 m for 4B, and the lead after 48 / 24, 27 / 13 and 19 / 9 m (formula).
 
-Measurements (2026-11-24, code at `26c0f49`, `runs/realism/wear/`, replay only, no GPU). Lines: `check_wear_models.py`, 20 lines of
+Measurements (2026-11-24, code at `26c0f49`, `runs/realism/round1/wear/`, replay only, no GPU). Lines: `check_wear_models.py`, 20 lines of
 10 cm (2 m) at 2 mm per row, 10 mm apart, wear on, no stations, per grade, force and model; width, peak and line
 integral across the line at its middle as in `check_wear.py`; the reference is the formula r(s) with the grade's
 values and s the line drawn so far. Tables by `wear_tables.py`.
@@ -901,7 +901,7 @@ so the air rows of a station visit, 12–20 mm above the paper, lie at the paper
 station: neither the planner's `ReplaySource` nor the final replay performs an exchange or a sharpening, the held HB
 pencil draws every stroke, and the planner, reading an unchanged held pencil, plans an exchange before each group of
 another grade and a sharpening before every group once the HB radius exceeds 0.45 mm. The rows "visits act" come from
-`runs/realism/wear/replay_visits.py`, which runs `write_sketches.py` with the replay's air rows at their commanded
+`runs/realism/round1/wear/replay_visits.py`, which runs `write_sketches.py` with the replay's air rows at their commanded
 height max(commanded z, paper top) (pressed rows unchanged), so the visits act in both the planner's source and the
 final replay; it also logs the sharpenings performed and the contact radius of the final replay's deposits.
 
@@ -932,7 +932,7 @@ Default unchanged (same date and code):
 - `runs/sketch/wear/check_wear.py runs` and `stations`: `runs.json` byte-identical and `stations.json` equal to the
   outputs in `runs/sketch/wear/`.
 - `runs/sketch/consolidate/plan_snapshot.py` on still_life_012 (copy run from each code root,
-  `runs/realism/wear/plan_snapshot_cwd.py`): level 38,330, optimised level 38,392 and loop 4,665 rows, targets and
+  `runs/realism/round1/wear/plan_snapshot_cwd.py`): level 38,330, optimised level 38,392 and loop 4,665 rows, targets and
   depths identical to the main checkout's.
 
 ## Reproduction
@@ -950,30 +950,30 @@ MUJOCO_GL=egl .venv/bin/python runs/sketch/phase1/scripts/arm_hatch.py --root . 
 .venv/bin/python runs/sketch/phase1/scripts/rebuild_tone.py --root . \
     data/generated/ur3/sketch_phase1/pencil_hatch.canonical.h5 ep_0
 .venv/bin/python runs/sketch/phase1/scripts/compare_h5.py <a.canonical.h5> <b.canonical.h5> [<a.npz> <b.npz> ...]
-PYTHONPATH=. .venv/bin/python runs/realism/wear/check_wear_models.py runs/realism/wear/models
-.venv/bin/python runs/realism/wear/wear_tables.py runs/realism/wear/models
+PYTHONPATH=. .venv/bin/python runs/realism/round1/wear/check_wear_models.py runs/realism/round1/wear/models
+.venv/bin/python runs/realism/round1/wear/wear_tables.py runs/realism/round1/wear/models
 .venv/bin/python scripts/write_sketches.py --replay-only --target-set still_life_v1 --targets still_life_012 \
     --grades HB,2B,4B --wear on --sharpen-radius 0.00045 --wear-model archard --sharpen-shortening 0.002 \
-    --obs-dir runs/realism/wear/wt_gws_archard_s2
-PYTHONPATH=.:scripts .venv/bin/python runs/realism/wear/replay_visits.py runs/realism/wear/visits_act_archard.json act \
+    --obs-dir runs/realism/round1/wear/wt_gws_archard_s2
+PYTHONPATH=.:scripts .venv/bin/python runs/realism/round1/wear/replay_visits.py runs/realism/round1/wear/visits_act_archard.json act \
     --replay-only --target-set still_life_v1 --targets still_life_012 --grades HB,2B,4B --wear on \
-    --sharpen-radius 0.00045 --wear-model archard --obs-dir runs/realism/wear/visits_act_archard
+    --sharpen-radius 0.00045 --wear-model archard --obs-dir runs/realism/round1/wear/visits_act_archard
 # reference grade set: JIS fit, the grade file, layer tables (one grade after another: each run rewrites the file)
-PYTHONPATH=.:scripts .venv/bin/python runs/realism/grades/jis_density.py --root . fit configs/pencil_grades.json \
-    runs/realism/grades/jis_fit.json
-.venv/bin/python runs/realism/grades/make_reference_grades.py . 13920
+PYTHONPATH=.:scripts .venv/bin/python runs/realism/round1/grades/jis_density.py --root . fit configs/pencil_grades.json \
+    runs/realism/round1/grades/jis_fit.json
+.venv/bin/python runs/realism/round1/grades/make_reference_grades.py . 13920
 for g in HB 2B 4B; do .venv/bin/python scripts/probe_pencil.py --grade $g \
     --grades configs/pencil_grades_reference.json --layers configs/pencil_layers_reference.json \
-    --out-dir runs/realism/grades/probe_reference/$g; done
-PYTHONPATH=.:scripts .venv/bin/python runs/realism/grades/jis_density.py --root . measure \
-    configs/pencil_grades_reference.json runs/realism/grades/jis_reference.json
-PYTHONPATH=.:scripts .venv/bin/python runs/realism/grades/force_sweep.py --root . configs/pencil_grades_reference.json \
-    runs/realism/grades/sweep_reference.json
-.venv/bin/python runs/realism/grades/sweep_tables.py runs/realism/grades
+    --out-dir runs/realism/round1/grades/probe_reference/$g; done
+PYTHONPATH=.:scripts .venv/bin/python runs/realism/round1/grades/jis_density.py --root . measure \
+    configs/pencil_grades_reference.json runs/realism/round1/grades/jis_reference.json
+PYTHONPATH=.:scripts .venv/bin/python runs/realism/round1/grades/force_sweep.py --root . configs/pencil_grades_reference.json \
+    runs/realism/round1/grades/sweep_reference.json
+.venv/bin/python runs/realism/round1/grades/sweep_tables.py runs/realism/round1/grades
 # the plain reference pencil's table (compared with the HB entry); replays: docs/sketch_planning.md → Reproduction
 .venv/bin/python scripts/probe_pencil.py --pencil configs/pencil_reference.json \
-    --grades configs/pencil_grades_reference.json --grade HB --layers runs/next/grades/probe_plain/layers.json \
-    --out-dir runs/next/grades/probe_plain
+    --grades configs/pencil_grades_reference.json --grade HB --layers runs/realism/round2/grades/probe_plain/layers.json \
+    --out-dir runs/realism/round2/grades/probe_plain
 .venv/bin/python scripts/write_sketches.py --replay-only --target-set image_copy_v2 --targets camera \
     --grades HB,2B,4B --wear on --sharpen-radius 0.00045 --grade-set reference --obs-dir OUT
 ```

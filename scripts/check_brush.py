@@ -29,7 +29,7 @@ Sections (`check_brush.py <section> --out <dir>`; `all` runs the first three):
 - `pen-regression --before A --after B`: every dataset (dtype, shape, bytes) and every attribute of two canonical
   files.
 
-Outputs under `--out` (default `runs/phase1_brush`): `footprint.json`, `footprint_lines.csv`, `footprint_circle.csv`,
+Outputs under `--out` (default `runs/brush/runtime`): `footprint.json`, `footprint_lines.csv`, `footprint_circle.csv`,
 `texture.json`, `texture_*.png`, `episodes.json`, `frames/`, `pen_regression.json`.
 
 Usage (repository root):
@@ -72,7 +72,7 @@ from ur3_draw.runtime.ink_model import InkChange, InkModel, InkRecord
 from ur3_draw.scene.scene_factory import DrawingScene
 
 REPOSITORY_ROOT: Path = Path(__file__).resolve().parents[1]
-OUT: Path = REPOSITORY_ROOT / "runs/phase1_brush"
+OUT: Path = REPOSITORY_ROOT / "runs/brush/runtime"
 CAM_HIGH_SIZE: tuple[int, int] = (180, 320)  # as scripts/generate_ur3.py
 WRIST_SIZE: tuple[int, int] = (240, 320)
 VIEW_HEADINGS_DEG: tuple[float, ...] = (0.0, 45.0, 90.0, 135.0, 180.0, 225.0, 270.0, 315.0)

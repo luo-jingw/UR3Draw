@@ -224,7 +224,7 @@ class CanvasFit:
 
 Measured on 2026-11-19 with MuJoCo 3.17.0 (`.venv`), EGL rendering on the RTX 5090, by
 `scripts/scan_reachability.py` (pen yaw 90°) with 12 worker processes on the 32-thread host. Raw output:
-`runs/phase8/` (`scan_reachability.json`, `reachability.npz`, `trajectories.csv`, `map_ok.png`,
+`runs/burger/reachability_p8/` (`scan_reachability.json`, `reachability.npz`, `trajectories.csv`, `map_ok.png`,
 `map_elbow_margin.png`, `map_wrist_margin.png`, `cam_high_region.png`, `wrist_cam_region.png`).
 
 ### Scan
@@ -319,7 +319,7 @@ outline (white) and the pen tip (orange circle) are drawn on the images from the
 
 The wrist camera has the MJCF's vertical field of view (70.88°, no sensor size); the projection uses the camera's pose
 in the rendered state. The camera turns with wrist_3 about the pen axis, so the pen tip has the same pixel at every
-yaw; at 0°, 90° and 120° it is at (160.0, 128.3) px (`runs/phase5/exp/e2/`).
+yaw; at 0°, 90° and 120° it is at (160.0, 128.3) px (`runs/burger/reachability_p5/exp/e2/`).
 
 ### Target sequences through the fitted map
 
@@ -348,7 +348,7 @@ lift height, which in these sequences are the `painter-libero-single-v6` end ram
 
 ### End-ramp height in the ok criterion
 
-The two-height scan (paper top and lift height only, `runs/phase5/`) has 2,791 ok points at 17 of the 24 yaws and
+The two-height scan (paper top and lift height only, `runs/burger/reachability_p5/`) has 2,791 ok points at 17 of the 24 yaws and
 fits the canvas at (0.335, 0.0) m. At that fit the end ramps of 19 `painter-libero-single-v6` episodes, all ending
 0.424 … 0.433 m from the base axis, leave the rig boundary: 14 steps with the elbow bend below 15° (lowest 3.83°),
 20 steps in the band and 2 steps above 2.5 rad/s (2.93 rad/s). With the ramp height in the ok criterion the canvas
@@ -362,7 +362,7 @@ From the repository root:
 MUJOCO_GL=egl PYTHONPATH=. .venv/bin/python scripts/scan_reachability.py --workers 12 --yaw-deg 90
 ```
 
-It writes `configs/canvas.json` and `runs/phase8/`; the scan takes about 1.2 min with 12 workers and the remaining
+It writes `configs/canvas.json` and `runs/burger/reachability_p8/`; the scan takes about 1.2 min with 12 workers and the remaining
 steps about 1 min. `--reuse-scan` loads `reachability.npz` from `--out` instead of scanning. `--yaw-deg` must be a
 scan yaw tied with the best fit, otherwise the fit raises. When the fitted scale is below 0.2 the config is written
 to `canvas_candidate.json` under `--out` only and the script exits with status 2.

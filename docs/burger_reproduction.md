@@ -50,7 +50,7 @@ BURGER's `setup_maniskill.sh` and rewrites that environment's `installed-require
 
 ### Backend verification
 
-`verify_backend.sh <backend> runs/phase1/verify_<backend>`: the three SVGs of `third_party/BURGER/examples/svg`, two
+`verify_backend.sh <backend> runs/burger/setup/verify_<backend>`: the three SVGs of `third_party/BURGER/examples/svg`, two
 workers, seed 7, 128 × 128 cameras, canonical and LeRobot output, then `burger check` with
 `--expected_episodes 3` and LeRobot readback. Both backends pass: `validate_file(require_painter=True)` succeeds and
 the readback reports "all numeric rows and each episode's start/middle/end video decoded".
@@ -80,8 +80,8 @@ verifications; peak 639 MiB in a run of the ManiSkill verification alone.
 ## Published data
 
 Measured on 2026-11-19 with `scripts/download_burger_data.sh` and `scripts/profile_published.py`. Raw outputs:
-`runs/phase2/download/` (per-file checks), `runs/phase2/profile_published.json`, `runs/phase2/profile_episodes.csv`
-(one `EpisodeProfile` per sequence), `runs/phase2/maniskill_terminal.csv`.
+`runs/burger/published/download/` (per-file checks), `runs/burger/published/profile_published.json`, `runs/burger/published/profile_episodes.csv`
+(one `EpisodeProfile` per sequence), `runs/burger/published/maniskill_terminal.csv`.
 
 ### Download
 
@@ -289,7 +289,7 @@ The region spans 0.364 m in x and 0.334 m in y, centred at (0.511, 0.000). For r
 ## Regeneration
 
 Measured on 2026-11-19 with `scripts/regenerate_svg_samples.sh` (one `burger generate` run per backend, then
-`burger check`) and `scripts/profile_regenerated.py`. Raw outputs in `runs/phase3/`:
+`burger check`) and `scripts/profile_regenerated.py`. Raw outputs in `runs/burger/regenerated/`:
 
 - `<backend>/`: `generate.log`, `generation_summary.json`, `gpu_samples.csv`, `time_generate.txt`, `check.json`,
   `disk_usage.tsv`;
@@ -304,7 +304,7 @@ Measured on 2026-11-19 with `scripts/regenerate_svg_samples.sh` (one `burger gen
 | Setting | Value |
 |---|---|
 | Input | the 132 `svg_samples/single/<category>/<category>_001.svg`, linked into `data/generated/burger/svg_samples_flat/` |
-| `svg_index` | position in BURGER's sorted file list, `alarm_clock` 0 … `zebra` 131 (`runs/phase3/svg_index.csv`), the same in both runs |
+| `svg_index` | position in BURGER's sorted file list, `alarm_clock` 0 … `zebra` 131 (`runs/burger/regenerated/svg_index.csv`), the same in both runs |
 | Trajectory | BURGER generate defaults: `max_draw_dist` 0.008, `end_lift_z` 0.085, rotation on, fixed scaling, no xy noise |
 | Cameras | `agentview_rgb` and `eye_in_hand_rgb`, 128 × 128 (generate defaults) |
 | Seed | 0 |
@@ -390,7 +390,7 @@ Episodes are stored as `episodes/ep_<svg_index>` in both canonical files; the `s
 The painter frame is `pen_tip_world − (pen_tip_world[0] − pen_tip_painter[0])`. The ManiSkill robot base is at
 (−0.615, 0, 0) in its world frame.
 
-Per-episode values over the 132 episodes, min / p50 / max (`runs/phase3/regenerated_episodes.csv`):
+Per-episode values over the 132 episodes, min / p50 / max (`runs/burger/regenerated/regenerated_episodes.csv`):
 
 | | ManiSkill | LIBERO |
 |---|---|---|
@@ -482,7 +482,7 @@ Tracking error, mm (regenerated: per-episode mean / p95; published: p5 / p50 / p
 Over all published sequences of the 10 categories, the per-episode p95 of the tracking error has p5 / p50 / p95 of
 11.5 / 11.6 / 12.0 mm in `painter-libero-single-v6` (1,110) and 3.6 / 16.9 / 52.5 mm in `maniskill/single` (933).
 
-`runs/phase3/category_comparison.csv` lists every `EpisodeProfile` field with the fraction of published episodes at or
+`runs/burger/regenerated/category_comparison.csv` lists every `EpisodeProfile` field with the fraction of published episodes at or
 below the regenerated value. Summary over the 10 categories:
 
 - Rows and ink against `painter-libero-single-v6`: fractions 0.01–0.90 for rows (lowest: `alarm_clock`, `horse`)
@@ -536,7 +536,7 @@ positions are `state[:, :3] − (−0.615, 0, 0)`, regenerated ones the exported
 
 ### Frames
 
-`runs/phase3/frames/<backend>_<category>.png` for `alarm_clock`, `bicycle`, `butterfly`, `guitar` and `train`: four
+`runs/burger/regenerated/frames/<backend>_<category>.png` for `alarm_clock`, `bicycle`, `butterfly`, `guitar` and `train`: four
 panels, `agentview_rgb` first row, `agentview_rgb` last row, `eye_in_hand_rgb` first row, `eye_in_hand_rgb` last row,
 each the stored 128 × 128 frame enlarged 3 × by pixel repetition. In all ten montages the first frames show the arm
 at its start pose over a blank canvas, and the last frames show the red drawing on the canvas; the LIBERO wrist

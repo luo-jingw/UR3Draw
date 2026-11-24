@@ -3,7 +3,7 @@ they address (`docs/brush_reference_evidence.md`); nothing is asserted.
 
 Usage (repository root):
   .venv/bin/python scripts/probe_footprint.py --brush configs/brush.json configs/brush_dragged.json \
-      --out runs/brush_model_eval/phase1/probe [--sweep]
+      --out runs/brush/model_eval/phase1/probe [--sweep]
 
 Each brush JSON becomes its footprint model through `build_footprint_model` (kinematic without a `dragged` section,
 dragged with one) and is driven through the canonical motions. A motion is a list of 20 Hz rows (`CONTROL_FREQ`) of

@@ -2,7 +2,7 @@
 
 The footprint polygon vertices are written as the frame's contact points (signed distance 0), so the same analysis
 applies. Usage (project venv, PYTHONPATH = repository root):
-    python experiments/engine_compare/kinematic_bench.py --cases full --out runs/phase3_engines/kinematic/default
+    python experiments/engine_compare/kinematic_bench.py --cases full --out runs/engines/comparison/kinematic/default
 """
 
 import argparse

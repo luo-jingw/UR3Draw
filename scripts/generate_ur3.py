@@ -38,10 +38,10 @@ Outputs under `--obs-dir`: `generate_summary.json`, `episodes.csv`, `episode_byt
 
 Usage (repository root):
   MUJOCO_GL=egl .venv/bin/python scripts/generate_ur3.py svg --run svg_samples --name svg_samples --workers 9 \
-      --obs-dir runs/phase6 --hold-check --export --frames alarm_clock,guitar,train
+      --obs-dir runs/burger/generator --hold-check --export --frames alarm_clock,guitar,train
   MUJOCO_GL=egl .venv/bin/python scripts/generate_ur3.py published \
       --dataset-dir data/burger_hf/painter-libero-single-v6/guitar --category guitar --episodes 100 \
-      --run real10 --name guitar --workers 9 --obs-dir runs/phase7/guitar --export
+      --run real10 --name guitar --workers 9 --obs-dir runs/burger/batch/guitar --export
 """
 
 import argparse

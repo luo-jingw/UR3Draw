@@ -2,7 +2,7 @@
 
 Usage:
   OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 PYTHONPATH=<repository> .venv/bin/python scripts/profile_glyph_sources.py
-      [--data-root data/glyph_sources] [--out runs/phase2_glyphs] [--sample 300] [--workers 7] [--seed 0]
+      [--data-root data/glyph_sources] [--out runs/brush/glyphs] [--sample 300] [--workers 7] [--seed 0]
       [--fixed 永你好世界]
 One BLAS thread per worker process: the registration's matrix products are small.
 
@@ -213,7 +213,7 @@ def severity(report: RegistrationReport) -> float:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--data-root", type=Path, default=Path("data/glyph_sources"))
-    parser.add_argument("--out", type=Path, default=Path("runs/phase2_glyphs"))
+    parser.add_argument("--out", type=Path, default=Path("runs/brush/glyphs"))
     parser.add_argument("--sample", type=int, default=300)
     parser.add_argument("--workers", type=int, default=7)
     parser.add_argument("--seed", type=int, default=0)

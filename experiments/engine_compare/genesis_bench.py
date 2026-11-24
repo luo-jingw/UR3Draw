@@ -1,7 +1,7 @@
 """Genesis bristle-tuft benchmark: the dry MJCF tuft of `mujoco_tuft_model` loaded through `gs.morphs.MJCF`.
 
 Usage (Genesis venv, PYTHONPATH = repository root):
-    python experiments/engine_compare/genesis_bench.py --backend cpu --cases reduced --out runs/phase3_engines/genesis/cpu
+    python experiments/engine_compare/genesis_bench.py --backend cpu --cases reduced --out runs/engines/comparison/genesis/cpu
     python experiments/engine_compare/genesis_bench.py --backend gpu --cases batch --n-envs 16 --out ...
 
 Every case starts from the same handle position, so one scene is built per process and reset between cases. The

@@ -147,7 +147,7 @@ mm after the last step); the 永 brush plan ends with 27 rows in the air. The qu
 
 The delay brings the simulated arm's response to the real arm's (`docs/real_references.md` → Arm: speedJ at 30 Hz,
 command → measured joint velocity p10 / p50 / p90 124 / 156 / 198 ms). The simulated response is measured the same way
-on canonical files (`runs/realism/arm/sim_response.py`): commanded joint velocity = difference of consecutive `actions`
+on canonical files (`runs/realism/round1/arm/sim_response.py`): commanded joint velocity = difference of consecutive `actions`
 × 20 Hz, measured = difference of consecutive `obs/ur3_joint_state` rows × 20 Hz (right-arm joints with a command std of
 at least 0.02 rad/s), both on a 1 ms grid; the delay is the shift (0–300 ms) of largest correlation and the gain the
 least-squares slope at it. An observation row is the state before its step, so ideal tracking already shows 50 ms. Arm
@@ -172,7 +172,7 @@ one step before that command is sent; less those 50 ms the medians are 41, 91, 1
 
 A delayed episode is the d = 0 episode shifted by d rows: on still_life_012, `obs/ur3_joint_state` of d = 1 and 2 at
 row t + d differs from d = 0 at row t by at most 7.3e−14 rad (pen tip 3.7e−14 m), `actions` and `arrays/paper_tone`
-are equal, and the brush ink of 永 is the same (`runs/realism/arm/delay_table.py`, `delay_table.md`, `crops.png`).
+are equal, and the brush ink of 永 is the same (`runs/realism/round1/arm/delay_table.py`, `delay_table.md`, `crops.png`).
 The delay changes only how the observations line up with the commands and the plan:
 
 | still_life_012, d | Contour off-path p50 / p95 / max | Corner cut mean / max (14 corners) | Tip error mean / p95 | Pressed rows: tip xy error mean / p95, against the target of the same row / of row t − d | Depth error mean / p95 | Arm − replay (2 mm): r, mean darkness |
@@ -195,25 +195,25 @@ leaves open-loop drawings as they are. With d = 0 an arm episode equals the epis
 existed: still_life_012 at the pencil defaults against `sketch_corners/still_012_e_c1d6` (the same plan), max
 |difference| 0 for `arrays/paper_tone`, `obs/pen_tip_painter`, `obs/pen_tip_world`, `obs/ur3_joint_state`,
 `actions`, `arrays/press_depth` and both camera streams, equal metrics; the file's `backend_config` differs only by
-the `command_delay` key (`runs/realism/arm/default_check.py`).
+the `command_delay` key (`runs/realism/round1/arm/default_check.py`).
 
 ```bash
-# repository root; each arm run under the GPU checks of PROJECT.md (runs/realism/arm/queue.sh)
+# repository root; each arm run under the GPU checks of PROJECT.md (runs/realism/round1/arm/queue.sh)
 for d in 0 1 2; do
   MUJOCO_GL=egl OMP_NUM_THREADS=4 .venv/bin/python scripts/write_sketches.py --target-set still_life_v1 \
       --targets still_life_012 --run realism_arm --name still_012_d$d --command-delay $d \
-      --obs-dir runs/realism/arm/still_012_d$d
+      --obs-dir runs/realism/round1/arm/still_012_d$d
   MUJOCO_GL=egl OMP_NUM_THREADS=4 .venv/bin/python scripts/write_glyphs.py --chars 永 --fonts lxgw_wenkai \
       --sizes 0.07 --planner direction --technique ends --brush configs/brush_dragged.json --contact-path \
       --cache-dir data/generated/ur3/phase5_glyph_cache --command-delay $d --run realism_arm --name yong_d$d \
-      --obs-dir runs/realism/arm/yong_d$d
+      --obs-dir runs/realism/round1/arm/yong_d$d
 done
 G=data/generated/ur3/realism_arm
-.venv/bin/python runs/realism/arm/sim_response.py d0=$G/still_012_d0.canonical.h5 d1=$G/still_012_d1.canonical.h5 \
+.venv/bin/python runs/realism/round1/arm/sim_response.py d0=$G/still_012_d0.canonical.h5 d1=$G/still_012_d1.canonical.h5 \
     d2=$G/still_012_d2.canonical.h5 yong_d0=$G/yong_d0.canonical.h5 yong_d1=$G/yong_d1.canonical.h5 \
     yong_d2=$G/yong_d2.canonical.h5
-.venv/bin/python runs/realism/arm/delay_table.py
-.venv/bin/python runs/realism/arm/default_check.py $G/still_012_d0.canonical.h5 \
+.venv/bin/python runs/realism/round1/arm/delay_table.py
+.venv/bin/python runs/realism/round1/arm/default_check.py $G/still_012_d0.canonical.h5 \
     data/generated/ur3/sketch_corners/still_012_e_c1d6.canonical.h5
 ```
 
@@ -455,10 +455,10 @@ largest UR3 ↔ ManiSkill distances).
 ## Measurements
 
 Measured on 2026-11-19 with MuJoCo 3.17.0 (`.venv`), EGL rendering on the RTX 5090 while `ur3_cloth_sim` training held
-15,062 MiB of it at 100 % load, 32-thread host. Raw output in `runs/phase6/`: `generate.log`, `time_generate.txt`,
+15,062 MiB of it at 100 % load, 32-thread host. Raw output in `runs/burger/generator/`: `generate.log`, `time_generate.txt`,
 `generate_summary.json`, `episodes.csv`, `episode_bytes.csv`, `gpu_samples.csv`, `worker_*.json[l]`, `hold.json`,
 `export.log`, `check.json`, `compare_ink.csv`, `compare_ink.json`, `frames/`; the published-source run in
-`runs/phase6/published_check/`.
+`runs/burger/generator/published_check/`.
 
 ### Hold at the teleoperation home
 
@@ -567,7 +567,7 @@ pen-tip errors in the UR3 frame; "BURGER units" divides them by s = 0.5.
 
 ### Frames
 
-`runs/phase6/frames/<category>_cam_high.png` and `<category>_wrist.png` for `alarm_clock`, `guitar` and `train`: rows
+`runs/burger/generator/frames/<category>_cam_high.png` and `<category>_wrist.png` for `alarm_clock`, `guitar` and `train`: rows
 0, T/4, T/2, 3T/4 and T − 1 side by side (alarm_clock 0, 270, 540, 809, 1079; guitar 0, 290, 579, 868, 1158; train 0,
 400, 799, 1198, 1598). In `cam_high` the paper and the drawing lie in the lower left, in front of the right arm; the
 left arm stays at home on the right. In the wrist image the pen is at the image centre, the gripper fills the upper
@@ -576,7 +576,7 @@ half, and the drawing grows on the paper below the pen.
 ### Published source
 
 `generate_ur3.py published` on the first 18 episodes (0 … 17) of `painter-libero-single-v6/guitar`, 9 workers, with
-export (`runs/phase6/published_check/`): language "draw a guitar"; 18 episodes, 22,148 steps, `validate_file` and
+export (`runs/burger/generator/published_check/`): language "draw a guitar"; 18 episodes, 22,148 steps, `validate_file` and
 `burger check --lerobot` pass. 858 / 1,241 / 1,418 steps (min / p50 / max).
 
 | Quantity | Value |
@@ -596,15 +596,15 @@ From the repository root:
 
 ```bash
 MUJOCO_GL=egl .venv/bin/python scripts/generate_ur3.py svg --run svg_samples --name svg_samples --workers 9 \
-    --obs-dir runs/phase6 --hold-check --export --frames alarm_clock,guitar,train
+    --obs-dir runs/burger/generator --hold-check --export --frames alarm_clock,guitar,train
 .venv/bin/python scripts/compare_ink.py
 MUJOCO_GL=egl .venv/bin/python scripts/generate_ur3.py published \
     --dataset-dir data/burger_hf/painter-libero-single-v6/guitar --category guitar --episodes 18 \
-    --run phase6_published_check --name guitar --workers 9 --obs-dir runs/phase6/published_check --export
+    --run phase6_published_check --name guitar --workers 9 --obs-dir runs/burger/generator/published_check --export
 ```
 
 Nine workers hold 3,834 MiB of GPU memory, within the 4 GB budget of `PROJECT.md`. The published-source run's
-canonical file and export are not kept; its measurements are in `runs/phase6/published_check/`.
+canonical file and export are not kept; its measurements are in `runs/burger/generator/published_check/`.
 
 ## Batch
 
@@ -613,7 +613,7 @@ bicycle, birthday_cake, butterfly, elephant, guitar, horse, police_car, train; c
 `meta/tasks.jsonl`), the first 100 episode indices of each category's `painter-libero-single-v6` directory, read whole.
 Run `libero_real10`: one canonical file per category, `data/generated/ur3/libero_real10/<category>.canonical.h5`, its
 language the episodes' task ("draw a <category>"), and the LeRobot export
-`data/generated/ur3/libero_real10/lerobot/<category>/`. Raw output: `runs/phase7/`.
+`data/generated/ur3/libero_real10/lerobot/<category>/`. Raw output: `runs/burger/batch/`.
 
 Commands:
 
@@ -632,7 +632,7 @@ Commands:
 
 ### Projected size
 
-Recorded before the batch (`runs/phase7/projection.json`):
+Recorded before the batch (`runs/burger/batch/projection.json`):
 
 | Category | Rows of the first 100 episodes | Longest episode |
 |---|---:|---:|
@@ -652,7 +652,7 @@ Projection: canonical 62.12 GB + LeRobot export 5.34 GB = 67.45 GB, below the 15
 
 ### Results
 
-Run `libero_real10` (`runs/phase7/categories.csv`, `batch_summary.json`, `timeline.csv`, `gpu_device.csv`). The
+Run `libero_real10` (`runs/burger/batch/categories.csv`, `batch_summary.json`, `timeline.csv`, `gpu_device.csv`). The
 language of each file is the published task string verbatim (`meta/tasks.jsonl`), e.g. "draw a alarm clock".
 
 | Category | Episodes | Steps | Workers | Tip error p95, p50 / max (mm) | Coverage, min | Chamfer to targets, p50 / max (mm) | Min elbow (°) | Max joint speed (rad/s) | Canonical (GB) | Export (GB) |

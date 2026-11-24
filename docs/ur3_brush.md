@@ -157,7 +157,7 @@ Press growth depends on time per update, so the model depends on `substep_dt`; t
 
 The optional parameters (tip_growth, tip_compression, k_release, swing_growth, twist_gain) default to 0, 0, 0, 1 and
 1, the model before they existed: a brush record without them (episodes written up to commit `cbde9db`) loads and
-replays bit for bit as before (`runs/brush_model_eval/phase5/bitwise/`).
+replays bit for bit as before (`runs/brush/model_eval/phase5/bitwise/`).
 
 ### Parameters of `configs/brush_dragged.json`
 
@@ -183,9 +183,9 @@ configuration `rev` (the Phase 4 parameters plus the four new mechanisms at thei
 
 ### Canonical-motion probe
 
-`scripts/probe_footprint.py --brush configs/brush.json runs/brush_model_eval/phase5/configs/{dragged_phase4,
+`scripts/probe_footprint.py --brush configs/brush.json runs/brush/model_eval/phase5/configs/{dragged_phase4,
 m_tip_growth,m_compression,m_release,m_swing,revised}.json configs/brush_dragged.json --out
-runs/brush_model_eval/phase5/probe --sweep` (about 8 s per configuration and 8 s per sweep, 105 s for the eight with
+runs/brush/model_eval/phase5/probe --sweep` (about 8 s per configuration and 8 s per sweep, 105 s for the eight with
 their sweeps, CPU) drives each model through `FootprintModel` with 20 Hz rows expanded into 8 updates per row as
 `BrushInk` does: 2 mm per row (40 mm/s), in-place depth changes 0.5 mm per row (`ADOPTED_MOTION`), stamped at
 20 px/mm. W is the steady body width of the same run, measured on the ink; headings are view angles (0 = view right).
@@ -330,13 +330,13 @@ end, so a blob of radius 1.5 W reads below 3.
   once over each face. On the top face texture columns run along world +x and texture rows along world −y. Probe:
   markers written at texels (row 0, col 0), (row 0, col W−1) and (row H−1, col 0) of a 297 × 210 texture render at
   paper-relative (−138.8, +95.3), (+138.8, +95.3) and (−138.8, −95.3) mm. The texel centres are at (∓138.5, ±95.0)
-  mm (`runs/phase1_brush/probes/tex_probe.txt`).
+  mm (`runs/brush/runtime/probes/tex_probe.txt`).
 - Texture size: `paper_texture_size` takes the power of two nearest to the raster's pixel count per side (log scale):
   1188 × 840 px → 1024 × 1024 texels. Each texel shows the raster pixel under its centre. With a texture of the
   raster's own size (1188 × 840), the minified ink in `cam_high` is offset by a mean of (+0.50, −0.71) px (row, column)
   at 640 × 360. With 1024 × 1024 or 2048 × 2048 texels the offset is at most 0.08 px. Disc geoms at the same points,
   rendered without a texture, are offset by 0.01 px, so the camera projection is exact
-  (`runs/phase1_brush/probes/offset_probe.txt`). Mipmap levels of a texture with an odd side are a hypothesis for the
+  (`runs/brush/runtime/probes/offset_probe.txt`). Mipmap levels of a texture with an odd side are a hypothesis for the
   shift; it is not verified.
 
 ## Runtime
@@ -461,7 +461,7 @@ the step records (depth, bristle direction, belly radius, yaw).
 
 Measured on 2026-11-20 with MuJoCo 3.17.0 (`.venv`), EGL on the RTX 5090. Two other phases of this project and
 another user's jobs ran beside the measurements: load average 11–12 on 32 threads, 4.3–7.6 GB of the device in use,
-GPU utilisation 31–100 %. Raw output: `runs/phase1_brush/` (`footprint*.{json,csv}`, `texture.json`,
+GPU utilisation 31–100 %. Raw output: `runs/brush/runtime/` (`footprint*.{json,csv}`, `texture.json`,
 `texture_*.png`, `episodes.json`, `frames/`, `pen_regression.json`, `brush_svg_obs/`, `probes/`).
 
 ### Pen regression
@@ -593,13 +593,13 @@ Brush only:
 | Inking updates; coverage of pen-down targets | 552; 1.0 | 146; 1.0 |
 | Inked raster pixels | 82,906 | 39,952 |
 
-Frames (`runs/phase1_brush/frames/`): `brush_{lines,circle}_{cam_high,wrist}.png` (rows 0, T/4, T/2, 3T/4, T − 1),
+Frames (`runs/brush/runtime/frames/`): `brush_{lines,circle}_{cam_high,wrist}.png` (rows 0, T/4, T/2, 3T/4, T − 1),
 `brush_*_paper_top_down.png` (final paper, arms hidden), `brush_*_paper_mask.png`, and the pen strips
 `pen_*_{cam_high,wrist}.png`. The ink appears in both cameras as the strokes are drawn.
 
 ### Generator with the brush on pen sequences
 
-`generate_ur3.py svg --limit 3 --tool brush --hold-check` (`runs/phase1_brush/brush_svg_obs/`) writes a valid
+`generate_ur3.py svg --limit 3 --tool brush --hold-check` (`runs/brush/runtime/brush_svg_obs/`) writes a valid
 canonical file: 3 episodes, 4,808 steps, `validate_file` passes, with the brush arrays above. The SVG targets lie on
 the paper top, so the press depth stays at most 0.01 mm. 112, 406 and 479 steps are pressed, but no raster pixel is
 inked (coverage 0). Brush episodes need planned depths below the paper.
@@ -629,7 +629,7 @@ shared with the batch generator (`docs/glyph_batch.md`).
 `GlyphPlacement(top_left_xy, size)` places the em box (x right, y down) in the UR3 painter frame: painter x =
 top_left_x + size · em_y, painter y = top_left_y + size · em_x. The top-down view has view right = world +y and view
 down = world +x, so the characters read upright in `arrays/paper_mask` (rows along world +x) and in `cam_high`
-(verified on rendered episodes, `runs/phase4_planning/images/`). `GlyphPlacement.centred(centre, size)` centres the em
+(verified on rendered episodes, `runs/brush/planning/images/`). `GlyphPlacement.centred(centre, size)` centres the em
 box on a painter point; `write_glyphs.py` centres it on the canvas centre (`configs/canvas.json` `ur3_centre_xy`).
 
 ### Stroke profile
@@ -681,7 +681,7 @@ window of arc length around each sample (commit `0f44374`).
   tail / b < 0.70, else `RETURNING` (回锋).
 
 The thresholds come from the ratio densities over GB2312 level 1 (`scripts/report_stroke_ends.py`,
-`runs/technique_ends/report.txt`, bins of 0.025 with a 3-bin moving average):
+`runs/brush/technique_ends/report.txt`, bins of 0.025 with a 3-bin moving average):
 - tail / body: a valley at 0.59–0.74 per source (0.69 pooled) between a tapered mode at 0.41–0.51 and a blunt mode at
   0.86–1.04;
 - head / body: Make Me a Hanzi and Noto Serif SC have a valley at 1.16 between a plain-head mode at 0.94–1.01 and a
@@ -736,7 +736,7 @@ half-width is b = `ends.body_half_width` · em.
   at the touch-down and runs through the reverse move as `BrushInk` advances it. Held rows (press, dwell, hold) do not
   move the tip and do not turn the bristles. Under ideal tracking the bristle direction `BrushInk` records at each body
   row matches the planned one to 1.2e-6° (永我心中 × the four main sources, 15 cm, reverse 1 b, head factor 1.2,
-  return 1 b; 25 strokes with a reverse move; `runs/technique_eval/phase2/scripts/bristle_check.py`). In the
+  return 1 b; 25 strokes with a reverse move; `runs/brush/technique_eval/phase2/scripts/bristle_check.py`). In the
   footprint model a reverse move leaves the bristles at the bisector of the stroke direction and the tip-set
   direction (for a 横: view 75°, across the stroke), so the inversion presses shallower after a reverse move than
   after a touch-down.
@@ -815,7 +815,7 @@ above, and plans of either model without a contact path are bitwise unchanged.
   is under tension and reaches c_k exactly, for any depth profile along the segment.
 - Tangent: the bisector t_k = unit(e_k + e_(k+1)) of the incoming and outgoing segment directions at an interior
   sample; sample 0 takes its outgoing segment, the last sample its incoming one. Synthetic paths at 2 mm samples,
-  driven through the model at 8 sub-steps per row from a trailing touch-down (`runs/brush_model_eval/phase4/
+  driven through the model at 8 sub-steps per row from a trailing touch-down (`runs/brush/model_eval/phase4/
   tangent_probe.txt`, threshold 35°): on straight lines the contact lands on every sample (0.000 mm, also with the
   depth ramped 2 → 10 → 0.5 mm); on half circles of radius 5–40 mm at depths 2, 5 and 10 mm it stays 0.016–0.24 mm
   (mean per path) and at most 0.34 mm from its sample, 0.10 mm mean with the depth varying 2 → 10 → 2 mm on a 10 mm
@@ -885,7 +885,7 @@ Depth inversion with the contact path: along the body rows the contact moves alo
 −t_k, the trailing direction the naive inversion assumes (`PressPlanner`, `direction` False). The direction planner
 simulates the deflection with the handle on the samples at the probe depth `max_depth`, a path the handle does not
 take with the contact path. Measured with `BrushInk` on the contact-path rows (20 characters × 4 sources, 15 cm,
-`runs/brush_model_eval/phase4/bristle_check.txt`): the naive deflection differs from the replayed one by 1.2–1.3°
+`runs/brush/model_eval/phase4/bristle_check.txt`): the naive deflection differs from the replayed one by 1.2–1.3°
 mean, 6.6–6.8° p95, 17° at most (the bisector against the incoming heading), with the replayed swept width per depth
 equal to the planned one (ratio 1.000 at p5 and p95); the direction planner's by 15.4–16.1° mean, 52–55° p95, up to
 179°, with ratio 0.97 mean and 0.75–0.76 at p5. The contact path therefore uses the naive inversion; the direction
@@ -1341,20 +1341,20 @@ settings of an episode are `motion.contact_path`.
 
 Measured on 2026-11-20, MuJoCo 3.17.0, EGL on the RTX 5090 (other users' jobs held 5.0–5.6 GB of the device). Six
 episode processes or eight replay processes ran at once (load average up to 7 on 32 threads). Raw output:
-`runs/phase4_planning/` (`pen_regression/`, `replay/`, `robot/`, `arc_issue009_head.json`, `images/`,
+`runs/brush/planning/` (`pen_regression/`, `replay/`, `robot/`, `arc_issue009_head.json`, `images/`,
 `brush_fitted.json`). Episodes: `data/generated/ur3/phase4_planning/grid_<brush>_<planner>_<size cm>_<font>.canonical.h5`.
 
 Character set (25): 永 你 好 世 界 plus 一 二 人 口 山 中 心 水 木 月 天 风 东 书 学 我 爱 道 德 赢 (1–17 strokes).
 Sources: `makemeahanzi`, `ma_shan_zheng`, `lxgw_wenkai`, `noto_serif_sc`; `zhi_mang_xing` as a stress case
 (心 fails registration there). Brush parameters: `configs/brush.json` ("default") and the Phase 3 fit to flex_qs
 ("fitted": k_radius 0.202, k_tail 0.431, turn_length 7.93 mm, the rest as default;
-`runs/phase4_planning/brush_fitted.json`).
+`runs/brush/planning/brush_fitted.json`).
 
 #### Pen regression after the rig move
 
 `generate_ur3.py svg --limit 3` (alarm_clock, apple, backpack; 4,808 steps) with the script before the move and with
 `DrawingRig.build`, in the same checkout path: all 39 datasets and all 55 attributes are equal byte for byte
-(`runs/phase4_planning/pen_regression/pen_regression.json`). Against the Phase 1 baseline
+(`runs/brush/planning/pen_regression/pen_regression.json`). Against the Phase 1 baseline
 (`data/generated/ur3/phase1_baseline/pen3.canonical.h5`) the only differences are the three episodes' `source`
 attributes, whose absolute SVG path contains the checkout directory. `check_brush.py footprint` reproduces the Phase 1
 footprint tables byte for byte. `check_brush.py episodes` (now built on `DrawingRig`) gives the Phase 1 tip error,
@@ -1396,7 +1396,7 @@ depth error, ink count, inked pixels, IK and joint-speed values in all 24 runs.
 
 `report_planning.py arc`: an arc of radius 30 mm and constant width 6 mm, drawn clockwise in the view over 330°.
 Its heading passes the tip-set direction mid-way. Default brush, ink of `PlanInkReplay`, widths across the heading
-after the first 15 mm of travel (`runs/phase4_planning/arc_issue009_head.json`):
+after the first 15 mm of travel (`runs/brush/planning/arc_issue009_head.json`):
 
 | Heading − tip set | −112.5° | −67.5° | −37.5° | −22.5° | −7.5° | +7.5° | +37.5° | +67.5° | +112.5° |
 |---|---|---|---|---|---|---|---|---|---|
@@ -1417,7 +1417,7 @@ after the first 15 mm of travel (`runs/phase4_planning/arc_issue009_head.json`):
 #### ISSUE-012: press depth at plunge and rise
 
 Factorial on the arm, `makemeahanzi`, 25 characters, 7 cm, default brush, direction planner
-(`runs/phase4_planning/robot/lag_*`):
+(`runs/brush/planning/robot/lag_*`):
 
 | Plunge (mm/step) | Rise (mm/step) | Dwell rows | z lead rows | IoU | Recall | Width error mean / mean abs (mm) | Depth error mean / p95 (mm) | Depth error at 1.0–1.5 mm/step: mean / p95 | Steps per character |
 |---|---|---|---|---|---|---|---|---|---|
@@ -1504,7 +1504,7 @@ IoU per source (direction / naive):
 
 #### Images
 
-`runs/phase4_planning/images/` (永 你 好 世 界 per source, crops of the paper mask around the em box; glyph pixels
+`runs/brush/planning/images/` (永 你 好 世 界 per source, crops of the paper mask around the em box; glyph pixels
 the ink misses are tinted):
 - `sim_6cm/<source>.png`, `sim_15cm/<source>.png`: glyph raster, simulated ink (direction, default brush), and the
   `cam_high` and wrist frames of the last row;
@@ -1514,13 +1514,13 @@ the ink misses are tinted):
 #### Stroke-end technique
 
 Measured on 2026-11-20, MuJoCo 3.17.0, EGL on the RTX 5090 (no other GPU jobs; up to 15 replay or 10 episode
-processes at once), default brush, direction planner. Raw output: `runs/technique_eval/phase2/` (`bitwise/`,
+processes at once), default brush, direction planner. Raw output: `runs/brush/technique_eval/phase2/` (`bitwise/`,
 `stroke_plots/`, `grid15/`, `arm6/`, `images_15cm/`); arm episodes of `none` and the default:
 `data/generated/ur3/technique_phase2/arm6_{none,h4_ret0_contact10}_<source>.canonical.h5`. The end discs here were
-computed by `runs/technique_eval/phase2/scripts/end_eval.py`, which applies `report_planning.py`'s `EndMeasurer` and
+computed by `runs/brush/technique_eval/phase2/scripts/end_eval.py`, which applies `report_planning.py`'s `EndMeasurer` and
 `EndReport` to plans rebuilt with the recorded technique. On those two arm runs `report_planning.py ends` gives the
 same values (5,840 numeric fields of the `none` and default rows, both end-point sets, arm and ideal ink; largest
-difference 0; `runs/technique_eval/phase5/check/phase2_arm6.json`). The whole-glyph IoU of the rebuilt plans equals the
+difference 0; `runs/brush/technique_eval/phase5/check/phase2_arm6.json`). The whole-glyph IoU of the rebuilt plans equals the
 stored `replay_overlap` and `glyph_overlap` in every episode.
 
 Bitwise check: `--technique none` against the planner of commit `1a87bc9` (before the technique), 永你好世界 × the
@@ -1626,7 +1626,7 @@ dwell 2 unless stated:
   contact depth raises it to 0.62, 0.64, 0.76 at 0.75, 1.0, 1.5 mm, and lowers `TAPERED` tail precision to 0.835,
   0.762, 0.624.
 - Without the `HIDDEN` dwell, `HIDDEN`-head recall on the arm is 0.569 against 0.762.
-- At 6 cm the median body half-width is 1.3–2.0 mm per source (3.2–5.0 mm at 15 cm, `runs/technique_ends/report.txt`),
+- At 6 cm the median body half-width is 1.3–2.0 mm per source (3.2–5.0 mm at 15 cm, `runs/brush/technique_ends/report.txt`),
   so a 0.5 b reverse length (0.6–1.0 mm) rounds to the head sample (samples 2 mm apart) for most strokes.
 - The default against `none` on the arm (`report_planning.py table --ink ink`, pooled): per-sample width error −0.09 /
   0.80 / 3.00 mm against −0.21 / 0.86 / 3.10 mm; depth error mean / p95 0.49 / 1.54 mm against 0.51 / 1.28 mm; tip
@@ -1654,9 +1654,9 @@ single stroke ends in `zoom/` (the 竖钩 hook of 永, the 斜钩 hook of 我, t
 
 Measured on 2026-11-20, MuJoCo 3.17.0, EGL on the RTX 5090 (no other GPU jobs; 18 episode and 16 replay processes
 started at once), default brush, direction planner: `--technique none` against `--technique ends` with
-`TechniqueSettings.default()`. Raw output: `runs/technique_eval/phase5/` (`ideal/`, `arm/` obs dirs, `ideal_ends.json`,
+`TechniqueSettings.default()`. Raw output: `runs/brush/technique_eval/phase5/` (`ideal/`, `arm/` obs dirs, `ideal_ends.json`,
 `arm_ends.json`, `arm_table_{none,ends}.json`, `tables.md`, `sheets/`, `check/`); videos and final papers:
-`runs/technique_eval/videos/`.
+`runs/brush/technique_eval/videos/`.
 
 - Ideal tracking: the 300 GB2312 level-1 characters of run `phase5_batch` (seed 0, `chars300_seed0.txt`) × the four main
   sources × 7 and 15 cm, `--replay-only`. 1,191 episodes per technique and box: registration fails for 沁袒莹 (LXGW
@@ -1871,19 +1871,19 @@ The per-sample width error is taken at each technique's own samples (the extende
   mean at 15 cm by 0.21 mm; IK, contacts and limit counts stay 0.
 
 Images and videos (glyph-overlap colours: ink on the glyph black, glyph not inked pink, ink outside the glyph blue):
-- `runs/technique_eval/phase5/sheets/<box>cm_<source>.png`: 12 characters (every fifth of the 60, `chars12_sheet.txt`; 订
+- `runs/brush/technique_eval/phase5/sheets/<box>cm_<source>.png`: 12 characters (every fifth of the 60, `chars12_sheet.txt`; 订
   is missing in Noto Serif SC), each as ideal `none` | ideal `ends` | arm `none` | arm `ends` with IoU / precision /
   recall. With `ends` the stroke tips reach the outline ends that `none` leaves pink: the top 横 of 南 in LXGW WenKai and
   Noto Serif SC, whose original median stops 22–24 mm (LXGW WenKai) and 35–36 mm (Noto Serif SC) short of each end at 15
   cm, and the left 点 of 拉's 立 (13–17 mm at each end). Pink stays in both at the Song serif triangles at 横 ends, at the
   lower-left corner of 口 in 哎 and 咽 (Noto Serif SC), and as a band along one side of the arm strokes. Under ideal
   tracking at 7 cm, Make Me a Hanzi strokes carry a blue rim at their tips with `ends` (撇 and 捺 tips, 横 ends).
-- `runs/technique_eval/videos/{永,心,我}_lxgw_wenkai_15cm_{none,ends}.mp4` (arm, LXGW WenKai, 15 cm; 10.9–21.3 s, 0.27–0.56
+- `runs/brush/technique_eval/videos/{永,心,我}_lxgw_wenkai_15cm_{none,ends}.mp4` (arm, LXGW WenKai, 15 cm; 10.9–21.3 s, 0.27–0.56
   MB): `scripts/brush_episode_video.py` on
   `data/generated/ur3/technique_phase5/video_{none,ends}_15_lxgw_wenkai.canonical.h5`, episodes `ep_0` 永, `ep_1` 心,
   `ep_2` 我. The rebuilt ink differs from `arrays/paper_mask` in 0 pixels and the rebuilt press depth from
   `arrays/press_depth` by 0 in all six; the stored depth after the last step is 0.
-- `runs/technique_eval/videos/{永,心,我}_lxgw_wenkai_15cm_arm.png`: the final arm papers, `none` left and `ends` right. Arm
+- `runs/brush/technique_eval/videos/{永,心,我}_lxgw_wenkai_15cm_arm.png`: the final arm papers, `none` left and `ends` right. Arm
   IoU 0.817 → 0.836 (永), 0.842 → 0.859 (心), 0.828 → 0.861 (我). With `ends` the ink reaches the right end of 我's long 横
   (a pink blob with `none`), the tip of 心's 卧钩 and the tips of 永's 点, 撇 and 竖钩 hook. The blue wedges at the upper left
   of heads and the pink band along the lower side of strokes remain in both.
@@ -1895,7 +1895,7 @@ and 8 replay processes started at once). The existing planner and techniques run
 (kinematic) and `configs/brush_dragged.json` (dragged; the parameters up to commit `cbde9db`,
 `git show cbde9db:configs/brush_dragged.json`), `--technique none` and `ends`
 (`TechniqueSettings.default()`).
-Raw output: `runs/brush_model_eval/phase3/` (`bitwise/`, `check/`, `ideal/`, `arm/`, `yw/` obs dirs, `ends/`,
+Raw output: `runs/brush/model_eval/phase3/` (`bitwise/`, `check/`, `ideal/`, `arm/`, `yw/` obs dirs, `ends/`,
 `contact/`, `table/` JSON, `tables.md` with every source and both planners, `bristle_check.txt`, `images/`, `videos/`,
 `scripts/`).
 
@@ -1909,14 +1909,14 @@ The kinematic configuration is unchanged by the model selection:
   `data/generated/ur3/technique_phase5/video_{none,ends}_15_lxgw_wenkai.canonical.h5`, written before the dragged model.
   The `generation` attribute and the `summary.json` brush record equal those files' byte for byte (`b967e85` wrote
   `"dragged": null`; `compare_arm.txt`).
-- `report_planning.py ends` reproduces `runs/technique_eval/phase5/ideal_ends.json` (4,764 episodes, 40 rows, 10,000
+- `report_planning.py ends` reproduces `runs/brush/technique_eval/phase5/ideal_ends.json` (4,764 episodes, 40 rows, 10,000
   numeric fields) and `video_ends.json` (6 episodes, 8 rows, 2,000 fields): largest difference 0; the rebuilt plans
   give the stored overlaps and row counts in every group (`check/`).
 - Plan and replay time, 20 LXGW WenKai characters at 15 cm, `ends`, one process: 55 / 188 ms per character before and
   after.
 
 Dragged baseline runs:
-- Ideal tracking: the 50 characters of `runs/technique_eval/phase2/chars50_seed0.txt` × the four main sources ×
+- Ideal tracking: the 50 characters of `runs/brush/technique_eval/phase2/chars50_seed0.txt` × the four main sources ×
   15 cm, `--replay-only`, naive and direction planner; 198 episodes per cell (订 and 识 fail registration in Noto
   Serif SC).
 - Arm: its first 20 characters (`chars20_arm.txt`) × the four sources × 7 cm, direction planner; 79 episodes per cell
@@ -2060,9 +2060,9 @@ Measured on 2026-11-20, MuJoCo 3.17.0; ideal tracking on the CPU (30 replay proc
 (`git show cbde9db:configs/brush_dragged.json`) without the contact path (the existing planner,
 "no path") and with it ("path", `ContactPathSettings.default()` unless a threshold is given), `--technique none` and
 `ends` (`TechniqueSettings.default()`), naive planner unless stated. Characters: the 50 of
-`runs/technique_eval/phase2/chars50_seed0.txt` × the four main sources (198 episodes per cell; 订 and 识 fail
+`runs/brush/technique_eval/phase2/chars50_seed0.txt` × the four main sources (198 episodes per cell; 订 and 识 fail
 registration in Noto Serif SC) at 15 and 7 cm under ideal tracking; its first 20 (`chars20_arm.txt`, 79 episodes per
-cell) on the arm at 7 cm. Raw output: `runs/brush_model_eval/phase4/` (`bitwise/`, `ideal/`, `arm/`, `ends/`,
+cell) on the arm at 7 cm. Raw output: `runs/brush/model_eval/phase4/` (`bitwise/`, `ideal/`, `arm/`, `ends/`,
 `contact/`, `shapes/`, `table/`, `check/`, `overlays/`, `images/`, `tables_15.md`, `tables_7.md`, `tables_arm.md`
 with every source, `bristle_check.txt`, `tangent_probe.txt`, `scripts/`).
 
@@ -2075,9 +2075,9 @@ Unchanged without a contact path:
   planner with the dragged-contact model: `report_planning.py ends` 20 rows × 250 fields per model and planner,
   largest difference 0; `contact` largest difference 9e-16 mm.
 - `report_stroke_shapes.py glyphs` on inputs of `docs/stroke_shapes.md` (LXGW WenKai, 15 cm, 25 targets and both
-  techniques' 600 ink masks of `runs/technique_eval/phase5/ideal/`): the 12,753 records equal those of
-  `runs/brush_model_eval/phase2/records.csv.gz` in every column, plus the new `boundary`; `synthetic` prints
-  `runs/brush_model_eval/phase2/synthetic.log` byte for byte (`check/`).
+  techniques' 600 ink masks of `runs/brush/technique_eval/phase5/ideal/`): the 12,753 records equal those of
+  `runs/brush/model_eval/phase2/records.csv.gz` in every column, plus the new `boundary`; `synthetic` prints
+  `runs/brush/model_eval/phase2/synthetic.log` byte for byte (`check/`).
 
 Whole glyph, ideal tracking (IoU / precision / recall; steps per character):
 
@@ -2264,12 +2264,12 @@ Measured on 2026-11-20, MuJoCo 3.17.0; ideal tracking on the CPU (30 replay proc
 processes), the arm with EGL on the RTX 5090 (8 processes; no other GPU job ran). Every dragged configuration runs with
 the contact path (`ContactPathSettings.default()`), the naive planner and `--technique none` and `ends`
 (`TechniqueSettings.default()`); the kinematic reference runs without the contact path. Characters: the 50 of
-`runs/technique_eval/phase2/chars50_seed0.txt` × the four main sources (198 episodes per cell) at 15 and 7 cm under
+`runs/brush/technique_eval/phase2/chars50_seed0.txt` × the four main sources (198 episodes per cell) at 15 and 7 cm under
 ideal tracking; its first 20 (`chars20_arm.txt`, 79 episodes per cell) on the arm at 7 cm. Shapes are per stroke, the
 ink minus the stroke's own target (`report_stroke_shapes.py glyphs`, the segmentation of each typed stroke); the shape
 score is the mean over ten items (widest near the end for 横 / 竖 heads and tails, 撇 tails and 点 tails; the 撇 tail
 taper; the 横折 shoulder before the corner and mitre inset; the hook bend ratio) of |median(ink − target)| in W. Raw
-output: `runs/brush_model_eval/phase5/` (`configs/` with `grid/<name>.json`, `bitwise/`, `probe/`, `ideal/`,
+output: `runs/brush/model_eval/phase5/` (`configs/` with `grid/<name>.json`, `bitwise/`, `probe/`, `ideal/`,
 `grid/{ends,contact,shapes}/`, `grid/tables_all.md` with every configuration, box and technique, each shape item and
 the raw medians against BCSS, `grid/summary.md`, `tables_compare_{15,7}.md` per source, `arm/`, `arm_measures/`,
 `tables_arm.md`, `images/`, `scripts/`).
@@ -2277,7 +2277,7 @@ the raw medians against BCSS, `grid/summary.md`, `tables_compare_{15,7}.md` per 
 Unchanged by the revision:
 - `configs/brush.json`: all 10,728 arrays of the 160 plans of 永你好世界 × the four sources × 6 and 15 cm × naive and
   direction × `none` and `ends` are bitwise equal to commit `cbde9db` (`bitwise/compare_kinematic.txt`).
-- The Phase 4 parameters (`runs/brush_model_eval/phase5/configs/dragged_phase4.json`, the optional parameters
+- The Phase 4 parameters (`runs/brush/model_eval/phase5/configs/dragged_phase4.json`, the optional parameters
   absent): all 21,456 arrays of the 320 dragged plans with and without the contact path are bitwise equal to
   `cbde9db`; their replays of the 50 characters × 4 sources × 2 boxes × 2 techniques with the contact path equal the
   Phase 4 episodes in every record field (792 episodes, `bitwise/p4_vs_phase4_episodes.txt`).
@@ -2287,7 +2287,7 @@ Unchanged by the revision:
 - The arm ink rebuilt from the stored tips with the recorded brush (all thirteen `dragged` keys) equals
   `arrays/paper_mask` in every arm episode.
 
-Grid (`runs/brush_model_eval/phase5/scripts/grid.py`): `p4` (the Phase 4 parameters); each new mechanism alone on
+Grid (`runs/brush/model_eval/phase5/scripts/grid.py`): `p4` (the Phase 4 parameters); each new mechanism alone on
 `p4` (`tg` tip_growth 1, `tc` tip_compression 1, `rl` release 1.75 mm + 1.58 d, `sg` swing_growth 0); `rev`, all four;
 one parameter at a time around `rev` (`pr` press_ratio 1.5 / 2.5, `pt` press_time 0.3 / 0.9 / 1.2 s, `lt` lag_touch
 1.0 / 2.0 mm, `kl` k_lag 0.3 / 0.9, `kt` k_tip 0.7 / 0.8 / 0.9 / 1.3, `tg05` tip_growth 0.5, `tc05` tip_compression 0.5,
@@ -2430,7 +2430,7 @@ measures are in `arm_measures/` and `arm/`.
 
 #### Handle twist from the plan to the ink
 
-Measured on 2026-11-20 (`runs/brush_model_eval/phase6/`, scripts in its `scripts/`) with the twist wiring:
+Measured on 2026-11-20 (`runs/brush/model_eval/phase6/`, scripts in its `scripts/`) with the twist wiring:
 `BrushPlan.yaw`, the per-row IK orientation `PenIK.pen_down_quat(pen_yaw + yaw)`, the tool's simulated yaw passed to
 `BrushInk` and `FootprintModel.set_yaw`, and the arrays `yaw_planned` and `yaw`. The baselines are the code of commit
 `081d39e`.
@@ -2558,7 +2558,7 @@ and `bitwise/`.
 #### Small text: a poem at a 25 mm box
 
 Measured on 2026-11-20, MuJoCo 3.17.0, EGL on the RTX 5090, code at `aef5f8e`. Tools (gitignored scratch):
-`runs/brush_model_eval/poem/write_poem.py` builds one `BrushPlan` for every character
+`runs/brush/model_eval/poem/write_poem.py` builds one `BrushPlan` for every character
 (`GlyphPlanner(...).builder.build` with a list of (glyph, placement)) with the dragged brush, the naive planner,
 technique `ends` and the contact path, and runs it as one episode; `poem_video.py` renders it. Text:
 床前明月光疑是地上霜举头望明月低头思故乡 in LXGW WenKai, 4 columns of 5 written right to left, em box 25 mm,
@@ -2587,24 +2587,24 @@ replay of the same plan in parentheses):
 
 #### Refinement rounds under ideal tracking
 
-Measured on 2026-11-23 with the code described above. Raw output: `runs/brush_refine/` (`identity/`,
+Measured on 2026-11-23 with the code described above. Raw output: `runs/brush/refine/` (`identity/`,
 `auto_makemeahanzi_7cm/`, `agent_makemeahanzi_7cm/`). Setup of every run: `configs/brush.json` (kinematic), direction
 planner, technique `ends` with `TechniqueSettings.default()`, `ADOPTED_MOTION`, no contact path, em box 7 cm centred
 on the canvas centre, 5 stations; ideal tracking (`PlanInkReplay`, no arm); source `makemeahanzi`.
 
-Plans without a record are unchanged: `runs/brush_model_eval/phase5/scripts/plan_arrays.py save` with the code of the
+Plans without a record are unchanged: `runs/brush/model_eval/phase5/scripts/plan_arrays.py save` with the code of the
 main checkout at `e6e0068` (brush planning before adjustments existed) wrote the baselines, and
-`runs/brush_refine/identity/scripts/plan_arrays_records.py` (the same arrays, planned with `--record none`, `empty` or
+`runs/brush/refine/identity/scripts/plan_arrays_records.py` (the same arrays, planned with `--record none`, `empty` or
 `neutral`) compared the current code (the builder passes each stroke's index to the adjustment) bitwise against them,
 永你好世界 × 4 sources × 6 / 15 cm × naive / direction × technique `none` / `ends`
-(`runs/brush_refine/phase7/identity/compare_*.txt`):
+(`runs/brush/refine/phase7/identity/compare_*.txt`):
 
 | Brush | Plans | Arrays | Bitwise equal (no record / empty record / neutral record) |
 |---|---|---|---|
 | `configs/brush.json` | 160 | 10,728 | 10,728 / 10,728 / 10,728 |
 | `configs/brush_dragged.json`, with and without the contact path | 320 | 21,456 | 21,456 / 21,456 / 21,456 |
 
-Plans with edits are unchanged by the explicit stroke index: `runs/brush_refine/phase7/identity/scripts/
+Plans with edits are unchanged by the explicit stroke index: `runs/brush/refine/phase7/identity/scripts/
 adjusted_plans.py` planned 永我心天风大 (7 cm, direction, `ends`, kinematic brush and dragged brush with the contact path)
 with the automatic records of rounds 1–3 below and with records that flip every entry or every exit kind, with the
 code that looked the stroke up by the identity of its outline array (main checkout at `3b09366`) and with the current
@@ -2644,8 +2644,8 @@ Mean over the six characters (pixel counts and rows summed):
 
 #### Entry and exit kinds in the ink
 
-Measured on 2026-11-23. Raw output: `runs/brush_refine/phase7/technique_visibility/` (`rows.json`, `out.txt`), script
-`runs/brush_refine/phase7/scripts/technique_visibility.py`. 永我心天风大, `makemeahanzi`, em box 7 cm, direction
+Measured on 2026-11-23. Raw output: `runs/brush/refine/phase7/technique_visibility/` (`rows.json`, `out.txt`), script
+`runs/brush/refine/phase7/scripts/technique_visibility.py`. 永我心天风大, `makemeahanzi`, em box 7 cm, direction
 planner, technique `ends`, `ADOPTED_MOTION`, ideal tracking. Records: none; every stroke's entry kind flipped against
 `StrokeEndAnalyzer` (exposed ↔ hidden); every exit kind flipped (tapered ↔ returning). Settings `default`:
 `TechniqueSettings.default()`; `moves`: the default with `reverse_length` 1 b, `return_length` 1 b and `head_factor`
@@ -2683,7 +2683,7 @@ brush and settings without a record.
 
 #### Agent rounds in regular Kai
 
-Measured on 2026-11-23. Raw output: `runs/brush_refine/phase7/` (`agent_dragged_path_moves_7cm/` with the records of
+Measured on 2026-11-23. Raw output: `runs/brush/refine/phase7/` (`agent_dragged_path_moves_7cm/` with the records of
 rounds 0–3 and the unused round-4 templates, `auto_dragged_path_moves_7cm/`, `agent_specs/round{1,2,3}.json` (the
 decisions of each round, written into the records by `scripts/write_agent_record.py` there), `tables.md`,
 `arm_*.log`);
@@ -2728,7 +2728,7 @@ agent round 3 407 / 581 / 287 / 351 / 371 / 268):
 | 大 | 0.941 / 0.982 / 0.958 / 0.149 / 0.809 / 0.803 | 0.955 / 0.977 / 0.977 / 0.102 / 0.811 / 0.837 | 0.942 / 0.977 / 0.964 / 0.141 / 0.787 / 0.811 | 0.946 / 0.975 / 0.969 / 0.131 / 0.819 / 0.811 | 0.953 / 0.976 / 0.977 / 0.120 / 0.826 / 0.844 |
 
 Ideal replay, mean over the six characters (pixels and rows summed; per-character values of the automatic rounds 1
-and 2 in `runs/brush_refine/phase7/tables.md`):
+and 2 in `runs/brush/refine/phase7/tables.md`):
 
 | Plan | IoU | Precision | Recall | Mean \|width error\| mm | Head disc IoU | Tail disc IoU | Missing px | Excess px | Rows |
 |---|---|---|---|---|---|---|---|---|---|
@@ -2797,7 +2797,7 @@ Arm, per character, IoU / precision / recall / mean |width error| (mm) / head / 
 #### Arm lag at landings and bends
 
 Measured on 2026-11-24 with the options of section Arm lag. Scripts (gitignored) and raw output:
-`runs/realism/brush/` (`scripts/settings.sh` holds the options of each setting; `scripts/run_settings.sh`,
+`runs/realism/round1/brush/` (`scripts/settings.sh` holds the options of each setting; `scripts/run_settings.sh`,
 `plan_identity.py`, `measure_settings.py`, `tables.py`, `tracking.py`, `figure_hooks.py`, `bend_survey.py`;
 `identity/`, `measures_round0.json`, `tables_round0.md`, `tracking_round0.md`, `hooks_today_S1w6_S1all.png`, and one
 directory per setting with the round-0 records, `rounds/r0/` and `rounds/r0_arm/` and `measures.jsonl`); arm episodes
@@ -2908,7 +2908,7 @@ step t against row t's target; held rows track well, so holds lower the means by
 #### Rounds judged by the arm
 
 Measured on 2026-11-24 with `refine_glyphs.py --ink arm` (section Adjustments, diagnostics and refinement rounds).
-Scripts (gitignored) and raw output: `runs/realism/brush_rounds/` (`scripts/settings.sh` holds the rows,
+Scripts (gitignored) and raw output: `runs/realism/round1/brush_rounds/` (`scripts/settings.sh` holds the rows,
 `run_locked.sh`, `agent_round.py`, `write_agent_record.py`, `show_round.py`, `measure_rounds.py`, `tables_rounds.py`,
 `compare_default.py`, `compare_order.py`; run directories `auto_arm/`, `agent_arm/`, `auto_replay/`, `identity/`; the
 agent's decisions `agent_decisions/round{1,2,3}.json` and the values they give `agent_specs/round{1,2,3}.json`;
@@ -2924,12 +2924,12 @@ rounds each after round 0:
 - agent judged by the arm: `prepare --ink arm --round 0`, then per round the agent's record and `next --ink arm`
   (7 s per round);
 - automatic correction judged by replay with the same rows: `auto --rounds 3`, then `arm --round 3`.
-Every arm invocation ran alone inside the shared GPU lock (`runs/realism/gpu.lock`) after 12,900 MiB were free.
+Every arm invocation ran alone inside the shared GPU lock (`runs/gpu.lock`) after 12,900 MiB were free.
 
 Default unchanged: with `--ink` in the code, `auto --rounds 3` and the agent rounds of section Agent rounds in
-regular Kai (`prepare --round 0`, then `runs/brush_refine/phase7/scripts/write_agent_record.py` with
+regular Kai (`prepare --round 0`, then `runs/brush/refine/phase7/scripts/write_agent_record.py` with
 `agent_specs/round{1,2,3}.json` there and `next`), both without `--ink` and with the rows of that section, give every
-field of the 24 replay lines of each run's `measures.jsonl` equal to those of `runs/brush_refine/phase7/`
+field of the 24 replay lines of each run's `measures.jsonl` equal to those of `runs/brush/refine/phase7/`
 (384 of 384 each) and every record, diagnostics JSON and Markdown table and overlay image byte-equal (96 and 102 files;
 `identity/compare_{auto,agent}_default.txt`). `arm --round 3` on the reproduced automatic records gives the 20 datasets
 of each of the six episodes bitwise equal to `auto_dragged_path_moves_7cm_r3.canonical.h5` (file attribute
@@ -3045,7 +3045,7 @@ Round 3 on the arm, per character, IoU / precision / recall / mean |width error|
 #### Touch-down hold
 
 Measured on 2026-11-24 with `ArmLagSettings.touch_dwell` (section Arm lag). Scripts (gitignored) and raw output:
-`runs/next/brush/` (`scripts/settings.sh` holds the rows; `run_touch.sh`, `run_touch_top.sh`, `snapshot.sh`,
+`runs/realism/round2/brush/` (`scripts/settings.sh` holds the rows; `run_touch.sh`, `run_touch_top.sh`, `snapshot.sh`,
 `run_locked.sh`, `measure.py`, `tables.py`, `compare_episodes.py`, `plan_identity.py`, `run_identity.sh`; one run
 directory per setting under `touch/`; `measures_touch.json`, `measures_touch_top_s2.json`, `identity/`, `logs/`); arm
 episodes `data/generated/ur3/brush_refine/next3_touch_{T,P}<N>_r0.canonical.h5` (111–120 MB each). Rows: the setting
@@ -3125,7 +3125,7 @@ arm episodes with `--touch-dwell 0` equal those of section Arm lag at landings a
 #### Hook tips in the automatic correction
 
 Measured on 2026-11-24 with the hook tips of `AutoCorrection` (section Adjustments, diagnostics and refinement
-rounds). Scripts (gitignored) and raw output: `runs/next/brush/` (as section Touch-down hold, and
+rounds). Scripts (gitignored) and raw output: `runs/realism/round2/brush/` (as section Touch-down hold, and
 `probe_tip_records.py`, `run_probe_tip.sh`, `run_rounds.sh`, `run_rounds_replay.sh`, `tables_rounds.py`,
 `compare_runs.py`, `run_identity_rounds.sh`, `run_identity_write.sh`, `compare_write.py`, `run_defaults_check.sh`,
 `hook_survey.py`; run directories `probe_tip/`, `rounds/`, `rounds_replay/`, `defaults/`; `measures_rounds.json`); arm
@@ -3223,12 +3223,12 @@ defaults; a run measured before a default changed is reproduced with the option 
 
 ```bash
 MUJOCO_GL=egl .venv/bin/python scripts/generate_ur3.py svg --limit 3 --run phase1_after --name pen3 \
-    --obs-dir runs/phase1_brush/after_obs
+    --obs-dir runs/brush/runtime/after_obs
 .venv/bin/python scripts/check_brush.py pen-regression --before data/generated/ur3/phase1_baseline/pen3.canonical.h5 \
     --after data/generated/ur3/phase1_after/pen3.canonical.h5
 MUJOCO_GL=egl .venv/bin/python scripts/check_brush.py all
 MUJOCO_GL=egl .venv/bin/python scripts/generate_ur3.py svg --limit 3 --tool brush --run phase1_brush_svg \
-    --name brush3 --obs-dir runs/phase1_brush/brush_svg_obs --hold-check --frames alarm_clock
+    --name brush3 --obs-dir runs/brush/runtime/brush_svg_obs --hold-check --frames alarm_clock
 ```
 
 The baseline file was written by the same first command, with run `phase1_baseline`, from the commit before the
@@ -3240,25 +3240,25 @@ once in the measurements):
 ```bash
 .venv/bin/python scripts/write_glyphs.py --chars "$CH" \
     --fonts makemeahanzi,ma_shan_zheng,lxgw_wenkai,noto_serif_sc,zhi_mang_xing --sizes 0.06,0.07,0.08,0.15 \
-    --planner direction --technique none --replay-only --obs-dir runs/phase4_planning/replay/default_dir_w0
+    --planner direction --technique none --replay-only --obs-dir runs/brush/planning/replay/default_dir_w0
 MUJOCO_GL=egl .venv/bin/python scripts/write_glyphs.py --chars "$CH" --fonts lxgw_wenkai --sizes 0.06 \
     --planner direction --technique none --run phase4_planning --name grid_default_direction_6_lxgw_wenkai \
-    --obs-dir runs/phase4_planning/robot/grid_default_direction_6_lxgw_wenkai
+    --obs-dir runs/brush/planning/robot/grid_default_direction_6_lxgw_wenkai
 MUJOCO_GL=egl .venv/bin/python scripts/write_glyphs.py --chars "$CH" --fonts makemeahanzi --sizes 0.07 \
     --planner direction --technique none --plunge-step 0.002 --rise-step 0.002 --dwell-steps 0 --depth-lead 1 \
-    --run phase4_planning --name lag_p002_r002_d0_l1 --obs-dir runs/phase4_planning/robot/lag_p002_r002_d0_l1
+    --run phase4_planning --name lag_p002_r002_d0_l1 --obs-dir runs/brush/planning/robot/lag_p002_r002_d0_l1
 .venv/bin/python scripts/report_planning.py table --by size --ink ink --pool default_direction_6 \
-    --dirs runs/phase4_planning/robot/grid_default_direction_6_{makemeahanzi,ma_shan_zheng,lxgw_wenkai,noto_serif_sc}
-.venv/bin/python scripts/report_planning.py arc --out runs/phase4_planning/arc_issue009_head.json
-.venv/bin/python scripts/report_planning.py images --chars 永你好世界 --out-dir runs/phase4_planning/images/sim_6cm \
+    --dirs runs/brush/planning/robot/grid_default_direction_6_{makemeahanzi,ma_shan_zheng,lxgw_wenkai,noto_serif_sc}
+.venv/bin/python scripts/report_planning.py arc --out runs/brush/planning/arc_issue009_head.json
+.venv/bin/python scripts/report_planning.py images --chars 永你好世界 --out-dir runs/brush/planning/images/sim_6cm \
     --canonical data/generated/ur3/phase4_planning/grid_default_direction_6_lxgw_wenkai.canonical.h5
 ```
 
-The fitted brush is `--brush runs/phase4_planning/brush_fitted.json`. The replay grid used the cells naive and
+The fitted brush is `--brush runs/brush/planning/brush_fitted.json`. The replay grid used the cells naive and
 direction for both brushes. The canonical files of the motion factorial (`lag_*`) were removed after measuring; their
-measures are in `runs/phase4_planning/robot/lag_*/`.
+measures are in `runs/brush/planning/robot/lag_*/`.
 
-Stroke-end technique (`P=runs/technique_eval/phase2`; `C50=$(cat $P/chars50_seed0.txt)`, `C20` its first 20
+Stroke-end technique (`P=runs/brush/technique_eval/phase2`; `C50=$(cat $P/chars50_seed0.txt)`, `C20` its first 20
 characters; `F=makemeahanzi,ma_shan_zheng,lxgw_wenkai,noto_serif_sc`). The grid ran one process per setting, 15 at
 once (about 64 s); the arm check one process per setting and source, 10 at once (about 1 min per process):
 
@@ -3283,7 +3283,7 @@ The settings of every grid and arm run are in `$P/grid15/settings.txt` and `$P/a
 arm canonical files of settings other than `none` and the default were removed after measuring; their measures are
 in `$P/arm6/end_metrics.json` and `$P/arm6/<setting>_<source>/`.
 
-Stroke-end technique against the current planner (`P=runs/technique_eval/phase5`,
+Stroke-end technique against the current planner (`P=runs/brush/technique_eval/phase5`,
 `C=data/generated/ur3/phase5_glyph_cache`). `bash $P/scripts/run_all.sh` starts every episode run, one process per
 technique, box and source (16 arm, 16 replay and 2 video processes, about 6.5 min wall; an arm process of 60
 characters took 291–397 s, a replay process of 300 characters 68–146 s):
@@ -3304,30 +3304,30 @@ OMP_NUM_THREADS=1 .venv/bin/python scripts/report_planning.py ends --workers 16 
     --dirs $P/arm/ends_{7,15}_{makemeahanzi,ma_shan_zheng,lxgw_wenkai,noto_serif_sc}
 MUJOCO_GL=egl .venv/bin/python scripts/brush_episode_video.py \
     data/generated/ur3/technique_phase5/video_ends_15_lxgw_wenkai.canonical.h5 ep_0 \
-    "LXGW WenKai「永」 字框 15 cm  技法 ends" runs/technique_eval/videos/永_lxgw_wenkai_15cm_ends.mp4
+    "LXGW WenKai「永」 字框 15 cm  技法 ends" runs/brush/technique_eval/videos/永_lxgw_wenkai_15cm_ends.mp4
 PYTHONPATH=$PWD .venv/bin/python $P/scripts/ink_sheets.py pairs \
-    data/generated/ur3/technique_phase5/video_{none,ends}_15_lxgw_wenkai.canonical.h5 runs/technique_eval/videos
+    data/generated/ur3/technique_phase5/video_{none,ends}_15_lxgw_wenkai.canonical.h5 runs/brush/technique_eval/videos
 PYTHONPATH=$PWD .venv/bin/python $P/scripts/ink_sheets.py sheet data/generated/ur3/technique_phase5/arm_{none,ends}_7_lxgw_wenkai.canonical.h5 \
     $P/sheets/7cm_lxgw_wenkai.png --chars "$(cat $P/chars12_sheet.txt)"
 ```
 
-Reproduction checks of `report_planning.py ends` (`$P/check/`): on the inputs of `runs/technique_metrics/`
+Reproduction checks of `report_planning.py ends` (`$P/check/`): on the inputs of `runs/brush/technique_metrics/`
 `phase4_robot.json`, `phase4_replay_w0.json` (3,840 numeric fields each) and `phase5_batch.json` (1,920), and on the
-Phase 2 `none` and default arm files (5,840 fields of `runs/technique_eval/phase2/arm6/end_metrics.json`), every
+Phase 2 `none` and default arm files (5,840 fields of `runs/brush/technique_eval/phase2/arm6/end_metrics.json`), every
 field of the earlier rows is equal (largest difference 0):
 
 ```bash
 OMP_NUM_THREADS=1 .venv/bin/python scripts/report_planning.py ends --workers 8 --out $P/check/phase4_robot.json \
     --canonical-files data/generated/ur3/phase4_planning/grid_default_direction_{6,15}_{makemeahanzi,ma_shan_zheng,lxgw_wenkai,noto_serif_sc,zhi_mang_xing}.canonical.h5
 OMP_NUM_THREADS=1 .venv/bin/python scripts/report_planning.py ends --workers 8 --out $P/check/phase4_replay_w0.json \
-    --dirs runs/phase4_planning/replay/default_dir_w0
+    --dirs runs/brush/planning/replay/default_dir_w0
 OMP_NUM_THREADS=1 .venv/bin/python scripts/report_planning.py ends --workers 16 --cache-dir $C \
     --out $P/check/phase5_batch.json --canonical-files data/generated/ur3/phase5_batch/*/chunk_*.canonical.h5
 OMP_NUM_THREADS=1 .venv/bin/python scripts/report_planning.py ends --workers 8 --cache-dir $C \
     --out $P/check/phase2_arm6.json --canonical-files \
     data/generated/ur3/technique_phase2/arm6_{none,h4_ret0_contact10}_{makemeahanzi,ma_shan_zheng,lxgw_wenkai,noto_serif_sc}.canonical.h5
-.venv/bin/python $P/scripts/compare_rows.py phase3 runs/technique_metrics/phase4_robot.json $P/check/phase4_robot.json
-.venv/bin/python $P/scripts/compare_rows.py phase2 runs/technique_eval/phase2/arm6/end_metrics.json \
+.venv/bin/python $P/scripts/compare_rows.py phase3 runs/brush/technique_metrics/phase4_robot.json $P/check/phase4_robot.json
+.venv/bin/python $P/scripts/compare_rows.py phase2 runs/brush/technique_eval/phase2/arm6/end_metrics.json \
     $P/check/phase2_arm6.json none=none h4_ret0_contact10=ends
 ```
 
@@ -3337,9 +3337,9 @@ The 16 arm canonical files (33.3 GB, 41.7–43.1 KB per row) were removed after 
 
 The Phase 3 and Phase 4 commands below ran with `configs/brush_dragged.json` as of commit `cbde9db`; its parameters
 are `git show cbde9db:configs/brush_dragged.json` (copied to
-`runs/brush_model_eval/phase5/configs/dragged_phase4.json`).
+`runs/brush/model_eval/phase5/configs/dragged_phase4.json`).
 
-Existing planner with the dragged-contact model (`P=runs/brush_model_eval/phase3`,
+Existing planner with the dragged-contact model (`P=runs/brush/model_eval/phase3`,
 `C=data/generated/ur3/phase5_glyph_cache`). The pre-change baselines were written at commit `b967e85` by
 `$P/scripts/plan_arrays.py save` and the two `base_*` arm runs below. `bash $P/scripts/run_all.sh` starts every
 episode run (16 arm processes of 20 characters, 8 of 永我, 8 replay processes of 200 episodes; about 4 min wall) and
@@ -3354,25 +3354,25 @@ MUJOCO_GL=egl OMP_NUM_THREADS=1 .venv/bin/python scripts/write_glyphs.py --chars
     ep_0 data/generated/ur3/technique_phase5/video_ends_15_lxgw_wenkai.canonical.h5 ep_0
 OMP_NUM_THREADS=1 .venv/bin/python scripts/report_planning.py ends --workers 24 --cache-dir $C \
     --out $P/check/ideal_ends.json \
-    --dirs runs/technique_eval/phase5/ideal/{none,ends}_{7,15}_{makemeahanzi,ma_shan_zheng,lxgw_wenkai,noto_serif_sc}
-.venv/bin/python $P/scripts/compare_ends.py runs/technique_eval/phase5/ideal_ends.json $P/check/ideal_ends.json
-OMP_NUM_THREADS=1 .venv/bin/python scripts/write_glyphs.py --chars "$(cat runs/technique_eval/phase2/chars50_seed0.txt)" \
+    --dirs runs/brush/technique_eval/phase5/ideal/{none,ends}_{7,15}_{makemeahanzi,ma_shan_zheng,lxgw_wenkai,noto_serif_sc}
+.venv/bin/python $P/scripts/compare_ends.py runs/brush/technique_eval/phase5/ideal_ends.json $P/check/ideal_ends.json
+OMP_NUM_THREADS=1 .venv/bin/python scripts/write_glyphs.py --chars "$(cat runs/brush/technique_eval/phase2/chars50_seed0.txt)" \
     --fonts makemeahanzi,ma_shan_zheng,lxgw_wenkai,noto_serif_sc --sizes 0.15 --planner direction --technique ends \
     --brush configs/brush_dragged.json --cache-dir $C --replay-only --obs-dir $P/ideal/dragged_ends_direction_15
-MUJOCO_GL=egl OMP_NUM_THREADS=1 .venv/bin/python scripts/write_glyphs.py --chars "$(cat runs/technique_eval/phase2/chars20_arm.txt)" \
+MUJOCO_GL=egl OMP_NUM_THREADS=1 .venv/bin/python scripts/write_glyphs.py --chars "$(cat runs/brush/technique_eval/phase2/chars20_arm.txt)" \
     --fonts lxgw_wenkai --sizes 0.07 --planner direction --technique none --brush configs/brush_dragged.json \
     --cache-dir $C --run brush_phase3 --name arm7_dragged_none_lxgw_wenkai --obs-dir $P/arm/dragged_none_7_lxgw_wenkai
 OMP_NUM_THREADS=1 .venv/bin/python scripts/report_planning.py contact --workers 4 --cache-dir $C \
     --out $P/contact/ideal_dragged_direction.json --dirs $P/ideal/dragged_{none,ends}_direction_15
 .venv/bin/python $P/scripts/tables.py $P > $P/tables.md
-PYTHONPATH=$PWD .venv/bin/python $P/scripts/bristle_check.py runs/technique_eval/phase2/chars50_seed0.txt 20
+PYTHONPATH=$PWD .venv/bin/python $P/scripts/bristle_check.py runs/brush/technique_eval/phase2/chars50_seed0.txt 20
 PYTHONPATH=$PWD .venv/bin/python $P/scripts/yw_images.py ideal 15 $P/images/ideal_15cm
 MUJOCO_GL=egl .venv/bin/python scripts/brush_episode_video.py \
     data/generated/ur3/brush_phase3/yw_dragged_ends_15.canonical.h5 ep_4 \
     "LXGW WenKai「永」 字框 15 cm  技法 ends  拖曳接触模型" $P/videos/永_lxgw_wenkai_15cm_ends_dragged.mp4
 ```
 
-Contact path (`P=runs/brush_model_eval/phase4`, `C=data/generated/ur3/phase5_glyph_cache`). The pre-change plan
+Contact path (`P=runs/brush/model_eval/phase4`, `C=data/generated/ur3/phase5_glyph_cache`). The pre-change plan
 baselines were written at commit `16704ce` by `$P/scripts/plan_arrays.py save` (with `--brush
 configs/brush_dragged.json` for the dragged one). `run_ideal.sh` runs one replay process per configuration, box and
 source (cells `name:kin|drag:technique:planner:arc|-`), `measure_ideal.sh` the measures of one box, `run_arm.sh` and
@@ -3381,7 +3381,7 @@ source (cells `name:kin|drag:technique:planner:arc|-`), `measure_ideal.sh` the m
 ```bash
 .venv/bin/python $P/scripts/plan_arrays.py compare $P/bitwise/baseline_master_16704ce.npz
 .venv/bin/python $P/scripts/plan_arrays.py compare $P/bitwise/baseline_dragged_master_16704ce.npz --brush configs/brush_dragged.json
-OMP_NUM_THREADS=1 .venv/bin/python scripts/write_glyphs.py --chars "$(cat runs/technique_eval/phase2/chars50_seed0.txt)" \
+OMP_NUM_THREADS=1 .venv/bin/python scripts/write_glyphs.py --chars "$(cat runs/brush/technique_eval/phase2/chars50_seed0.txt)" \
     --fonts lxgw_wenkai --sizes 0.15 --planner naive --technique ends --brush configs/brush_dragged.json \
     --contact-path --cache-dir $C --replay-only --obs-dir $P/ideal/path35_ends_naive_15_lxgw_wenkai
 bash $P/scripts/run_ideal.sh "15" path20_none_naive:drag:none:naive:20 drag_ends_naive:drag:ends:naive:-
@@ -3390,7 +3390,7 @@ W=5 bash $P/scripts/measure_ideal.sh 15
 PYTHONPATH=$PWD .venv/bin/python $P/scripts/contact_detail.py $P/contact/detail_naive_15.json $P/ideal/*_naive_15_*/
 .venv/bin/python $P/scripts/tables.py $P 15 35 > $P/tables_15.md
 bash $P/scripts/run_arm.sh && bash $P/scripts/measure_arm.sh && .venv/bin/python $P/scripts/arm_tables.py $P
-PYTHONPATH=$PWD .venv/bin/python $P/scripts/bristle_check.py runs/technique_eval/phase2/chars50_seed0.txt 20
+PYTHONPATH=$PWD .venv/bin/python $P/scripts/bristle_check.py runs/brush/technique_eval/phase2/chars50_seed0.txt 20
 .venv/bin/python $P/scripts/tangent_probe.py
 PYTHONPATH=$PWD .venv/bin/python $P/scripts/corner_images.py ideal 15 $P/images/ideal_15cm_arc35 --arc 35
 OMP_NUM_THREADS=1 PYTHONPATH=. .venv/bin/python scripts/report_stroke_shapes.py overlays --chars 口永我司九 \
@@ -3398,7 +3398,7 @@ OMP_NUM_THREADS=1 PYTHONPATH=. .venv/bin/python scripts/report_stroke_shapes.py 
     --cache-dir $C --out-dir $P/overlays/ends_15
 ```
 
-Revised and calibrated dragged model (`P=runs/brush_model_eval/phase5`). The pre-change baselines were written by
+Revised and calibrated dragged model (`P=runs/brush/model_eval/phase5`). The pre-change baselines were written by
 `$P/scripts/plan_arrays.py save` with `CODE_ROOT` set to a worktree of commit `cbde9db` (the code is imported from
 `CODE_ROOT`, data from the main checkout). `grid.py` holds the configurations (`VARIANTS`, written to
 `$P/configs/grid/` by `configs`), runs one replay process per configuration, technique, box and source, and one
@@ -3420,7 +3420,7 @@ rev_kt09_pr15 cal"
 .venv/bin/python $P/scripts/grid.py run $N --jobs 30
 .venv/bin/python $P/scripts/grid.py measure $N --jobs 16
 .venv/bin/python $P/scripts/compare_episodes.py $P/ideal/p4_ends_15_lxgw_wenkai \
-    runs/brush_model_eval/phase4/ideal/path35_ends_naive_15_lxgw_wenkai
+    runs/brush/model_eval/phase4/ideal/path35_ends_naive_15_lxgw_wenkai
 .venv/bin/python $P/scripts/grid_table.py $P/grid/table_all.json $N > $P/grid/tables_all.md
 .venv/bin/python $P/scripts/grid_summary.py $P/grid/table_all.json > $P/grid/summary.md
 .venv/bin/python $P/scripts/compare_tables.py 15 kin p4 cal > $P/tables_compare_15.md
@@ -3436,7 +3436,7 @@ PYTHONPATH=$PWD .venv/bin/python $P/scripts/glyph_images.py arm 7 $P/images/arm_
 `run_arm.sh` writes `data/generated/ur3/brush_phase5/arm7_<name>_<technique>_<source>.canonical.h5`; those files were
 removed after measuring.
 
-Handle twist (`P=runs/brush_model_eval/phase6`). The plan baselines were written by `$P/scripts/plan_arrays.py save`
+Handle twist (`P=runs/brush/model_eval/phase6`). The plan baselines were written by `$P/scripts/plan_arrays.py save`
 with `CODE_ROOT` set to a copy of commit `081d39e` (`git archive 081d39e`, with `data` linked to the main checkout's),
 which also ran `bash $P/scripts/run_small.sh base <copy>`:
 
@@ -3464,12 +3464,12 @@ MUJOCO_GL=egl .venv/bin/python scripts/brush_episode_video.py data/generated/ur3
 `run_small.sh`, `run_zero.sh` and `run_twist.sh` write `data/generated/ur3/phase6_twist/`; those files were removed
 after measuring.
 
-Refinement rounds (`P=runs/brush_refine`; the baselines from the main checkout's code at `e6e0068`):
+Refinement rounds (`P=runs/brush/refine`; the baselines from the main checkout's code at `e6e0068`):
 
 ```bash
-CODE_ROOT=$PWD .venv/bin/python runs/brush_model_eval/phase5/scripts/plan_arrays.py save \
+CODE_ROOT=$PWD .venv/bin/python runs/brush/model_eval/phase5/scripts/plan_arrays.py save \
     $P/identity/baseline_kinematic_main.npz
-CODE_ROOT=$PWD .venv/bin/python runs/brush_model_eval/phase5/scripts/plan_arrays.py save \
+CODE_ROOT=$PWD .venv/bin/python runs/brush/model_eval/phase5/scripts/plan_arrays.py save \
     $P/identity/baseline_dragged_main.npz --brush configs/brush_dragged.json --contact-path
 CODE_ROOT=<worktree> .venv/bin/python $P/identity/scripts/plan_arrays_records.py \
     $P/identity/baseline_kinematic_main.npz --record neutral
@@ -3483,7 +3483,7 @@ CODE_ROOT=<worktree> .venv/bin/python $P/identity/scripts/plan_arrays_records.py
 
 The compare runs were made for `--record none`, `empty` and `neutral` each (`$P/identity/compare_*.txt`).
 
-Stroke index, kinds in the ink, agent rounds and the arm (`Q=runs/brush_refine/phase7`; worktree code through
+Stroke index, kinds in the ink, agent rounds and the arm (`Q=runs/brush/refine/phase7`; worktree code through
 `PYTHONPATH`; the identity scripts read the code from `CODE_ROOT`; `S` the setting of the rounds):
 
 ```bash
@@ -3513,9 +3513,9 @@ The compare runs were made for `--record none`, `empty` and `neutral` and both b
 `run_arm.sh` runs `refine_glyphs.py arm` for agent round 3, agent round 0 and auto round 3, one process at a time,
 each after the GPU shows 12,800 MiB free.
 
-Arm lag at landings and bends (`B=runs/realism/brush`; worktree code through `PYTHONPATH` and the worktree's scripts;
+Arm lag at landings and bends (`B=runs/realism/round1/brush`; worktree code through `PYTHONPATH` and the worktree's scripts;
 `run_settings.sh` runs `refine_glyphs.py prepare --round 0` and then `arm --round 0` per setting, each arm run inside
-the shared GPU lock `runs/realism/gpu.lock` after 12,900 MiB are free; `$B/scripts/settings.sh` holds the options of
+the shared GPU lock `runs/gpu.lock` after 12,900 MiB are free; `$B/scripts/settings.sh` holds the options of
 every setting and the agent-round setting `S`):
 
 ```bash
@@ -3532,7 +3532,7 @@ bash $B/scripts/run_settings.sh <main checkout at 0684d40> master_today
 bash $B/scripts/run_settings.sh <worktree> today L3 L6 B3 B6 L3B3 L6B6 S1 L6B6S1 S05 S1w4 S1a30 B3S1 L3S1 S1w6 \
     S1w4a30 S1all
 G=data/generated/ur3/brush_refine
-.venv/bin/python runs/brush_model_eval/phase6/scripts/compare_canonical.py $G/realism_lag_master_today_r0.canonical.h5 \
+.venv/bin/python runs/brush/model_eval/phase6/scripts/compare_canonical.py $G/realism_lag_master_today_r0.canonical.h5 \
     $G/realism_lag_today_r0.canonical.h5 > $B/identity/episodes_master_vs_today.txt
 N="master_today today L3 L6 B3 B6 L3B3 L6B6 S1 S05 S1w4 S1w6 S1a30 S1w4a30 B3S1 L3S1 L6B6S1 S1all"
 PYTHONPATH=<worktree> .venv/bin/python $B/scripts/measure_settings.py $B/measures_round0.json $N
@@ -3546,15 +3546,15 @@ A setting's arm run is, for example (slow bends 1 mm with a 6 mm window):
 ```bash
 S="--brush configs/brush_dragged.json --contact-path --reverse-length 1 --return-length 1 --head-factor 1.2"
 .venv/bin/python scripts/refine_glyphs.py prepare --chars 永我心天风大 --fonts makemeahanzi --round 0 $S \
-    --bend-spacing 0.001 --bend-window 0.006 --out-dir runs/realism/brush/S1w6
+    --bend-spacing 0.001 --bend-window 0.006 --out-dir runs/realism/round1/brush/S1w6
 MUJOCO_GL=egl .venv/bin/python scripts/refine_glyphs.py arm --chars 永我心天风大 --fonts makemeahanzi --round 0 $S \
-    --bend-spacing 0.001 --bend-window 0.006 --name realism_lag_S1w6_r0 --out-dir runs/realism/brush/S1w6
+    --bend-spacing 0.001 --bend-window 0.006 --name realism_lag_S1w6_r0 --out-dir runs/realism/round1/brush/S1w6
 ```
 
-Rounds judged by the arm (`P=runs/realism/brush_rounds`, `G=data/generated/ur3/brush_refine`; worktree code through
+Rounds judged by the arm (`P=runs/realism/round1/brush_rounds`, `G=data/generated/ur3/brush_refine`; worktree code through
 `PYTHONPATH`; `$P/scripts/settings.sh` sets the rows `S` and `LAG`, `CHARS` and `FONT`; `run_locked.sh <code root>
 <log> <refine_glyphs.py arguments>` runs one arm invocation from the code root inside the shared GPU lock
-`runs/realism/gpu.lock` after 12,900 MiB are free):
+`runs/gpu.lock` after 12,900 MiB are free):
 
 ```bash
 source $P/scripts/settings.sh
@@ -3562,17 +3562,17 @@ source $P/scripts/settings.sh
     --out-dir $P/identity/auto_default
 .venv/bin/python scripts/refine_glyphs.py prepare --chars $CHARS --fonts $FONT --round 0 $S \
     --out-dir $P/identity/agent_default
-.venv/bin/python runs/brush_refine/phase7/scripts/write_agent_record.py \
-    runs/brush_refine/phase7/agent_specs/round1.json $P/identity/agent_default
+.venv/bin/python runs/brush/refine/phase7/scripts/write_agent_record.py \
+    runs/brush/refine/phase7/agent_specs/round1.json $P/identity/agent_default
 .venv/bin/python scripts/refine_glyphs.py next --chars $CHARS --fonts $FONT --round 0 $S \
     --out-dir $P/identity/agent_default
 .venv/bin/python $P/scripts/compare_default.py $P/identity/auto_default \
-    runs/brush_refine/phase7/auto_dragged_path_moves_7cm > $P/identity/compare_auto_default.txt
+    runs/brush/refine/phase7/auto_dragged_path_moves_7cm > $P/identity/compare_auto_default.txt
 .venv/bin/python $P/scripts/compare_default.py $P/identity/agent_default \
-    runs/brush_refine/phase7/agent_dragged_path_moves_7cm > $P/identity/compare_agent_default.txt
+    runs/brush/refine/phase7/agent_dragged_path_moves_7cm > $P/identity/compare_agent_default.txt
 bash $P/scripts/run_locked.sh $PWD $P/logs/identity_arm_auto_default_r3.log arm --chars $CHARS --fonts $FONT \
     --round 3 $S --name p8_identity_auto_default_r3 --out-dir $P/identity/auto_default
-.venv/bin/python runs/brush_model_eval/phase6/scripts/compare_canonical.py \
+.venv/bin/python runs/brush/model_eval/phase6/scripts/compare_canonical.py \
     $G/auto_dragged_path_moves_7cm_r3.canonical.h5 $G/p8_identity_auto_default_r3.canonical.h5
 bash $P/scripts/run_locked.sh $PWD $P/logs/auto_arm.log auto --ink arm --chars $CHARS --fonts $FONT --rounds 3 \
     $S $LAG --name p8_auto_arm --out-dir $P/auto_arm
@@ -3602,7 +3602,7 @@ The identity agent rounds 2 and 3 repeat the record and `next` steps with `round
 overlays, the decisions file, `agent_round.py`, `write_agent_record.py` and `next --ink arm` with `--round 1` /
 `p8_agent_arm_r2` and `--round 2` / `p8_agent_arm_r3`.
 
-Touch-down hold and hook tips (`B=runs/next/brush`, `G=data/generated/ur3/brush_refine`; `$B/scripts/settings.sh`
+Touch-down hold and hook tips (`B=runs/realism/round2/brush`, `G=data/generated/ur3/brush_refine`; `$B/scripts/settings.sh`
 sets `S`, `CHARS`, `FONT`; `snapshot.sh TAG` copies the worktree's code to a frozen directory and the run scripts take
 it as `CODE`; `run_locked.sh <code root> <log> <refine_glyphs.py arguments>` runs one arm invocation inside the shared
 GPU lock after 12,900 MiB are free; the master baseline is a `git archive 28aeecf` copy with `data` and `third_party`
@@ -3634,7 +3634,7 @@ CODE=$CODE bash $B/scripts/run_identity_rounds.sh
 CODE=$CODE bash $B/scripts/run_identity_write.sh
 .venv/bin/python $B/scripts/compare_write.py $B/identity/write_new_t0 $B/identity/write_master
 .venv/bin/python $B/scripts/compare_episodes.py $G/next3_rounds_t0_off.canonical.h5 $G/p8_auto_arm.canonical.h5
-.venv/bin/python $B/scripts/compare_runs.py $B/rounds/t0_off runs/realism/brush_rounds/auto_arm arm
+.venv/bin/python $B/scripts/compare_runs.py $B/rounds/t0_off runs/realism/round1/brush_rounds/auto_arm arm
 .venv/bin/python $B/scripts/compare_episodes.py $G/next3_touch_T0_r0.canonical.h5 $G/realism_lag_S1w6_r0.canonical.h5
 ```
 

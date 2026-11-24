@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # Creates one virtualenv per simulation engine for the engine comparison (experiments/engine_compare/), under
 # third_party/engines/<engine>/.venv, and records the install time, the on-disk size and the installed packages in
-# runs/phase3_engines/install/<engine>.{json,txt}. The engines are not dependencies of the project package.
+# runs/engines/comparison/install/<engine>.{json,txt}. The engines are not dependencies of the project package.
 # Usage: bash scripts/setup_engine_envs.sh <engine> [<engine> ...]   engines: genesis pybullet newton isaacsim
 # Isaac Sim runs need the NVIDIA Omniverse licence agreement accepted through OMNI_KIT_ACCEPT_EULA=YES.
 set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ENGINES_DIR="$ROOT_DIR/third_party/engines"
-RECORD_DIR="$ROOT_DIR/runs/phase3_engines/install"
+RECORD_DIR="$ROOT_DIR/runs/engines/comparison/install"
 mkdir -p "$ENGINES_DIR" "$RECORD_DIR"
 
 # Pinned versions (PyPI, 2026-11-20).

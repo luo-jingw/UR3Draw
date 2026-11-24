@@ -3,7 +3,7 @@
 Inputs:
 - `data/generated/burger/<backend>/svg_samples/<backend>/svg_samples.canonical.h5` for maniskill and libero, read with
   `burger.data.canonical.iter_episodes`, and the run records of `scripts/regenerate_svg_samples.sh` in
-  `runs/phase3/<backend>/` (generation_summary.json, gpu_samples.csv, time_generate.txt, check.json, disk_usage.tsv);
+  `runs/burger/regenerated/<backend>/` (generation_summary.json, gpu_samples.csv, time_generate.txt, check.json, disk_usage.tsv);
 - the published `painter-libero-single-v6` and `maniskill/single` episodes of the 10 downloaded categories, read through
   `burger_repro` as in Phase 2, and `maniskill/single/manifest.json` for all 132 categories.
 
@@ -28,7 +28,7 @@ Observations (Phase 3):
 6. First and last `agentview_rgb` and `eye_in_hand_rgb` frames of 5 categories per backend, as PNG.
 
 Usage: .venv/bin/python scripts/profile_regenerated.py [--generated data/generated/burger] [--data data/burger_hf]
-                                                        [--out runs/phase3] [--backends maniskill libero]
+                                                        [--out runs/burger/regenerated] [--backends maniskill libero]
 """
 
 import argparse
@@ -433,7 +433,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--generated", type=Path, default=REPOSITORY_ROOT / "data/generated/burger")
     parser.add_argument("--data", type=Path, default=REPOSITORY_ROOT / "data/burger_hf")
-    parser.add_argument("--out", type=Path, default=REPOSITORY_ROOT / "runs/phase3")
+    parser.add_argument("--out", type=Path, default=REPOSITORY_ROOT / "runs/burger/regenerated")
     parser.add_argument("--backends", nargs="+", choices=BACKENDS, default=list(BACKENDS))
     args = parser.parse_args()
     t0 = time.time()

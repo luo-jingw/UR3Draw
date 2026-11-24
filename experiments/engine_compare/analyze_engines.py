@@ -1,8 +1,8 @@
 """Analyses trace directories of the engine comparison and writes per-variant summaries, tables and contact maps.
 
 Usage (project venv, PYTHONPATH = repository root):
-    python experiments/engine_compare/analyze_engines.py --out runs/phase3_engines/analysis \
-        --label mujoco_dry=runs/phase3_engines/mujoco/full/dry --label kinematic=runs/phase3_engines/kinematic/default
+    python experiments/engine_compare/analyze_engines.py --out runs/engines/comparison/analysis \
+        --label mujoco_dry=runs/engines/comparison/mujoco/full/dry --label kinematic=runs/engines/comparison/kinematic/default
 Writes <out>/<label>.json (per-case rows and run statistics), <out>/<label>_maps.png and prints markdown tables.
 """
 

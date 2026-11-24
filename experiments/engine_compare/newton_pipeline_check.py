@@ -2,7 +2,7 @@
 texture change, deterministic replay of a tuft case.
 
 Usage (newton venv, PYTHONPATH = repository root):
-    python experiments/engine_compare/newton_pipeline_check.py --out runs/engine_newton/pipeline
+    python experiments/engine_compare/newton_pipeline_check.py --out runs/engines/newton/pipeline
 Writes `pipeline.json` (one entry per step: `ok`, wall seconds, measured values or the error text) and the images.
 
 Steps:

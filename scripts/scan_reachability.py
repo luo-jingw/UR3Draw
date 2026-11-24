@@ -789,7 +789,7 @@ class Pipeline:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--out", type=Path, default=REPOSITORY_ROOT / "runs/phase8")
+    parser.add_argument("--out", type=Path, default=REPOSITORY_ROOT / "runs/burger/reachability_p8")
     parser.add_argument("--canvas", type=Path, default=REPOSITORY_ROOT / "configs/canvas.json")
     parser.add_argument("--data", type=Path, default=REPOSITORY_ROOT / "data/burger_hf")
     parser.add_argument("--workers", type=int, default=12)

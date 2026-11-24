@@ -16,7 +16,7 @@ names must agree):
 Outputs under `--out`: `compare_ink.csv` (one row per SVG) and `compare_ink.json` (min / p50 / p95 / max of every
 column and the five largest UR3-to-ManiSkill Chamfer distances).
 
-Usage: .venv/bin/python scripts/compare_ink.py [--ur3 <canonical>] [--maniskill <canonical>] [--out runs/phase6]
+Usage: .venv/bin/python scripts/compare_ink.py [--ur3 <canonical>] [--maniskill <canonical>] [--out runs/burger/generator]
 """
 
 import argparse
@@ -36,7 +36,7 @@ from ur3_draw.kinematics.painter_frame import PainterFrame
 REPOSITORY_ROOT: Path = Path(__file__).resolve().parents[1]
 UR3: Path = REPOSITORY_ROOT / "data/generated/ur3/svg_samples/svg_samples.canonical.h5"
 MANISKILL: Path = REPOSITORY_ROOT / "data/generated/burger/maniskill/svg_samples/maniskill/svg_samples.canonical.h5"
-OUT: Path = REPOSITORY_ROOT / "runs/phase6"
+OUT: Path = REPOSITORY_ROOT / "runs/burger/generator"
 MM: float = 1e3
 LARGEST: int = 5
 

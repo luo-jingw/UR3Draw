@@ -1,7 +1,7 @@
 """Whole-pipeline fit of PyBullet for the UR3 drawing scene: MJCF loading, camera rendering, run-time texture update.
 
 Usage (pybullet venv, PYTHONPATH = repository root):
-    python experiments/engine_compare/pybullet_pipeline_check.py --out runs/phase3_engines/pybullet/pipeline
+    python experiments/engine_compare/pybullet_pipeline_check.py --out runs/engines/comparison/pybullet/pipeline
 Writes pipeline.json (measured values and error messages) and the rendered frames as PPM images. The paper texture
 is written as an uncompressed TGA (PyBullet's `loadTexture` rejects PPM).
 """

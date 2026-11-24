@@ -33,7 +33,7 @@ Read first:
 - Single characters, several sources or sizes: `scripts/write_glyphs.py --chars ... --fonts ... --sizes ...
   --brush configs/brush_dragged.json --contact-path --technique ends ... --replay-only --obs-dir runs/...`
   (options in its docstring).
-- A text on one sheet (columns, right to left): `runs/brush_model_eval/poem/write_poem.py --text ... --columns ...
+- A text on one sheet (columns, right to left): `runs/brush/model_eval/poem/write_poem.py --text ... --columns ...
   --size ... --column-pitch ... --row-pitch ... --out-dir runs/... --replay-only`.
 - Check the glyph overlap (IoU, precision, recall) in `episodes.jsonl` / `summary.json` and look at the replay images
   (`replay.png`, per-character overlap for texts).
@@ -48,7 +48,7 @@ Read first:
 ## 4. Video
 
 ```bash
-.venv/bin/python runs/brush_model_eval/poem/poem_video.py <canonical.h5> "<title>" "<subtitle>" <out.mp4> \
+.venv/bin/python runs/brush/model_eval/poem/poem_video.py <canonical.h5> "<title>" "<subtitle>" <out.mp4> \
     --every <k> [--episode ep_<i>]
 .venv/bin/python scripts/video_speed_badge.py <out.mp4> <deck media>/<name>.mp4 <speed>
 ```

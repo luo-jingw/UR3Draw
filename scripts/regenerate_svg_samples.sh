@@ -21,7 +21,7 @@
 # 4. `burger check --expected_episodes 132 --lerobot ...`: validate_file(require_painter=True), LeRobot readback of
 #    every numeric row, and decoding of each episode's first, middle and last video frame.
 # 5. Disk usage of the outputs.
-# Logs and measurements go to runs/phase3/<backend>/. Numerical libraries run single-threaded in every process.
+# Logs and measurements go to runs/burger/regenerated/<backend>/. Numerical libraries run single-threaded in every process.
 #
 # Usage: bash scripts/regenerate_svg_samples.sh <maniskill|libero> <parallel>
 #   MIN_FREE_MIB (default 12288) and RUN_MAX_MIB (default 4096) override the GPU guards.
@@ -38,7 +38,7 @@ OUTPUT_ROOT="$ROOT_DIR/data/generated/burger/$BACKEND"
 OBJECT_NAME=svg_samples
 REPO_NAME="$OBJECT_NAME-$BACKEND"
 RUN_DIR="$OUTPUT_ROOT/$OBJECT_NAME/$BACKEND"
-LOG_DIR="$ROOT_DIR/runs/phase3/$BACKEND"
+LOG_DIR="$ROOT_DIR/runs/burger/regenerated/$BACKEND"
 SVG_COUNT=132
 MAX_DOTS=2532
 

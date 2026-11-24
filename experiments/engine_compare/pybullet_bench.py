@@ -1,8 +1,8 @@
 """PyBullet (CPU) bristle-tuft benchmark of the shared scenario, one `EngineTrace` per case.
 
 Usage (pybullet venv: third_party/engines/pybullet/.venv, PYTHONPATH = repository root):
-    python experiments/engine_compare/pybullet_bench.py --out runs/phase3_engines/pybullet/dry --workers 2
-    python experiments/engine_compare/pybullet_bench.py --out runs/phase3_engines/pybullet/determinism --repeat 2 \
+    python experiments/engine_compare/pybullet_bench.py --out runs/engines/comparison/pybullet/dry --workers 2
+    python experiments/engine_compare/pybullet_bench.py --out runs/engines/comparison/pybullet/determinism --repeat 2 \
         --only line_d10.0_h000
 
 Model mapping (dry tuft of `DEFAULT_TUFT`, `DEFAULT_DYNAMICS`):

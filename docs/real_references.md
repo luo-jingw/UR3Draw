@@ -10,7 +10,7 @@ Source: the teleoperated recordings of the real two-arm UR3 rig, `ur3_cloth_sim/
 (`JingwuLuo/pick_and_place_quick_new` revision 88bfa62, recorded 2026-11-03; read only). The right arm is commanded by
 speedJ joint velocities (`params/cmd_rate_hz` 30, `params/speedj_accel` 6 rad/s²; command limits linear 0.5 m/s,
 angular 2.0 rad/s, joint 2.5 rad/s, `ur3_cloth_sim/PROJECT.md` → Real rig teleoperation code). Measured with
-`runs/realism/arm/real_response.py`: per episode and joint, commanded and measured joint velocity on a 1 ms grid
+`runs/realism/round1/arm/real_response.py`: per episode and joint, commanded and measured joint velocity on a 1 ms grid
 (linear interpolation of their own timestamps); the delay is the shift (0–300 ms) of the command that maximises the
 correlation with the measured velocity, the gain the least-squares slope at that shift.
 
@@ -24,7 +24,7 @@ correlation with the measured velocity, the gain the least-squares slope at that
 The simulated arm measured the same way on a pencil episode (`sketch_stiff/still_012_k4000`, joint targets at 20 Hz;
 an observation row is the state before its step): with central differences of targets and joint states (`np.gradient`)
 the delay is 85–102 ms on the four moving joints (correlation 0.94–0.98, gain 0.57–0.87); with forward differences
-(target velocity of row t = a[t+1] − a[t], `runs/realism/arm/sim_response.py`) 75–96 ms, median 91 ms (correlation
+(target velocity of row t = a[t+1] − a[t], `runs/realism/round1/arm/sim_response.py`) 75–96 ms, median 91 ms (correlation
 0.88–0.97). Which timing convention matches the real recording's (command stamped when sent, held about 33 ms)
 decides whether one or two steps of command delay match the real arm (`docs/ur3_generator.md` → Command delay). The
 two arms are driven differently (velocity commands from a teleoperator against position targets from a plan), so the
@@ -34,7 +34,7 @@ comparison gives the order of the lag, not a calibration.
 
 Source: the top camera frames of the same recordings (D435i colour, 640 × 360, stored as JPEG; luminance
 quantisation table starting 2, 1, 1, 2, 2, 4, 5, 6), 10 episodes (every eighth of the first 80), 223–402 frames each.
-Measured with `runs/realism/camera/real_top_noise.py` on grey (ITU-R 601 luma, 0–255) over static table pixels (lower
+Measured with `runs/realism/round1/camera/real_top_noise.py` on grey (ITU-R 601 luma, 0–255) over static table pixels (lower
 60 % of the image, within 6 DN of their temporal median in at least 95 % of frames):
 
 | Quantity | Value | Conditions |
@@ -53,7 +53,7 @@ Sources: RealSense D400 series datasheet Rev 023, March 2026 ([DS],
 https://www.realsenseai.com/wp-content/uploads/2026/03/RealSense-D400-Series-Datasheet-Mar-2026.pdf); OmniVision OV2740
 product brief v1.4 ([PB], https://www.ovt.com/wp-content/uploads/2023/07/OV2740-PB-v1.4-WEB.pdf); librealsense issues
 and source (the repository moved from IntelRealSense to realsenseai). Read on the primary page unless marked. Full
-notes with every link: `runs/realism/refs/d435i.md`.
+notes with every link: `runs/realism/round1/refs/d435i.md`.
 
 | Quantity | Value | Source |
 |---|---|---|
@@ -77,7 +77,7 @@ edges. Noise and shading have no published values; the measurements on the real 
 
 ## Pencil
 
-Sources (full tables, conflicts and the sources that could not be read: `runs/realism/refs/pencil.md`):
+Sources (full tables, conflicts and the sources that could not be read: `runs/realism/round1/refs/pencil.md`):
 [S1] JIS S 6006:2020, https://kikakurui.com/s/S6006-2020-01.html; [S2] Archambault, Domino, Bertin, "The physics of
 pencil drawing", Research Square preprint 2026-07-29 (not peer reviewed), https://doi.org/10.21203/rs.3.rs-10448967/v1;
 [S3] 武士俣, 岩井, 製図用鉛筆の摩擦・摩耗・濃度特性, 図学研究 7(2), 1973,
@@ -123,7 +123,7 @@ Wear and sharpening:
 Not found: the length a sharpener removes, a measured tip-radius growth against distance, facet width, and the effect
 of turning the pencil. A cone worn flat grows its radius as r = (r0³ + 3 V tan α / π)^(1/3) for a worn volume V and
 cone half-angle α; at HB, 6 N and 2 m, from r0 = 0.3 mm with α = 10° (this simulation's sharp tip), the printer-paper
-rate range gives r 0.312–0.394 mm and the tracing-paper range 0.612–0.691 mm (derived, `runs/realism/wear/`), bracketing
+rate range gives r 0.312–0.394 mm and the tracing-paper range 0.612–0.691 mm (derived, `runs/realism/round1/wear/`), bracketing
 the graphite wear model's 0.600 mm and the Archard model's 0.476 mm (`docs/ur3_pencil.md` → Tip wear).
 
 Hand forces and tilt:

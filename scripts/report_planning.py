@@ -71,8 +71,8 @@ Sections:
   `--out` as JSON.
 
 Usage (repository root):
-  .venv/bin/python scripts/report_planning.py table --dirs runs/phase4_planning/replay/default_naive --by size
-  OMP_NUM_THREADS=1 .venv/bin/python scripts/report_planning.py ends --workers 6 --out runs/technique_metrics/x.json \
+  .venv/bin/python scripts/report_planning.py table --dirs runs/brush/planning/replay/default_naive --by size
+  OMP_NUM_THREADS=1 .venv/bin/python scripts/report_planning.py ends --workers 6 --out runs/brush/technique_metrics/x.json \
       --canonical-files data/generated/ur3/phase4_planning/grid_default_direction_15_*.canonical.h5
 """
 

@@ -172,7 +172,7 @@ BCSS images. This module follows them, with these differences:
 
 ### Synthetic check
 
-`scripts/report_stroke_shapes.py synthetic` (400 px raster, `runs/brush_model_eval/phase2/synthetic.log`):
+`scripts/report_stroke_shapes.py synthetic` (400 px raster, `runs/brush/model_eval/phase2/synthetic.log`):
 
 | Case | Quantity | Measured | Expected |
 |---|---|---|---|
@@ -246,11 +246,11 @@ with an outer corner; 11.6 s in one process), medians from `SkeletonBranches`. R
 
 ### Glyph outlines and ideal-tracking ink
 
-`report_stroke_shapes.py glyphs`: the 300 GB2312 characters of `runs/technique_eval/phase5/chars300_seed0.txt` in
+`report_stroke_shapes.py glyphs`: the 300 GB2312 characters of `runs/brush/technique_eval/phase5/chars300_seed0.txt` in
 the four main sources, placed at 7 and 15 cm on the paper raster (4,000 px/m: 280 and 600 px per em), with the
 registration cache. Masks: `target` = the stroke's own outline; `none` / `ends` = the ideal-tracking ink of the
 existing planner (kinematic footprint model, `configs/brush.json`, `--technique none` / `ends` with
-`TechniqueSettings.default()`), rebuilt from the 16 obs dirs of `runs/technique_eval/phase5/ideal/` and attributed
+`TechniqueSettings.default()`), rebuilt from the 16 obs dirs of `runs/brush/technique_eval/phase5/ideal/` and attributed
 with `own_stroke_ink`. Every rebuilt plan has the stored row count and every rebuilt whole-glyph overlap equals the
 stored `replay_overlap` (max |difference| 0). 288 tasks, 16 processes, 136–138 s wall (two runs, equal results);
 0.07–0.42 s per target glyph and 0.16–0.50 s per ink glyph (plan, replay and measurement).
@@ -540,7 +540,7 @@ The four sources pooled, 15 cm, medians target / `none` / `ends`, with BCSS unde
 
 ### Observed in the overlays
 
-`report_stroke_shapes.py overlays` for 永口心我九司 (`runs/brush_model_eval/phase2/overlays/`): per source at 15 cm,
+`report_stroke_shapes.py overlays` for 永口心我九司 (`runs/brush/model_eval/phase2/overlays/`): per source at 15 cm,
 and LXGW WenKai at 7 cm, about 140 ends, 12 corners and 18 hooks per sheet set (target, `none`, `ends`). Inspected:
 every corner and hook sheet except Ma Shan Zheng's 7 cm (not rendered), and the ends sheets of Make Me a Hanzi and
 LXGW WenKai.
@@ -569,18 +569,18 @@ From the repository root (a worktree needs `PYTHONPATH=<worktree>`), CPU only:
 OMP_NUM_THREADS=1 PYTHONPATH=. .venv/bin/python scripts/report_stroke_shapes.py synthetic
 OMP_NUM_THREADS=1 PYTHONPATH=. .venv/bin/python scripts/report_stroke_shapes.py bcss --images <BCSS clone>/instances \
     --corner-exclude 002079.png,12.png,006440.png,004783.png,27.png,008301.png,008317.png,008349.png,008357.png,008373.png,008981.png,008989.png,40.png,006916.png:6 \
-    --out runs/brush_model_eval/phase2/bcss.json --gallery <directory outside the repository>
+    --out runs/brush/model_eval/phase2/bcss.json --gallery <directory outside the repository>
 OMP_NUM_THREADS=1 PYTHONPATH=. .venv/bin/python scripts/report_stroke_shapes.py glyphs \
-    --chars runs/technique_eval/phase5/chars300_seed0.txt --cache-dir data/generated/ur3/phase5_glyph_cache \
-    --dirs runs/technique_eval/phase5/ideal/*/ --workers 16 --out-dir runs/brush_model_eval/phase2 \
-    --bcss runs/brush_model_eval/phase2/bcss.json
+    --chars runs/brush/technique_eval/phase5/chars300_seed0.txt --cache-dir data/generated/ur3/phase5_glyph_cache \
+    --dirs runs/brush/technique_eval/phase5/ideal/*/ --workers 16 --out-dir runs/brush/model_eval/phase2 \
+    --bcss runs/brush/model_eval/phase2/bcss.json
 OMP_NUM_THREADS=1 PYTHONPATH=. .venv/bin/python scripts/report_stroke_shapes.py overlays --chars 永口心我九司 \
-    --fonts lxgw_wenkai --size 0.15 --dirs runs/technique_eval/phase5/ideal/{none,ends}_15_lxgw_wenkai \
-    --cache-dir data/generated/ur3/phase5_glyph_cache --out-dir runs/brush_model_eval/phase2/overlays
+    --fonts lxgw_wenkai --size 0.15 --dirs runs/brush/technique_eval/phase5/ideal/{none,ends}_15_lxgw_wenkai \
+    --cache-dir data/generated/ur3/phase5_glyph_cache --out-dir runs/brush/model_eval/phase2/overlays
 ```
 
 The BCSS images (github.com/Rvosuke/BCSS, `instances/`) carry no licence for redistribution; they are read from a
-local clone, and the gallery crops stay outside the repository and `runs/`. `runs/brush_model_eval/phase2/` holds
+local clone, and the gallery crops stay outside the repository and `runs/`. `runs/brush/model_eval/phase2/` holds
 `bcss.json`, `glyphs.json` (counts, skip reasons and the tables of every category, including those not shown here),
 `records.csv.gz` (one row per measured or skipped part), the logs and the overlays.
 

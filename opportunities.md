@@ -408,7 +408,7 @@ The calibrated dragged footprint places the bristle tip at c + R u, rigidly alon
 When the handle orbits a planted contact (the contact-path arc at a corner), the tip sweeps round it and leaves the 折
 shoulder bump of ISSUE-037. A scratch subclass whose tip is towed by the contact as a second pursuit stage cuts the
 probe's 90° arc shoulder from 0.59 to 0.01 W and the outer-side ink from 30.5 to 3.3 mm²
-(`runs/brush_model_eval/phase5/tiphold_probe.txt`). LIN20's pen 1 re-aligns its footprint more slowly than a single
+(`runs/brush/model_eval/phase5/tiphold_probe.txt`). LIN20's pen 1 re-aligns its footprint more slowly than a single
 pursuit of the lag.
 
 ## Opportunity
@@ -486,7 +486,7 @@ the tip reach.
 
 ## Required Evidence
 
-The Phase 5 grid (`runs/brush_model_eval/phase5/scripts/grid.py`) rerun with the templates; arm runs over `lag_touch`
+The Phase 5 grid (`runs/brush/model_eval/phase5/scripts/grid.py`) rerun with the templates; arm runs over `lag_touch`
 and `k_lag`.
 
 ## Promotion Condition
@@ -613,7 +613,7 @@ is no comparison on the 300-character and 60-character sets, at 15 cm on the arm
 ## Opportunity
 
 A measured comparison of the kinematic model (`none`, `ends`) against the dragged model with the existing and the
-contact-path planner: 300 GB2312 level-1 characters (`runs/technique_eval/phase5/chars300_seed0.txt`) × 4 sources ×
+contact-path planner: 300 GB2312 level-1 characters (`runs/brush/technique_eval/phase5/chars300_seed0.txt`) × 4 sources ×
 7 and 15 cm under ideal tracking, 60 characters (`chars60_arm.txt`) on the arm at both sizes; arm videos of 永, 口,
 心 and 我.
 

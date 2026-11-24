@@ -2,7 +2,7 @@
 run-time paper texture change, arm physics, and deterministic replay of tuft cases.
 
 Usage (Isaac Sim venv, PYTHONPATH = repository root, OMNI_KIT_ACCEPT_EULA=YES):
-    python experiments/engine_compare/isaac_pipeline_check.py --out runs/engine_isaac/pipeline
+    python experiments/engine_compare/isaac_pipeline_check.py --out runs/engines/isaac/pipeline
 Writes `pipeline.json` (per step: `ok` plus measured values, or the error text) and the rendered images.
 
 Steps:

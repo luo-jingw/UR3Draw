@@ -5,7 +5,7 @@ set -u
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 P="${PYTHON:-.venv/bin/python}"
 B=experiments/engine_compare/mujoco_bench.py
-O=runs/phase3_engines/mujoco
+O=runs/engines/comparison/mujoco
 export PYTHONPATH=$PWD
 $P $B --variant dry --cohesion 0 --cases full --out $O/full/dry
 $P $B --variant wet --cohesion 3 --cases full --out $O/full/wet_c3

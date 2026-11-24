@@ -2,9 +2,9 @@
 
 Measured comparison of simulation engines on one bristle-tuft scenario, the fit of the kinematic footprint model to
 the most stable physical tuft, and the resulting engine choice. Code: `experiments/engine_compare/`; environments:
-`scripts/setup_engine_envs.sh`; raw output: `runs/phase3_engines/` (MuJoCo, MuJoCo Warp, Genesis, PyBullet,
-kinematic model), `runs/engine_isaac/` (Isaac Sim), `runs/engine_newton/` (Newton native solvers) and
-`runs/engine_isaac_newton/` (combined analysis, idle-GPU throughput). Measured on 2026-11-20 on the host of
+`scripts/setup_engine_envs.sh`; raw output: `runs/engines/comparison/` (MuJoCo, MuJoCo Warp, Genesis, PyBullet,
+kinematic model), `runs/engines/isaac/` (Isaac Sim), `runs/engines/newton/` (Newton native solvers) and
+`runs/engines/isaac_newton/` (combined analysis, idle-GPU throughput). Measured on 2026-11-20 on the host of
 `PROJECT.md` (RTX 5090, 32 CPU threads shared with other users and other jobs). Per-process step rates of MuJoCo,
 MuJoCo Warp, PyBullet and Genesis were taken with 4 benchmark processes running at once; the Isaac Sim and Newton
 traces ran while the other engine's jobs shared the GPU, and their throughput was measured one job at a time on an
@@ -95,7 +95,7 @@ per cross-section and the number of sections.
 Per-process rates are step-call wall time inside each benchmark process; "pool" is the whole case set in a pool of
 4 processes (`run.json` wall time). The MuJoCo, MuJoCo Warp, PyBullet and Genesis rates were measured with 4
 benchmark processes running at once. The Isaac Sim and Newton rows were measured one job at a time
-(`runs/engine_isaac_newton/throughput/`): before and during every job the GPU held no other compute process (only
+(`runs/engines/isaac_newton/throughput/`): before and during every job the GPU held no other compute process (only
 Xorg, 20 MiB), with a CPU load average of 0.9–4.8 on 32 threads.
 
 - Isaac Sim (`isaac_bench.py throughput`): one d = 10 mm line case without sampling; the first rate is the physics
@@ -207,7 +207,7 @@ wet), and friction. Width / lead / tail in mm at d = 4 and 10 mm.
 
 Across engines with the same dry-chain parameters: MuJoCo Warp (CG) matches MuJoCo CPU (Newton solver) to 1.1e-7 m
 at the end of the press and 7.4e-7 m at the end of the d = 10 mm drag, while MuJoCo CPU with CG differs from CPU
-Newton by 0.27 mm and 0.56 mm at the same points (`runs/phase3_engines/mujoco_warp/compare_dry.json`). PyBullet
+Newton by 0.27 mm and 0.56 mm at the same points (`runs/engines/comparison/mujoco_warp/compare_dry.json`). PyBullet
 (hard contact, maximum penetration 1.00 mm) folds the tuft back at every depth (lead −7 to −15 mm), where MuJoCo
 splays it at d ≥ 6 mm. Isaac Sim chains and Newton rods carry the same bend stiffness, damping, armature and segment
 mass. Newton rods follow the MuJoCo dry chains: over the `full` cases the heading means differ by at most 0.6 mm in
@@ -222,7 +222,7 @@ lead −5 to −16 mm). Timestep, stiffness and friction each switch the state, 
 footprint. Cohesion 30 N/m holds the bundle together as a rod that touches the paper only along a 0.3–1.3 mm line
 trailing 12–22 mm behind the axis. Isaac Sim chains and Newton rods have the same two states, and solver settings
 switch them as well (`sensitivity` cases, heading 0°, width / lead / tail in mm;
-`runs/engine_isaac/analysis/sensitivity/`, `runs/engine_newton/grid_analysis/`):
+`runs/engines/isaac/analysis/sensitivity/`, `runs/engines/newton/grid_analysis/`):
 
 | Engine / variant | Δt (ms) | Iterations | Other | Max pen. (mm) | d = 4: width / lead / tail | d = 10: width / lead / tail |
 |---|---|---|---|---|---|---|
@@ -282,7 +282,7 @@ behind the axis) to contact under the axis. Below a wave speed of about 0.66 m/s
 3 × stiffer flex at Δt ≥ 1 ms gives repeated bad-qacc resets.
 
 Axial resolution of the Isaac Sim and Newton FEM tufts (3 rings; width / lead / tail in mm, mean over the headings:
-Isaac Sim `full` set, 8 headings; Newton `reduced` set, 3 headings; `runs/engine_isaac_newton/analysis/`). The last
+Isaac Sim `full` set, 8 headings; Newton `reduced` set, 3 headings; `runs/engines/isaac_newton/analysis/`). The last
 column is the largest difference of a single line case at d ≥ 6 mm against the next finer mesh
 (`analysis/resolution_diff.txt`):
 
@@ -338,7 +338,7 @@ is contact of the rest tip within the contact margin).
 Genesis completed no case (fewer than 1.35 steps/s for a 1,350-step case), so it has no footprint row.
 
 Range over the 8 headings (minimum to maximum) of the steady-state width / lead / tail in mm (`full` cases;
-per-case rows in `runs/engine_isaac_newton/analysis/full/<variant>.json`):
+per-case rows in `runs/engines/isaac_newton/analysis/full/<variant>.json`):
 
 | Variant | 2 mm | 4 mm | 6 mm | 8 mm | 10 mm | 12 mm | 14 mm |
 |---|---|---|---|---|---|---|---|
@@ -358,9 +358,9 @@ Isaac Sim and Newton are isotropic up to d = 4–8 mm (lead ranges ≤ 2.3 mm) a
 to 23.8 mm; Isaac Sim 31 sections: 8.6–8.8 mm at d = 6–8 mm, ≤ 3.7 mm at d = 10–14 mm).
 
 Contact maps (grey: swept hull ink; black: contact points; red: handle path; blue: hulls at 0, 10, 20, 29 mm of
-travel) for d = 4, 10, 14 mm lines and the d = 10 mm turn: `runs/phase3_engines/analysis/footprint_maps.png`
+travel) for d = 4, 10, 14 mm lines and the d = 10 mm turn: `runs/engines/comparison/analysis/footprint_maps.png`
 (rows: kinematic default, kinematic fitted, dry chains, wet chains c3, wet chains c30, flex_qs) and
-`runs/engine_isaac_newton/analysis/full/footprint_maps.png` (rows: kinematic default, MuJoCo dry chains, flex_qs,
+`runs/engines/isaac_newton/analysis/full/footprint_maps.png` (rows: kinematic default, MuJoCo dry chains, flex_qs,
 Isaac Sim chains, Isaac Sim FEM 3 / 11, 3 / 21, 3 / 31, Newton rods, VBD FEM, XPBD FEM; heading 0°); per variant:
 `<analysis directory>/<variant>_maps.png`. In these maps the chain and rod tufts of the three engines splay into the
 same dragged flower; the Isaac Sim and Newton VBD FEM tufts draw a 1–5 mm strip that starts at the tip, bent
@@ -400,12 +400,12 @@ XPBD bristle direction points along the new leg at d = 8 and 10 mm (122° and 17
 
 | Engine | Loads the UR3 + AG-105 MJCF | Camera rendering | Run-time texture update | Parallel environments | Deterministic replay |
 |---|---|---|---|---|---|
-| MuJoCo 3.17 | yes: `assets/ur3/ur3_ag105.xml` in 33 ms (16 bodies, nq 10, 1 camera); the full workcell scene is in use (`docs/ur3_scene.md`) | EGL offscreen, 640 × 480 plane scene 0.19 ms/frame | `model.tex_data` + `mjr_uploadTexture`: 512 × 512 RGB in 0.23 ms; the rendered image changed by 6.6 grey levels on average (`runs/phase3_engines/mujoco_pipeline/texture_update.png`) | process pool: 4 processes give 3.7 × (dry chains, 4,716 vs 1,284 steps/s) | yes: two runs of the wet c3 turn at d = 10 mm are bitwise equal |
+| MuJoCo 3.17 | yes: `assets/ur3/ur3_ag105.xml` in 33 ms (16 bodies, nq 10, 1 camera); the full workcell scene is in use (`docs/ur3_scene.md`) | EGL offscreen, 640 × 480 plane scene 0.19 ms/frame | `model.tex_data` + `mjr_uploadTexture`: 512 × 512 RGB in 0.23 ms; the rendered image changed by 6.6 grey levels on average (`runs/engines/comparison/mujoco_pipeline/texture_update.png`) | process pool: 4 processes give 3.7 × (dry chains, 4,716 vs 1,284 steps/s) | yes: two runs of the wet c3 turn at d = 10 mm are bitwise equal |
 | MuJoCo Warp 3.17 | the same MJCF as MuJoCo; the cable plugin is not supported | not measured | not measured | batched worlds on the GPU (table above); compile 12.6 s on first use, 0.37–0.42 s with cached kernels, graph capture of 100 steps 0.33 s | identical worlds drift apart: maximum qpos difference 9.0e-5 (64 worlds) and 1.1e-4 (256 worlds) for dry chains, 7.3e-3 for wet chains at 64 worlds |
 | PyBullet 3.2.7 | no: `loadMJCF` returns 1 body with 0 joints (10 expected) and 38 warnings (default classes, joint axes, `camera`, `attach`); needs a URDF conversion | TinyRenderer 26–30 ms per 640 × 360 frame (CPU); EGL plugin 4–19 ms per frame, but it did not draw the plane visual | `changeTexture` returns in 0.3 ms (256²) but changed no rendered pixel; writing a TGA and `loadTexture` + `changeVisualShape` takes 0.64 ms (256²) / 9.3 ms (1024²) and changes the image | process pool (no batched API) | yes: two runs bitwise equal |
-| Genesis 1.4.7 | yes, with the working directory at `assets/ur3/`: Genesis resolves `<include>` only at the root, and the arm MJCF includes `../dh_ag105/ag105.xml` inside a body (otherwise `ValueError: XML Error: ... Error opening file '../dh_ag105/ag105.xml'`); 15 links, 10 DOF, 17 collision geoms, 3 joint equalities; 600 steps in 0.077 s (CPU), finite; MJCF cameras are not imported | EGL rasterizer, 640 × 360 in 0.09 s after a 38.9 s build (`runs/phase3_engines/genesis/pipeline/`) | no public run-time path: replacing an image texture after the build changed 0 rendered pixels, and debug spheres do not appear in camera renders | `n_envs` batching on the GPU (not measured; 2,668 MiB at one environment) | not measured |
-| Isaac Sim 6.2 | no, directly: the MJCF converter (mujoco-usd-converter 0.6.1) looks for the meshes of the `<attach>`ed gripper in `assets/ur3/meshes/` (`Mesh gripper/visual_base_black file .../assets/ur3/meshes/visual_base_black.stl does not exist`); yes, from a copy written by MuJoCo with absolute mesh paths: converted in 1.18 s to 15 rigid bodies, 10 revolute + 5 fixed joints, 3 mimic joints, 43 meshes and one articulation, after selecting "physx" in the USD "Physics" variant set; 600 PhysX GPU steps of the arm (1/600 s) in 1.74 s, finite | Replicator render product, 640 × 480 RGBA headless, 13.7 ms/frame (first frame 0.15 s); 14,297 pixels change when the arm is hidden; Kit process 3,147 MiB (`runs/engine_isaac/pipeline/`) | `UsdUVTexture` file swap (set in 0.23 ms) and `omni.ui.DynamicTextureProvider` (512 × 512 RGBA upload in 1.3 ms); both visible in the next rendered frame (856 and 786 pixels changed by more than 30 levels) | not measured: one stage per Kit process (Isaac Lab not installed) | chains: two runs of the turn at d = 10 mm bitwise equal; FEM: the same case ends 0.49 mm apart (maximum node difference), none of 16 repeated FEM cases is bitwise equal, PhysX enhanced determinism changes nothing; footprint metrics of repeats differ by a median below 0.06 mm and at most 2.6 mm |
-| Newton 1.8 | partly: `add_mjcf` of `ur3_ag105.xml` loads the arm alone (9 bodies, 6 DOF) and silently drops the `<attach>`ed gripper (5 bodies) and the MJCF camera; the MJCF written back by MuJoCo (`MjSpec.to_xml`) with a mesh resolver loads 15 bodies, 10 DOF, 54 shapes and 3 mimic constraints in 0.35 s | `newton.sensors.SensorCamera` (Warp ray tracer, no window or GL context): 640 × 480 RGB in 2.1 ms/frame (first frame 43 ms); cameras are added in code (`runs/engine_newton/pipeline/`) | `Model.shape_color` (public) recolours the paper in 0.14 ms (4,823 pixels changed); a texture changes only through a private attribute (`SensorCamera._render_context._texture_data_source[id].texture.copy_from`, 256² in 0.06 ms, 799 pixels changed) | batched worlds on the GPU (`ModelBuilder.replicate`, table above); build 0.2–2.3 s and warm-up 0.9–3.1 s for 1–256 worlds with cached kernels | one world: two runs bitwise equal (rods and VBD FEM, turn at d = 10 mm; rods 0.9–1.4 s per run, 20.7–26.2 s with the run-to-run deterministic mode); identical worlds in one batch: rods equal, VBD FEM 1.18 mm (64 worlds) and 1.27 mm (256 worlds) apart |
+| Genesis 1.4.7 | yes, with the working directory at `assets/ur3/`: Genesis resolves `<include>` only at the root, and the arm MJCF includes `../dh_ag105/ag105.xml` inside a body (otherwise `ValueError: XML Error: ... Error opening file '../dh_ag105/ag105.xml'`); 15 links, 10 DOF, 17 collision geoms, 3 joint equalities; 600 steps in 0.077 s (CPU), finite; MJCF cameras are not imported | EGL rasterizer, 640 × 360 in 0.09 s after a 38.9 s build (`runs/engines/comparison/genesis/pipeline/`) | no public run-time path: replacing an image texture after the build changed 0 rendered pixels, and debug spheres do not appear in camera renders | `n_envs` batching on the GPU (not measured; 2,668 MiB at one environment) | not measured |
+| Isaac Sim 6.2 | no, directly: the MJCF converter (mujoco-usd-converter 0.6.1) looks for the meshes of the `<attach>`ed gripper in `assets/ur3/meshes/` (`Mesh gripper/visual_base_black file .../assets/ur3/meshes/visual_base_black.stl does not exist`); yes, from a copy written by MuJoCo with absolute mesh paths: converted in 1.18 s to 15 rigid bodies, 10 revolute + 5 fixed joints, 3 mimic joints, 43 meshes and one articulation, after selecting "physx" in the USD "Physics" variant set; 600 PhysX GPU steps of the arm (1/600 s) in 1.74 s, finite | Replicator render product, 640 × 480 RGBA headless, 13.7 ms/frame (first frame 0.15 s); 14,297 pixels change when the arm is hidden; Kit process 3,147 MiB (`runs/engines/isaac/pipeline/`) | `UsdUVTexture` file swap (set in 0.23 ms) and `omni.ui.DynamicTextureProvider` (512 × 512 RGBA upload in 1.3 ms); both visible in the next rendered frame (856 and 786 pixels changed by more than 30 levels) | not measured: one stage per Kit process (Isaac Lab not installed) | chains: two runs of the turn at d = 10 mm bitwise equal; FEM: the same case ends 0.49 mm apart (maximum node difference), none of 16 repeated FEM cases is bitwise equal, PhysX enhanced determinism changes nothing; footprint metrics of repeats differ by a median below 0.06 mm and at most 2.6 mm |
+| Newton 1.8 | partly: `add_mjcf` of `ur3_ag105.xml` loads the arm alone (9 bodies, 6 DOF) and silently drops the `<attach>`ed gripper (5 bodies) and the MJCF camera; the MJCF written back by MuJoCo (`MjSpec.to_xml`) with a mesh resolver loads 15 bodies, 10 DOF, 54 shapes and 3 mimic constraints in 0.35 s | `newton.sensors.SensorCamera` (Warp ray tracer, no window or GL context): 640 × 480 RGB in 2.1 ms/frame (first frame 43 ms); cameras are added in code (`runs/engines/newton/pipeline/`) | `Model.shape_color` (public) recolours the paper in 0.14 ms (4,823 pixels changed); a texture changes only through a private attribute (`SensorCamera._render_context._texture_data_source[id].texture.copy_from`, 256² in 0.06 ms, 799 pixels changed) | batched worlds on the GPU (`ModelBuilder.replicate`, table above); build 0.2–2.3 s and warm-up 0.9–3.1 s for 1–256 worlds with cached kernels | one world: two runs bitwise equal (rods and VBD FEM, turn at d = 10 mm; rods 0.9–1.4 s per run, 20.7–26.2 s with the run-to-run deterministic mode); identical worlds in one batch: rods equal, VBD FEM 1.18 mm (64 worlds) and 1.27 mm (256 worlds) apart |
 
 ## Documentation-level engines
 
@@ -424,7 +424,7 @@ XPBD bristle direction points along the new leg at d = 8 and 10 mm (122° and 17
 ## Footprint fit
 
 `fit_footprint.py` on `flex_qs` (all 56 pressed line cases and 7 pressed turns), written to
-`runs/phase3_engines/footprint_fit.json`:
+`runs/engines/comparison/footprint_fit.json`:
 
 | Parameters | k_radius | k_tail | turn_length (mm) | Width RMS (mm) | Tail RMS (mm) | Lead RMS (mm) | Turn angle RMS (°) | Swept IoU mean / min |
 |---|---|---|---|---|---|---|---|---|
@@ -433,14 +433,14 @@ XPBD bristle direction points along the new leg at d = 8 and 10 mm (122° and 17
 
 turn_length grid (RMS turn-angle difference): 5.0 mm 13.9°, 6.3 mm 8.7°, 7.9 mm 6.6°, 10.0 mm 10.8°, 12.6 mm 17.0°.
 For comparison, the fit to wet chains c3 gives k_radius 0.686, k_tail 1.166, turn_length 15.8 mm with width RMS
-4.46 mm, lead RMS 12.6 mm and swept IoU 0.38 (`runs/phase3_engines/analysis/footprint_fit_wet_c3.json`).
+4.46 mm, lead RMS 12.6 mm and swept IoU 0.38 (`runs/engines/comparison/analysis/footprint_fit_wet_c3.json`).
 
 The remaining residual is structural: the kinematic model centres the belly on the handle axis (lead = k_radius·d),
 while the flex footprint lies behind the axis (lead −2.5 to −8.2 mm), and the flex tail does not grow with depth
 (4.6–8.6 mm over 2–14 mm).
 
 The Isaac Sim and Newton tufts are not fitted. A fit needs a physical tuft whose footprint is stable across headings
-and converged with resolution, and none of them is (`runs/engine_isaac_newton/analysis/`):
+and converged with resolution, and none of them is (`runs/engines/isaac_newton/analysis/`):
 
 - Isaac Sim chains switch between splay and fold-back with the heading at d = 2–8 mm (lead −9.9 to +13.2 mm over the
   headings at d = 8 mm) and fold back with 64 instead of 16 iterations;
@@ -523,77 +523,77 @@ From the repository root (the project `.venv`; `PYTHONPATH` = repository root; e
 `OMNI_KIT_ACCEPT_EULA=YES`):
 
 ```bash
-PYTHON=.venv/bin/python bash experiments/engine_compare/run_mujoco_grid.sh      # runs/phase3_engines/mujoco/{full,reduced,sens}
+PYTHON=.venv/bin/python bash experiments/engine_compare/run_mujoco_grid.sh      # runs/engines/comparison/mujoco/{full,reduced,sens}
 PYTHON=.venv/bin/python bash experiments/engine_compare/run_flex_grid.sh        # flex grid and full/flex_qs
-.venv/bin/python experiments/engine_compare/kinematic_bench.py --cases full --out runs/phase3_engines/kinematic/default
-.venv/bin/python experiments/engine_compare/analyze_engines.py --out runs/phase3_engines/analysis \
-    --label mujoco_flex_qs=runs/phase3_engines/mujoco/full/flex_qs   # one --label per trace directory
-.venv/bin/python experiments/engine_compare/fit_footprint.py --physical runs/phase3_engines/mujoco/full/flex_qs \
-    --label mujoco_flex_qs --out runs/phase3_engines/footprint_fit.json
-MUJOCO_GL=egl .venv/bin/python experiments/engine_compare/mujoco_pipeline_check.py --out runs/phase3_engines/mujoco_pipeline
+.venv/bin/python experiments/engine_compare/kinematic_bench.py --cases full --out runs/engines/comparison/kinematic/default
+.venv/bin/python experiments/engine_compare/analyze_engines.py --out runs/engines/comparison/analysis \
+    --label mujoco_flex_qs=runs/engines/comparison/mujoco/full/flex_qs   # one --label per trace directory
+.venv/bin/python experiments/engine_compare/fit_footprint.py --physical runs/engines/comparison/mujoco/full/flex_qs \
+    --label mujoco_flex_qs --out runs/engines/comparison/footprint_fit.json
+MUJOCO_GL=egl .venv/bin/python experiments/engine_compare/mujoco_pipeline_check.py --out runs/engines/comparison/mujoco_pipeline
 third_party/engines/newton/.venv/bin/python experiments/engine_compare/mujoco_warp_bench.py traces --variant dry \
-    --out runs/phase3_engines/mujoco_warp/dry_cg
+    --out runs/engines/comparison/mujoco_warp/dry_cg
 third_party/engines/newton/.venv/bin/python experiments/engine_compare/mujoco_warp_bench.py batch --variant dry \
-    --nworld 1 64 256 --out runs/phase3_engines/mujoco_warp/batch
-third_party/engines/pybullet/.venv/bin/python experiments/engine_compare/pybullet_bench.py --out runs/phase3_engines/pybullet/dry --workers 2
-third_party/engines/pybullet/.venv/bin/python experiments/engine_compare/pybullet_pipeline_check.py --out runs/phase3_engines/pybullet/pipeline
+    --nworld 1 64 256 --out runs/engines/comparison/mujoco_warp/batch
+third_party/engines/pybullet/.venv/bin/python experiments/engine_compare/pybullet_bench.py --out runs/engines/comparison/pybullet/dry --workers 2
+third_party/engines/pybullet/.venv/bin/python experiments/engine_compare/pybullet_pipeline_check.py --out runs/engines/comparison/pybullet/pipeline
 third_party/engines/genesis/.venv/bin/python experiments/engine_compare/genesis_bench.py --backend cpu --mujoco-compatibility \
-    --cases reduced --out runs/phase3_engines/genesis/cpu
+    --cases reduced --out runs/engines/comparison/genesis/cpu
 MUJOCO_GL=egl PYOPENGL_PLATFORM=egl third_party/engines/genesis/.venv/bin/python \
-    experiments/engine_compare/genesis_pipeline_check.py --out runs/phase3_engines/genesis/pipeline
+    experiments/engine_compare/genesis_pipeline_check.py --out runs/engines/comparison/genesis/pipeline
 
 ISAAC="env OMNI_KIT_ACCEPT_EULA=YES third_party/engines/isaacsim/.venv/bin/python"
 $ISAAC experiments/engine_compare/isaac_bench.py traces --variant chains --cases full \
-    --out runs/engine_isaac/traces/chains/full                     # also --cases reduced / sensitivity
+    --out runs/engines/isaac/traces/chains/full                     # also --cases reduced / sensitivity
 $ISAAC experiments/engine_compare/isaac_bench.py traces --variant fem --fem-layers 21 --cases full \
-    --out runs/engine_isaac/traces/fem_r3_l21/full                 # --fem-layers 11, 21, 31
+    --out runs/engines/isaac/traces/fem_r3_l21/full                 # --fem-layers 11, 21, 31
 $ISAAC experiments/engine_compare/isaac_bench.py traces --variant chains --cases sensitivity \
-    --position-iterations 64 --out runs/engine_isaac/traces/chains_it64/sensitivity   # or --timestep 0.0005
+    --position-iterations 64 --out runs/engines/isaac/traces/chains_it64/sensitivity   # or --timestep 0.0005
 $ISAAC experiments/engine_compare/isaac_bench.py throughput --variant chains \
-    --out runs/engine_isaac_newton/throughput/isaac
+    --out runs/engines/isaac_newton/throughput/isaac
 $ISAAC experiments/engine_compare/isaac_bench.py throughput --variant chains --device cpu \
-    --out runs/engine_isaac_newton/throughput/isaac
+    --out runs/engines/isaac_newton/throughput/isaac
 $ISAAC experiments/engine_compare/isaac_bench.py throughput --variant fem --fem-layers 11 \
-    --out runs/engine_isaac_newton/throughput/isaac              # and --fem-layers 21
-$ISAAC experiments/engine_compare/isaac_pipeline_check.py --out runs/engine_isaac/pipeline
+    --out runs/engines/isaac_newton/throughput/isaac              # and --fem-layers 21
+$ISAAC experiments/engine_compare/isaac_pipeline_check.py --out runs/engines/isaac/pipeline
 
 NEWTON=third_party/engines/newton/.venv/bin/python
 $NEWTON experiments/engine_compare/newton_bench.py traces --variant rods --cases full \
-    --out runs/engine_newton/traces/rods_full
+    --out runs/engines/newton/traces/rods_full
 $NEWTON experiments/engine_compare/newton_bench.py traces --variant vbd_fem --cases full \
-    --out runs/engine_newton/traces/vbd_fem_r3_l11_full
+    --out runs/engines/newton/traces/vbd_fem_r3_l11_full
 $NEWTON experiments/engine_compare/newton_bench.py traces --variant xpbd_fem --cases full \
-    --out runs/engine_newton/traces/xpbd_fem_r3_l11_full
+    --out runs/engines/newton/traces/xpbd_fem_r3_l11_full
 $NEWTON experiments/engine_compare/newton_bench.py traces --variant vbd_fem --layers 21 --cases reduced \
-    --out runs/engine_newton/traces/vbd_fem_r3_l21              # --layers 31; xpbd_fem --layers 21
+    --out runs/engines/newton/traces/vbd_fem_r3_l21              # --layers 31; xpbd_fem --layers 21
 $NEWTON experiments/engine_compare/newton_bench.py traces --variant rods --rod-contact --cases reduced \
-    --out runs/engine_newton/traces/rods_rodcontact             # rods_dt0.25: --timestep 2.5e-4, no --rod-contact
+    --out runs/engines/newton/traces/rods_rodcontact             # rods_dt0.25: --timestep 2.5e-4, no --rod-contact
 $NEWTON experiments/engine_compare/newton_bench.py traces --variant rods --cases sensitivity --timestep 2.5e-4 \
-    --iterations 10 --out runs/engine_newton/grid/rods_dt0.25_it10    # solver grid of the sensitivity table
+    --iterations 10 --out runs/engines/newton/grid/rods_dt0.25_it10    # solver grid of the sensitivity table
 $NEWTON experiments/engine_compare/newton_bench.py traces --variant rods --cases sensitivity \
-    --out runs/engine_isaac_newton/throughput/newton_traces/rods     # also vbd_fem, xpbd_fem
+    --out runs/engines/isaac_newton/throughput/newton_traces/rods     # also vbd_fem, xpbd_fem
 $NEWTON experiments/engine_compare/newton_bench.py batch --variant rods --nworld 256 \
-    --out runs/engine_isaac_newton/throughput/newton_batch_n256   # one process per world count; also vbd_fem
-$NEWTON experiments/engine_compare/newton_pipeline_check.py --out runs/engine_newton/pipeline
+    --out runs/engines/isaac_newton/throughput/newton_batch_n256   # one process per world count; also vbd_fem
+$NEWTON experiments/engine_compare/newton_pipeline_check.py --out runs/engines/newton/pipeline
 $NEWTON experiments/engine_compare/newton_pipeline_check.py --replay-variant vbd_fem \
-    --out runs/engine_newton/pipeline_replay_vbd_fem
+    --out runs/engines/newton/pipeline_replay_vbd_fem
 
-.venv/bin/python experiments/engine_compare/analyze_engines.py --out runs/engine_isaac_newton/analysis/full \
-    --label kinematic_default=runs/phase3_engines/kinematic/default \
-    --label mujoco_dry=runs/phase3_engines/mujoco/full/dry \
-    --label mujoco_flex_qs=runs/phase3_engines/mujoco/full/flex_qs \
-    --label isaac_chains=runs/engine_isaac/traces/chains/full \
-    --label isaac_fem_r3_l11=runs/engine_isaac/traces/fem_r3_l11/full \
-    --label isaac_fem_r3_l21=runs/engine_isaac/traces/fem_r3_l21/full \
-    --label isaac_fem_r3_l31=runs/engine_isaac/traces/fem_r3_l31/full \
-    --label newton_rods=runs/engine_newton/traces/rods_full \
-    --label newton_vbd_fem_r3_l11=runs/engine_newton/traces/vbd_fem_r3_l11_full \
-    --label newton_xpbd_fem_r3_l11=runs/engine_newton/traces/xpbd_fem_r3_l11_full
-.venv/bin/python experiments/engine_compare/analyze_engines.py --out runs/engine_isaac_newton/analysis/reduced \
-    --label mujoco_flex_r3_l21=runs/phase3_engines/mujoco/flex_grid/reduced_r3_l21_m0.019_dt0.000125 \
-    --label newton_vbd_fem_r3_l21=runs/engine_newton/traces/vbd_fem_r3_l21   # one --label per reduced trace directory
+.venv/bin/python experiments/engine_compare/analyze_engines.py --out runs/engines/isaac_newton/analysis/full \
+    --label kinematic_default=runs/engines/comparison/kinematic/default \
+    --label mujoco_dry=runs/engines/comparison/mujoco/full/dry \
+    --label mujoco_flex_qs=runs/engines/comparison/mujoco/full/flex_qs \
+    --label isaac_chains=runs/engines/isaac/traces/chains/full \
+    --label isaac_fem_r3_l11=runs/engines/isaac/traces/fem_r3_l11/full \
+    --label isaac_fem_r3_l21=runs/engines/isaac/traces/fem_r3_l21/full \
+    --label isaac_fem_r3_l31=runs/engines/isaac/traces/fem_r3_l31/full \
+    --label newton_rods=runs/engines/newton/traces/rods_full \
+    --label newton_vbd_fem_r3_l11=runs/engines/newton/traces/vbd_fem_r3_l11_full \
+    --label newton_xpbd_fem_r3_l11=runs/engines/newton/traces/xpbd_fem_r3_l11_full
+.venv/bin/python experiments/engine_compare/analyze_engines.py --out runs/engines/isaac_newton/analysis/reduced \
+    --label mujoco_flex_r3_l21=runs/engines/comparison/mujoco/flex_grid/reduced_r3_l21_m0.019_dt0.000125 \
+    --label newton_vbd_fem_r3_l21=runs/engines/newton/traces/vbd_fem_r3_l21   # one --label per reduced trace directory
 ```
 
-`runs/engine_isaac_newton/analysis/full/footprint_maps.png` stacks the `<variant>_maps.png` rows of that directory
+`runs/engines/isaac_newton/analysis/full/footprint_maps.png` stacks the `<variant>_maps.png` rows of that directory
 with `footprint_images.tile(images, 1)`. The heading ranges, resolution differences and press directions come from
-the per-case rows of the analysis JSON files and the traces (`runs/engine_isaac_newton/analysis/helpers/`).
+the per-case rows of the analysis JSON files and the traces (`runs/engines/isaac_newton/analysis/helpers/`).

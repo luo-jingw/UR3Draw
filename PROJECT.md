@@ -87,11 +87,14 @@ layout matches the real rig. The literature context is the `vla-drawing-writing`
     - Isaac Sim 6.x requires a GPU with at least 16 GB and 32 GB of RAM.
   - Another Linux user runs GPU jobs of about 2.3–4.8 GB on this machine.
   - Several processes of this project (e.g. parallel phase worktrees) serialise their arm and rendering runs through one
-    lock file, `runs/realism/gpu.lock`: `flock runs/realism/gpu.lock bash -c 'until [ "$(nvidia-smi
+    lock file, `runs/gpu.lock`: `flock runs/gpu.lock bash -c 'until [ "$(nvidia-smi
     --query-gpu=memory.free --format=csv,noheader,nounits | head -1)" -ge <MIN_FREE_MIB + the run's MiB + 100> ]; do
     sleep 20; done; <run>'`, so two runs never pass their free-memory checks at the same moment.
+  - `runs/` (gitignored) is grouped by topic: `burger/`, `engines/`, `brush/`, `sketch/`, `realism/` (index
+    `runs/README.md`); raw intermediate arrays there were removed on 2026-11-24 except those a doc names, so
+    `scripts/check_scene.py` needs `scripts/reference_render_ur3_cloth.py` run again for its reference array.
   - A run queued behind that lock imports the code only when it starts; editing the worktree meanwhile changes what
-    it runs. Queued runs take a frozen copy of the code (`runs/next/brush/scripts/snapshot.sh`).
+    it runs. Queued runs take a frozen copy of the code (`runs/realism/round2/brush/scripts/snapshot.sh`).
   - `refine_glyphs.py --ink arm` takes about 7 s per round of six characters on the arm and 1.6 GB RSS; the wrist
     camera of episodes recorded one after another on one rig can differ in a single pixel value.
 
@@ -208,7 +211,7 @@ What a new contributor must read or know before making the first change.
       characters 68–146 s.
     - Run `data/generated/ur3/technique_phase2/` is 4.3 GB (`none` and default `ends` arm files, 20 characters × 4
       sources at 6 cm). Run `technique_phase5/` holds only the video episodes (158 MB: 永, 心, 我 in LXGW WenKai at
-      15 cm, both techniques). Character sets: `runs/technique_eval/phase5/chars300_seed0.txt` (= `phase5_batch`)
+      15 cm, both techniques). Character sets: `runs/brush/technique_eval/phase5/chars300_seed0.txt` (= `phase5_batch`)
       and `chars60_arm.txt`.
     - Episode groups in canonical files are named `ep_<k>`.
   - `scripts/brush_episode_video.py` renders cam_high | wrist | top-down ink rebuilt from `obs/pen_tip_world` (about
@@ -239,14 +242,14 @@ What a new contributor must read or know before making the first change.
   - With zero twist the executed yaw deviates from `pen_yaw` by at most 0.025°; the dragged arm ink differs from a
     constant-yaw rebuild by 0–14 px per glyph (glyph IoU change ≤ 0.0002); kinematic ink is unchanged.
   - A `git archive <commit>` copy with `data` linked to the main checkout serves as a baseline (`CODE_ROOT`, or
-    `PYTHONPATH=<copy>`) without a git worktree. Phase 6 scratch tools: `runs/brush_model_eval/phase6/scripts/`.
+    `PYTHONPATH=<copy>`) without a git worktree. Phase 6 scratch tools: `runs/brush/model_eval/phase6/scripts/`.
   - 16 arm processes of 20 characters at 7 cm at once take 100–125 s each; 订 fails registration in Noto Serif SC.
   - The direction planner's plans depend on `k_tip` through its swept width; naive and contact-path plans do not.
-  - Calibration grid tools (gitignored, scratch): `runs/brush_model_eval/phase5/scripts/` (`grid.py`,
+  - Calibration grid tools (gitignored, scratch): `runs/brush/model_eval/phase5/scripts/` (`grid.py`,
     `grid_table.py`, `compare_tables.py`, `arm_tables.py`, `glyph_images.py`, `plan_arrays.py`; `CODE_ROOT` points
     `plan_arrays.py` at a worktree for baselines). Per configuration and box (50 characters × 4 sources): glyph shapes
     85–308 s, `ends` 59–253 s, `contact` 60–301 s; replays 10–36 s per 50-character process.
-  - Small-text tools (gitignored scratch): `runs/brush_model_eval/poem/` (`write_poem.py`: several characters in
+  - Small-text tools (gitignored scratch): `runs/brush/model_eval/poem/` (`write_poem.py`: several characters in
     one episode; `poem_video.py`). The 25 mm poem episode `data/generated/ur3/poem/jingyesi_25mm_1cms.canonical.h5`
     (466 MB) is kept as the source of the report video.
   - Arm runs of 20 characters at 7 cm take 66 s per process with 8 at once on an idle machine; the canonical files

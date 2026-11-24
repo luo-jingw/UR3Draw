@@ -1,10 +1,10 @@
 """MuJoCo Warp (GPU) bristle-tuft benchmark on the same MJCF as the MuJoCo CPU benchmark.
 
 Two modes (newton venv: third_party/engines/newton/.venv, PYTHONPATH = repository root):
-    python experiments/engine_compare/mujoco_warp_bench.py traces --variant dry --out runs/phase3_engines/mujoco_warp/dry
+    python experiments/engine_compare/mujoco_warp_bench.py traces --variant dry --out runs/engines/comparison/mujoco_warp/dry
         one world per case, every reduced-grid case, one `EngineTrace` per case;
     python experiments/engine_compare/mujoco_warp_bench.py batch --variant dry --nworld 1 64 256 1024 \
-        --out runs/phase3_engines/mujoco_warp/batch
+        --out runs/engines/comparison/mujoco_warp/batch
         one case (line, depth 10 mm, heading 0) in N identical worlds: steps/s per world and in total, GPU MiB.
 
 The handle drive (qpos and qvel of the three handle slide joints, from `HandlePath`) is precomputed per step and

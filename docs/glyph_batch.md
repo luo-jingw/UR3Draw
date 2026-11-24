@@ -40,7 +40,7 @@ gives the same outputs with the code before and after the shared modules: the ca
 attributes), `episodes.jsonl` without the timing fields, `samples.npz`, `rows.npz`, `failures.json` and
 `summary.json`. `generate_ur3.py svg --limit 3` (pen) gives equal canonical files (39 datasets, 55 attributes), and
 `profile_glyph_sources.py --sample 20` equal flag files and summaries without the timing fields
-(`runs/phase5_batch/regression/`).
+(`runs/brush/batch/regression/`).
 
 ## Batch layout
 
@@ -125,7 +125,7 @@ depth (clipping), which the batch counts per character.
 
 Measured on 2026-11-20 with MuJoCo 3.17.0 (`.venv`), EGL on the RTX 5090, AMD Ryzen 9 9950X3D (16 cores, 32
 threads). Another user's GPU jobs held 0–5.6 GB of the device during the runs (device memory used 1.4–10.2 GB in the
-main batch, at least 22.4 GB free); load average 3–9. Raw output in `runs/phase5_batch/`: `main/` and
+main batch, at least 22.4 GB free); load average 3–9. Raw output in `runs/brush/batch/`: `main/` and
 `zhi_mang_xing/` (the batch), `slices/` (worker counts and cache), `plan/` (plan-only step counts), `profile/`,
 `regression/`, `report.json` (all tables below), `contact_sheet.png` and `contact_sheet.json`.
 
@@ -218,7 +218,7 @@ process, and eight identical processes at once; cumulative ms per control step o
 - With eight processes, rendering takes 2.6–2.8 ms of the 4.6–4.8 ms of a step (57–58 %); alone it takes 0.48 ms on
   an otherwise idle GPU. The CPU stages grow by 7–36 % (physics 7–8 %, IK 32–36 %).
 - The idle-GPU columns were measured with the same procedure before the profiler moved into `scripts/`; their raw
-  files were replaced by the second pair (`runs/phase5_batch/profile/p1`, `p8_*`).
+  files were replaced by the second pair (`runs/brush/batch/profile/p1`, `p8_*`).
 - At eight processes the physics (`mj_step`) is 8 % of a step. `BrushInk.update` (0.63 ms, of which the replay's
   updates are part of the 0.28 ms replay) and the texture upload (0.38 ms) are the next largest stages, then the
   canonical write (0.42 ms).
@@ -291,7 +291,7 @@ Glyph overlap of `arrays/paper_mask` with the glyph raster, written episodes:
 | `zhi_mang_xing` | 100 | 2 (2.0 %): 哎叉 | 80 (80 %): 摆辫蹭车承滁喘唇 | 65 (65 %): 摆辫蹭承滁揣喘唇 | 0 |
 
 - Every registration failure is "stroke k: empty region or median", and each of the 11 characters failed with the
-  same stroke in the Phase 2 GB2312 level-1 run (`runs/phase2_glyphs/gb2312_level1/flags_<font>.txt`).
+  same stroke in the Phase 2 GB2312 level-1 run (`runs/brush/glyphs/gb2312_level1/flags_<font>.txt`).
 - Flag kinds among the written registered episodes (share ratio / median inside / ink assigned / fold):
   `ma_shan_zheng` 0.197 / 0.010 / 0.010 / 0; `lxgw_wenkai` 0.024 / 0.003 / 0 / 0; `noto_serif_sc` 0.088 / 0.081 /
   0.024 / 0; `zhi_mang_xing` 0.653 / 0.102 / 0.020 / 0.031.
@@ -303,7 +303,7 @@ Glyph overlap of `arrays/paper_mask` with the glyph raster, written episodes:
 
 ### Contact sheet
 
-`runs/phase5_batch/contact_sheet.png`: per source 12 random written characters (seed 0) and the 6 lowest-IoU ones,
+`runs/brush/batch/contact_sheet.png`: per source 12 random written characters (seed 0) and the 6 lowest-IoU ones,
 each the simulated paper mask around the em box with the IoU; ink on the glyph dark, ink off the glyph red, glyph
 pixels not inked light blue. The characters are listed in `contact_sheet.json`. Ink off the glyph is rare
 (precision 0.956–0.973); the overlap is limited by the glyph pixels not inked (recall 0.787–0.857).
@@ -415,28 +415,28 @@ F=makemeahanzi,ma_shan_zheng,lxgw_wenkai,noto_serif_sc
 C=data/generated/ur3/phase5_glyph_cache
 # plan-only step counts (CPU, 12 processes, about 40 s per size)
 .venv/bin/python scripts/generate_glyph_batch.py plan --charset makemeahanzi --size 0.15 --workers 12 \
-    --out runs/phase5_batch/plan/size_15cm          # also 0.06 -> size_06cm, 0.10 -> size_10cm
+    --out runs/brush/batch/plan/size_15cm          # also 0.06 -> size_06cm, 0.10 -> size_10cm
 # slices: 32 GB2312 characters (seed 1) x four sources, chunks of 4; the files were removed after measuring
 MUJOCO_GL=egl .venv/bin/python scripts/generate_glyph_batch.py run --sample 32 --seed 1 --fonts $F --size 0.15 \
-    --chunk 4 --workers 8 --run phase5_slice_nocache_w8 --obs-dir runs/phase5_batch/slices/nocache_w8
+    --chunk 4 --workers 8 --run phase5_slice_nocache_w8 --obs-dir runs/brush/batch/slices/nocache_w8
 MUJOCO_GL=egl .venv/bin/python scripts/generate_glyph_batch.py run --sample 32 --seed 1 --fonts $F --size 0.15 \
-    --chunk 4 --workers 8 --cache-dir $C --run phase5_slice_cachecold_w8 --obs-dir runs/phase5_batch/slices/cachecold_w8
+    --chunk 4 --workers 8 --cache-dir $C --run phase5_slice_cachecold_w8 --obs-dir runs/brush/batch/slices/cachecold_w8
 #   then cachewarm_w8, cachewarm_w4 (--workers 4) and cachewarm_w2 (--workers 2) with the same cache
 # main batch and the stress case
 MUJOCO_GL=egl .venv/bin/python scripts/generate_glyph_batch.py run --sample 300 --seed 0 --fonts $F --size 0.15 \
-    --chunk 20 --workers 8 --cache-dir $C --run phase5_batch --obs-dir runs/phase5_batch/main
+    --chunk 20 --workers 8 --cache-dir $C --run phase5_batch --obs-dir runs/brush/batch/main
 MUJOCO_GL=egl .venv/bin/python scripts/generate_glyph_batch.py run --sample 100 --seed 0 --fonts zhi_mang_xing \
-    --size 0.15 --chunk 13 --workers 8 --cache-dir $C --run phase5_batch --obs-dir runs/phase5_batch/zhi_mang_xing
+    --size 0.15 --chunk 13 --workers 8 --cache-dir $C --run phase5_batch --obs-dir runs/brush/batch/zhi_mang_xing
 # report and contact sheet
-.venv/bin/python scripts/report_glyph_batch.py tables --runs runs/phase5_batch/slices/{nocache_w8,cachecold_w8,cachewarm_w8,cachewarm_w4,cachewarm_w2} \
-    runs/phase5_batch/main runs/phase5_batch/zhi_mang_xing --storage runs/phase5_batch/main \
-    --quality runs/phase5_batch/main runs/phase5_batch/zhi_mang_xing --plan runs/phase5_batch/plan/size_15cm \
-    --out runs/phase5_batch/report.json
-.venv/bin/python scripts/report_glyph_batch.py sheet --runs runs/phase5_batch/main runs/phase5_batch/zhi_mang_xing \
-    --cache-dir $C --out runs/phase5_batch/contact_sheet.png
+.venv/bin/python scripts/report_glyph_batch.py tables --runs runs/brush/batch/slices/{nocache_w8,cachecold_w8,cachewarm_w8,cachewarm_w4,cachewarm_w2} \
+    runs/brush/batch/main runs/brush/batch/zhi_mang_xing --storage runs/brush/batch/main \
+    --quality runs/brush/batch/main runs/brush/batch/zhi_mang_xing --plan runs/brush/batch/plan/size_15cm \
+    --out runs/brush/batch/report.json
+.venv/bin/python scripts/report_glyph_batch.py sheet --runs runs/brush/batch/main runs/brush/batch/zhi_mang_xing \
+    --cache-dir $C --out runs/brush/batch/contact_sheet.png
 # profile of the episode loop: one process (p1), then eight at once (p8_0 ... p8_7)
 MUJOCO_GL=egl OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 .venv/bin/python scripts/profile_glyph_episodes.py --chars 16 \
-    --out runs/phase5_batch/profile/p1
+    --out runs/brush/batch/profile/p1
 ```
 
 The batch's canonical files are `data/generated/ur3/phase5_batch/<font>/chunk_<k>.canonical.h5` (51.8 GB) and the

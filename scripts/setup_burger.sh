@@ -7,7 +7,7 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BURGER_DIR="$ROOT_DIR/third_party/BURGER"
 BURGER_URL=https://github.com/Qxjyqzw/BURGER.git
 BURGER_COMMIT=dc9f782e432a4b3c2a3a319a4a57286fc8922225
-VERIFY_DIR="${1:-$ROOT_DIR/runs/phase1}"
+VERIFY_DIR="${1:-$ROOT_DIR/runs/burger/setup}"
 
 if [[ ! -d "$BURGER_DIR/.git" ]]; then
   git clone "$BURGER_URL" "$BURGER_DIR"

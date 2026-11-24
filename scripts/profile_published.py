@@ -16,7 +16,7 @@ Observations (Phase 2):
 7. `configs/burger_region.json` from the SVG samples and the `painter-libero-single-v6` episodes: per source the p0.5 /
    p99.5 of pen-down target xy (z < 0.035); the region is the minimum of the p0.5 and the maximum of the p99.5.
 
-Usage: .venv/bin/python scripts/profile_published.py [--data data/burger_hf] [--out runs/phase2]
+Usage: .venv/bin/python scripts/profile_published.py [--data data/burger_hf] [--out runs/burger/published]
 """
 
 import argparse
@@ -273,7 +273,7 @@ class RegionSource:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--data", type=Path, default=REPOSITORY_ROOT / "data/burger_hf")
-    parser.add_argument("--out", type=Path, default=REPOSITORY_ROOT / "runs/phase2")
+    parser.add_argument("--out", type=Path, default=REPOSITORY_ROOT / "runs/burger/published")
     parser.add_argument("--region", type=Path, default=REPOSITORY_ROOT / "configs/burger_region.json")
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)

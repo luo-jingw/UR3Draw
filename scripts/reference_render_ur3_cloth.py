@@ -8,7 +8,7 @@ by `ur3_cloth.workcell_spec.WorkcellSpecBuilder`, all read from `ur3_cloth_sim` 
 - `random_00` .. `random_19`: arm joints uniform in [-pi, pi], gripper commands uniform in [0, 1] mapped to the
   finger joints through the finger lookup (numpy `default_rng(0)`).
 
-Output (`--out`, default `runs/phase4/reference/` of this repository):
+Output (`--out`, default `runs/burger/scene/reference/` of this repository):
 - `ur3_cloth_reference.npz`: set names, joint names and values, body names, body positions and quaternions per set,
   the `cam_high` image at `teleop_home`, model sizes and the MuJoCo version;
 - `cam_high_home_reference.png`.
@@ -91,7 +91,7 @@ class ReferenceModel:
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--out", type=Path, default=REPOSITORY_ROOT / "runs" / "phase4" / "reference")
+    parser.add_argument("--out", type=Path, default=REPOSITORY_ROOT / "runs" / "burger" / "scene" / "reference")
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
 

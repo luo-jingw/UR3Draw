@@ -8,8 +8,8 @@
   physical and the kinematic swept hull rasters per case, for the default and the fitted parameters.
 
 Usage (project venv, PYTHONPATH = repository root):
-    python experiments/engine_compare/fit_footprint.py --physical runs/phase3_engines/mujoco/full/wet_c3 \
-        --label mujoco_wet_c3 --out runs/phase3_engines/footprint_fit.json
+    python experiments/engine_compare/fit_footprint.py --physical runs/engines/comparison/mujoco/full/wet_c3 \
+        --label mujoco_wet_c3 --out runs/engines/comparison/footprint_fit.json
 """
 
 import argparse

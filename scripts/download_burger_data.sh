@@ -20,7 +20,7 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PY="$ROOT_DIR/.venv/bin/python"
 DATA_DIR="$ROOT_DIR/data/burger_hf"
-REPORT_DIR="${1:-$ROOT_DIR/runs/phase2}/download"
+REPORT_DIR="${1:-$ROOT_DIR/runs/burger/published}/download"
 REPO_ID=Zhaosying66/BURGER
 REVISION=98ca7f88225faa7048769664db160c7d8af672e6
 REAL_SUBSET=painter-real/real_10class_100

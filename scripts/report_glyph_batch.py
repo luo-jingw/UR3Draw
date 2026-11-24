@@ -27,10 +27,10 @@ Sections:
   glyph red, glyph pixels not inked light blue, labelled with the character and the IoU.
 
 Usage (repository root):
-  .venv/bin/python scripts/report_glyph_batch.py tables --runs runs/phase5_batch/main \
-      --storage runs/phase5_batch/main --plan runs/phase5_batch/plan/size_15cm --out runs/phase5_batch/report.json
-  .venv/bin/python scripts/report_glyph_batch.py sheet --runs runs/phase5_batch/main runs/phase5_batch/zhi_mang_xing \
-      --cache-dir data/generated/ur3/phase5_glyph_cache --out runs/phase5_batch/contact_sheet.png
+  .venv/bin/python scripts/report_glyph_batch.py tables --runs runs/brush/batch/main \
+      --storage runs/brush/batch/main --plan runs/brush/batch/plan/size_15cm --out runs/brush/batch/report.json
+  .venv/bin/python scripts/report_glyph_batch.py sheet --runs runs/brush/batch/main runs/brush/batch/zhi_mang_xing \
+      --cache-dir data/generated/ur3/phase5_glyph_cache --out runs/brush/batch/contact_sheet.png
 """
 
 import argparse

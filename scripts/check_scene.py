@@ -426,8 +426,8 @@ def main() -> None:
     parser.add_argument("--pen", type=Path, default=REPOSITORY_ROOT / "configs" / "pen.json")
     parser.add_argument("--base-scene", type=Path, default=REPOSITORY_ROOT / "scenes" / "drawing_base.xml")
     parser.add_argument("--reference", type=Path,
-                        default=REPOSITORY_ROOT / "runs" / "phase4" / "reference" / "ur3_cloth_reference.npz")
-    parser.add_argument("--out", type=Path, default=REPOSITORY_ROOT / "runs" / "phase4")
+                        default=REPOSITORY_ROOT / "runs" / "burger" / "scene" / "reference" / "ur3_cloth_reference.npz")
+    parser.add_argument("--out", type=Path, default=REPOSITORY_ROOT / "runs" / "burger" / "scene")
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
     check = SceneCheck(WorkcellLayout.load(args.layout), PenConfig.load(args.pen), args.base_scene, args.reference,

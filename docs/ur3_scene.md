@@ -175,8 +175,8 @@ Other ids: geom `floor` 0, `table_top` 5, `right/pen` 90; cameras `cam_high` 0, 
 ## Measurements
 
 Measured on 2026-11-19 with MuJoCo 3.17.0 in both environments (`.venv` of this repository and of `ur3_cloth_sim`),
-EGL rendering on the RTX 5090. Raw output: `runs/phase4/` (`check_scene.json`, PNG renders) and
-`runs/phase4/reference/`.
+EGL rendering on the RTX 5090. Raw output: `runs/burger/scene/` (`check_scene.json`, PNG renders) and
+`runs/burger/scene/reference/`.
 
 ### Copied assets
 
@@ -206,9 +206,9 @@ models have the same 33 body names.
 ### `cam_high` at the teleoperation home
 
 640 × 360 × 3, fingers open, `workcell_scene()` against the reference image: mean absolute difference 0, maximum 0,
-fraction of differing pixels 0. Images: `runs/phase4/cam_high_home_workcell.png`,
-`runs/phase4/reference/cam_high_home_reference.png`; the arm scene with the pen: `runs/phase4/cam_high_home_arm_scene.png`,
-`runs/phase4/pen_closeup.png`.
+fraction of differing pixels 0. Images: `runs/burger/scene/cam_high_home_workcell.png`,
+`runs/burger/scene/reference/cam_high_home_reference.png`; the arm scene with the pen: `runs/burger/scene/cam_high_home_arm_scene.png`,
+`runs/burger/scene/pen_closeup.png`.
 
 ### Pen-tip site
 
@@ -248,5 +248,5 @@ MUJOCO_GL=egl .venv/bin/python scripts/check_scene.py
 ```
 
 The first command reads `ur3_cloth_sim` without writing to it (no bytecode; MuJoCo's log file goes to the working
-directory) and writes `runs/phase4/reference/`. The second writes `runs/phase4/check_scene.json` and the renders; it
+directory) and writes `runs/burger/scene/reference/`. The second writes `runs/burger/scene/check_scene.json` and the renders; it
 runs in about 1 s.

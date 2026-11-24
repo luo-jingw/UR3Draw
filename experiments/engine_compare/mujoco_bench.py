@@ -1,7 +1,7 @@
 """MuJoCo (CPU) bristle-tuft benchmark: runs scenario cases for one variant and writes one `EngineTrace` per case.
 
 Usage (project venv, PYTHONPATH = repository root):
-    python experiments/engine_compare/mujoco_bench.py --variant wet --cases full --out runs/phase3_engines/mujoco/wet
+    python experiments/engine_compare/mujoco_bench.py --variant wet --cases full --out runs/engines/comparison/mujoco/wet
 Cases run in a process pool of `--workers` processes; each trace records the wall time of its own step calls.
 """
 

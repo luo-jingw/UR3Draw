@@ -2,10 +2,10 @@
 
 Modes (newton venv: third_party/engines/newton/.venv, PYTHONPATH = repository root):
     python experiments/engine_compare/newton_bench.py traces --variant rods --cases reduced \
-        --out runs/engine_newton/traces/rods
+        --out runs/engines/newton/traces/rods
         one world per case, one `EngineTrace` per case (`TraceMeta.engine` = "newton");
     python experiments/engine_compare/newton_bench.py batch --variant rods --nworld 1 64 256 \
-        --out runs/engine_newton/batch
+        --out runs/engines/newton/batch
         one case (line, depth 10 mm, heading 0) in N identical worlds (`ModelBuilder.replicate`): steps/s per world
         and in total, GPU MiB, spread between the worlds.
 

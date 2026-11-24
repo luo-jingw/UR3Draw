@@ -18,12 +18,12 @@ ManiSkill generation of the SVG samples runs with one GPU environment: 2,906 s f
 
 ## Evidence
 
-- Two identical 8-environment runs (`runs/phase3/maniskill_attempt2_hold_check/`,
+- Two identical 8-environment runs (`runs/burger/regenerated/maniskill_attempt2_hold_check/`,
   `maniskill_attempt3_hold_check_rerun/`) stop at the same point with identical values: action (0.6472403, 0.1219870,
   0.0985687), tcp − root (0.6472294, 0.1219850, 0.0985671). The 109 completed episodes have identical row and ink
   counts in both runs.
 - (action − (tcp − root)) / (tcp − root) = 1.68e−5, 1.70e−5, 1.64e−5 on x, y, z: a uniform scaling of the position.
-- `school_bus` alone in one environment completes (`runs/phase3/maniskill_diag_school_bus/`).
+- `school_bus` alone in one environment completes (`runs/burger/regenerated/maniskill_diag_school_bus/`).
 - The collector's base check uses `np.isclose(|q_w|, 1, atol=1e-6)` with numpy's default rtol 1e-5, so a root
   quaternion with |q_w| up to about 1 + 1.1e−5 passes it. `DrawSVGParallelEnv._after_control_step` notes that
   re-applying fetched float32 root poses accumulates drift of the fixed base; a partial reset calls
@@ -69,7 +69,7 @@ reproduced.
 
 ## Evidence
 
-- `runs/phase3/libero_episode0_comparison.csv`, `category_comparison.csv`, `published_measures.csv`.
+- `runs/burger/regenerated/libero_episode0_comparison.csv`, `category_comparison.csv`, `published_measures.csv`.
 - All 1,110 published LIBERO episodes start with the pen tip at z = 0.120 m and xy in [0.565, 0.665] × [−0.050,
   0.050] m. Regenerated episodes start at the rest pose (0.6150, 0.0000, 0.1172).
 - BURGER `docs/PUBLISHED_DATASET_REVIEW.md`: the LIBERO reference run reproduces the published actions bit for bit,
@@ -107,7 +107,7 @@ would give.
 
 ## Evidence
 
-`runs/phase6/generate_summary.json` and `worker_*.json` (9 workers, GPU shared with the `ur3_cloth_sim` training at
+`runs/burger/generator/generate_summary.json` and `worker_*.json` (9 workers, GPU shared with the `ur3_cloth_sim` training at
 100 % load). The 2-worker value comes from a 3-SVG smoke run whose summary was not kept in the repository.
 
 ## Hypotheses
@@ -173,7 +173,7 @@ A systematic width bias below half a raster pixel at 4 px/mm.
 
 ## Evidence
 
-`runs/phase1_brush/` footprint tables at 20 px/mm.
+`runs/brush/runtime/` footprint tables at 20 px/mm.
 
 ## Hypotheses
 
@@ -210,7 +210,7 @@ Batch throughput estimates for brush episodes (plan Phase 5) are uncertain by a 
 
 ## Evidence
 
-`runs/phase1_brush/` episode timings: 6 alternating runs per tool, load average 11–12, GPU utilisation from other
+`runs/brush/runtime/` episode timings: 6 alternating runs per tool, load average 11–12, GPU utilisation from other
 users' jobs up to 100 %.
 
 ## Hypotheses
@@ -242,7 +242,7 @@ Stroke starts and ends, where the depth changes fastest, are the least accurate 
 
 ## Evidence
 
-`runs/phase1_brush/` synthetic line episodes: depth ramps 1→14 mm.
+`runs/brush/runtime/` synthetic line episodes: depth ramps 1→14 mm.
 
 ## Hypotheses
 
@@ -293,7 +293,7 @@ Failed characters have no glyph in that font, and batch generation (plan Phase 5
 
 ## Evidence
 
-`runs/phase2_glyphs/gb2312_level1/flags_<font>.txt`, `reports_<font>.jsonl`, `overlays/<font>_flagged.png`.
+`runs/brush/glyphs/gb2312_level1/flags_<font>.txt`, `reports_<font>.jsonl`, `overlays/<font>_flagged.png`.
 
 ## Hypotheses
 
@@ -329,7 +329,7 @@ Wrong stroke widths or medians in the brush targets for those glyphs.
 
 ## Evidence
 
-`runs/phase2_glyphs/gb2312_level1/summary.json` and the reports per font.
+`runs/brush/glyphs/gb2312_level1/summary.json` and the reports per font.
 
 ## Hypotheses
 
@@ -364,7 +364,7 @@ Glyphs registered from cursive fonts do not reliably separate the font's joined 
 
 ## Evidence
 
-`runs/phase2_glyphs/gb2312_level1/summary.json`, `overlays/zhi_mang_xing_*.png`.
+`runs/brush/glyphs/gb2312_level1/summary.json`, `overlays/zhi_mang_xing_*.png`.
 
 ## Hypotheses
 
@@ -446,9 +446,9 @@ measured so far gives a physical reference for the kinematic footprint.
 
 ## Evidence
 
-`docs/engine_comparison.md`; `runs/phase3_engines/analysis/footprint_maps.png` and the sensitivity tables;
-`runs/phase3_engines/footprint_fit.json`; `runs/engine_isaac/analysis/`, `runs/engine_newton/analysis/` and
-`runs/engine_newton/grid_analysis/`; `runs/engine_isaac_newton/analysis/` (combined tables,
+`docs/engine_comparison.md`; `runs/engines/comparison/analysis/footprint_maps.png` and the sensitivity tables;
+`runs/engines/comparison/footprint_fit.json`; `runs/engines/isaac/analysis/`, `runs/engines/newton/analysis/` and
+`runs/engines/newton/grid_analysis/`; `runs/engines/isaac_newton/analysis/` (combined tables,
 `press_direction.txt`, `resolution_diff.txt`).
 
 ## Hypotheses
@@ -486,7 +486,7 @@ Neither engine can replace MuJoCo for the brush scene in its current form.
 
 ## Evidence
 
-`docs/engine_comparison.md`, `runs/phase3_engines/genesis/`, `runs/phase3_engines/pybullet/`.
+`docs/engine_comparison.md`, `runs/engines/comparison/genesis/`, `runs/engines/comparison/pybullet/`.
 
 ## Hypotheses
 
@@ -526,7 +526,7 @@ Small characters lose the most fidelity to tracking.
 
 ## Evidence
 
-`runs/phase4_planning/robot/`, `docs/ur3_brush.md` → Brush planning.
+`runs/brush/planning/robot/`, `docs/ur3_brush.md` → Brush planning.
 
 ## Hypotheses
 
@@ -574,8 +574,8 @@ Recall caps glyph overlap at about 0.85 even with perfect tracking.
 
 ## Evidence
 
-`runs/phase4_planning/replay/`; `runs/technique_metrics/`; `runs/technique_ends/`;
-`runs/technique_eval/phase2/grid15/`, `images_15cm/`; `runs/technique_eval/phase5/tables.md`, `sheets/`.
+`runs/brush/planning/replay/`; `runs/brush/technique_metrics/`; `runs/brush/technique_ends/`;
+`runs/brush/technique_eval/phase2/grid15/`, `images_15cm/`; `runs/brush/technique_eval/phase5/tables.md`, `sheets/`.
 
 ## Hypotheses
 
@@ -609,7 +609,7 @@ Strokes that run along the tip-set direction come out too wide.
 
 ## Evidence
 
-`runs/phase4_planning/robot/`, band rows in `docs/ur3_brush.md`.
+`runs/brush/planning/robot/`, band rows in `docs/ur3_brush.md`.
 
 ## Hypotheses
 
@@ -640,7 +640,7 @@ Clipped strokes come out narrower than the font.
 
 ## Evidence
 
-`docs/glyph_batch.md` quality table; `runs/phase5_batch/` job logs.
+`docs/glyph_batch.md` quality table; `runs/brush/batch/` job logs.
 
 ## Hypotheses
 
@@ -671,7 +671,7 @@ The quality floor is set by characters with many short strokes.
 
 ## Evidence
 
-`runs/phase5_batch/contact_sheet.png`, `contact_sheet.json`, `docs/glyph_batch.md`.
+`runs/brush/batch/contact_sheet.png`, `contact_sheet.json`, `docs/glyph_batch.md`.
 
 ## Hypotheses
 
@@ -705,7 +705,7 @@ FEM traces from these engines cannot be replayed exactly, so a batch of FEM brus
 
 ## Evidence
 
-`runs/engine_isaac/traces/`, `runs/engine_newton/batch/batch_vbd_fem.json`.
+`runs/engines/isaac/traces/`, `runs/engines/newton/batch/batch_vbd_fem.json`.
 
 ## Hypotheses
 
@@ -746,8 +746,8 @@ The tips that 出锋 and 回锋 shape are the least faithful part of a brush str
 
 ## Evidence
 
-`runs/technique_metrics/phase4_robot.log`, `phase5_batch.log`, `phase4_robot_r02.log`, `phase4_robot_r08.log`;
-`runs/technique_eval/phase2/arm6/arm_main_four.md`; `runs/technique_eval/phase5/tables.md`.
+`runs/brush/technique_metrics/phase4_robot.log`, `phase5_batch.log`, `phase4_robot_r02.log`, `phase4_robot_r08.log`;
+`runs/brush/technique_eval/phase2/arm6/arm_main_four.md`; `runs/brush/technique_eval/phase5/tables.md`.
 
 ## Hypotheses
 
@@ -785,8 +785,8 @@ Stroke heads come out blotted, most in the broadest font.
 
 ## Evidence
 
-`runs/technique_metrics/phase4_replay_w0.log`, `phase5_batch.log`;
-`runs/technique_eval/phase2/images_15cm/zoom/中_15cm_0_head_0.09.png`.
+`runs/brush/technique_metrics/phase4_replay_w0.log`, `phase5_batch.log`;
+`runs/brush/technique_eval/phase2/images_15cm/zoom/中_15cm_0_head_0.09.png`.
 
 ## Hypotheses
 
@@ -823,7 +823,7 @@ from the calligraphic convention for the stroke type.
 
 ## Evidence
 
-`runs/technique_ends/report.txt`, `overlays/`; the scratch per-type check with cnchar.
+`runs/brush/technique_ends/report.txt`, `overlays/`; the scratch per-type check with cnchar.
 
 ## Hypotheses
 
@@ -856,7 +856,7 @@ Extension to the outline repairs the first case; curled and outside ends stay un
 
 ## Evidence
 
-`runs/technique_ends/overlays/<font>_{longest,folds_back,outside}.png`, `report.txt`.
+`runs/brush/technique_ends/overlays/<font>_{longest,folds_back,outside}.png`, `report.txt`.
 
 ## Hypotheses
 
@@ -893,7 +893,7 @@ flagged characters.
 
 ## Evidence
 
-`runs/stroke_types/tables.txt`, `order_flags.txt`, `overlays/`; `docs/glyph_sources.md`.
+`runs/brush/stroke_types/tables.txt`, `order_flags.txt`, `overlays/`; `docs/glyph_sources.md`.
 
 ## Hypotheses
 
@@ -930,7 +930,7 @@ tips.
 
 ## Evidence
 
-`runs/technique_eval/phase2/arm6/arm_main_four.md`, `arm6/end_metrics.json`; `runs/technique_eval/phase5/tables.md`.
+`runs/brush/technique_eval/phase2/arm6/arm_main_four.md`, `arm6/end_metrics.json`; `runs/brush/technique_eval/phase5/tables.md`.
 
 ## Hypotheses
 
@@ -967,7 +967,7 @@ bristles fold under reversal are out of reach of the current model.
 
 ## Evidence
 
-`runs/technique_eval/phase2/grid15/grid_main_four.md`, `arm6/arm_main_four.md`.
+`runs/brush/technique_eval/phase2/grid15/grid_main_four.md`, `arm6/arm_main_four.md`.
 
 ## Hypotheses
 
@@ -1057,7 +1057,7 @@ when they return beside the contact.
 
 ## Evidence
 
-`runs/brush_model_eval/phase5/probe/` (`measurements.csv`, `summary.md`); `docs/ur3_brush.md` → Footprint model and
+`runs/brush/model_eval/phase5/probe/` (`measurements.csv`, `summary.md`); `docs/ur3_brush.md` → Footprint model and
 → Measurements → Revised and calibrated dragged model.
 
 ## Hypotheses
@@ -1095,7 +1095,7 @@ dots are not represented.
 
 ## Evidence
 
-`runs/brush_model_eval/phase2/` (`records.csv.gz`, `glyphs.json`, `overlays/`); `docs/stroke_shapes.md`.
+`runs/brush/model_eval/phase2/` (`records.csv.gz`, `glyphs.json`, `overlays/`); `docs/stroke_shapes.md`.
 
 ## Hypotheses
 
@@ -1130,7 +1130,7 @@ simulated deflection is 15–16° off (p95 52–55°); the issue remains for the
 
 ## Evidence
 
-`runs/brush_model_eval/phase3/bristle_check.txt`, `tables.md`.
+`runs/brush/model_eval/phase3/bristle_check.txt`, `tables.md`.
 
 ## Hypotheses
 
@@ -1169,7 +1169,7 @@ kinematic; with `ends` the head disc is 0.857 against 0.830.
 
 ## Evidence
 
-`runs/brush_model_eval/phase3/tables.md`, `images/`, `contact/`; `runs/brush_model_eval/phase5/tables_compare_15.md`,
+`runs/brush/model_eval/phase3/tables.md`, `images/`, `contact/`; `runs/brush/model_eval/phase5/tables_compare_15.md`,
 `tables_compare_7.md`, `tables_arm.md`, `images/`; `docs/ur3_brush.md` → Measurements.
 
 ## Hypotheses
@@ -1207,8 +1207,8 @@ With the contact path and the calibrated model (50 characters × 4 sources, idea
 
 ## Evidence
 
-`runs/brush_model_eval/phase4/` (`tables_15.md`, `shapes/diff_*.md`, `overlays/ends_15/`);
-`runs/brush_model_eval/phase5/` (`tables_compare_15.md`, `probe/summary.md`, `probe/arc_compare.png`,
+`runs/brush/model_eval/phase4/` (`tables_15.md`, `shapes/diff_*.md`, `overlays/ends_15/`);
+`runs/brush/model_eval/phase5/` (`tables_compare_15.md`, `probe/summary.md`, `probe/arc_compare.png`,
 `tiphold_probe.txt`);
 `docs/ur3_brush.md` → Measurements.
 
@@ -1216,7 +1216,7 @@ With the contact path and the calibrated model (50 characters × 4 sources, idea
 
 - A tip held on the paper and towed by the contact (a second pursuit stage), instead of pointing along u from the
   contact, does not sweep round a planted contact. A scratch subclass
-  (`runs/brush_model_eval/phase5/scripts/tiphold_probe.py`) cuts the probe's 90° arc shoulder from 0.59 to 0.01 W,
+  (`runs/brush/model_eval/phase5/scripts/tiphold_probe.py`) cuts the probe's 90° arc shoulder from 0.59 to 0.01 W,
   the outer-side ink from 30.5 to 3.3 mm² and the bend disc from 1.39 to 1.28 W (Phase 5 candidate settings).
 - The tangent follows median noise.
 
@@ -1259,8 +1259,8 @@ sideways unless the handle path compensates for the rotated contact.
 
 ## Evidence
 
-`runs/brush_model_eval/phase5/probe/` (twist rows of `summary.md`, `twist_compare.png`);
-`runs/brush_model_eval/phase6/twist/` (`tables.md`, `images/`); `docs/ur3_brush.md` → Footprint model and → Handle
+`runs/brush/model_eval/phase5/probe/` (twist rows of `summary.md`, `twist_compare.png`);
+`runs/brush/model_eval/phase6/twist/` (`tables.md`, `images/`); `docs/ur3_brush.md` → Footprint model and → Handle
 twist from the plan to the ink; `docs/brush_reference_evidence.md` → Trail direction.
 
 ## Hypotheses
@@ -1294,7 +1294,7 @@ Long held presses deeper than about 10 mm put the tip farther from the handle th
 
 ## Evidence
 
-`docs/ur3_brush.md` → Footprint model (parameter table, `k_tip`); `runs/brush_model_eval/phase5/probe/summary.md`.
+`docs/ur3_brush.md` → Footprint model (parameter table, `k_tip`); `runs/brush/model_eval/phase5/probe/summary.md`.
 
 ## Hypotheses
 
@@ -1645,7 +1645,7 @@ The goal's ceiling and the force bands are set from slightly low layer darkness;
 The gap comes from the probe's geometry: its hatch lines lie on raster pixel boundaries and cover 4 pixel rows, its
 single lines lie 0.3 px off them and cover 5. An 8 N single line moved onto the grid gives 0.1980 mm with the default
 HB (hatch value 0.1979) and 0.4118 mm with the reference HB (hatch 0.4115); the gap grows with saturation, 3–6 % with
-the default set and 15–20 % with the reference set (`runs/realism/grades/`, Phase 5 of the realism plan).
+the default set and 15–20 % with the reference set (`runs/realism/round1/grades/`, Phase 5 of the realism plan).
 
 ## Next Experiment
 
@@ -1707,7 +1707,7 @@ Per-stroke technique (the 笔法 an agent would choose) cannot be judged from id
 
 ## Evidence
 
-`docs/ur3_brush.md` → Adjustments, diagnostics and refinement rounds; `runs/brush_refine/`.
+`docs/ur3_brush.md` → Adjustments, diagnostics and refinement rounds; `runs/brush/refine/`.
 
 ## Hypotheses
 
@@ -1747,7 +1747,7 @@ Gains found under replay carry over only in part (+0.023 to +0.027 IoU on the ar
 
 ## Evidence
 
-`runs/brush_refine/phase7/tables.md`; `data/generated/ur3/brush_refine/`.
+`runs/brush/refine/phase7/tables.md`; `data/generated/ur3/brush_refine/`.
 
 ## Hypotheses
 
@@ -1829,7 +1829,7 @@ These stay assumptions in the models of Phases 3–5; their values set darkness,
 
 ## Evidence
 
-`runs/realism/refs/pencil.md`, `runs/realism/refs/d435i.md`.
+`runs/realism/round1/refs/pencil.md`, `runs/realism/round1/refs/d435i.md`.
 
 ## Hypotheses
 
@@ -1864,7 +1864,7 @@ commands and the camera-fed loop. The servo shape (wrist lag) is not matched.
 
 ## Evidence
 
-`runs/realism/arm/` (`delay_table.md`, `sim_response.txt`, `real_response.jsonl`).
+`runs/realism/round1/arm/` (`delay_table.md`, `sim_response.txt`, `real_response.jsonl`).
 
 ## Hypotheses
 
@@ -1903,7 +1903,7 @@ open.
 
 ## Evidence
 
-`runs/realism/grades/` (`jis_default.json`, `jis_fit.json`, `sweep_*.json`, `replays/`).
+`runs/realism/round1/grades/` (`jis_default.json`, `jis_fit.json`, `sweep_*.json`, `replays/`).
 
 ## Hypotheses
 
@@ -1944,7 +1944,7 @@ the hook-tip rule costs 心's 卧钩.
 
 ## Evidence
 
-`runs/realism/brush_rounds/`, `runs/next/brush/` (`tables_rounds.md`).
+`runs/realism/round1/brush_rounds/`, `runs/realism/round2/brush/` (`tables_rounds.md`).
 
 ## Hypotheses
 

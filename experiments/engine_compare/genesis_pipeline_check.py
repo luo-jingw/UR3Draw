@@ -1,7 +1,7 @@
 """Whole-pipeline fit of Genesis: load the UR3 + AG-105 MJCF, render one camera image headless, try a texture change.
 
 Usage (Genesis venv, PYTHONPATH = repository root, PYOPENGL_PLATFORM=egl):
-    python experiments/engine_compare/genesis_pipeline_check.py --backend gpu --out runs/phase3_engines/genesis/pipeline
+    python experiments/engine_compare/genesis_pipeline_check.py --backend gpu --out runs/engines/comparison/genesis/pipeline
 Writes `pipeline.json` with every step's outcome (error text where a step fails) and the rendered images.
 """
 

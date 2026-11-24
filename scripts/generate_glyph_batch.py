@@ -36,9 +36,9 @@ thread.
 Usage (repository root):
   MUJOCO_GL=egl .venv/bin/python scripts/generate_glyph_batch.py run --charset gb2312_level1 --sample 300 --seed 0 \
       --fonts makemeahanzi,ma_shan_zheng,lxgw_wenkai,noto_serif_sc --size 0.15 --chunk 25 --workers 8 \
-      --cache-dir data/generated/ur3/phase5_glyph_cache --run phase5_batch --obs-dir runs/phase5_batch/main
+      --cache-dir data/generated/ur3/phase5_glyph_cache --run phase5_batch --obs-dir runs/brush/batch/main
   .venv/bin/python scripts/generate_glyph_batch.py plan --charset makemeahanzi --size 0.15 --workers 12 \
-      --out runs/phase5_batch/plan
+      --out runs/brush/batch/plan
 """
 
 import argparse
