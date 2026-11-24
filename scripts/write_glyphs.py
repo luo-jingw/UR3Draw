@@ -41,6 +41,14 @@ dragged-contact); `summary.json` records it as the `generation` attribute does (
 `--command-delay` (control steps, default 0) delays every joint command of the arm (`UR3DrawingEnv`): the command of
 step t becomes the servo setpoint at step t + d; the canonical file's `backend_config` records it.
 
+`--lean-deg B --lean-azimuth-deg A` (default 0, 0) lean the handle by B degrees from vertical, its top towards the
+painter-xy azimuth A (degrees from +x towards +y), on every row of every episode on the arm (`ConstantLeanRunner`;
+`ToolOrientation`, `ur3_draw/kinematics/tool_orientation.py`); a lean above 0 makes the episodes leaned
+(`EpisodeRunner`: the ink reads the simulated lean, the episode records `arrays/lean_planned`,
+`lean_azimuth_planned`, `lean`, `lean_azimuth`, and `rows.npz` the executed `lean` and `lean_azimuth`). The
+ideal-tracking replay keeps the handle vertical, so a lean is refused with `--replay-only`, and the replay measures
+of a leaned run are those of the vertical handle.
+
 `--contact-path` (dragged brush only) plans the handle rows so that the dragged contact follows the samples
 (`ContactPathPlanner`, `ur3_draw/brush_planning/contact_path.py`), with corner arcs above `--arc-threshold-deg`
 (default `ContactPathSettings.default()`); the `motion` attribute records it as `contact_path`.
@@ -73,7 +81,9 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 import numpy as np
+from burger.data.canonical import Episode
 
+from burger_repro.target_sequence import TargetSequence
 from draw_metrics.brush_episode_measures import DepthSummary, WidthSummary
 from draw_metrics.glyph_overlap import GlyphOverlap
 from glyph_sources.registered_font import RegistrationError
@@ -90,7 +100,7 @@ from ur3_draw.config.brush_config import BrushConfig
 from ur3_draw.runtime.brush_ink import BrushInk
 from ur3_draw.runtime.canonical_output import UR3CanonicalOutput
 from ur3_draw.runtime.drawing_rig import BRUSH, DrawingRig, Workcell
-from ur3_draw.runtime.episode_runner import EpisodeMetrics
+from ur3_draw.runtime.episode_runner import EpisodeMetrics, EpisodeRunner
 from ur3_draw.runtime.gpu_sampler import GpuSampler
 
 ARM_LAG_SPACING: float = 0.001  # m per row through bends (docs/ur3_brush.md → Arm lag at landings and bends)
@@ -126,6 +136,23 @@ class EpisodeLog:
     run_s: float
     measure_s: float
     write_s: float
+
+
+class ConstantLeanRunner(EpisodeRunner):
+    """The rig's episode runner with one tool lean on every row (`--lean-deg`, `--lean-azimuth-deg`): the glyph
+    episodes pass the plan's yaw offsets only, and this runner adds the lean (rad) and its azimuth (rad) of the run."""
+
+    def __init__(self, rig: DrawingRig, cell: Workcell, lean: float, lean_azimuth: float) -> None:
+        super().__init__(rig.env, rig.ik, rig.monitor, cell.canvas, cell.frame, rig.ink)
+        self.lean = lean
+        self.lean_azimuth = lean_azimuth
+
+    def run(self, sequence: TargetSequence, index: int, yaw_offset: np.ndarray, lean: np.ndarray | None = None,
+            lean_azimuth: np.ndarray | None = None) -> tuple[Episode, EpisodeMetrics]:
+        if lean is not None or lean_azimuth is not None:
+            raise ValueError("the constant-lean runner takes no per-row leans")
+        rows = len(sequence.targets)
+        return super().run(sequence, index, yaw_offset, np.full(rows, self.lean), np.full(rows, self.lean_azimuth))
 
 
 class SampleTable:
@@ -225,6 +252,10 @@ def main() -> None:
                         help=f"m per row in xy within the window of a bend; default {ARM_LAG_SPACING}")
     parser.add_argument("--command-delay", type=int, default=0,
                         help="control steps from a joint command to its servo setpoint on the arm")
+    parser.add_argument("--lean-deg", type=float, default=0.0,
+                        help="handle lean from vertical on every row on the arm, deg in [0, 90)")
+    parser.add_argument("--lean-azimuth-deg", type=float, default=0.0,
+                        help="painter-xy direction of the handle top's lean, deg from +x towards +y")
     parser.add_argument("--replay-only", action="store_true")
     parser.add_argument("--run", help="output run directory (not with --replay-only)")
     parser.add_argument("--name", help="canonical file name (not with --replay-only)")
@@ -232,6 +263,10 @@ def main() -> None:
     args = parser.parse_args()
     if not args.replay_only and (args.run is None or args.name is None or os.environ.get("MUJOCO_GL") != "egl"):
         raise SystemExit("episodes need --run, --name and MUJOCO_GL=egl")
+    if not 0.0 <= args.lean_deg < 90.0:
+        raise SystemExit(f"--lean-deg {args.lean_deg}, expected [0, 90)")
+    if args.replay_only and args.lean_deg != 0.0:
+        raise SystemExit("--lean-deg needs the arm: the ideal-tracking replay keeps the handle vertical")
     obs_dir = args.obs_dir.resolve()
     obs_dir.mkdir(parents=True, exist_ok=True)
     fonts = [f for f in args.fonts.split(",") if f]
@@ -268,6 +303,9 @@ def main() -> None:
             raise SystemExit(f"GPU: {total - used} MiB free, {MIN_FREE_MIB} + {PROCESS_MIB} MiB needed")
         backend = cell.backend_config(CAM_HIGH_SIZE, WRIST_SIZE, args.command_delay)
         rig = DrawingRig.build(cell, 1, backend, "brush")
+        if args.lean_deg != 0.0:
+            rig.runner = ConstantLeanRunner(rig, cell, float(np.radians(args.lean_deg)),
+                                            float(np.radians(args.lean_azimuth_deg)))
         replay_ink = rig.ink
         run_dir = OUTPUT_ROOT / args.run
         run_dir.mkdir(parents=True, exist_ok=True)
@@ -294,9 +332,12 @@ def main() -> None:
             t1 = time.perf_counter()
             result = factory.make(job, glyph)
             if result.episode is not None:
+                arrays = result.episode.arrays
+                lean_columns = (dict(lean=arrays["lean"], lean_azimuth=arrays["lean_azimuth"]) if "lean" in arrays
+                                else {})
                 row_table.add(episode=np.full(len(result.plan.depth), job.index), planned=result.plan.depth,
-                              actual=result.episode.arrays["press_depth"], stroke=result.plan.stroke_index,
-                              yaw_planned=result.episode.arrays["yaw_planned"], yaw=result.episode.arrays["yaw"])
+                              actual=arrays["press_depth"], stroke=result.plan.stroke_index,
+                              yaw_planned=arrays["yaw_planned"], yaw=arrays["yaw"], **lean_columns)
             columns = result.samples.columns()
             sample_table.add(episode=np.full(len(result.samples.stroke), job.index), **columns)
             ends = stroke_ends(analyzer, glyph, result.placement)

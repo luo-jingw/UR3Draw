@@ -3,8 +3,11 @@ protocol.
 
 A footprint model turns a sequence of (handle xy, press depth) updates into ink-contact outlines. World xy in metres;
 the press depth d is the paper-top height minus the tip-site z, and the brush is pressed when d > 0. The handle xy is
-the tip site's xy, i.e. the brush axis where it meets the paper plane (the handle is held vertical). `set_yaw` gives
-the handle's rotation about its own (vertical) axis, the world-z yaw in radians; a model may ignore it.
+the tip site's xy. `set_yaw` gives the handle's rotation about its own axis, the world-z yaw in radians (for a leaned
+handle the twist of `ToolOrientation`, `ur3_draw/kinematics/tool_orientation.py`); `set_lean` gives the lean of the
+handle axis from vertical and the lean's azimuth (the direction towards which the handle's top leans, world xy). For a
+vertical handle the tip site's xy is where the brush axis meets the paper plane. A model may ignore the yaw and the
+lean.
 
 Implementations: `BrushFootprintModel` (`footprint_model.py`, kinematic) and `DraggedFootprintModel`
 (`dragged_footprint.py`). `build_footprint_model` (`footprint_factory.py`) selects one from a `BrushConfig`.
@@ -23,7 +26,7 @@ class BrushFootprint:
     tip_xy: np.ndarray  # (2,) world m, bristle tip
     bristle_dir: np.ndarray  # (2,) unit, world, from the belly centre towards the bristle tip
     polygon_xy: np.ndarray  # (K, 2) convex outline, world m, counter-clockwise
-    handle_xy: np.ndarray  # (2,) world m, handle axis (equal to centre_xy for the kinematic model)
+    handle_xy: np.ndarray  # (2,) world m, handle axis at the paper plane (equal to centre_xy for the kinematic model)
 
 
 class FootprintModel(Protocol):
@@ -45,4 +48,10 @@ class FootprintModel(Protocol):
         """Sets the handle yaw about world z (rad, absolute) before the next `advance`; the first call after `reset`
         sets the reference yaw, later calls rotate the bristle state by the change (models that ignore the yaw: a
         no-op)."""
+        ...
+
+    def set_lean(self, lean: float, lean_azimuth: float) -> None:
+        """Sets the handle's lean before the next `advance`: `lean` (rad, [0, pi / 2)) of the axis from vertical,
+        `lean_azimuth` (rad) the world-xy direction towards which the handle's top leans, from +x towards +y; lean 0
+        is the vertical handle (models that ignore the lean: a no-op)."""
         ...

@@ -1,17 +1,24 @@
 """One UR3 drawing episode from a pen-tip target sequence in BURGER's painter frame, run at once or in segments.
 
-`SegmentRunner(env, ik, monitor, canvas, frame, ink, capacity)` runs an episode in segments: `run(targets, yaw_offset)`
-executes the next segment's targets (BURGER painter frame, (n, 3)) and yaw offsets ((n,) rad) on the state the previous
-segment left, so a caller can look at the scene between segments (and add rows of its own, e.g. moves that clear a
-camera's view); `rows()` is the number of rows run so far; `finish(source, index)` takes the observation after the last
-step and returns the episode of all rows and its metrics. The observation rows are kept in buffers of `capacity` rows
-that double when full. Running the rows in one segment or split into several gives the same episode, row for row.
-`EpisodeRunner.run(sequence, index, yaw_offset)` is one segment of all T targets (capacity T).
+`SegmentRunner(env, ik, monitor, canvas, frame, ink, capacity)` runs an episode in segments:
+`run(targets, yaw_offset, lean, lean_azimuth)` executes the next segment's targets (BURGER painter frame, (n, 3)), yaw
+offsets ((n,) rad) and tool leans and lean azimuths ((n,) rad each, zeros when None) on the state the previous segment
+left, so a caller can look at the scene between segments (and add rows of its own, e.g. moves that clear a camera's
+view); `rows()` is the number of rows run so far; `finish(source, index)` takes the observation after the last step
+and returns the episode of all rows and its metrics. The observation rows are kept in buffers of `capacity` rows that
+double when full. Running the rows in one segment or split into several gives the same episode, row for row.
+`EpisodeRunner.run(sequence, index, yaw_offset, lean, lean_azimuth)` is one segment of all T targets (capacity T).
 
-Flow over the T rows of all segments (T yaw offsets):
+The episode is leaned from the first segment that has a row with a non-zero lean on: from its first row the
+environment gives the ink the tool's simulated lean (`UR3DrawingEnv.step(q, leaned=True)`), and `finish` adds the lean
+arrays. An episode without a commanded lean is run, and recorded, as before leans existed.
+
+Flow over the T rows of all segments (T yaw offsets, T leans and lean azimuths):
 1. `CanvasMap.to_ur3` -> UR3 painter frame (`arrays/waypoints_painter`) -> `PainterFrame.to_world`
-   (`arrays/targets_world`). Orientation target of step t: `PenIK.pen_down_quat(pen_yaw + yaw_offset[t])`, the tool
-   vertical and turned about its own axis by the offset from `CanvasConfig.pen_yaw`.
+   (`arrays/targets_world`). Orientation target of step t: `ToolOrientation(pen_yaw + yaw_offset[t], lean[t],
+   lean_azimuth[t]).quat()` (`ur3_draw/kinematics/tool_orientation.py`), the tool turned about its own axis by the
+   offset from `CanvasConfig.pen_yaw` and its top leaned by lean[t] towards the painter-xy azimuth lean_azimuth[t];
+   with lean 0 it is `PenIK.pen_down_quat(pen_yaw + yaw_offset[t])`, the vertical tool.
 2. `PenIK.solve_from_seeds(targets_world[0])` at the orientation of step 0; `UR3DrawingEnv.reset` at its q.
    The IK warm start, owned here, begins at that solution.
 3. For t = 0 ... T-1, BURGER's LIBERO order: `observe()` is row t (the state before step t); `PenIK.solve(targets_world[t],
@@ -25,6 +32,9 @@ Flow over the T rows of all segments (T yaw offsets):
    pencil: on a raster pixel holding graphite), and `InkModel.record`, whose non-None fields become the episode
    arrays `ink_dots_xyz`, `press_depth`, `bristle_dir`, `footprint_radius`, `paper_mask`, `yaw` (brush: the tool yaw
    after each step, as given to the ink) and `paper_tone` (pencil: the final darkness raster).
+6. Leaned episodes only: `lean_planned`, `lean_azimuth_planned` (T,) rad, the commanded rows; `lean`, `lean_azimuth`
+   (T,) rad, the lean given to the ink after each step: the tool's simulated lean and azimuth
+   (`UR3DrawingEnv.tool_orientation`) from the first leaned segment on, 0 on the rows of earlier segments.
 
 Tracking errors are Euclidean pen-tip distances in metres; the pen-down mean is over the pen-down targets (0 when there
 are none, as in BURGER). `ik_nonconverged` counts warm-started solves that do not converge.
@@ -41,6 +51,7 @@ from ur3_draw.config.canvas_config import CanvasConfig
 from ur3_draw.kinematics.painter_frame import PainterFrame
 from ur3_draw.kinematics.pen_ik import PenIK
 from ur3_draw.kinematics.rig_limits import LimitMonitor, LimitReport
+from ur3_draw.kinematics.tool_orientation import ToolOrientation
 from ur3_draw.runtime.drawing_env import JOINT_STATE_DIM, StepObservation, UR3DrawingEnv
 from ur3_draw.runtime.ink_model import InkModel, InkRecord
 
@@ -80,12 +91,19 @@ class SegmentRunner:
         self._tip_after: list[np.ndarray] = []
         self._nonconverged = 0
         self._contact_steps = 0
+        self._leaned = False
+        self._lean: list[np.ndarray] = []
+        self._lean_azimuth: list[np.ndarray] = []
+        self._given_lean: list[float] = []  # tool lean given to the ink after each step
+        self._given_azimuth: list[float] = []
 
     def rows(self) -> int:
         return len(self._q_cmd)
 
-    def run(self, targets: np.ndarray, yaw_offset: np.ndarray) -> None:
-        """Runs the next segment: `targets` (n, 3) in BURGER's painter frame, `yaw_offset` (n,) rad."""
+    def run(self, targets: np.ndarray, yaw_offset: np.ndarray, lean: np.ndarray | None = None,
+            lean_azimuth: np.ndarray | None = None) -> None:
+        """Runs the next segment: `targets` (n, 3) in BURGER's painter frame, `yaw_offset` (n,) rad, `lean` (n,) rad
+        from vertical in [0, pi / 2) and `lean_azimuth` (n,) rad (`ToolOrientation`), zeros when None."""
         env = self._env
         burger = np.asarray(targets, dtype=float)
         painter = self._canvas.canvas_map.to_ur3(burger)
@@ -93,7 +111,12 @@ class SegmentRunner:
         offsets = np.asarray(yaw_offset, dtype=float)
         if offsets.shape != (len(world),):
             raise ValueError(f"yaw offsets of shape {offsets.shape}, expected ({len(world)},)")
-        quats = [PenIK.pen_down_quat(self._canvas.pen_yaw + float(offset)) for offset in offsets]
+        leans = self._row_angles(lean, len(world), "lean")
+        azimuths = self._row_angles(lean_azimuth, len(world), "lean azimuth")
+        orientations = [ToolOrientation(self._canvas.pen_yaw + float(offset), float(b), float(a))
+                        for offset, b, a in zip(offsets, leans, azimuths)]
+        quats = [orientation.quat() for orientation in orientations]
+        self._leaned = self._leaned or bool(np.any(leans > 0.0))
         if self._record is None:
             first = self._ik.solve_from_seeds(world[0], quats[0])
             env.reset(first.q)
@@ -110,11 +133,26 @@ class SegmentRunner:
             self._nonconverged += int(not result.converged)
             self._q_cmd.append(result.q)
             self._actions.append(env.command(result.q))
-            env.step(result.q)
+            env.step(result.q, self._leaned)
             self._contact_steps += int(env.arm_contacts() > 0)
+            given = env.tool_orientation() if self._leaned else ToolOrientation(0.0, 0.0, 0.0)
+            self._given_lean.append(given.lean)
+            self._given_azimuth.append(given.lean_azimuth)
         self._burger.append(burger)
         self._painter.append(painter)
         self._world.append(world)
+        self._lean.append(leans)
+        self._lean_azimuth.append(azimuths)
+
+    @staticmethod
+    def _row_angles(angles: np.ndarray | None, n: int, name: str) -> np.ndarray:
+        """(n,) float rad, zeros when None; `ToolOrientation` checks the values."""
+        if angles is None:
+            return np.zeros(n)
+        values = np.asarray(angles, dtype=float)
+        if values.shape != (n,):
+            raise ValueError(f"{name} of shape {values.shape}, expected ({n},)")
+        return values
 
     def finish(self, source: TargetSource, index: int) -> tuple[Episode, EpisodeMetrics]:
         """The episode of all rows run and its metrics; the last observation gives the error of the last step."""
@@ -144,6 +182,10 @@ class SegmentRunner:
         obs = self._record.obs(self._frame)
         arrays = dict(targets_world=world, waypoints_painter=painter, burger_targets_painter=burger,
                       **EpisodeRunner._ink_arrays(self._ink.record()))
+        if self._leaned:
+            arrays.update(lean_planned=np.concatenate(self._lean),
+                          lean_azimuth_planned=np.concatenate(self._lean_azimuth),
+                          lean=np.array(self._given_lean), lean_azimuth=np.array(self._given_azimuth))
         return Episode(obs=obs, actions=np.array(self._actions), meta=meta, arrays=arrays), metrics
 
 
@@ -157,10 +199,13 @@ class EpisodeRunner:
         self._frame = frame
         self._ink = ink
 
-    def run(self, sequence: TargetSequence, index: int, yaw_offset: np.ndarray) -> tuple[Episode, EpisodeMetrics]:
-        """`yaw_offset` (T,) rad: the tool yaw of each step relative to `CanvasConfig.pen_yaw`."""
+    def run(self, sequence: TargetSequence, index: int, yaw_offset: np.ndarray, lean: np.ndarray | None = None,
+            lean_azimuth: np.ndarray | None = None) -> tuple[Episode, EpisodeMetrics]:
+        """`yaw_offset` (T,) rad: the tool yaw of each step relative to `CanvasConfig.pen_yaw`; `lean` and
+        `lean_azimuth` (T,) rad: the tool's lean from vertical and its azimuth per step (`ToolOrientation`), zeros
+        when None."""
         runner = self.segments(len(sequence.targets))
-        runner.run(sequence.targets, yaw_offset)
+        runner.run(sequence.targets, yaw_offset, lean, lean_azimuth)
         return runner.finish(sequence.source, index)
 
     def segments(self, capacity: int) -> SegmentRunner:

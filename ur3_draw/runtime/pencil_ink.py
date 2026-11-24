@@ -3,7 +3,7 @@ shown in the paper texture.
 
 Press depth d = paper-top height - tip-site z (world m); the pencil is pressed when d > 0. The holder turns the depth
 into the normal force F = `PencilConfig.force(d)` = `holder_stiffness` * clip(d, 0, `max_depth`). Each `update` with
-the post-step tip (the yaw is not used: the pencil is round and vertical):
+the post-step tip (the yaw and the lean are not used: the pencil is round and vertical):
 1. Sub-steps from the previous step's tip to this one, as `BrushInk` (`INK_SUBSTEPS`; the first update after `reset`
    has one): the tip xy is interpolated linearly; the depth is interpolated while the pencil is pressed at both ends,
    otherwise the sub-steps before the last have depth 0 and the last has this step's depth (touch-down and lift happen
@@ -139,8 +139,9 @@ class PencilInk:
         self._depth.clear()
         return InkChange(kinematics=True, texture_id=self._texture_id)
 
-    def update(self, tip_world: np.ndarray, tip_yaw: float) -> InkChange:
-        """Deposits along the path from the previous tip to `tip_world` (3,) m; `tip_yaw` is not used."""
+    def update(self, tip_world: np.ndarray, tip_yaw: float, tip_lean: float = 0.0,
+               tip_lean_azimuth: float = 0.0) -> InkChange:
+        """Deposits along the path from the previous tip to `tip_world` (3,) m; the yaw and lean are not used."""
         xy = np.array(tip_world[:2], dtype=float)
         depth = self._paper_top - float(tip_world[2])
         slide = 0.0 if self._last_xy is None else float(np.linalg.norm(xy - self._last_xy)) / INK_SUBSTEPS

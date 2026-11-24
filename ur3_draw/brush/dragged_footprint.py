@@ -2,50 +2,66 @@
 depth-dependent lag, holds where it is when the handle moves into the bristles or stays still, grows while the handle
 stands on a loose contact, keeps its deflection across lifts and turns with the handle's twist.
 
-World xy in metres; press depth d = paper top - tip-site z, clipped to `max_depth`; the handle xy h is the tip site's
-xy (the brush axis at the paper plane). Parameters: `DraggedFootprintConfig` (k_width, lag_touch, k_lag, k_tip,
-press_ratio, press_time, release_length, init_angle_deg; tip_growth, tip_compression, k_release, swing_growth,
-twist_gain); `substep_dt` is the time of one `advance` call (one ink sub-step: 1 / (20 Hz x 8) s in `BrushInk`).
+World xy in metres; press depth d = paper top - tip-site z, clipped to `max_depth`; h is the tip site's xy (`advance`).
+Parameters: `DraggedFootprintConfig` (k_width, lag_touch, k_lag, k_tip, press_ratio, press_time, release_length,
+init_angle_deg; tip_growth, tip_compression, k_release, swing_growth, twist_gain); `substep_dt` is the time of one
+`advance` call (one ink sub-step: 1 / (20 Hz x 8) s in `BrushInk`); `ferrule_length` is the distance from the tip site
+back along the brush axis to the ferrule, where the hair leaves the handle (`BrushConfig.tuft_length`, 0.03 m).
+
+Lean (`set_lean(beta, phi)`, the handle's top leaning by beta from vertical towards t = (cos phi, sin phi)): the tip
+site lies on the brush axis at depth d below the paper, so the axis meets the paper plane at the anchor
+A = h + t d tan(beta), and the ferrule, `ferrule_length` up the axis from the tip site, lies over F = h + t
+ferrule_length sin(beta) at the height k_o = ferrule_length cos(beta) - d above the paper. A = F - t k_o tan(beta) is
+the evidence's lean anchor A = h + o, o = -t k_o tan(beta) (`docs/brush_reference_evidence.md` -> Mechanisms that need
+a tilted handle) with its h at the ferrule and k_o the ferrule's height from the scene's tuft geometry. The contact
+pursues A; the deflection u, the direction in which the bristles leave the handle towards the contact and the tip, is
+taken from F (the hair continues the handle axis). For a vertical handle (beta = 0) A = F = h, and the model is the
+one before leans existed, bit for bit.
 
 State owned by `DraggedFootprintModel`:
 - contact c (world xy): the belly centre on the paper, None while lifted;
-- deflection u (world unit vector): from the handle axis towards the contact and the bristle tip; kept across lifts;
+- deflection u (world unit vector): from the handle axis (the ferrule's xy F) towards the contact and the bristle
+  tip; kept across lifts;
 - press level p in [0, 1]: growth of the belly while the handle stands on a loose contact; 0 while lifted;
-- the last pressed handle xy (None while lifted) and the handle yaw (None until the first `set_yaw` after `reset`).
+- the last pressed anchor A (None while lifted), the handle yaw (None until the first `set_yaw` after `reset`) and
+  the lean (beta, t), vertical after `reset`.
 
-Per `advance(h, depth)`, with lag r = lag_touch + k_lag * d:
+Per `advance(h, depth)`, with lag r = lag_touch + k_lag * d and the anchor A and ferrule F of the lean (above; both h
+for a vertical handle):
 1. lift (d <= 0): no footprint; c is cleared and p = 0; u is kept.
-2. touch-down (the first update with d > 0 after a lift or `reset`): c = h + r * u; p rises by
-   substep_dt / press_time (a loose update of a standing handle).
-3. tension (|h - c| > r + `TENSION_TOL`): the contact is towed along the line to the handle until it is at the lag,
-   c <- h + r * (c - h) / |c - h|, a discrete pursuit whose limit for small steps is the tractrix; p falls by the
+2. touch-down (the first update with d > 0 after a lift or `reset`): c = A + r * u; p rises by
+   substep_dt / press_time (a loose update of a standing handle); leaned, u = (c - F) / |c - F|.
+3. tension (|A - c| > r + `TENSION_TOL`): the contact is towed along the line to the anchor until it is at the lag,
+   c <- A + r * (c - A) / |c - A|, a discrete pursuit whose limit for small steps is the tractrix; p falls by the
    contact's travel |delta c| / L(d), to at least 0, with the release length L(d) = release_length + k_release * d.
-   The update is defined for any handle step, also one longer than the lag or one that crosses the contact: c ends on
-   the segment from the new handle position to the old contact.
-   loose (|h - c| <= r + `TENSION_TOL`: the handle held, moved into the bristles, swinging about the contact at the
+   The update is defined for any anchor step, also one longer than the lag or one that crosses the contact: c ends on
+   the segment from the new anchor to the old contact.
+   loose (|A - c| <= r + `TENSION_TOL`: the handle held, moved into the bristles, swinging about the contact at the
    lag, or pressed deeper in place): c stays; p rises by w * substep_dt / press_time, to at most 1, with the growth
-   weight w = 1 for a held handle (step s = h - previous h no longer than `HELD_STEP`) and
+   weight w = 1 for a held handle (step s = A - previous A no longer than `HELD_STEP`) and
    w = swing_growth + (1 - swing_growth) |s . u| / |s| otherwise (u before the update: a step along the trail line
    grows at the full rate, a step across it, a swing about the contact, at swing_growth). `TENSION_TOL` keeps a
    towed contact, which sits at the lag up to rounding, from reading as tension while the handle is held.
-4. u = (c - h) / |c - h| when |c - h| > `MIN_NORM`, otherwise u is kept (the handle exactly over the contact).
+4. u = (c - F) / |c - F| when |c - F| > `MIN_NORM`, otherwise u is kept (the ferrule exactly over the contact).
 5. footprint: belly disc of radius rho = k_width * d * (1 + (press_ratio - 1) * p) centred on c; bristle tip at
    c + R * u with the reach R = k_tip * d * (1 + tip_growth * (press_ratio - 1) * p) * (1 - tip_compression *
-   (1 - min(1, q / r))), q = |c - h| (the tip grows with the press and folds as the handle reaches the contact);
+   (1 - min(1, q / r))), q = |c - A| (the tip grows with the press and folds as the anchor reaches the contact);
    outline the convex hull of the disc and the tip as in the kinematic model (the tip, the two tangent points at
    +-acos(rho / R) from u, and the far arc in `ARC_VERTICES` segments, counter-clockwise), or the disc alone in
-   `ARC_VERTICES` segments when R <= rho.
+   `ARC_VERTICES` segments when R <= rho. `BrushFootprint.handle_xy` is A.
+In steady drag along m the contact trails A by r, so the bristles leave the ferrule at an angle
+atan2(o_perp, r + o_par) from -m, o = A - F (the evidence's steady trail deviation).
 
 Twist (`set_yaw(yaw)`, the handle's absolute yaw about world z, rad): the first call after `reset` sets the
 reference; each later call with a change delta = yaw - previous yaw (wrapped to [-pi, pi]) rotates
-- while pressed: the contact about the last handle position, and u with it, by twist_gain * delta. The press level is
-  unchanged; the next `advance` continues from the rotated contact (a twisted contact off the trailing line is pulled
-  back towards trailing by the pursuit over about one lag of travel);
+- while pressed: the contact about the last anchor (the handle axis at the paper plane), and u with it, by
+  twist_gain * delta. The press level is unchanged; the next `advance` continues from the rotated contact (a twisted
+  contact off the trailing line is pulled back towards trailing by the pursuit over about one lag of travel);
 - while lifted: the kept deflection u by delta. In the air the bunch hangs from the ferrule and turns with the handle;
   twist_gain describes the planted contact turning against the paper's friction and applies on the paper only.
 
-`reset()` lifts the brush, sets u to the view angle `init_angle_deg` (view right = world +y, view up = world -x) and
-clears the yaw reference.
+`reset()` lifts the brush, sets u to the view angle `init_angle_deg` (view right = world +y, view up = world -x),
+clears the yaw reference and sets the lean to vertical.
 
 Swept width: `swept_width` = rho0 + max(rho0, R0 * |u . n|), rho0 = k_width * d and R0 = k_tip * d (dragged, p = 0,
 no compression), n the unit normal of the heading: the kinematic formula with the dragged belly radius and the tip
@@ -69,27 +85,43 @@ HELD_STEP: float = 1e-9  # m, handle step per update up to which the handle coun
 
 
 class DraggedFootprintModel(FootprintModel):
-    def __init__(self, config: DraggedFootprintConfig, max_depth: float, substep_dt: float) -> None:
+    def __init__(self, config: DraggedFootprintConfig, max_depth: float, substep_dt: float,
+                 ferrule_length: float) -> None:
         if max_depth <= 0.0 or substep_dt <= 0.0:
             raise ValueError(f"max_depth {max_depth} and substep_dt {substep_dt} must be positive")
+        if ferrule_length <= max_depth:
+            raise ValueError(f"ferrule_length {ferrule_length}, expected above max_depth {max_depth}")
         self._config = config
         self._max_depth = max_depth
+        self._ferrule_length = ferrule_length
         self._press_step = substep_dt / config.press_time
         angle = np.radians(config.init_angle_deg)
         self._init_dir = np.array([-np.sin(angle), np.cos(angle)])  # view (right, up) -> world (x, y)
         self._dir = self._init_dir.copy()
         self._contact: np.ndarray | None = None
         self._press = 0.0
-        self._handle: np.ndarray | None = None
+        self._handle: np.ndarray | None = None  # last pressed anchor
         self._yaw: float | None = None
+        self._lean = 0.0
+        self._lean_dir = np.array([1.0, 0.0])
 
     def reset(self) -> None:
-        """Lifted brush, deflection at `init_angle_deg`, press level 0, no yaw reference."""
+        """Lifted brush, deflection at `init_angle_deg`, press level 0, no yaw reference, vertical handle."""
         self._dir = self._init_dir.copy()
         self._contact = None
         self._press = 0.0
         self._handle = None
         self._yaw = None
+        self._lean = 0.0
+        self._lean_dir = np.array([1.0, 0.0])
+
+    def set_lean(self, lean: float, lean_azimuth: float) -> None:
+        """Handle lean (rad from vertical, [0, pi / 2)) towards the world-xy azimuth `lean_azimuth` (rad) for the next
+        `advance` (module docstring)."""
+        if not (math.isfinite(lean) and math.isfinite(lean_azimuth)) or not 0.0 <= lean < 0.5 * math.pi:
+            raise ValueError(f"lean {lean}, azimuth {lean_azimuth}: expected a finite lean in [0, pi / 2)")
+        self._lean = float(lean)
+        self._lean_dir = np.array([math.cos(lean_azimuth), math.sin(lean_azimuth)])
 
     def set_yaw(self, yaw: float) -> None:
         """Handle yaw about world z (rad, absolute); the change since the previous call twists the bristle state
@@ -121,25 +153,34 @@ class DraggedFootprintModel(FootprintModel):
         h = np.array(tip_xy, dtype=float).reshape(2)
         d = min(depth, self._max_depth)
         lag = c.lag_touch + c.k_lag * d
+        if self._lean == 0.0:
+            anchor = ferrule = h
+        else:
+            anchor = h + (d * math.tan(self._lean)) * self._lean_dir
+            ferrule = h + (self._ferrule_length * math.sin(self._lean)) * self._lean_dir
         if self._contact is None:  # touch-down: at the lag along the kept deflection, a loose update
-            self._contact = h + lag * self._dir
+            self._contact = anchor + lag * self._dir
             self._press = min(1.0, self._press + self._press_step)
-            self._handle = h
-            return self._footprint(h, d, lag)
-        offset = self._contact - h
+            if self._lean != 0.0:
+                self._trail_from(ferrule)
+            self._handle = anchor
+            return self._footprint(anchor, d, lag)
+        offset = self._contact - anchor
         dist = float(np.linalg.norm(offset))
         if dist > lag + TENSION_TOL:
-            towed = h + (lag / dist) * offset
+            towed = anchor + (lag / dist) * offset
             self._press = max(0.0, self._press - float(np.linalg.norm(towed - self._contact)) / c.release_at(d))
             self._contact = towed
-            offset = towed - h
+            offset = towed - anchor
             dist = lag
         else:
-            self._press = min(1.0, self._press + self._press_step * self._growth_weight(h))
-        if dist > MIN_NORM:
+            self._press = min(1.0, self._press + self._press_step * self._growth_weight(anchor))
+        if self._lean != 0.0:
+            self._trail_from(ferrule)
+        elif dist > MIN_NORM:
             self._dir = offset / dist
-        self._handle = h
-        return self._footprint(h, d, lag)
+        self._handle = anchor
+        return self._footprint(anchor, d, lag)
 
     def swept_width(self, depth: float, heading: np.ndarray, bristle_dir: np.ndarray) -> float:
         """Width (m) of the band covered by the dragged footprint (press level 0) at `depth` with unit `bristle_dir`
@@ -155,8 +196,15 @@ class DraggedFootprintModel(FootprintModel):
         normal = np.array([-h[1], h[0]])
         return float(rho + max(rho, reach * abs(float(np.dot(bristle_dir, normal)))))
 
+    def _trail_from(self, ferrule: np.ndarray) -> None:
+        """Leaned handle: u from the ferrule's xy through the contact (module docstring, steps 2 and 4)."""
+        trail = self._contact - ferrule
+        norm = float(np.linalg.norm(trail))
+        if norm > MIN_NORM:
+            self._dir = trail / norm
+
     def _growth_weight(self, handle: np.ndarray) -> float:
-        """Press growth weight of a loose update moving the handle to `handle` (module docstring, step 3)."""
+        """Press growth weight of a loose update moving the anchor to `handle` (module docstring, step 3)."""
         if self._config.swing_growth == 1.0 or self._handle is None:
             return 1.0
         step = handle - self._handle

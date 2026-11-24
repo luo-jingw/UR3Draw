@@ -7,14 +7,18 @@ left arm holds `left_home` (the teleoperation home); both grippers hold the tool
   joints at the pen closure (`left_main_joint` at `gripper_pen_ctrl`, the other finger joints from the model's joint
   equalities on it); the servo controls equal these joints; the command queue holds `command_delay` copies of
   `q_right`; ink cleared (`InkModel.reset`); `mj_forward`; the ink's texture uploaded when the reset returns one.
-- `step(q_target_right)`: the command joins the end of the queue and the queue's oldest entry becomes the right arm's
-  six servo controls, so the command of step t takes effect at step t + `command_delay` and the first
+- `step(q_target_right, leaned)`: the command joins the end of the queue and the queue's oldest entry becomes the
+  right arm's six servo controls, so the command of step t takes effect at step t + `command_delay` and the first
   `command_delay` steps keep the reset's setpoints (0: the command itself, at once); then `substeps` physics steps,
   `mj_forward` so that sites, cameras and contacts belong to the post-step state, `InkModel.update` with the post-step
-  tool tip and its yaw (`tool_yaw`), then `mj_kinematics` when the ink changed geom poses and
-  `CameraRenderer.upload_texture` when it changed a texture, so the next observation shows the ink.
+  tool tip and its orientation, then `mj_kinematics` when the ink changed geom poses and
+  `CameraRenderer.upload_texture` when it changed a texture, so the next observation shows the ink. The orientation
+  given to the ink: with `leaned` False (the default; an episode without a commanded lean) the yaw `tool_yaw` and lean
+  0, the vertical-tool reading; with `leaned` True the yaw, lean and lean azimuth of `tool_orientation`.
 - `tool_yaw()`: the yaw of the tool-tip site about world z in the current state, atan2 of its y axis's world y and x
   components, in (-pi, pi]: the convention of `PenIK.pen_down_quat` (site y along (cos yaw, sin yaw, 0)).
+- `tool_orientation()`: `ToolOrientation.from_rotation` of the tool-tip site in the current state: the twist about
+  the tool axis, the lean of the axis from vertical and the lean's azimuth (`ur3_draw/kinematics/tool_orientation.py`).
 - `observe()`: both camera images and the drawing arm's pinch site, tool tip (site `<arm>/pen_tip`) and the 14-D joint
   state.
 - `command(q_target_right)`: the 14-D command `step` receives (the joint targets as commanded, before the delay).
@@ -33,6 +37,7 @@ from dataclasses import dataclass
 import mujoco
 import numpy as np
 
+from ur3_draw.kinematics.tool_orientation import ToolOrientation
 from ur3_draw.runtime.camera_renderer import CameraRenderer
 from ur3_draw.runtime.ink_model import InkModel
 from ur3_draw.scene.arm_index import ArmIndex
@@ -96,13 +101,20 @@ class UR3DrawingEnv:
         if change.texture_id is not None:
             self._renderer.upload_texture(change.texture_id)
 
-    def step(self, q_target_right: np.ndarray) -> None:
+    def step(self, q_target_right: np.ndarray, leaned: bool = False) -> None:
+        """`leaned`: the ink is given the tool's simulated lean (`tool_orientation`), otherwise the vertical-tool
+        reading (`tool_yaw`, lean 0)."""
         m, d = self._model, self._data
         self._queue.append(np.array(q_target_right, dtype=float))
         d.ctrl[self._right.actuator_ids] = self._queue.popleft()
         mujoco.mj_step(m, d, nstep=self._substeps)
         mujoco.mj_forward(m, d)
-        change = self._ink.update(d.site_xpos[self._right.pen_tip_site_id], self.tool_yaw())
+        tip = d.site_xpos[self._right.pen_tip_site_id]
+        if leaned:
+            pose = self.tool_orientation()
+            change = self._ink.update(tip, pose.yaw, pose.lean, pose.lean_azimuth)
+        else:
+            change = self._ink.update(tip, self.tool_yaw(), 0.0, 0.0)
         if change.kinematics:
             mujoco.mj_kinematics(m, d)
         if change.texture_id is not None:
@@ -112,6 +124,10 @@ class UR3DrawingEnv:
         """rad about world z, (-pi, pi]: the angle of the tool-tip site's y axis in world xy."""
         y_axis = self._data.site_xmat[self._right.pen_tip_site_id].reshape(3, 3)[:, 1]
         return float(np.arctan2(y_axis[1], y_axis[0]))
+
+    def tool_orientation(self) -> ToolOrientation:
+        """The tool-tip site's twist, lean and lean azimuth in the current state (`ToolOrientation.from_rotation`)."""
+        return ToolOrientation.from_rotation(self._data.site_xmat[self._right.pen_tip_site_id])
 
     def command(self, q_target_right: np.ndarray) -> np.ndarray:
         """(14,) the joint targets and gripper commands `step(q_target_right)` receives, real dataset layout."""
