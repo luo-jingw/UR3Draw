@@ -43,6 +43,26 @@ Per stroke, with u the deflection the brush keeps from the previous stroke (the 
 A stroke whose first contact sample has depth 0 skips steps 1-2 (approach to above its first row; the brush touches
 down at the first pressed row with the kept deflection).
 
+Arm lag (`arm_lag` given, `ArmLagSettings`; None adds no rows): the arm follows its rows with a lag, so it lands still
+moving the previous way and cuts bends. The written path of a stroke is its written samples in writing order (as the
+contact samples above: without a technique the samples; with a technique the entry, body and exit samples, so the
+reversals of a reverse or return move are part of it), with arc length s_k at sample k. Its rows get:
+- landing hold: `landing_dwell` more rows at the first contact row (the row reached by the plunge); without a technique
+  after the `dwell_steps` rows there, i.e. dwell_steps + landing_dwell rows in all;
+- bend hold: `bend_dwell` more rows at each bend sample, right after its row (before the technique's rows held at it).
+  The turn at an interior sample k is the angle between the chords from the point at s_k - `bend_window` to c_k and
+  from c_k to the point at s_k + `bend_window` (points on the polyline of the written samples, clipped to its ends; 0
+  at the first and last sample). A run of consecutive samples turning by at least `bend_angle` holds one bend sample,
+  the one of the largest turn, so a vertex of the median that falls between two samples gives one bend;
+- slow step (`bend_spacing` set): the move into the row of a written sample k is split into rows of at most
+  `bend_spacing` in xy (xyz linear) when sample k or k - 1 lies within `bend_window` of arc of a bend sample.
+With a contact path the held rows of both holds are rows held at their contact sample (step 3: depth d_k of the
+sample's row, handle at c_k + r(d_k) t_k), so the contact stays planted on c_k while the arm catches up; at a corner
+with an arc they come before the arc rows, with the handle on the incoming direction. The slow step also splits the arc
+rows of a sample within `bend_window` of a bend (the split rows run on the chords between arc rows, inside the circle,
+so the contact stays planted). Split rows move the handle along the line of a row step, the path the ink model's
+sub-steps take between the two rows. `PlannedStroke.rows` are the rows on the samples themselves.
+
 Adjustments (`adjustments`, one `GlyphAdjustment` or None per glyph, `ur3_draw/brush_planning/stroke_adjustment.py`;
 None for the whole list: no glyph is adjusted): each record is checked against its glyph (`check_glyph`), and stroke s
 of a glyph with a record is planned with the record's adjustment of stroke s, by its index s in the glyph's stroke
@@ -83,6 +103,8 @@ AIR: int = -1
 SAME_POINT: float = 1e-12  # m, a segment shorter than this adds no row
 ROW_EPS: float = 1e-9  # rounding tolerance of row counts
 DEFLECTION_PROBE: float = 0.001  # m, depth of the touch-down that reads the planning model's deflection after reset
+DEFAULT_BEND_ANGLE_DEG: float = 45.0  # `bend_angle` of the scripts' arm-lag options when not given
+DEFAULT_BEND_WINDOW: float = 0.002  # m, `bend_window` of the scripts' arm-lag options when not given
 
 
 @dataclass(frozen=True)
@@ -96,6 +118,17 @@ class MotionSettings:
     rise_step: float  # m per row from the last sample's depth up to `approach_height`
     dwell_steps: int  # rows held at the first sample after the plunge
     depth_lead_steps: int  # rows by which the commanded z leads the planned depth
+
+
+@dataclass(frozen=True)
+class ArmLagSettings:
+    """Rows added for the arm's lag behind its rows (module docstring, Arm lag): holds where a stroke lands and on
+    bends of its written path, and a slower step through those bends."""
+    landing_dwell: int  # rows held at a stroke's first contact row (after the `dwell_steps` rows without a technique)
+    bend_dwell: int  # rows held at each bend sample of the written path
+    bend_angle: float  # rad, least turn of a bend
+    bend_window: float  # m of arc before and after a sample over which its turn is measured
+    bend_spacing: float | None  # m, largest xy move per row within `bend_window` of a bend; None: no slow step
 
 
 @dataclass(frozen=True)
@@ -136,6 +169,21 @@ class _Rows:
         self.rows.append(np.asarray(point, dtype=float))
         return len(self.rows) - 1
 
+    def toward(self, point: np.ndarray, xy_step: float) -> int:
+        """Rows towards `point`, each moving at most `xy_step` in xy (xyz linear), the last one at `point`; one row
+        at `point` when the xy move is 0. The index of the last row."""
+        start = self.rows[-1]
+        point = np.asarray(point, dtype=float)
+        n = max(1, int(np.ceil(float(np.linalg.norm(point[:2] - start[:2])) / xy_step - ROW_EPS)))
+        for k in range(1, n):
+            self.rows.append(start + (point - start) * k / n)
+        return self.add(point)
+
+    def hold(self, count: int) -> None:
+        """`count` more rows at the last row."""
+        for _ in range(count):
+            self.rows.append(self.rows[-1].copy())
+
 
 @dataclass(frozen=True)
 class _ContactPath:
@@ -156,18 +204,30 @@ class _StrokePlan:
     profile: PressProfile
     technique: StrokeTechnique | None
     contact: _ContactPath | None
+    holds: np.ndarray  # (K,) int, arm-lag rows held after the row of each written sample (in `contact.held` too)
+    slow: np.ndarray  # (K,) bool, written samples within `bend_window` of arc of a bend (with `bend_spacing` only)
 
 
 class BrushTargetBuilder:
     def __init__(self, profiler: StrokeProfiler, planner: PressPlanner, model: FootprintModel,
                  canvas: CanvasConfig, motion: MotionSettings, technique: StrokeTechniquePlanner | None = None,
-                 ends: StrokeEndAnalyzer | None = None, contact_path: ContactPathPlanner | None = None) -> None:
+                 ends: StrokeEndAnalyzer | None = None, contact_path: ContactPathPlanner | None = None,
+                 arm_lag: ArmLagSettings | None = None) -> None:
         """`technique` and `ends`: both given (stroke-end technique) or both None (no technique). `contact_path`: the
-        handle rows of the dragged model (`planner.config.dragged` must be set), or None (rows on the samples)."""
+        handle rows of the dragged model (`planner.config.dragged` must be set), or None (rows on the samples).
+        `arm_lag`: the holds and slow step for the arm's lag, or None (no rows added)."""
         if (technique is None) != (ends is None):
             raise ValueError("technique and ends are given together or not at all")
         if contact_path is not None and planner.config.dragged is None:
             raise ValueError("a contact path needs the dragged model's lag (BrushConfig.dragged)")
+        if arm_lag is not None:
+            a = arm_lag
+            if a.landing_dwell < 0 or a.bend_dwell < 0:
+                raise ValueError(f"negative hold: {a}")
+            if not 0.0 < a.bend_angle <= np.pi or a.bend_window <= 0.0:
+                raise ValueError(f"bend_angle in (0, pi] and bend_window > 0 required: {a}")
+            if a.bend_spacing is not None and a.bend_spacing <= 0.0:
+                raise ValueError(f"bend_spacing must be positive or None: {a}")
         self.profiler = profiler
         self.planner = planner
         self.model = model
@@ -176,6 +236,7 @@ class BrushTargetBuilder:
         self.technique = technique
         self.ends = ends
         self.contact_path = contact_path
+        self.arm_lag = arm_lag
 
     def build(self, glyphs: list[tuple[Glyph, GlyphPlacement]],
               adjustments: list[GlyphAdjustment | None] | None = None) -> BrushPlan:
@@ -204,9 +265,9 @@ class BrushTargetBuilder:
         strokes = []
         for p in planned:
             if p.contact is not None:
-                sample_rows, kept = self._lay_out_contact(rows, p.contact, kept)
+                sample_rows, kept = self._lay_out_contact(rows, p.contact, p.slow, kept)
             elif p.technique is None:
-                sample_rows = self._lay_out(rows, p.samples, p.profile)
+                sample_rows = self._lay_out(rows, p)
             else:
                 sample_rows = self._lay_out_technique(rows, p)
             strokes.append(PlannedStroke(glyph=p.glyph, stroke=p.stroke, samples=p.samples, profile=p.profile,
@@ -244,13 +305,16 @@ class BrushTargetBuilder:
             if adjustment is not None:
                 samples = adjustment.apply(s, samples, spacing)
             profile = self.planner.profile(samples, self.model)
+            holds, slow = self._arm_lag_rows(samples.xy)
             contact = None
             if self.contact_path is not None:
                 held = [np.zeros(0) for _ in range(len(samples.xy))]
                 held[0] = np.full(self.motion.dwell_steps, profile.depth[0])
-                contact = self._contact_path_of(samples.xy, profile.depth, held,
+                contact = self._contact_path_of(samples.xy, profile.depth,
+                                                self._with_holds(held, holds, profile.depth),
                                                 np.arange(len(samples.xy), dtype=np.int64))
-            return _StrokePlan(glyph=g, stroke=s, samples=samples, profile=profile, technique=None, contact=contact)
+            return _StrokePlan(glyph=g, stroke=s, samples=samples, profile=profile, technique=None, contact=contact,
+                               holds=holds, slow=slow)
         ends = self.ends.analyze(stroke)
         if adjustment is not None:
             ends = adjustment.ends(s, ends)
@@ -258,20 +322,84 @@ class BrushTargetBuilder:
         if adjustment is not None:
             extended = adjustment.apply(s, extended, spacing)
         technique = self.technique.plan(extended, ends, placement.size, self.planner, self.model)
+        t = technique
+        written_xy = np.concatenate([t.entry.xy, t.body.xy[t.sample_rows], t.exit.xy])
+        written_depth = np.concatenate([t.entry.depth, t.body.depth[t.sample_rows], t.exit.depth])
+        holds, slow = self._arm_lag_rows(written_xy)
         contact = None
         if self.contact_path is not None:
-            t = technique
             entry, body, exit_rows = len(t.entry.depth), len(t.sample_rows), len(t.exit.depth)
             stop = np.r_[t.sample_rows[1:], len(t.body.depth)]
             held = ([np.zeros(0) for _ in range(entry)]
                     + [t.body.depth[a + 1:b] for a, b in zip(t.sample_rows, stop)]
                     + [np.zeros(0) for _ in range(exit_rows)])
-            contact = self._contact_path_of(
-                np.concatenate([t.entry.xy, t.body.xy[t.sample_rows], t.exit.xy]),
-                np.concatenate([t.entry.depth, t.body.depth[t.sample_rows], t.exit.depth]), held,
-                entry + np.arange(body, dtype=np.int64))
+            contact = self._contact_path_of(written_xy, written_depth, self._with_holds(held, holds, written_depth),
+                                            entry + np.arange(body, dtype=np.int64))
         return _StrokePlan(glyph=g, stroke=s, samples=technique.samples, profile=technique.profile,
-                           technique=technique, contact=contact)
+                           technique=technique, contact=contact, holds=holds, slow=slow)
+
+    def _arm_lag_rows(self, xy: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """For the (K, 2) written samples of a stroke: (K,) int rows held after the row of each sample (the landing
+        hold at sample 0, the bend hold at each bend sample) and (K,) bool samples within `bend_window` of arc of a
+        bend (all False without `bend_spacing`); zeros and False without arm-lag settings."""
+        holds = np.zeros(len(xy), dtype=np.int64)
+        slow = np.zeros(len(xy), dtype=bool)
+        a = self.arm_lag
+        if a is None:
+            return holds, slow
+        holds[0] += a.landing_dwell
+        bends = self.bend_samples(xy)
+        holds[bends] += a.bend_dwell
+        if a.bend_spacing is not None and len(bends):
+            arc = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(xy, axis=0), axis=1))]
+            slow = np.min(np.abs(arc[:, None] - arc[None, bends]), axis=1) <= a.bend_window + SAME_POINT
+        return holds, slow
+
+    def bend_samples(self, xy: np.ndarray) -> np.ndarray:
+        """Indices of the bend samples of a written path `xy` (K, 2) (module docstring, Arm lag); empty without
+        arm-lag settings."""
+        a = self.arm_lag
+        if a is None or len(xy) < 3:
+            return np.zeros(0, dtype=np.int64)
+        xy = np.asarray(xy, dtype=float)
+        arc = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(xy, axis=0), axis=1))]
+        total = float(arc[-1])
+
+        def at(s: np.ndarray) -> np.ndarray:
+            s = np.clip(s, 0.0, total)
+            return np.stack([np.interp(s, arc, xy[:, 0]), np.interp(s, arc, xy[:, 1])], axis=1)
+
+        into = xy - at(arc - a.bend_window)
+        out = at(arc + a.bend_window) - xy
+        norm = np.linalg.norm(into, axis=1) * np.linalg.norm(out, axis=1)
+        cross = into[:, 0] * out[:, 1] - into[:, 1] * out[:, 0]
+        turn = np.where(norm > SAME_POINT ** 2, np.abs(np.arctan2(cross, (into * out).sum(axis=1))), 0.0)
+        turn[0] = turn[-1] = 0.0
+        bends = []
+        above = turn >= a.bend_angle
+        k = 0
+        while k < len(xy):
+            if not above[k]:
+                k += 1
+                continue
+            end = k
+            while end + 1 < len(xy) and above[end + 1]:
+                end += 1
+            bends.append(k + int(np.argmax(turn[k:end + 1])))
+            k = end + 1
+        return np.array(bends, dtype=np.int64)
+
+    @staticmethod
+    def _with_holds(held: list[np.ndarray], holds: np.ndarray, depth: np.ndarray) -> list[np.ndarray]:
+        """`held` with `holds[k]` rows at `depth[k]` before the rows held at sample k."""
+        return [np.r_[np.full(int(n), float(d)), h] if n > 0 else h for h, n, d in zip(held, holds, depth)]
+
+    def _step(self, rows: _Rows, point: np.ndarray, slow: np.ndarray, k: int) -> int:
+        """The row (or rows) from the last row to written sample k's row `point`: rows of at most `bend_spacing` in
+        xy when sample k or k - 1 is within `bend_window` of a bend, else one row. The index of `point`'s row."""
+        if self.arm_lag is not None and self.arm_lag.bend_spacing is not None and (slow[k] or slow[k - 1]):
+            return rows.toward(point, self.arm_lag.bend_spacing)
+        return rows.add(point)
 
     def _contact_path_of(self, xy: np.ndarray, depth: np.ndarray, held: list[np.ndarray],
                          body: np.ndarray) -> _ContactPath:
@@ -309,9 +437,10 @@ class BrushTargetBuilder:
         touch = min(self.motion.plunge_step, d0)
         return path.xy[0] - float(self._lag(touch)) * kept, touch
 
-    def _lay_out_contact(self, rows: _Rows, path: _ContactPath, kept: np.ndarray) -> tuple[list[int], np.ndarray]:
+    def _lay_out_contact(self, rows: _Rows, path: _ContactPath, slow: np.ndarray,
+                         kept: np.ndarray) -> tuple[list[int], np.ndarray]:
         """One stroke with a contact path (module docstring, steps 1-4); the row of each body sample and the
-        deflection kept for the next stroke."""
+        deflection kept for the next stroke. `slow`: the contact samples whose moves take the slow step."""
         if self.contact_path is None:
             raise ValueError("no contact path planner")
         m = self.motion
@@ -342,7 +471,8 @@ class BrushTargetBuilder:
             served = np.flatnonzero(cr.sample_of_row == k)
             main = int(served[0])
             if k > 0:
-                rows.add(np.array([cr.handle_xy[main, 0], cr.handle_xy[main, 1], top - cr.depth[main]]))
+                self._step(rows, np.array([cr.handle_xy[main, 0], cr.handle_xy[main, 1], top - cr.depth[main]]),
+                           slow, k)
             contact_rows.append(len(rows.rows) - 1)
             if cr.depth[main] > 0.0:
                 pressed_lead = lead[main]
@@ -352,7 +482,11 @@ class BrushTargetBuilder:
                 if d > 0.0:
                     pressed_lead = lead[main]
             for i in served[1:]:
-                rows.add(np.array([cr.handle_xy[i, 0], cr.handle_xy[i, 1], top - cr.depth[i]]))
+                arc_row = np.array([cr.handle_xy[i, 0], cr.handle_xy[i, 1], top - cr.depth[i]])
+                if self.arm_lag is not None and self.arm_lag.bend_spacing is not None and slow[k]:
+                    rows.toward(arc_row, self.arm_lag.bend_spacing)
+                else:
+                    rows.add(arc_row)
                 if cr.depth[i] > 0.0:
                     pressed_lead = lead[i]
         last = rows.rows[-1]
@@ -371,40 +505,62 @@ class BrushTargetBuilder:
         rows.go(np.array([final[0], final[1], top + m.lift_height]), m.travel_step)
         return [contact_rows[int(k)] for k in path.body], -pressed_lead
 
-    def _lay_out(self, rows: _Rows, samples: StrokeSamples, profile: PressProfile) -> list[int]:
-        """Steps 1-6 of one stroke without a technique; the row of each sample."""
+    def _lay_out(self, rows: _Rows, p: _StrokePlan) -> list[int]:
+        """Steps 1-6 of one stroke without a technique, with the arm-lag rows; the row of each sample."""
         m = self.motion
         top = self.canvas.canvas_map.paper_top_z
-        xy, depth = samples.xy, profile.depth
+        xy, depth = p.samples.xy, p.profile.depth
         rows.go(np.array([xy[0, 0], xy[0, 1], top + m.lift_height]), m.travel_step)
         rows.go(np.array([xy[0, 0], xy[0, 1], top + m.approach_height]), m.travel_step)
         rows.go(np.array([xy[0, 0], xy[0, 1], top]), m.approach_step)
         rows.go(np.array([xy[0, 0], xy[0, 1], top - depth[0]]), m.plunge_step)
         sample_rows = [len(rows.rows) - 1]
-        for _ in range(m.dwell_steps):
-            rows.add(rows.rows[-1].copy())
+        rows.hold(m.dwell_steps + int(p.holds[0]))
         for k in range(1, len(xy)):
-            sample_rows.append(rows.add(np.array([xy[k, 0], xy[k, 1], top - depth[k]])))
+            sample_rows.append(self._step(rows, np.array([xy[k, 0], xy[k, 1], top - depth[k]]), p.slow, k))
+            rows.hold(int(p.holds[k]))
         rows.go(np.array([xy[-1, 0], xy[-1, 1], top + m.approach_height]), m.rise_step)
         rows.go(np.array([xy[-1, 0], xy[-1, 1], top + m.lift_height]), m.travel_step)
         return sample_rows
 
     def _lay_out_technique(self, rows: _Rows, p: _StrokePlan) -> list[int]:
         """One stroke with a technique: travel and approach to above the first contact row, plunge to its depth, the
-        further contact rows, rise from the last one; the row of each body sample."""
+        further contact rows, rise from the last one, with the arm-lag rows; the row of each body sample."""
         m = self.motion
         top = self.canvas.canvas_map.paper_top_z
         xy, depth, body = self._contact(p)
+        written = self._written_of_rows(p)
         rows.go(np.array([xy[0, 0], xy[0, 1], top + m.lift_height]), m.travel_step)
         rows.go(np.array([xy[0, 0], xy[0, 1], top + m.approach_height]), m.travel_step)
         rows.go(np.array([xy[0, 0], xy[0, 1], top]), m.approach_step)
         rows.go(np.array([xy[0, 0], xy[0, 1], top - depth[0]]), m.plunge_step)
         contact_rows = [len(rows.rows) - 1]
+        rows.hold(int(p.holds[0]))
         for k in range(1, len(xy)):
-            contact_rows.append(rows.add(np.array([xy[k, 0], xy[k, 1], top - depth[k]])))
+            point = np.array([xy[k, 0], xy[k, 1], top - depth[k]])
+            w = int(written[k])
+            if w < 0:
+                contact_rows.append(rows.add(point))
+                continue
+            contact_rows.append(self._step(rows, point, p.slow, w))
+            rows.hold(int(p.holds[w]))
         rows.go(np.array([xy[-1, 0], xy[-1, 1], top + m.approach_height]), m.rise_step)
         rows.go(np.array([xy[-1, 0], xy[-1, 1], top + m.lift_height]), m.travel_step)
         return [contact_rows[int(k)] for k in body]
+
+    @staticmethod
+    def _written_of_rows(p: _StrokePlan) -> np.ndarray:
+        """(K,) int over a technique stroke's contact rows (`_contact`): the written sample (entry, body, exit) whose
+        row it is, -1 for a row held at its sample (press, dwell, hold)."""
+        t = p.technique
+        if t is None:
+            raise ValueError("a stroke without a technique has no contact rows")
+        entry, body_rows, samples = len(t.entry.depth), len(t.body.depth), len(t.sample_rows)
+        written = np.full(entry + body_rows + len(t.exit.depth), -1, dtype=np.int64)
+        written[:entry] = np.arange(entry)
+        written[entry + t.sample_rows] = entry + np.arange(samples)
+        written[entry + body_rows:] = entry + samples + np.arange(len(t.exit.depth))
+        return written
 
     @staticmethod
     def _contact(p: _StrokePlan) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
