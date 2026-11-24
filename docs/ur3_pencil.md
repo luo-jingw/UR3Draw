@@ -6,9 +6,9 @@ normal force and the sliding length. The graphite of each paper pixel turns into
 darkness is shown through the paper texture that `cam_high` and the right wrist camera render. The arm, IK, rig
 limits and canvas fit are those of the pen: the pencil tip is the same site at the same offset.
 
-Files: `configs/pencil.json`, `ur3_draw/config/pencil_config.py`, `configs/pencil_grades.json`,
-`ur3_draw/config/pencil_grade.py`, `configs/pencil_layers.json`, `configs/pencil_grades_reference.json`,
-`configs/pencil_layers_reference.json`, `ur3_draw/pencil/graphite_canvas.py`,
+Files: `configs/pencil.json`, `configs/pencil_reference.json`, `ur3_draw/config/pencil_config.py`,
+`configs/pencil_grades.json`, `ur3_draw/config/pencil_grade.py`, `configs/pencil_layers.json`,
+`configs/pencil_grades_reference.json`, `configs/pencil_layers_reference.json`, `ur3_draw/pencil/graphite_canvas.py`,
 `ur3_draw/pencil/pencil_tip.py`, `ur3_draw/runtime/pencil_setup.py`,
 `ur3_draw/runtime/pencil_ink.py`, `ur3_draw/scene/scene_factory.py` (`pencil_scene`),
 `ur3_draw/runtime/drawing_rig.py` (tool `"pencil"`), `ur3_draw/runtime/ink_model.py` (`InkRecord.paper_tone`),
@@ -405,8 +405,9 @@ fields per grade, each as {"value", "source"} with a non-empty source.
 Two grade sets exist. The default set (`configs/pencil_grades.json`, layer tables `configs/pencil_layers.json`) is
 described in the sections Parameters to Reference grade check; the reference grade set
 (`configs/pencil_grades_reference.json`, `configs/pencil_layers_reference.json`) refits the deposit to the published
-measurements (section Reference grade set). `scripts/write_sketches.py --grade-set default|reference` chooses the set
-of its `--grades` (default: `default`).
+measurements (section Reference grade set). `scripts/write_sketches.py --grade-set default|reference` chooses the set:
+its plain pencil, its grades and the table the loop planner is calibrated on (default: `default`;
+`docs/sketch_planning.md` → Loop planner → Pencil calibration).
 
 ### Parameters
 
@@ -580,8 +581,9 @@ grade's table:
 | `PencilLayer.line_integral(F)`, the scaled integral the planner uses | | | at most 0.67 % |
 | `PencilLayer.stacked(6 N, 1.2 mm × 1–4)` | 0.1317, 0.2429, 0.3370, 0.4164 | estimate 0.1318, 0.2431, 0.3372, 0.4167 | at most 0.09 % |
 
-  `FORCE_INTEGRAL` holds the probe values rounded to 3 decimals in mm. The planner reads neither the grades nor the tables, so its plans are those of the reference
-  pencil.
+  `FORCE_INTEGRAL` holds the probe values rounded to 3 decimals in mm. With the default set the loop planner is
+  calibrated on these constants (`LayerTable.reference()`), not on the HB table, and reads the tables only for the
+  bands of a step's grade (`docs/sketch_planning.md` → Loop planner → Pencil calibration).
 
 ### Reference grade set
 
@@ -589,12 +591,14 @@ grade's table:
 Pencil ([S1] JIS S 6006, [S2] Archambault et al., [S3] 武士俣, 岩井 there), in the format of
 `configs/pencil_grades.json` with a source per value. `configs/pencil_layers_reference.json` holds their layer tables,
 written by `scripts/probe_pencil.py --grades configs/pencil_grades_reference.json --layers
-configs/pencil_layers_reference.json --grade <name>` (section Layer tables). `scripts/write_sketches.py --grade-set
-reference --grades …` draws with these grades (`PencilSetup.grades`) and plans with these tables
-(`LoopSettings.layer_tables`, `docs/sketch_planning.md` → Grades, tip wear and stations). The set applies only to the
-grades of `--grades`: without them a run draws with `configs/pencil.json`, and the script refuses `--grade-set
-reference` without `--grades`. `configs/pencil.json`, the default set and the planner's own calibration
-(`LayerTable.reference()`, which sets the goal and its ceiling) are unchanged.
+configs/pencil_layers_reference.json --grade <name>` (section Layer tables). Its plain pencil,
+`configs/pencil_reference.json`, is `configs/pencil.json` with the reference HB's `wear_coefficient` 13,920: the
+reference HB applied to `configs/pencil.json` equals it (dataclass equality), and applied to it leaves it unchanged.
+`scripts/write_sketches.py --grade-set reference` draws with that pencil, or with `--grades …` with these grades
+(`PencilSetup.grades`) and their tables (`LoopSettings.layer_tables`); with or without grades the loop planner is
+calibrated on the set's HB table (`LoopSettings.calibration`) and scales its forces by the force rule
+(`docs/sketch_planning.md` → Loop planner → Pencil calibration). `configs/pencil.json`, the default set and today's
+calibration `LayerTable.reference()` are unchanged.
 
 | Field | HB | 2B | 4B | Source |
 |---|---|---|---|---|
@@ -738,45 +742,34 @@ Stack check (6 N, 1.2 mm, layers 1–4), blurred darkness measured / `estimate`:
   HB) and 0.1980 mm (default HB), the hatch values; the more the deposit saturates, the more graphite the 4 rows lose.
   The table's scaling carries this to every force, and the estimate is low by 13.1 % (HB), 16.0 % (2B) and 16.8 %
   (4B) at one layer and 5.2–5.6 % at four.
+- The plain reference pencil probed as such (`scripts/probe_pencil.py --pencil configs/pencil_reference.json --grades
+  configs/pencil_grades_reference.json --grade HB`, 2026-11-24, `runs/next/grades/probe_plain/`) gives the HB entry's
+  `max_darkness`, `force_integral_m`, `line_integral_8n_m` and `line_integral_spacings_mm` exactly: the HB entry is
+  the plain pencil's table. The entries' `grade` records hold the `sharpen_shortening` they were probed with (0.5 mm),
+  which the probe does not use.
 
 #### Replays with the reference set
 
-`scripts/write_sketches.py --replay-only` with `--grades HB,2B,4B` and with `--grades HB,2B,4B --wear on
---sharpen-radius 0.00045`, under `--grade-set default` and `--grade-set reference`, for still_life_012
-(`--target-set still_life_v1`) and camera (`--target-set image_copy_v2`); values from the job line
-(`runs/realism/grades/replays/`, `replay_table.py`). Exchanges and sharpenings are the plan's `ToolEvent`s, which the
-replay performs (`docs/sketch_planning.md` → Grades, tip wear and stations).
+With the loop planner calibrated on the set's HB and its forces scaled (bands 1 / 1.6 / 2.4 N, contours 3.2 N,
+ceiling 0.676), the reference set replays the four test targets as follows (means over still_life_012,
+still_life_002, Vermeer and camera; the tables per target, the arm copy and the choice of the default in
+`docs/sketch_planning.md` → Loop planner → Pencil calibration):
 
-| Target | Setting | Set | Strokes | Rows | Exchanges | Sharpenings | Strokes HB / 2B / 4B | Darkest-area layers | Replay dark r | Replay 2 mm MAE / r |
-|---|---|---|---|---|---|---|---|---|---|---|
-| still_life_012 | no grades | — | 330 | 4,288 | 0 | 0 | — | 4.02 | 0.704 | 0.360 / 0.205 |
-| still_life_012 | grades | default | 298 | 3,904 | 2 | 0 | 200 / 0 / 98 | 3.01 | 0.774 | 0.361 / 0.209 |
-| still_life_012 | grades | reference | 83 | 1,358 | 0 | 0 | 83 / 0 / 0 | 1.10 | 0.292 | 0.368 / 0.229 |
-| still_life_012 | grades, wear, sharpen above 0.45 mm | default | 277 | 3,667 | 2 | 0 | 182 / 0 / 95 | 2.32 | 0.767 | 0.361 / 0.204 |
-| still_life_012 | grades, wear, sharpen above 0.45 mm | reference | 70 | 1,231 | 0 | 0 | 70 / 0 / 0 | 1.00 | 0.835 | 0.366 / 0.233 |
-| camera | grades | default | 625 | 9,862 | 3 | 0 | 434 / 109 / 82 | 3.07 | 0.457 | 0.365 / 0.939 |
-| camera | grades | reference | 265 | 4,742 | 0 | 0 | 265 / 0 / 0 | 1.25 | 0.010 | 0.355 / 0.919 |
-| camera | grades, wear, sharpen above 0.45 mm | default | 592 | 9,345 | 3 | 0 | 397 / 114 / 81 | 2.96 | 0.435 | 0.363 / 0.936 |
-| camera | grades, wear, sharpen above 0.45 mm | reference | 250 | 4,707 | 0 | 1 | 250 / 0 / 0 | 1.00 | 0.135 | 0.318 / 0.935 |
+| Setting | Set | Strokes | Rows | Darkest-area layers | Replay dark r | Replay r 2 mm | Mean replay darkness |
+|---|---|---|---|---|---|---|---|
+| no grades | default | 516 | 7,328 | 4.04 | 0.434 | 0.399 | 0.081 |
+| no grades | reference | 492 | 6,660 | 3.89 | 0.480 | 0.387 | 0.116 |
+| grades HB, 2B, 4B, wear, sharpen above 0.45 mm | default | 427 | 6,221 | 2.68 | 0.480 | 0.399 | 0.081 |
+| grades HB, 2B, 4B, wear, sharpen above 0.45 mm | reference | 322 | 4,546 | 1.42 | 0.443 | 0.398 | 0.135 |
 
-- With the reference set no step took 2B or 4B and no exchange happened. A step takes the grade whose 4 N layer at
-  the step's spacing is nearest to the median deficit; one reference HB layer at 4 N gives 0.27–0.39 at the spacings
-  1.2–0.84 mm (2B 0.34–0.48, 4B 0.40–0.58), while the goal and its ceiling (0.50) stay those of the default HB.
-- The plans need far fewer strokes (83 against 298, 265 against 625) and the darkest areas take 1.0–1.25 layers
-  instead of 2.3–3.1; the dark-interior r moves to 0.29 and 0.84 (still_life_012) and 0.01 and 0.14 (camera).
+- With grades the reference set takes the 4B for the darkest steps (43–115 strokes per target) and 2B in no step;
+  its 4B lays near-black lines at every band force (section One pass against force), and the darkest areas take one
+  to two layers.
 - With wear on, the reference HB dulls per metre of line as the default HB (`dull_rate` rescaled, above), its 2B and
-  4B 1.81 and 5.13 times as fast; the camera plan sharpened once.
-
-Default unchanged (2026-11-24, code at the commit of this section, against the main checkout at `63128d9`):
-
-- `scripts/write_sketches.py --replay-only --target-set still_life_v1 --targets still_life_012` without grade options:
-  330 strokes, 4,288 rows, replay PNG byte-identical to `runs/sketch/corners/replay_new_default/` (SHA-256
-  80ada29e…).
-- The four default-set replays of the table: PNGs byte-identical to the same runs of the main checkout without
-  `--grade-set` (SHA-256 2e4fbda1…, baf30210…, 60b8cc7a…, 1e143234…), job lines equal.
-- `runs/realism/wear/plan_snapshot_cwd.py` on still_life_012: level 38,330, optimised level 38,392 and loop 4,665
-  rows, targets and depths identical to the main checkout's.
-- `configs/pencil.json`, `configs/pencil_grades.json` and `configs/pencil_layers.json` are unchanged.
+  4B 1.81 and 5.13 times as fast; no plan of the reference set sharpened.
+- The default set's plans are those before the calibration existed (`docs/sketch_planning.md` → Loop planner →
+  Pencil calibration); `configs/pencil.json`, `configs/pencil_grades.json` and `configs/pencil_layers.json` are
+  unchanged.
 
 ## Tip wear and stations
 
@@ -977,8 +970,10 @@ PYTHONPATH=.:scripts .venv/bin/python runs/realism/grades/jis_density.py --root 
 PYTHONPATH=.:scripts .venv/bin/python runs/realism/grades/force_sweep.py --root . configs/pencil_grades_reference.json \
     runs/realism/grades/sweep_reference.json
 .venv/bin/python runs/realism/grades/sweep_tables.py runs/realism/grades
+# the plain reference pencil's table (compared with the HB entry); replays: docs/sketch_planning.md → Reproduction
+.venv/bin/python scripts/probe_pencil.py --pencil configs/pencil_reference.json \
+    --grades configs/pencil_grades_reference.json --grade HB --layers runs/next/grades/probe_plain/layers.json \
+    --out-dir runs/next/grades/probe_plain
 .venv/bin/python scripts/write_sketches.py --replay-only --target-set image_copy_v2 --targets camera \
-    --grades HB,2B,4B --wear on --sharpen-radius 0.00045 --grade-set reference \
-    --obs-dir runs/realism/grades/replays/reference_gws_cam
-.venv/bin/python runs/realism/grades/replay_table.py runs/realism/grades/replays
+    --grades HB,2B,4B --wear on --sharpen-radius 0.00045 --grade-set reference --obs-dir OUT
 ```
