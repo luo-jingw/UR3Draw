@@ -64,10 +64,12 @@ Measures, one `episodes.jsonl` line per job (`SketchLog`):
 `summary.json`: jobs, settings, pencil, optimiser settings, setup and wall time, peak GPU memory of the process
 (`GpuSampler`), peak RSS, the canonical file's validation, size and stored bytes per episode. `png/`: per target
 `<target>_target.png` (the target on the box's raster pixels) and per job `<index>_<target>_replay.png` and
-`_arm.png`, 8-bit grey of 255 - round(255 D), paper white.
+`_arm.png`, 8-bit grey of 255 - round(255 D), paper white. With `--feedback camera`, per job
+`<index>_<target>_feedback.jsonl` (one line per reading of the loop: `FeedbackReading` without its arrays) and
+`_feedback.npz` (`camera`, `ink`: (readings, H, W) uint8 darkness on the target's grid).
 
 GPU: without `--replay-only`, the run stops before building the rig when the device has less than `MIN_FREE_MIB` +
-`PROCESS_MIB` free (`PROJECT.md`).
+`PROCESS_MIB` (+ `FEEDBACK_MIB` with `--feedback camera`) free (`PROJECT.md`).
 
 Outputs: `data/generated/ur3/<run>/<name>.canonical.h5`; under `--obs-dir`: `episodes.jsonl`, `summary.json`,
 `png/`.
@@ -420,8 +422,14 @@ def loop_settings_of(args: argparse.Namespace) -> LoopSettings:
                                line_map=dataclasses.replace(base.line_map, epsilon=args.edge_epsilon),
                                max_strokes=base.max_strokes if args.max_strokes is None else args.max_strokes,
                                max_mark_diameter=args.max_mark_diameter, motion=loop_motion(base.motion, args),
-                               glide=base.glide if args.follow_base is None else dataclasses.replace(
-                                   base.glide, follow_base=args.follow_base == "on"),
+                               glide=dataclasses.replace(
+                                   base.glide,
+                                   follow_base=base.glide.follow_base if args.follow_base is None
+                                   else args.follow_base == "on",
+                                   contour_spacing=base.glide.contour_spacing if args.contour_spacing is None
+                                   else args.contour_spacing,
+                                   corner_dwell=base.glide.corner_dwell if args.corner_dwell is None
+                                   else args.corner_dwell),
                                grades=grades_of(args), sharpen_radius=args.sharpen_radius)
 
 
@@ -516,6 +524,8 @@ def main() -> None:
     parser.add_argument("--travel-step", type=float, help="m, loop planner: row step in the air")
     parser.add_argument("--press-step", type=float, help="m, loop planner: row step of the plunge and the rise")
     parser.add_argument("--follow-base", choices=("on", "off"), help="loop planner: pencil yaw turns with the base")
+    parser.add_argument("--contour-spacing", type=float, help="m, loop planner: xy step per row along contours")
+    parser.add_argument("--corner-dwell", type=int, help="loop planner: rows held on a sharp contour corner")
     parser.add_argument("--depth-lead", type=int, help="loop planner: rows by which the commanded z leads the plan")
     parser.add_argument("--gap-spread", type=float, default=defaults.hatch_gap_spread,
                         help="hatch line gaps are 1 to 1 + this times the layer spacing")
@@ -658,6 +668,16 @@ def main() -> None:
             save_png(obs_dir / "png" / f"{job.index:03d}_{job.target}_replay.png", result.replay_tone)
             if result.tone is not None:
                 save_png(obs_dir / "png" / f"{job.index:03d}_{job.target}_arm.png", result.tone)
+            if camera is not None:
+                readings = camera.readings()
+                with open(obs_dir / f"{job.index:03d}_{job.target}_feedback.jsonl", "w") as fb:
+                    for r in readings:
+                        fb.write(json.dumps({"image": r.image, "camera_mean": r.camera_mean, "ink_mean": r.ink_mean,
+                                             "mae": r.mae, "correlation": r.correlation,
+                                             "dark_bias": r.dark_bias}) + "\n")
+                np.savez_compressed(obs_dir / f"{job.index:03d}_{job.target}_feedback.npz",
+                                    camera=np.stack([r.camera for r in readings]),
+                                    ink=np.stack([r.ink for r in readings]))
             t1 = time.perf_counter()
             if result.episode is not None and output is not None:
                 output.add(result.episode)

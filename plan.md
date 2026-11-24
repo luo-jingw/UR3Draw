@@ -566,11 +566,12 @@ Camera-fed loop on the arm.
 ### Files
 
 `ur3_draw/sketch_planning/camera_source.py`, `ur3_draw/sketch_planning/sketch_episode.py`,
+`ur3_draw/sketch_planning/loop_planner.py` (the backdrop group is handed to the source like every other group),
 `scripts/write_sketches.py`, `docs/sketch_planning.md`.
 
 ### Structures
 
-`ArmCameraSource`.
+`ArmCameraSource`, `FeedbackReading` (camera reading against the rig's ink on the target's grid, per reading).
 
 ### Affected Modules
 
@@ -587,6 +588,41 @@ a texture upload before each survey render, and the survey pose of `docs/paper_v
 the arm touches the paper outline in the image). Closed-loop arm copies of the four test targets against replay-fed
 copies: rows including survey moves, strokes, tone
 (blurred r and mean darkness against the target's goal), and the darkness the loop saw against `paper_tone` per step.
+
+## Phase 11
+
+Phase Status: pending
+
+Round: 4
+
+### Goal
+
+Contour shapes on the arm: arm copies at the defaults round the box corners. The worst deviations (2.2–4.5 mm) are at
+the starts of contour strokes, where the arm lands still moving the previous stroke's way; the sharp vertices inside
+contours are cut by 1.1 mm on average. A contour step of its own and a hold where a contour lands and on its sharp
+vertices; defaults chosen from arm copies.
+
+### Files
+
+`ur3_draw/sketch_planning/glide_target_builder.py` (`GlideSettings.contour_spacing`, `corner_dwell`,
+`corner_angle`), `scripts/write_sketches.py` (`--contour-spacing`, `--corner-dwell`), `docs/sketch_planning.md`.
+
+### Structures
+
+None new.
+
+### Affected Modules
+
+Row builder of the loop planner.
+
+### Dependencies
+
+None (the defaults keep today's rows until chosen).
+
+### Observation
+
+Arm copies of still_life_012 per setting (`runs/sketch/corners/measure.py`): rows, contour off-path p50 / p95 / max,
+cut of each sharp vertex, hatch off-path p95, crops of the box tops.
 
 ## Phase 10
 
@@ -612,7 +648,7 @@ Records.
 
 ### Dependencies
 
-Phases 7, 9.
+Phases 7, 9, 11.
 
 ### Observation
 

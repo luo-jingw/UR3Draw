@@ -9,7 +9,10 @@
   yaw (`yaw_of`). Then `cam_high` is rendered at `FEEDBACK_SIZE` (1080 x 1920, a mode of the real D435i) by a
   renderer of its own after uploading the paper texture (the model's offscreen buffer is enlarged to that size).
 - `drawn(box, shape)`: `PaperView.darkness` of the last image on the box grid, blurred and sampled on the target's
-  grid like `ReplaySource` (`sample_on_grid`); zeros before the first image.
+  grid like `ReplaySource` (`sample_on_grid`); zeros before the first image. Each call after an image also samples
+  the rig's ink (`paper_tone` of the box, the graphite actually on the paper) the same way and keeps both as a
+  `FeedbackReading` (`readings()`, reset with the episode): the means, MAE and correlation of camera against ink,
+  and the mean camera - ink over the ink's dark pixels (>= `DARK_INK`).
 - `held()` / `tray()`: the rig's pencil ink (`PencilInk`).
 - `finish(source, index, strokes)` -> (`Episode`, `EpisodeMetrics`, `SketchPlan`): the episode of every row run and
   those rows as a plan of `strokes` (the planner's strokes): BURGER-frame targets, planned depth, stroke index (the
@@ -32,7 +35,7 @@ from ur3_draw.runtime.paper_view import PaperView
 from ur3_draw.runtime.pencil_ink import PencilInk
 from ur3_draw.sketch_planning.drawing_source import sample_on_grid
 from ur3_draw.sketch_planning.glide_target_builder import GlideTargetBuilder
-from ur3_draw.sketch_planning.sketch_episode import SketchBox
+from ur3_draw.sketch_planning.sketch_episode import TONE_SCALE, SketchBox
 from ur3_draw.sketch_planning.sketch_planner import SketchStrokes
 from ur3_draw.sketch_planning.sketch_target_builder import AIR, SketchPlan
 
@@ -40,6 +43,19 @@ SURVEY_XY: tuple[float, float] = (0.25, -0.19)  # m, painter frame (`docs/paper_
 SURVEY_HEIGHT: float = 0.10  # m above the paper top
 SETTLE_ROWS: int = 10  # rows held at the survey pose before the image
 FEEDBACK_SIZE: tuple[int, int] = (1080, 1920)  # height, width
+DARK_INK: float = 0.4  # darkness of the ink above which `FeedbackReading.dark_bias` is taken
+
+
+@dataclass(frozen=True)
+class FeedbackReading:
+    image: int  # images taken before this reading
+    camera_mean: float
+    ink_mean: float
+    mae: float
+    correlation: float
+    dark_bias: float  # mean camera - ink where the ink is at least DARK_INK; nan without such pixels
+    camera: np.ndarray  # (H, W) uint8, round(255 * camera darkness) on the target's grid
+    ink: np.ndarray  # (H, W) uint8, the same of the ink
 
 
 @dataclass(frozen=True)
@@ -73,6 +89,7 @@ class ArmCameraSource:
         self._strokes = 0
         self._images = 0
         self._transit = 0
+        self._readings: list[FeedbackReading] = []
 
     def reset(self) -> None:
         self._runner = self.rig.runner.segments(self.capacity)
@@ -82,6 +99,7 @@ class ArmCameraSource:
         self._strokes = 0
         self._images = 0
         self._transit = 0
+        self._readings = []
 
     def add(self, plan: SketchPlan) -> None:
         if self._runner is None:
@@ -105,13 +123,28 @@ class ArmCameraSource:
     def drawn(self, box: SketchBox, shape: tuple[int, int]) -> np.ndarray:
         if self._image is None:
             return np.zeros(shape)
-        return sample_on_grid(self.view.darkness(self._image, box), box.px_per_m, shape)
+        camera = sample_on_grid(self.view.darkness(self._image, box), box.px_per_m, shape)
+        tone = self.ink.record().paper_tone
+        if tone is None:
+            raise TypeError("the rig's ink records no paper tone")
+        ink = sample_on_grid(box.crop(tone).astype(np.float64) / TONE_SCALE, box.px_per_m, shape)
+        dark = ink >= DARK_INK
+        self._readings.append(FeedbackReading(
+            image=self._images, camera_mean=float(camera.mean()), ink_mean=float(ink.mean()),
+            mae=float(np.abs(camera - ink).mean()), correlation=float(np.corrcoef(camera.ravel(), ink.ravel())[0, 1]),
+            dark_bias=float((camera - ink)[dark].mean()) if dark.any() else float("nan"),
+            camera=np.rint(255 * np.clip(camera, 0, 1)).astype(np.uint8),
+            ink=np.rint(255 * np.clip(ink, 0, 1)).astype(np.uint8)))
+        return camera
 
     def held(self) -> TipState:
         return self.ink.held()
 
     def tray(self) -> tuple[TipState | None, ...]:
         return self.ink.tray()
+
+    def readings(self) -> list[FeedbackReading]:
+        return list(self._readings)
 
     def images(self) -> int:
         return self._images

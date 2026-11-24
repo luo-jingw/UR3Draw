@@ -240,9 +240,7 @@ class LoopPlanner:
             target.subject, self.tone_goal.whole(target, px_per_m, top), schedule[0].spacing, s.forces, s.min_line,
             placement, len(schedule), backdrop_layer)]
         backdrop = self._ordered(backdrop, position)[:max(0, s.max_strokes - len(strokes))]
-        if backdrop:
-            for visit in self._visits(first):
-                events.append(dataclasses.replace(visit, after_stroke=len(strokes) - 1))
+        self._feed(backdrop, self._visits(first), len(strokes) - 1, events)
         strokes += backdrop
         return SketchStrokes(strokes=tuple(strokes), max_strokes=s.max_strokes, spacing_scale=1.0,
                              dropped_contours=dropped, events=tuple(events))

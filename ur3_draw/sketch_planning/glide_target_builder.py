@@ -15,7 +15,11 @@ but without stationary vertical moves:
    `exit_length`), 0, 1), so a stroke shorter than `entry_length` + `exit_length` stays shallower. Between two knots,
    max(ceil(xy distance / `spacing`), ceil(|z change| / z step)) rows (at least one) equally spaced, depth linear;
    the z step is `plunge_step` going down and `rise_step` going up, the vertical speeds the arm tracks (at one row
-   for a whole landing or lift the arm still pressed on 911 of 1,024 hop rows and drew hooks between lines);
+   for a whole landing or lift the arm still pressed on 911 of 1,024 hop rows and drew hooks between lines). On a
+   contour stroke (`SketchStroke.kind` CONTOUR) the xy step is `contour_spacing` instead of `spacing` when set, and
+   the row where the stroke lands (its start at the paper top) and the row on each vertex of the stroke that turns
+   by at least `corner_angle` are held for `corner_dwell` more rows: the arm lags the rows, and without the hold it
+   lands while still moving the previous way and curves into the stroke, or cuts the corner;
 3. from a stroke's end (at the paper top) to the next start (at the paper top) the tip passes the apex above the hop's
    middle at height h = clip(`hop_ratio` x hop length, `hop_min`, `hop_max`): two straight moves, each in
    max(ceil(xy distance / `travel_step`), ceil(h / z step)) rows (z step `rise_step` up, `approach_step` down);
@@ -43,7 +47,7 @@ import numpy as np
 from ur3_draw.brush_planning.target_builder import MotionSettings
 from ur3_draw.config.canvas_config import CanvasConfig
 from ur3_draw.config.pencil_config import PencilConfig
-from ur3_draw.sketch_planning.sketch_planner import SketchStrokes
+from ur3_draw.sketch_planning.sketch_planner import CONTOUR, SketchStrokes
 from ur3_draw.sketch_planning.sketch_target_builder import (AIR, FORCE_RAMP, ROW_EPS, SAME_POINT, SketchPlan,
                                                             SketchTargetBuilder)
 from ur3_draw.sketch_planning.tool_events import ToolEvent
@@ -62,11 +66,15 @@ class GlideSettings:
     follow_base: bool  # tool yaw follows the base angle of the tip (round pencil)
     extend: float  # m, each stroke is extended by this beyond both ends before the entry and exit are laid out
     base_offset: float  # m, signed offset of the wrist axis from the base joint's vertical plane (follow_base)
+    contour_spacing: float | None  # m, xy step per row along contour strokes; None: the motion's spacing
+    corner_dwell: int  # rows a contour stroke's row is held where it lands and on a vertex turning >= corner_angle
+    corner_angle: float  # rad
 
     @staticmethod
     def default() -> "GlideSettings":
         return GlideSettings(entry_length=0.001, exit_length=0.001, hop_ratio=0.25, hop_min=0.001, hop_max=0.003,
-                             follow_base=True, extend=0.001, base_offset=-0.11235)
+                             follow_base=True, extend=0.001, base_offset=-0.11235, contour_spacing=None,
+                             corner_dwell=0, corner_angle=0.5)
 
 
 class GlideTargetBuilder(SketchTargetBuilder):
@@ -78,6 +86,8 @@ class GlideTargetBuilder(SketchTargetBuilder):
             raise ValueError("entry_length > 0, exit_length > 0, 0 < hop_min <= hop_max, hop_ratio >= 0 required")
         if g.extend < 0.0:
             raise ValueError("extend must be non-negative")
+        if (g.contour_spacing is not None and g.contour_spacing <= 0.0) or g.corner_dwell < 0:
+            raise ValueError("contour_spacing > 0 (or None) and corner_dwell >= 0 required")
         self.glide = glide
 
     def build(self, strokes: SketchStrokes) -> SketchPlan:
@@ -102,12 +112,25 @@ class GlideTargetBuilder(SketchTargetBuilder):
         else:
             rows = [np.array([first[0], first[1], top + m.lift_height])]
             self._go(rows, owner, AIR, np.array([first[0], first[1], top]), m.approach_step)
+        g = self.glide
         for n, stroke in enumerate(strokes.strokes):
             xy = self._extended(np.asarray(stroke.points, dtype=float))
             if n > 0:
                 self._hop(rows, owner, np.array([xy[0][0], xy[0][1], top]))
+            contour = stroke.kind == CONTOUR
+            spacing = g.contour_spacing if contour and g.contour_spacing is not None else m.spacing
+            corners = self._corners(xy) if contour and g.corner_dwell > 0 else np.zeros((0, 2))
+            if contour:
+                for _ in range(g.corner_dwell):
+                    rows.append(rows[-1].copy())
+                    owner.append(AIR)
             for point, depth in self._knots(xy, stroke.forces)[1:]:
-                self._glide_to(rows, owner, n, np.array([point[0], point[1], top - depth]))
+                self._move(rows, owner, n, np.array([point[0], point[1], top - depth]), spacing, m.plunge_step,
+                           m.rise_step)
+                if len(corners) and float(np.min(np.linalg.norm(corners - point, axis=1))) <= SAME_POINT:
+                    for _ in range(g.corner_dwell):
+                        rows.append(rows[-1].copy())
+                        owner.append(n)
             for event in visits.get(n, []):
                 self._visit(rows, owner, event)
         end = self._extended(np.asarray(strokes.strokes[-1].points, dtype=float))[-1]
@@ -209,10 +232,15 @@ class GlideTargetBuilder(SketchTargetBuilder):
             knots.append((point, full * taper))
         return knots
 
-    def _glide_to(self, rows: list[np.ndarray], owner: list[int], stroke: int, target: np.ndarray) -> None:
-        """Rows to `target` (3,) along a stroke (step 2), `spacing` in xy and the z steps at most, xyz linear."""
-        m = self.motion
-        self._move(rows, owner, stroke, target, m.spacing, m.plunge_step, m.rise_step)
+    def _corners(self, xy: np.ndarray) -> np.ndarray:
+        """(K, 2) inner vertices of `xy` (N, 2) whose direction turns by at least `corner_angle` (step 2)."""
+        if len(xy) < 3:
+            return np.zeros((0, 2))
+        a = np.diff(xy, axis=0)
+        u, v = a[:-1], a[1:]
+        cos = (u * v).sum(axis=1) / np.maximum(np.linalg.norm(u, axis=1) * np.linalg.norm(v, axis=1), SAME_POINT ** 2)
+        turn = np.arccos(np.clip(cos, -1.0, 1.0))
+        return xy[1:-1][turn >= self.glide.corner_angle]
 
     def _move(self, rows: list[np.ndarray], owner: list[int], stroke: int, target: np.ndarray, xy_step: float,
               down_step: float, up_step: float) -> None:
