@@ -1091,3 +1091,33 @@ The fitted deposit against the JIS point and the tracing-paper curve at once; we
 
 A grade set becomes the default and the planner is tuned to it (ISSUE-057).
 
+# OPT-037
+
+Status: proposed
+
+Area: brush rows (`ur3_draw/brush_planning/target_builder.py`, `ArmLagSettings`)
+
+## Observation
+
+Writing a brush plan at 1 mm per row everywhere closes most of the arm − replay gap (IoU 0.812 → 0.872) for 43 % more
+rows; today it is reachable only by setting the bend options to slow every sample (angle 0.01°, window 1 m). The bend
+window serves both bend detection and the reach of the slow step.
+
+## Opportunity
+
+A stroke-wide row step that slows the handle without resampling the stroke, and a slow-step reach separate from the
+bend-detection window.
+
+## Expected Mechanism
+
+Hypothesis: the gain per added row is the same for bends and straight stretches, so the step can be chosen per
+character by its time budget.
+
+## Required Evidence
+
+Arm IoU against rows for step 2 / 1.5 / 1 mm over the whole stroke and over bends only, on more characters.
+
+## Promotion Condition
+
+The brush episodes' speed is fixed by a time budget, or the agent rounds on the arm need the extra accuracy.
+

@@ -380,7 +380,7 @@ strokes, rows, tone against the goal; replay-fed plans with `min_gain` 0 equal t
 
 ## Phase 7
 
-Phase Status: active
+Phase Status: completed
 
 Round: 3
 
@@ -411,7 +411,7 @@ Arm against replay on 永我心天风大 (IoU, recall, offset towards the inside
 
 ## Phase 8
 
-Phase Status: pending
+Phase Status: active
 
 Round: 4
 

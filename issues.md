@@ -1751,12 +1751,17 @@ Gains found under replay carry over only in part (+0.023 to +0.027 IoU on the ar
 
 ## Hypotheses
 
-The arm lags and cuts inside on bends at the brush's speed; the corner needs local edits (a corner offset or a
-pivot) rather than station-wide ones.
+Most of the gap is speed-dependent tracking along whole strokes, not only at bends: the same plan at 1 mm per row
+everywhere reaches arm IoU 0.872 against 0.812 (arm − replay −0.014 against −0.073; tip error on pressed rows 1.04
+against 1.98 mm, depth error 0.245 against 0.445 mm). A slower step through bends alone (1 mm per row within 6 mm of
+bends turning by at least 45°) gives 0.841 and stops the inside cut at hooks (bend recall 0.784 → 0.970); the outer
+hook foot is missing in the replay too, so that part is the planner's (`docs/ur3_brush.md` → Arm lag at landings and
+bends).
 
 ## Next Experiment
 
-Rounds driven by the arm's ink instead of the replay's; a local corner adjustment in the record.
+A stroke-wide row step option (like the pencil's `contour_spacing`) and its rows against IoU; the hook foot in the
+planner.
 
 ## Resolution
 
@@ -1900,6 +1905,38 @@ The planner's ceiling, force bands and spacing schedule follow the selected set'
 ## Next Experiment
 
 Derive the ceiling and forces from the selected layer table and replay the four test targets with the reference set.
+
+## Resolution
+
+# ISSUE-058
+
+Status: open
+
+Area: brush stroke heads on the arm (`ur3_draw/brush_planning/target_builder.py`)
+
+## Observation
+
+The first three rows of every stroke (the touch-down, the swing at touch depth and the start of the plunge, 0.5–1.0 mm
+planned depth) are never pressed on the arm, in every arm-lag setting: 81 rows over the 27 strokes of 永我心天风大. The
+head-disc IoU stays 0.647–0.702 on the arm against 0.797 in replay. The landing hold comes after these rows.
+
+## Impact
+
+Stroke heads (起笔) are short or missing on the arm.
+
+## Evidence
+
+`runs/realism/brush/` (Phase 7 of the realism plan).
+
+## Hypotheses
+
+The arm lags the vertical plunge by about one row, so the first rows' planned depth is reached only after the rows
+have moved on.
+
+## Next Experiment
+
+A hold at the touch-down row before the swing, or a depth lead on the plunge, measured by the head-disc IoU on the
+arm.
 
 ## Resolution
 
