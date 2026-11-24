@@ -7,9 +7,11 @@ from ur3_draw.brush_planning.stroke_ends import (EntryKind, ExitKind, ExtensionS
 from ur3_draw.brush_planning.stroke_profile import StrokeProfiler, StrokeSamples
 from ur3_draw.brush_planning.stroke_technique import (StrokeTechnique, StrokeTechniquePlanner, TechniquePath,
                                                       TechniqueRows, TechniqueSettings)
-from ur3_draw.brush_planning.target_builder import BrushPlan, BrushTargetBuilder, MotionSettings, PlannedStroke
+from ur3_draw.brush_planning.target_builder import (ArmLagSettings, BrushPlan, BrushTargetBuilder, MotionSettings,
+                                                    PlannedStroke)
 
 __all__ = [
+    "ArmLagSettings",
     "BrushPlan",
     "BrushTargetBuilder",
     "ContactPathPlanner",

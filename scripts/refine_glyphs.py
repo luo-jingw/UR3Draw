@@ -31,8 +31,10 @@ An existing record is never overwritten: a mode that would write one stops inste
 
 Planner: brush `--brush` (default `configs/brush.json`, as `scripts/write_glyphs.py`), planner mode `--planner`
 (default "direction"), technique "ends" with `TechniqueSettings.default()` except `--reverse-length`,
-`--return-length` and `--head-factor` (defaults those of `TechniqueSettings.default()`), `ADOPTED_MOTION`, and with
-`--contact-path` (dragged brush only) the contact path with `ContactPathSettings.default()`, else none.
+`--return-length` and `--head-factor` (defaults those of `TechniqueSettings.default()`), `ADOPTED_MOTION`, with
+`--contact-path` (dragged brush only) the contact path with `ContactPathSettings.default()`, else none, and with the
+arm-lag options `--landing-dwell`, `--bend-dwell`, `--bend-angle-deg`, `--bend-window`, `--bend-spacing` (as
+`scripts/write_glyphs.py`) the `ArmLagSettings`, else none.
 Each invocation appends its arguments, the brush, planner and motion records to `<out-dir>/invocations.jsonl`.
 
 Measures per line of `measures.jsonl`: `ink` ("replay" | "arm"); `iou`, `precision`, `recall`; `abs_width_error_mm`,
@@ -76,7 +78,8 @@ from ur3_draw.brush_planning.stroke_adjustment import (DEFAULT_STATIONS, EXTEND_
                                                        WIDTH_SCALE_BOUNDS, GlyphAdjustment, StrokeAdjustment)
 from ur3_draw.brush_planning.stroke_ends import StrokeEndAnalyzer, StrokeEnds, StrokeEndSettings
 from ur3_draw.brush_planning.stroke_technique import TechniqueSettings
-from ur3_draw.brush_planning.target_builder import BrushPlan
+from ur3_draw.brush_planning.target_builder import (DEFAULT_BEND_ANGLE_DEG, DEFAULT_BEND_WINDOW, ArmLagSettings,
+                                                    BrushPlan)
 from ur3_draw.config.brush_config import BrushConfig
 from ur3_draw.runtime.brush_ink import BrushInk
 from ur3_draw.runtime.canonical_output import UR3CanonicalOutput
@@ -125,15 +128,15 @@ class RefinementRun:
     """The planner, ink replay and diagnostics of one run directory, and its files."""
 
     def __init__(self, out_dir: Path, brush_path: Path, planner_mode: str, technique: TechniqueSettings,
-                 contact_path: ContactPathSettings | None, size: float, fonts: list[str],
-                 cache_dir: Path | None) -> None:
+                 contact_path: ContactPathSettings | None, arm_lag: ArmLagSettings | None, size: float,
+                 fonts: list[str], cache_dir: Path | None) -> None:
         self.out_dir = out_dir
         self.size = size
         brush = BrushConfig.load(brush_path)
         self.brush = brush
         cell = Workcell(REPOSITORY_ROOT, brush)
         self.cell = cell
-        self.planner = GlyphPlanner(cell, ADOPTED_MOTION, planner_mode, technique, contact_path)
+        self.planner = GlyphPlanner(cell, ADOPTED_MOTION, planner_mode, technique, contact_path, arm_lag)
         self.sources = GlyphSourceSet(GLYPH_ROOT, fonts, cache_dir)
         scene = DrawingRig.tool_scene(cell, 1, "brush")
         ink = DrawingRig.tool_ink(cell, scene, "brush")
@@ -315,6 +318,20 @@ class RefinementRun:
         return "\n".join(lines)
 
 
+def arm_lag_of(args: argparse.Namespace) -> ArmLagSettings | None:
+    """The arm-lag settings of the options (as `scripts/write_glyphs.py`), or None when no hold is above 0 and
+    `--bend-spacing` is not given."""
+    if args.landing_dwell == 0 and args.bend_dwell == 0 and args.bend_spacing is None:
+        if args.bend_angle_deg is not None or args.bend_window is not None:
+            raise SystemExit("--bend-angle-deg and --bend-window need --bend-dwell or --bend-spacing")
+        return None
+    angle = DEFAULT_BEND_ANGLE_DEG if args.bend_angle_deg is None else args.bend_angle_deg
+    return ArmLagSettings(landing_dwell=args.landing_dwell, bend_dwell=args.bend_dwell,
+                          bend_angle=float(np.radians(angle)),
+                          bend_window=DEFAULT_BEND_WINDOW if args.bend_window is None else args.bend_window,
+                          bend_spacing=args.bend_spacing)
+
+
 def template(record: GlyphAdjustment) -> GlyphAdjustment:
     """Record of the next round for an agent session to edit: the values of `record`."""
     return GlyphAdjustment(font=record.font, char=record.char, round=record.round + 1, author="agent",
@@ -338,6 +355,11 @@ def main() -> None:
     parser.add_argument("--return-length", type=float, default=technique_default.return_length)
     parser.add_argument("--head-factor", type=float, default=technique_default.head_factor)
     parser.add_argument("--contact-path", action="store_true", help="dragged brush: handle rows leading the contact")
+    parser.add_argument("--landing-dwell", type=int, default=0, help="rows held at each stroke's first contact row")
+    parser.add_argument("--bend-dwell", type=int, default=0, help="rows held at each bend sample")
+    parser.add_argument("--bend-angle-deg", type=float, help=f"least turn of a bend; default {DEFAULT_BEND_ANGLE_DEG}")
+    parser.add_argument("--bend-window", type=float, help=f"m of arc on each side; default {DEFAULT_BEND_WINDOW}")
+    parser.add_argument("--bend-spacing", type=float, help="m per row in xy within the window of a bend")
     parser.add_argument("--cache-dir", type=Path, help="registration cache root; registers anew without it")
     args = parser.parse_args()
     if (args.mode == "auto") != (args.rounds is not None) or (args.mode != "auto") != (args.round is not None):
@@ -350,8 +372,8 @@ def main() -> None:
     technique = replace(TechniqueSettings.default(), reverse_length=args.reverse_length,
                         return_length=args.return_length, head_factor=args.head_factor)
     run = RefinementRun(args.out_dir.resolve(), args.brush, args.planner, technique,
-                        ContactPathSettings.default() if args.contact_path else None, args.size, fonts,
-                        args.cache_dir.resolve() if args.cache_dir else None)
+                        ContactPathSettings.default() if args.contact_path else None, arm_lag_of(args), args.size,
+                        fonts, args.cache_dir.resolve() if args.cache_dir else None)
     run.log_invocation(args)
     if args.mode == "arm":
         arm(run, fonts, args.chars, args.round, args.name)

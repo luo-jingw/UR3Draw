@@ -45,6 +45,13 @@ step t becomes the servo setpoint at step t + d; the canonical file's `backend_c
 (`ContactPathPlanner`, `ur3_draw/brush_planning/contact_path.py`), with corner arcs above `--arc-threshold-deg`
 (default `ContactPathSettings.default()`); the `motion` attribute records it as `contact_path`.
 
+Arm lag (`ArmLagSettings`, `ur3_draw/brush_planning/target_builder.py`): `--landing-dwell N` holds the first contact
+row of each stroke N more rows, `--bend-dwell N` holds each bend sample of a stroke's written path N more rows, a bend
+turning by at least `--bend-angle-deg` (default `DEFAULT_BEND_ANGLE_DEG`) over `--bend-window` m of arc on each side
+(default `DEFAULT_BEND_WINDOW`), and `--bend-spacing M` moves at most M m per row in xy within the window of a bend.
+The settings are used when a hold is above 0 or `--bend-spacing` is given (the angle and window alone are refused);
+the `motion` attribute records them as `arm_lag`, absent without them.
+
 Outputs: `data/generated/ur3/<run>/<name>.canonical.h5`; under `--obs-dir`: `episodes.jsonl`, `samples.npz`,
 `rows.npz`, `ends.npz`, `summary.json`, `failures.json`.
 
@@ -75,6 +82,7 @@ from ur3_draw.brush_planning.glyph_placement import GlyphPlacement
 from ur3_draw.brush_planning.glyph_planner import ADOPTED_MOTION, GlyphPlanner
 from ur3_draw.brush_planning.stroke_ends import StrokeEndAnalyzer, StrokeEndSettings
 from ur3_draw.brush_planning.stroke_technique import TechniqueSettings
+from ur3_draw.brush_planning.target_builder import DEFAULT_BEND_ANGLE_DEG, DEFAULT_BEND_WINDOW, ArmLagSettings
 from ur3_draw.config.brush_config import BrushConfig
 from ur3_draw.runtime.brush_ink import BrushInk
 from ur3_draw.runtime.canonical_output import UR3CanonicalOutput
@@ -146,6 +154,19 @@ def stroke_ends(analyzer: StrokeEndAnalyzer, glyph: Glyph, placement: GlyphPlace
     return {key: np.array(value) for key, value in rows.items()}
 
 
+def arm_lag_of(args: argparse.Namespace) -> ArmLagSettings | None:
+    """The arm-lag settings of the options, or None when no hold is above 0 and `--bend-spacing` is not given."""
+    if args.landing_dwell == 0 and args.bend_dwell == 0 and args.bend_spacing is None:
+        if args.bend_angle_deg is not None or args.bend_window is not None:
+            raise SystemExit("--bend-angle-deg and --bend-window need --bend-dwell or --bend-spacing")
+        return None
+    angle = DEFAULT_BEND_ANGLE_DEG if args.bend_angle_deg is None else args.bend_angle_deg
+    return ArmLagSettings(landing_dwell=args.landing_dwell, bend_dwell=args.bend_dwell,
+                          bend_angle=float(np.radians(angle)),
+                          bend_window=DEFAULT_BEND_WINDOW if args.bend_window is None else args.bend_window,
+                          bend_spacing=args.bend_spacing)
+
+
 def jobs_of(chars: str, fonts: list[str], sizes: list[float]) -> list[GlyphJob]:
     jobs = []
     for size in sizes:
@@ -179,6 +200,11 @@ def main() -> None:
     parser.add_argument("--rise-step", type=float, default=ADOPTED_MOTION.rise_step)
     parser.add_argument("--dwell-steps", type=int, default=ADOPTED_MOTION.dwell_steps)
     parser.add_argument("--depth-lead", type=int, default=ADOPTED_MOTION.depth_lead_steps)
+    parser.add_argument("--landing-dwell", type=int, default=0, help="rows held at each stroke's first contact row")
+    parser.add_argument("--bend-dwell", type=int, default=0, help="rows held at each bend sample")
+    parser.add_argument("--bend-angle-deg", type=float, help=f"least turn of a bend; default {DEFAULT_BEND_ANGLE_DEG}")
+    parser.add_argument("--bend-window", type=float, help=f"m of arc on each side; default {DEFAULT_BEND_WINDOW}")
+    parser.add_argument("--bend-spacing", type=float, help="m per row in xy within the window of a bend")
     parser.add_argument("--command-delay", type=int, default=0,
                         help="control steps from a joint command to its servo setpoint on the arm")
     parser.add_argument("--replay-only", action="store_true")
@@ -230,7 +256,8 @@ def main() -> None:
         output = UR3CanonicalOutput(run_dir / f"{args.name}.canonical.h5", LANGUAGE, backend, brush)
     if not isinstance(replay_ink, BrushInk):
         raise TypeError("the brush rig has no BrushInk")
-    factory = GlyphEpisodeFactory(GlyphPlanner(cell, motion, args.planner, technique, contact_path), replay_ink, rig)
+    planner = GlyphPlanner(cell, motion, args.planner, technique, contact_path, arm_lag_of(args))
+    factory = GlyphEpisodeFactory(planner, replay_ink, rig)
     setup_s = time.perf_counter() - t_start
 
     sample_table = SampleTable()
