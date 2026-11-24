@@ -4,9 +4,10 @@ against their graphite raster.
 
 Usage (repository root; worktree: add `PYTHONPATH=<worktree>`):
   MUJOCO_GL=egl .venv/bin/python scripts/check_paper_view.py calibrate --height 1080 --width 1920 \
-      --out-dir runs/sketch/camera
+      --out-dir runs/sketch/camera [--sensor on [--sensor-config configs/sensor.json] [--map ...] [--flat-map ...]
+      [--flat-image ...]]
   MUJOCO_GL=egl .venv/bin/python scripts/check_paper_view.py measure --height 1080 --width 1920 \
-      --out-dir runs/sketch/camera [--episodes still_012 camera ...] [--fractions 0.25 0.5 0.75 1.0]
+      --out-dir runs/sketch/camera [--episodes still_012 camera ...] [--fractions 0.25 0.5 0.75 1.0] [--sensor on ...]
 
 Scene (`PaperScene`): the pencil scene (`DrawingRig.tool_scene`, `configs/pencil.json`) with the model's offscreen
 buffer enlarged to the image size when it is smaller (`scenes/drawing_base.xml` has 1280 x 720), a `CameraRenderer`
@@ -14,6 +15,15 @@ of `cam_high` alone at (height, width), the scene's `PencilInk` and an `MjData` 
 teleoperation home, the right arm at the survey pose and the other joints (finger joints) at the model's `qpos0`,
 after `mj_forward`. The renderer is opened only when the device has at least `--min-free-mib` free (`nvidia-smi`).
 The scene has no light besides the headlight, so nothing casts shadows.
+
+Sensor (`--sensor on`): every frame the commands read is the render passed through `SensorModel`
+(`ur3_draw/runtime/sensor_model.py`, settings `--sensor-config`, which must be of the image size and of the model's
+`cam_high` field of view), seeded `CALIBRATION_SEED` in `calibrate` and `MEASURE_SEED` in `measure`. Calibration
+files: `--map` (default `configs/paper_view.json` with the sensor off, `SENSOR_MAP` with it on), and with the sensor
+on the flat field `--flat-image` (default `SENSOR_FLAT_IMAGE`) and the map of flat-corrected grey `--flat-map`
+(default `SENSOR_FLAT_MAP`). With the sensor's distortion on, the expected corners are the projected corners moved
+by its `LensModel`, and image positions are mapped to the paper through `LensModel.undistort` before the homography
+of the projected corners.
 
 Survey pose (`SurveyPose`): the pencil tip at painter xy `SURVEY_XY`, `SURVEY_HEIGHT` above the paper top, pencil
 down at the canvas yaw (`PenIK.solve_from_seeds`, `PenIK.pen_down_quat(canvas.pen_yaw)`). Checked at the image size:
@@ -25,9 +35,12 @@ projected paper (clearance, px).
 
 Projected corners (`PinholeCamera`): the four top corners of the paper geom, projected with the camera's pose
 (`cam_xpos`, `cam_xmat`), vertical field of view (`cam_fovy`), square pixels and the principal point at the image
-centre, in the order of `PaperView.paper_corners`. The corner error in mm is the detected corner mapped to the paper
-raster through the homography of the projected corners, minus the raster corner. `thickness_px` is the image shift
-of each corner moved down by the paper thickness: the extent of the paper's side faces in the image.
+centre, in the order of `PaperView.paper_corners`. The corner error in px is the detected corner minus the expected
+one (the projected corner, moved by the lens with the sensor's distortion on); in mm it is the detected corner mapped
+to the paper raster (through the lens's undistortion and the homography of the projected corners), minus the raster
+corner. The box error is the largest displacement on the paper, over the box corners and centre, between where the
+homography of the detected corners reads them and where they are. `thickness_px` is the image shift of each corner
+moved down by the paper thickness: the extent of the paper's side faces in the image.
 
 calibrate: for each darkness level of `LEVELS` (and `max_darkness` at the largest force) the drawing box of a square
 target at the canvas centre (10 cm, `SketchBox`) is filled by `PencilInk.update` with ideal tips: lines along the
@@ -36,19 +49,30 @@ alternately in opposite directions and joined pressed, at the force whose single
 (F = -ln(1 - D / max_darkness) * saturation_graphite * paper_px_per_m / wear_coefficient, the uniform deposit of
 lines one pixel apart); the texture is uploaded, the frame rendered and rectified onto the box grid. Per level: the
 mean `paper_tone` / 255 and the mean rectified grey over the box without `CAL_BORDER` at each side. The map through
-these pairs (`PhotometricMap.fit`) is written into `configs/paper_view.json`; the levels go to
-`<out>/calibration_<W>x<H>.json` with the frames of three levels.
+these pairs (`PhotometricMap.fit`) is written into `--map`; the levels go to `<out>/calibration_<tag>.json` with the
+frames of three levels (tag `<W>x<H>`, `<W>x<H>_sensor` with the sensor on). With the sensor on, the frame of level 0
+(blank paper) is the flat field, written to `--flat-image`; per level also the mean flat-corrected grey
+(`PaperView.flat_ratio` * the level-0 mean grey) over the same inner box, whose map is written into `--flat-map`.
 
 measure: per stored sketch episode (`data/generated/ur3/sketch_subject_v5/<name>.canonical.h5`, `ep_0`) the episode's
 `PencilInk` is rebuilt row by row from `obs/pen_tip_world` as `scripts/sketch_episode_video.py` does (row t shows the
 updates with the tips of rows 1 ... t) to the rows round(f * (T - 1)) for each fraction f; each state is rendered at
-the survey pose and read by `PaperView.darkness` on the episode's drawing box (`SketchBox`). Measured per row: the
-corners against the projected ones, and the view's darkness against the raster's (`paper_tone` / 255 on the box)
-blurred by `SIGMAS` (`BlurredTone.compare`: MAE, Pearson r). Time per observation: `CameraRenderer.render`,
-`PaperView.corners` and `PaperView.darkness` (median of `TIMING_REPEATS` on the last frame), and one texture upload;
-GPU memory of this process (`GpuSampler.sample`) after the renders. Output: `<out>/measure_<W>x<H>.json`, the frame
-of each episode's last row with the detected corners, and per episode a sheet of view darkness | raster darkness per
-row.
+the survey pose and read by `PaperView.darkness` on the episode's drawing box (`SketchBox`), once per reading: `plain`
+(the map of `--map`), and with the sensor on also `flat` (the flat field of `--flat-image` and the map of
+`--flat-map`). Measured per row: the corners against the expected ones, and per reading the view's darkness against
+the raster's (`paper_tone` / 255 on the box) blurred by `SIGMAS` (`BlurredTone.compare`: MAE, Pearson r), and as
+`FeedbackReading` (`ur3_draw/sketch_planning/camera_source.py`) has them on the target's grid (`sample_on_grid`):
+MAE, r and the dark bias, the mean view - raster over the raster's pixels of at least `DARK_INK`. Time per
+observation: `CameraRenderer.render`, `SensorModel.apply`, `PaperView.corners` and `PaperView.darkness` of each
+reading (median of `TIMING_REPEATS` on the last frame), and one texture upload; GPU memory of this process
+(`GpuSampler.sample`) after the renders. With the sensor on, the noise of blank paper (`NoiseCheck`): the blank paper
+rendered once and passed through a sensor seeded `NOISE_SEED` `NOISE_FRAMES` times; per pixel of the paper inside
+its expected outline eroded by `NOISE_MARGIN_PX`, the standard deviation over the frames of ITU-R 601 luma
+(0.299 R + 0.587 G + 0.114 B) at the image size and after `NOISE_BLOCK` x `NOISE_BLOCK` block means (1920 x 1080 ->
+640 x 360) rounded to uint8 with the luma rounded as an 8-bit grey image, the median and 90th percentile over the
+pixels: the measure of the real frames (`docs/real_references.md` → Camera: real top camera images). Output:
+`<out>/measure_<tag>.json`, the frame of each episode's last row with the detected corners, and per episode and
+reading a sheet of view darkness | raster darkness per row (`sheet_<tag>_<episode>.png`, `_flat.png`).
 """
 
 import argparse
@@ -62,7 +86,7 @@ import h5py
 import mujoco
 import numpy as np
 from PIL import Image, ImageDraw
-from scipy.ndimage import distance_transform_edt
+from scipy.ndimage import binary_erosion, distance_transform_edt
 from skimage.draw import polygon2mask
 
 from draw_metrics.blurred_tone import BlurredTone
@@ -78,12 +102,26 @@ from ur3_draw.runtime.drawing_rig import (BRUSH, IK_DAMPING, IK_ITERATIONS, IK_M
 from ur3_draw.runtime.gpu_sampler import GpuSampler
 from ur3_draw.runtime.paper_view import PaperView, PhotometricMap
 from ur3_draw.runtime.pencil_ink import PencilInk
+from ur3_draw.runtime.sensor_model import LensModel, SensorModel, SensorSettings
 from ur3_draw.scene.scene_factory import DrawingScene
 from ur3_draw.scene.sheet_spec import PAPER_GEOM
+from ur3_draw.sketch_planning.camera_source import DARK_INK
+from ur3_draw.sketch_planning.drawing_source import sample_on_grid
 from ur3_draw.sketch_planning.sketch_episode import TONE_SCALE, SketchBox
 
 REPOSITORY_ROOT: Path = Path(__file__).resolve().parents[1]
-CALIBRATION: Path = REPOSITORY_ROOT / "configs" / "paper_view.json"
+CALIBRATION: Path = REPOSITORY_ROOT / "configs" / "paper_view.json"  # map of the ideal render
+SENSOR: Path = REPOSITORY_ROOT / "configs" / "sensor.json"
+SENSOR_MAP: Path = REPOSITORY_ROOT / "configs" / "paper_view_sensor.json"  # map with the sensor on, no flat field
+SENSOR_FLAT_MAP: Path = REPOSITORY_ROOT / "configs" / "paper_view_sensor_flat.json"  # map of flat-corrected grey
+SENSOR_FLAT_IMAGE: Path = REPOSITORY_ROOT / "configs" / "paper_view_sensor_flat_1920x1080.png"
+CALIBRATION_SEED: int = 1  # sensor noise seed of `calibrate` (its level-0 frame is the flat field)
+MEASURE_SEED: int = 2  # of `measure`'s frames
+NOISE_SEED: int = 3  # of the blank-paper noise frames
+NOISE_FRAMES: int = 32
+NOISE_MARGIN_PX: int = 12  # px, erosion of the expected paper outline for the noise area
+NOISE_BLOCK: int = 3  # px, block of the 640 x 360 mode at 1920 x 1080
+LUMA_601: tuple[float, float, float] = (0.299, 0.587, 0.114)  # ITU-R 601 luma, as PIL's grey of the real frames
 EPISODES: Path = REPOSITORY_ROOT / "data" / "generated" / "ur3" / "sketch_subject_v5"
 EPISODE: str = "ep_0"
 CAMERA_BODY: str = "cam_high/d435i"
@@ -150,11 +188,16 @@ class LevelRecord:
     mapped_darkness_mean: float  # the fitted map applied to the rectified inner box
     mapped_darkness_std: float
     corners: CornerErrors
+    flat_grey: float | None  # sensor on: mean flat-corrected grey over the inner box
+    flat_grey_std: float | None
+    flat_mapped_darkness_mean: float | None  # the flat-field map applied to it
+    flat_mapped_darkness_std: float | None
 
 
 @dataclass(frozen=True)
 class RowRecord:
     episode: str
+    reading: str  # "plain" or "flat" (flat field)
     fraction: float
     row: int
     rows: int
@@ -164,16 +207,40 @@ class RowRecord:
     mae: list[float]  # per sigma of SIGMAS
     correlation: list[float]
     ssim: list[float]
+    grid_mae: float  # on the target's grid as `FeedbackReading`
+    grid_correlation: float
+    dark_bias: float  # mean view - raster over the raster's pixels >= DARK_INK on the target's grid; nan without
+    dark_pixels: int
+
+
+@dataclass(frozen=True)
+class NoiseRecord:
+    frames: int
+    pixels: int  # paper pixels of the noise area at the image size
+    pixels_block: int  # after the block means
+    luma_mean_dn: float  # mean luma of the area
+    std_median_dn: float  # per-pixel std over the frames, median over the area, at the image size
+    std_p90_dn: float
+    block_std_median_dn: float  # the same after block means and 8-bit rounding
+    block_std_p90_dn: float
 
 
 @dataclass(frozen=True)
 class Timing:
     render_ms: float  # median CameraRenderer.render
+    sensor_ms: float | None  # median SensorModel.apply; None with the sensor off
     corners_ms: float  # median PaperView.corners
-    darkness_ms: float  # median PaperView.darkness (corners, homography, sampling, map)
+    darkness_ms: dict[str, float]  # per reading: median PaperView.darkness (corners, homography, sampling, map)
     upload_ms: float  # one CameraRenderer.upload_texture of the paper texture
     gpu_mib: int  # this process in the nvidia-smi table
     device_free_mib: int
+
+
+@dataclass(frozen=True)
+class CalibrationFiles:
+    map: Path  # photometric map of the plain reading
+    flat_map: Path | None  # sensor on: map of the flat-corrected grey
+    flat_image: Path | None  # sensor on: the flat field (PNG)
 
 
 class PinholeCamera:
@@ -203,9 +270,11 @@ class PinholeCamera:
 
 
 class PaperScene:
-    """The pencil scene, its ink and a `cam_high` renderer at one size, the right arm at the survey pose."""
+    """The pencil scene, its ink and a `cam_high` renderer at one size, the right arm at the survey pose, and the
+    sensor its frames pass through (None: the ideal render)."""
 
-    def __init__(self, cell: Workcell, size: tuple[int, int], min_free_mib: int) -> None:
+    def __init__(self, cell: Workcell, size: tuple[int, int], min_free_mib: int,
+                 sensor: SensorModel | None) -> None:
         pencil = cell.pencil
         if pencil is None:
             raise ValueError("the paper scene needs a workcell with a pencil")
@@ -214,6 +283,14 @@ class PaperScene:
         self.size = size
         self.scene: DrawingScene = DrawingRig.tool_scene(cell, 1, "pencil")
         self.model = self.scene.arm_scene.model
+        self.sensor = sensor
+        self.lens: LensModel | None = None
+        if sensor is not None:
+            settings = sensor.settings
+            fovy = float(self.model.cam_fovy[self.model.camera(CAM_HIGH).id])
+            if settings.size != tuple(size) or not np.isclose(settings.fovy_deg, fovy, rtol=0.0, atol=1e-9):
+                raise SystemExit(f"sensor of {settings.size} at fovy {settings.fovy_deg}, camera {size} at {fovy}")
+            self.lens = sensor.lens if settings.distortion.on else None
         self.model.vis.global_.offheight = max(int(self.model.vis.global_.offheight), size[0])
         self.model.vis.global_.offwidth = max(int(self.model.vis.global_.offwidth), size[1])
         used, total, _ = GpuSampler.sample(set())
@@ -230,10 +307,23 @@ class PaperScene:
         self.raster_shape = (int(round(cell.canvas.paper.size_xy[0] * pencil.paper_px_per_m)),
                              int(round(cell.canvas.paper.size_xy[1] * pencil.paper_px_per_m)))
 
-    def show(self) -> np.ndarray:
-        """Uploads the paper texture and renders `cam_high`."""
+    def render(self) -> np.ndarray:
+        """Uploads the paper texture and renders `cam_high`: the ideal image."""
         self.renderer.upload_texture(self.scene.paper_texture_id)
         return self.renderer.render(self.data, CAM_HIGH)
+
+    def show(self) -> np.ndarray:
+        """The rendered image through the sensor (the render itself without one)."""
+        image = self.render()
+        return image if self.sensor is None else self.sensor.apply(image)
+
+    def tag(self) -> str:
+        """Output file tag: `<W>x<H>`, with `_sensor` when the frames pass through the sensor."""
+        return f"{self.size[1]}x{self.size[0]}" + ("" if self.sensor is None else "_sensor")
+
+    def expected_corners(self, projected: np.ndarray) -> np.ndarray:
+        """(4, 2) px where the paper's projected corners appear: moved by the lens with distortion."""
+        return projected if self.lens is None else self.lens.distort(projected)
 
     def paper_corners_world(self) -> np.ndarray:
         """(4, 3) top corners of the paper geom in the order of `PaperView.paper_corners` (raster (0, 0), (0, C),
@@ -325,22 +415,29 @@ class SurveyPose:
 
 
 class CornerCheck:
-    """Detected corners against the projected ones (module docstring)."""
+    """Detected corners against the expected ones (module docstring); `lens` None: no distortion."""
 
-    def __init__(self, view: PaperView, projected: np.ndarray, box: SketchBox, px_per_m: float) -> None:
+    def __init__(self, view: PaperView, projected: np.ndarray, box: SketchBox, px_per_m: float,
+                 lens: LensModel | None) -> None:
         self.view = view
-        self.projected = projected
+        self.lens = lens
+        self.expected = projected if lens is None else lens.distort(projected)
         self.truth = view.homography(projected)
         self.px_per_m = px_per_m
         r0, r1, c0, c1 = box.rows.start, box.rows.stop, box.cols.start, box.cols.stop
         self.box_points = np.array([[r0, c0], [r0, c1], [r1, c1], [r1, c0], [(r0 + r1) / 2, (c0 + c1) / 2]],
                                    dtype=float)
 
+    def to_paper(self, xy: np.ndarray) -> np.ndarray:
+        """(N, 2) image (x, y) px -> (N, 2) raster (row, column) of the paper point the image shows there."""
+        ideal = xy if self.lens is None else self.lens.undistort(xy)
+        return self.truth.inverse(ideal)
+
     def measure(self, detected: np.ndarray) -> CornerErrors:
-        error_px = np.linalg.norm(detected - self.projected, axis=1)
-        on_paper = self.truth.inverse(detected) - self.view.paper_corners
+        error_px = np.linalg.norm(detected - self.expected, axis=1)
+        on_paper = self.to_paper(detected) - self.view.paper_corners
         error_mm = 1e3 * np.linalg.norm(on_paper, axis=1) / self.px_per_m
-        through_detected = self.truth.inverse(self.view.homography(detected)(self.box_points))
+        through_detected = self.to_paper(self.view.homography(detected)(self.box_points))
         box_mm = 1e3 * np.linalg.norm(through_detected - self.box_points, axis=1) / self.px_per_m
         return CornerErrors(detected=detected.tolist(), error_px=error_px.tolist(), error_mm=error_mm.tolist(),
                             box_error_mm=float(box_mm.max()))
@@ -394,6 +491,7 @@ class StoredEpisode:
             shape = g["arrays/target_image"].shape
             placement = json.loads(g.attrs["placement"])
         self.name = path.name.split(".")[0]
+        self.shape: tuple[int, int] = (int(shape[0]), int(shape[1]))  # the target's grid
         self.box = SketchBox(cell, pencil, GlyphPlacement(top_left_xy=np.asarray(placement["top_left_xy"], dtype=float),
                                                           size=float(placement["size"])), shape)
 
@@ -435,8 +533,9 @@ class SheetPainter:
 class Calibration:
     """The `calibrate` command (module docstring)."""
 
-    def __init__(self, paper: PaperScene, out: Path) -> None:
+    def __init__(self, paper: PaperScene, files: CalibrationFiles, out: Path) -> None:
         self.paper = paper
+        self.files = files
         self.out = out
 
     @staticmethod
@@ -450,18 +549,20 @@ class Calibration:
         paper = self.paper
         pencil = paper.pencil
         size = paper.size
-        tag = f"{size[1]}x{size[0]}"
+        tag = paper.tag()
         box = paper.calibration_box()
         projected = paper.camera.project(paper.paper_corners_world())
         survey = paper.survey.check(paper.camera, projected)
         provisional = PhotometricMap(camera=CAM_HIGH, size=size, grey=(0.0, 1.0), darkness=(1.0, 0.0))  # unused
         view = PaperView(CAM_HIGH, size, provisional, paper.raster_shape)  # rectify only: the map is not read
-        corner_check = CornerCheck(view, projected, box, pencil.paper_px_per_m)
+        corner_check = CornerCheck(view, projected, box, pencil.paper_px_per_m, paper.lens)
         fill = LevelFill(paper, box)
         rows, cols = Calibration.inner(box, pencil.paper_px_per_m)
         levels = [(d, fill.force(d)) for d in LEVELS]
         levels.append((pencil.max_darkness, pencil.holder_stiffness * pencil.max_depth))
-        raster_levels, grey_levels, corners = [], [], []
+        raster_levels, grey_levels, ratio_levels, corners = [], [], [], []
+        flat: np.ndarray | None = None
+        flat_view: PaperView | None = None
         t0 = time.perf_counter()
         for k, (_, force) in enumerate(levels):
             fill.fill(force)
@@ -471,6 +572,11 @@ class Calibration:
             raster_levels.append(box.crop(tone)[rows, cols].astype(np.float64) / TONE_SCALE)
             image = paper.show()
             grey_levels.append(view.rectify(image, box)[rows, cols])
+            if paper.sensor is not None:
+                if flat_view is None:
+                    flat = image  # level 0: blank paper
+                    flat_view = PaperView(CAM_HIGH, size, provisional, paper.raster_shape, flat)
+                ratio_levels.append(flat_view.flat_ratio(image, box)[rows, cols])
             corners.append(corner_check.measure(view.corners(image)))
             if k in (0, len(levels) // 2, len(levels) - 1):
                 Image.fromarray(image).save(self.out / f"calibration_{tag}_level{k:02d}.png")
@@ -479,18 +585,38 @@ class Calibration:
         paper.ink.reset()
         fitted = PhotometricMap.fit(CAM_HIGH, size, np.array([g.mean() for g in grey_levels]),
                                     np.array([r.mean() for r in raster_levels]))
-        fitted.save(CALIBRATION)
+        fitted.save(self.files.map)
+        flat_fitted: PhotometricMap | None = None
+        flat_greys: list[np.ndarray | None] = [None] * len(levels)
+        if flat is not None:
+            if self.files.flat_map is None or self.files.flat_image is None:
+                raise ValueError("a sensor calibration needs the flat map and flat image paths")
+            paper_grey = float(grey_levels[0].mean())  # blank paper: the reference grey of the flat correction
+            flat_greys = [ratio * paper_grey for ratio in ratio_levels]
+            flat_fitted = PhotometricMap.fit(CAM_HIGH, size, np.array([g.mean() for g in flat_greys]),
+                                             np.array([r.mean() for r in raster_levels]))
+            flat_fitted.save(self.files.flat_map)
+            Image.fromarray(flat).save(self.files.flat_image)
         records = []
-        for (target, force), raster, grey, corner in zip(levels, raster_levels, grey_levels, corners):
+        for (target, force), raster, grey, flat_grey, corner in zip(levels, raster_levels, grey_levels, flat_greys,
+                                                                    corners):
             mapped = fitted.darkness_of(grey)
-            records.append(LevelRecord(target_darkness=float(target), force_n=float(force),
-                                       raster_darkness=float(raster.mean()), raster_darkness_std=float(raster.std()),
-                                       grey=float(grey.mean()), grey_std=float(grey.std()),
-                                       mapped_darkness_mean=float(mapped.mean()),
-                                       mapped_darkness_std=float(mapped.std()), corners=corner))
+            flat_mapped = None if flat_fitted is None or flat_grey is None else flat_fitted.darkness_of(flat_grey)
+            records.append(LevelRecord(
+                target_darkness=float(target), force_n=float(force), raster_darkness=float(raster.mean()),
+                raster_darkness_std=float(raster.std()), grey=float(grey.mean()), grey_std=float(grey.std()),
+                mapped_darkness_mean=float(mapped.mean()), mapped_darkness_std=float(mapped.std()), corners=corner,
+                flat_grey=None if flat_grey is None else float(flat_grey.mean()),
+                flat_grey_std=None if flat_grey is None else float(flat_grey.std()),
+                flat_mapped_darkness_mean=None if flat_mapped is None else float(flat_mapped.mean()),
+                flat_mapped_darkness_std=None if flat_mapped is None else float(flat_mapped.std())))
         result = dict(size=list(size), survey=asdict(survey), geometry=asdict(paper.geometry(projected, box)),
                       box=dict(rows=[box.rows.start, box.rows.stop], cols=[box.cols.start, box.cols.stop]),
-                      levels=[asdict(r) for r in records], map=asdict(fitted), seconds=time.perf_counter() - t0)
+                      levels=[asdict(r) for r in records], map=asdict(fitted),
+                      flat_map=None if flat_fitted is None else asdict(flat_fitted),
+                      sensor=None if paper.sensor is None else asdict(paper.sensor.settings),
+                      files={k: None if v is None else str(v) for k, v in asdict(self.files).items()},
+                      seconds=time.perf_counter() - t0)
         path = self.out / f"calibration_{tag}.json"
         path.write_text(json.dumps(result, indent=1) + "\n")
         print(json.dumps(dict(calibration=str(path), map=asdict(fitted), survey=asdict(survey))))
@@ -499,11 +625,18 @@ class Calibration:
 class Measurement:
     """The `measure` command (module docstring)."""
 
-    def __init__(self, paper: PaperScene, out: Path) -> None:
+    def __init__(self, paper: PaperScene, files: CalibrationFiles, out: Path) -> None:
         self.paper = paper
         self.out = out
         size = paper.size
-        self.view = PaperView(CAM_HIGH, size, PhotometricMap.load(CALIBRATION, CAM_HIGH, size), paper.raster_shape)
+        self.views: dict[str, PaperView] = {
+            "plain": PaperView(CAM_HIGH, size, PhotometricMap.load(files.map, CAM_HIGH, size), paper.raster_shape)}
+        if paper.sensor is not None:
+            if files.flat_map is None or files.flat_image is None:
+                raise ValueError("a sensor measurement needs the flat map and flat image paths")
+            flat = np.asarray(Image.open(files.flat_image).convert("RGB"))
+            self.views["flat"] = PaperView(CAM_HIGH, size, PhotometricMap.load(files.flat_map, CAM_HIGH, size),
+                                           paper.raster_shape, flat)
         self.projected = paper.camera.project(paper.paper_corners_world())
         self.metric = BlurredTone(SIGMAS)
         self.painter = SheetPainter(paper.pencil)
@@ -511,7 +644,7 @@ class Measurement:
     def run(self, episodes: list[str], fractions: list[float]) -> None:
         paper = self.paper
         size = paper.size
-        tag = f"{size[1]}x{size[0]}"
+        tag = paper.tag()
         survey = paper.survey.check(paper.camera, self.projected)
         records: list[RowRecord] = []
         rebuilt: dict[str, int] = {}
@@ -520,7 +653,7 @@ class Measurement:
         for name in episodes:
             episode = StoredEpisode(EPISODES / f"{name}.canonical.h5", paper.cell, paper.pencil)
             box = episode.box
-            sheet = []
+            sheets: dict[str, list[tuple[Image.Image, Image.Image]]] = {reading: [] for reading in self.views}
             steps = len(episode.tips)
             paper.ink.reset()
             row = 0
@@ -530,69 +663,148 @@ class Measurement:
                     row += 1
                     paper.ink.update(episode.tips[row], float(paper.cell.canvas.pen_yaw))
                 image = paper.show()
-                record, view, raster = self.row(episode, fraction, row, image)
-                records.append(record)
-                sheet.append((self.painter.panel(view), self.painter.panel(raster)))
+                rows = self.row(episode, fraction, row, image)
+                for record, view, raster in rows:
+                    records.append(record)
+                    sheets[record.reading].append((self.painter.panel(view), self.painter.panel(raster)))
                 if row == steps - 1:
                     tone = paper.ink.record().paper_tone
                     if tone is None:
                         raise TypeError("PencilInk records no paper tone")
                     rebuilt[name] = int(np.count_nonzero(tone != episode.paper_tone))
-                    SheetPainter.mark_corners(image, np.asarray(record.corners.detected), self.projected,
+                    SheetPainter.mark_corners(image, np.asarray(rows[0][0].corners.detected),
+                                              paper.expected_corners(self.projected),
                                               self.out / f"frame_{tag}_{name}.png")
-            self.painter.sheet(sheet, self.out / f"sheet_{tag}_{name}.png")
-        timing = self.timing(image, box)
+            for reading, sheet in sheets.items():
+                suffix = "" if reading == "plain" else f"_{reading}"
+                self.painter.sheet(sheet, self.out / f"sheet_{tag}_{name}{suffix}.png")
+        timing = self.timing(box)
+        noise = None if paper.sensor is None else NoiseCheck(paper, self.projected).run()
         result = dict(size=list(size), survey=asdict(survey),
                       geometry=asdict(paper.geometry(self.projected, paper.calibration_box())),
+                      expected_corners=paper.expected_corners(self.projected).tolist(),
+                      sensor=None if paper.sensor is None else asdict(paper.sensor.settings),
                       sigmas_m=list(SIGMAS), rows=[asdict(r) for r in records],
-                      rebuilt_vs_stored_differing_px=rebuilt, timing=asdict(timing))
+                      rebuilt_vs_stored_differing_px=rebuilt, timing=asdict(timing),
+                      noise=None if noise is None else asdict(noise))
         path = self.out / f"measure_{tag}.json"
         path.write_text(json.dumps(result, indent=1) + "\n")
         print(json.dumps(dict(measure=str(path), survey=asdict(survey), timing=asdict(timing),
-                              rebuilt_vs_stored_differing_px=rebuilt)))
+                              rebuilt_vs_stored_differing_px=rebuilt, noise=None if noise is None else asdict(noise))))
 
     def row(self, episode: StoredEpisode, fraction: float, row: int,
-            image: np.ndarray) -> tuple[RowRecord, np.ndarray, np.ndarray]:
-        """The record of one rendered row, the view's darkness and the raster's on the box."""
+            image: np.ndarray) -> list[tuple[RowRecord, np.ndarray, np.ndarray]]:
+        """Per reading: the record of one rendered row, the view's darkness and the raster's on the box."""
         paper = self.paper
         px_per_m = paper.pencil.paper_px_per_m
         tone = paper.ink.record().paper_tone
         if tone is None:
             raise TypeError("PencilInk records no paper tone")
         raster = episode.box.crop(tone).astype(np.float64) / TONE_SCALE
-        corners = CornerCheck(self.view, self.projected, episode.box, px_per_m).measure(self.view.corners(image))
-        view = self.view.darkness(image, episode.box)
-        scores = self.metric.compare(view, raster, px_per_m).scales
-        record = RowRecord(episode=episode.name, fraction=float(fraction), row=row, rows=len(episode.tips),
-                           corners=corners, view_mean=float(view.mean()), raster_mean=float(raster.mean()),
-                           mae=[s.mae for s in scores], correlation=[s.correlation for s in scores],
-                           ssim=[s.ssim for s in scores])
-        print(f"{episode.name} {fraction:.2f} row {row}: corner px {max(corners.error_px):.3f} r "
-              + "/".join(f"{s.correlation:.3f}" for s in scores) + " mae "
-              + "/".join(f"{s.mae:.4f}" for s in scores), flush=True)
-        return record, view, raster
+        plain = self.views["plain"]
+        corners = CornerCheck(plain, self.projected, episode.box, px_per_m, paper.lens).measure(plain.corners(image))
+        ink = sample_on_grid(raster, px_per_m, episode.shape)
+        dark = ink >= DARK_INK
+        out = []
+        for reading, view_of in self.views.items():
+            view = view_of.darkness(image, episode.box)
+            scores = self.metric.compare(view, raster, px_per_m).scales
+            camera = sample_on_grid(view, px_per_m, episode.shape)
+            record = RowRecord(
+                episode=episode.name, reading=reading, fraction=float(fraction), row=row, rows=len(episode.tips),
+                corners=corners, view_mean=float(view.mean()), raster_mean=float(raster.mean()),
+                mae=[s.mae for s in scores], correlation=[s.correlation for s in scores], ssim=[s.ssim for s in scores],
+                grid_mae=float(np.abs(camera - ink).mean()),
+                grid_correlation=float(np.corrcoef(camera.ravel(), ink.ravel())[0, 1]),
+                dark_bias=float((camera - ink)[dark].mean()) if dark.any() else float("nan"),
+                dark_pixels=int(dark.sum()))
+            print(f"{episode.name} {reading} {fraction:.2f} row {row}: corner px {max(corners.error_px):.3f} "
+                  f"box mm {corners.box_error_mm:.3f} r " + "/".join(f"{s.correlation:.4f}" for s in scores)
+                  + " mae " + "/".join(f"{s.mae:.4f}" for s in scores)
+                  + f" mean {record.view_mean:.4f}/{record.raster_mean:.4f} dark bias {record.dark_bias:.4f}",
+                  flush=True)
+            out.append((record, view, raster))
+        return out
 
-    def timing(self, image: np.ndarray, box: SketchBox) -> Timing:
+    def timing(self, box: SketchBox) -> Timing:
         paper = self.paper
-        render, corners, darkness = [], [], []
+        ideal = paper.renderer.render(paper.data, CAM_HIGH)
+        timed = None if paper.sensor is None else SensorModel(paper.sensor.settings, MEASURE_SEED)
+        image = ideal if timed is None else timed.apply(ideal)
+        render, sensor, corners = [], [], []
+        darkness: dict[str, list[float]] = {reading: [] for reading in self.views}
+        plain = self.views["plain"]
         for _ in range(TIMING_REPEATS):
             t0 = time.perf_counter()
             paper.renderer.render(paper.data, CAM_HIGH)
             t1 = time.perf_counter()
-            self.view.corners(image)
+            if timed is not None:
+                timed.apply(ideal)
             t2 = time.perf_counter()
-            self.view.darkness(image, box)
+            plain.corners(image)
             t3 = time.perf_counter()
             render.append(t1 - t0)
-            corners.append(t2 - t1)
-            darkness.append(t3 - t2)
+            sensor.append(t2 - t1)
+            corners.append(t3 - t2)
+            for reading, view in self.views.items():
+                t4 = time.perf_counter()
+                view.darkness(image, box)
+                darkness[reading].append(time.perf_counter() - t4)
         t0 = time.perf_counter()
         paper.renderer.upload_texture(paper.scene.paper_texture_id)
         upload = time.perf_counter() - t0
         used, total, per_pid = GpuSampler.sample({os.getpid()})
-        return Timing(render_ms=1e3 * float(np.median(render)), corners_ms=1e3 * float(np.median(corners)),
-                      darkness_ms=1e3 * float(np.median(darkness)), upload_ms=1e3 * upload,
-                      gpu_mib=int(per_pid.get(os.getpid(), 0)), device_free_mib=int(total - used))
+        return Timing(render_ms=1e3 * float(np.median(render)),
+                      sensor_ms=None if paper.sensor is None else 1e3 * float(np.median(sensor)),
+                      corners_ms=1e3 * float(np.median(corners)),
+                      darkness_ms={k: 1e3 * float(np.median(v)) for k, v in darkness.items()},
+                      upload_ms=1e3 * upload, gpu_mib=int(per_pid.get(os.getpid(), 0)),
+                      device_free_mib=int(total - used))
+
+
+class NoiseCheck:
+    """Temporal noise of blank paper through the sensor, at the image size and in the 640 x 360 mode (module
+    docstring)."""
+
+    def __init__(self, paper: PaperScene, projected: np.ndarray) -> None:
+        if paper.sensor is None:
+            raise ValueError("the noise check needs a sensor")
+        self.paper = paper
+        self.sensor = SensorModel(paper.sensor.settings, NOISE_SEED)
+        height, width = paper.size
+        if height % NOISE_BLOCK or width % NOISE_BLOCK:
+            raise ValueError(f"image {width} x {height} is not a whole number of {NOISE_BLOCK} px blocks")
+        outline = paper.expected_corners(projected)
+        self.mask = binary_erosion(polygon2mask((height, width), outline[:, ::-1] - 0.5), iterations=NOISE_MARGIN_PX)
+        self.block_mask = self.blocks(self.mask.astype(np.float64)) == 1.0
+
+    @staticmethod
+    def blocks(array: np.ndarray) -> np.ndarray:
+        """Means of `NOISE_BLOCK` x `NOISE_BLOCK` blocks over the first two axes."""
+        h, w = array.shape[0] // NOISE_BLOCK, array.shape[1] // NOISE_BLOCK
+        return array.reshape(h, NOISE_BLOCK, w, NOISE_BLOCK, *array.shape[2:]).mean(axis=(1, 3))
+
+    @staticmethod
+    def luma(rgb: np.ndarray) -> np.ndarray:
+        return rgb.astype(np.float64) @ np.asarray(LUMA_601)
+
+    def run(self) -> NoiseRecord:
+        paper = self.paper
+        paper.ink.reset()
+        ideal = paper.render()
+        full, block = [], []
+        for _ in range(NOISE_FRAMES):
+            image = self.sensor.apply(ideal)
+            full.append(NoiseCheck.luma(image)[self.mask])
+            small = np.clip(np.rint(NoiseCheck.blocks(image.astype(np.float64))), 0, 255)
+            block.append(np.rint(NoiseCheck.luma(small))[self.block_mask])
+        full_std = np.std(np.stack(full), axis=0)
+        block_std = np.std(np.stack(block), axis=0)
+        return NoiseRecord(frames=NOISE_FRAMES, pixels=int(self.mask.sum()), pixels_block=int(self.block_mask.sum()),
+                           luma_mean_dn=float(np.mean(full)), std_median_dn=float(np.median(full_std)),
+                           std_p90_dn=float(np.percentile(full_std, 90)),
+                           block_std_median_dn=float(np.median(block_std)),
+                           block_std_p90_dn=float(np.percentile(block_std, 90)))
 
 
 def main() -> None:
@@ -604,16 +816,30 @@ def main() -> None:
     parser.add_argument("--episodes", nargs="+", default=list(TEST_TARGETS))
     parser.add_argument("--fractions", nargs="+", type=float, default=list(FRACTIONS))
     parser.add_argument("--min-free-mib", type=int, default=2048, help="free device memory needed to open the renderer")
+    parser.add_argument("--sensor", choices=("off", "on"), default="off", help="frames through the sensor model")
+    parser.add_argument("--sensor-config", type=Path, default=SENSOR, help="sensor settings (with --sensor on)")
+    parser.add_argument("--map", type=Path, help="photometric map file; by --sensor when not given")
+    parser.add_argument("--flat-map", type=Path, help=f"with --sensor on; {SENSOR_FLAT_MAP} when not given")
+    parser.add_argument("--flat-image", type=Path, help=f"with --sensor on; {SENSOR_FLAT_IMAGE} when not given")
     args = parser.parse_args()
     args.out_dir.mkdir(parents=True, exist_ok=True)
+    sensor_on = args.sensor == "on"
+    if not sensor_on and (args.flat_map is not None or args.flat_image is not None):
+        raise SystemExit("--flat-map and --flat-image need --sensor on")
+    files = CalibrationFiles(
+        map=args.map if args.map is not None else (SENSOR_MAP if sensor_on else CALIBRATION),
+        flat_map=(args.flat_map if args.flat_map is not None else SENSOR_FLAT_MAP) if sensor_on else None,
+        flat_image=(args.flat_image if args.flat_image is not None else SENSOR_FLAT_IMAGE) if sensor_on else None)
     pencil = PencilConfig.load(REPOSITORY_ROOT / PENCIL)
     cell = Workcell(REPOSITORY_ROOT, BrushConfig.load(REPOSITORY_ROOT / BRUSH), pencil)
-    paper = PaperScene(cell, (args.height, args.width), args.min_free_mib)
+    seed = CALIBRATION_SEED if args.command == "calibrate" else MEASURE_SEED
+    sensor = SensorModel(SensorSettings.load(args.sensor_config), seed) if sensor_on else None
+    paper = PaperScene(cell, (args.height, args.width), args.min_free_mib, sensor)
     try:
         if args.command == "calibrate":
-            Calibration(paper, args.out_dir).run()
+            Calibration(paper, files, args.out_dir).run()
         else:
-            Measurement(paper, args.out_dir).run(args.episodes, args.fractions)
+            Measurement(paper, files, args.out_dir).run(args.episodes, args.fractions)
     finally:
         paper.close()
 

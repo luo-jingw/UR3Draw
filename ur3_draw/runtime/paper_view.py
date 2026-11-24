@@ -9,7 +9,7 @@ Paper raster coordinates: continuous (row, column) of the paper raster (`Graphit
 `arrays/paper_tone`): rows along world +x, columns along world +y, pixel (i, j) centred at (i + 0.5, j + 0.5); the
 paper's corners are (0, 0), (0, C), (R, C), (R, 0) for a raster of R rows and C columns.
 
-`PaperView(camera, size, calibration, paper_shape)`:
+`PaperView(camera, size, calibration, paper_shape, flat=None)`:
 - `corners(image)` -> (4, 2) float64 (x, y) px of the paper's corners in the order of the raster corners above:
   1. grey; Otsu threshold (`threshold_otsu`) of the whole image; bright components (4-connected) that touch the image
      border are dropped; the largest remaining one is the paper, its holes (the drawing) filled;
@@ -33,15 +33,26 @@ paper's corners are (0, 0), (0, C), (R, C), (R, 0) for a raster of R rows and C 
   `box.rows` x `box.cols` of the paper raster): the homography from raster coordinates to image coordinates through
   the four corner pairs (`ProjectiveTransform.from_estimate`) maps each window pixel centre into the image, where the
   grey is read bilinearly (`map_coordinates`, order 1, nearest beyond the image border).
-- `darkness(image, box)` -> `calibration.darkness_of(rectify(image, box))`.
+- `flat_ratio(image, box)` -> (rows, cols) float64: the grey of `image` over the grey of the flat field, both read on
+  the box grid through the homography of `image`'s corners (the flat is an image of the same camera pose, so the two
+  are read at the same image positions). Only with a flat field.
+- `darkness(image, box)` -> `calibration.darkness_of(g)` with g = `rectify(image, box)` without a flat field, and
+  g = `flat_ratio(image, box)` * `calibration.paper_grey` with one: the flat-field correction divides out the uneven
+  light and shading of the image and keeps the grey on the scale of the calibration's blank paper.
 - `homography(corners)`: that homography for given image corners.
+
+Flat field: an (H, W, 3) uint8 image of blank paper taken by the same camera, sensor and pose as the drawing images
+(`scripts/check_paper_view.py` uses the level-0 frame of its calibration). Its calibration is a map fitted on
+flat-corrected grey (`flat_ratio` * the blank paper's grey).
 
 `PhotometricMap(camera, size, grey, darkness)`: a monotone piecewise-linear map from grey to darkness with knots at
 increasing grey and non-increasing darkness (`np.interp`, constant beyond the end knots), one per camera mode,
-stored in `configs/paper_view.json` (`load`, `save`). `fit(camera, size, grey, darkness)` builds it from paired
-samples (one per calibration level) and requires grey to fall strictly as darkness rises.
+stored in a calibration file (`configs/paper_view.json` for the ideal render; `load`, `save`). `fit(camera, size,
+grey, darkness)` builds it from paired samples (one per calibration level) and requires grey to fall strictly as
+darkness rises. `paper_grey`: the largest grey knot, the calibration's blank paper.
 
-`PaperView` holds no state between images: every call detects the corners of the image it is given.
+`PaperView` holds no state between images besides its flat field: every call detects the corners of the image it is
+given.
 """
 
 import json
@@ -86,6 +97,11 @@ class PhotometricMap:
         if np.any(np.diff(g) <= 0.0) or np.any(np.diff(d) > 0.0):
             raise ValueError("grey knots must increase strictly and darkness must not increase")
 
+    @property
+    def paper_grey(self) -> float:
+        """The largest grey knot: the blank paper of the calibration."""
+        return float(self.grey[-1])
+
     def darkness_of(self, grey: np.ndarray) -> np.ndarray:
         """float64 darkness of grey values, any shape."""
         return np.interp(np.asarray(grey, dtype=float), np.asarray(self.grey), np.asarray(self.darkness))
@@ -121,8 +137,9 @@ class PhotometricMap:
 
 class PaperView:
     def __init__(self, camera: str, size: tuple[int, int], calibration: PhotometricMap,
-                 paper_shape: tuple[int, int]) -> None:
-        """`size`: (height, width) px of the images; `paper_shape`: (rows, cols) of the paper raster."""
+                 paper_shape: tuple[int, int], flat: np.ndarray | None = None) -> None:
+        """`size`: (height, width) px of the images; `paper_shape`: (rows, cols) of the paper raster; `flat`: the
+        (height, width, 3) uint8 flat field or None."""
         if camera != CAMERA:
             raise ValueError(f"camera {camera!r}: the paper orientation is known for {CAMERA!r} only")
         if calibration.camera != camera or tuple(calibration.size) != tuple(size):
@@ -132,6 +149,7 @@ class PaperView:
         self.calibration = calibration
         rows, cols = paper_shape
         self.paper_corners = np.array([[0.0, 0.0], [0.0, cols], [rows, cols], [rows, 0.0]], dtype=float)
+        self.flat: np.ndarray | None = None if flat is None else self._grey(flat)  # (H, W) grey of the flat field
 
     def corners(self, image: np.ndarray) -> np.ndarray:
         """(4, 2) float64 (x, y) px of the paper corners, in the order of `paper_corners` (module docstring)."""
@@ -152,17 +170,34 @@ class PaperView:
     def rectify(self, image: np.ndarray, box: SketchBox) -> np.ndarray:
         """(rows, cols) float64 grey at the pixel centres of the box window of the paper raster."""
         grey = self._grey(image)
+        return PaperView._sample(grey, self.homography(self.corners(image)), box)
+
+    def flat_ratio(self, image: np.ndarray, box: SketchBox) -> np.ndarray:
+        """(rows, cols) float64 grey of `image` over the flat field's grey on the box grid (module docstring)."""
+        if self.flat is None:
+            raise ValueError("the view has no flat field")
+        grey = self._grey(image)
         transform = self.homography(self.corners(image))
+        flat = PaperView._sample(self.flat, transform, box)
+        if float(flat.min()) <= 0.0:
+            raise ValueError("the flat field is black inside the box")
+        return PaperView._sample(grey, transform, box) / flat
+
+    def darkness(self, image: np.ndarray, box: SketchBox) -> np.ndarray:
+        """(rows, cols) float64 darkness on the box grid."""
+        if self.flat is None:
+            return self.calibration.darkness_of(self.rectify(image, box))
+        return self.calibration.darkness_of(self.flat_ratio(image, box) * self.calibration.paper_grey)
+
+    @staticmethod
+    def _sample(grey: np.ndarray, transform: ProjectiveTransform, box: SketchBox) -> np.ndarray:
+        """(rows, cols) grey read bilinearly at the images of the box window's pixel centres."""
         rows = np.arange(box.rows.start, box.rows.stop, dtype=float) + 0.5
         cols = np.arange(box.cols.start, box.cols.stop, dtype=float) + 0.5
         rr, cc = np.meshgrid(rows, cols, indexing="ij")
         xy = transform(np.column_stack([rr.reshape(-1), cc.reshape(-1)]))
         values = map_coordinates(grey, [xy[:, 1] - 0.5, xy[:, 0] - 0.5], order=1, mode="nearest")
         return values.reshape(rr.shape)
-
-    def darkness(self, image: np.ndarray, box: SketchBox) -> np.ndarray:
-        """(rows, cols) float64 darkness on the box grid."""
-        return self.calibration.darkness_of(self.rectify(image, box))
 
     def _grey(self, image: np.ndarray) -> np.ndarray:
         if image.shape != (*self.size, 3) or image.dtype != np.uint8:
