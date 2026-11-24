@@ -1906,12 +1906,19 @@ open.
 
 ## Hypotheses
 
-The planner's ceiling, force bands and spacing schedule follow the selected set's layer tables; lighter forces
-(the references' hand forces are 1–4 N) suit the darker pencil.
+The planner now takes its ceiling, band darkness and forces from the selected set's pencil (`LoopSettings.calibration`,
+`ForceRule`: forces × 0.4 for the reference set, bands 1 / 1.6 / 2.4 N, ceiling 0.676; `docs/sketch_planning.md` →
+Pencil calibration), and `--grade-set reference` covers the plain pencil too. Over the four test targets the reference
+set draws 1.4–1.7 × as dark (closer to the targets) with fewer strokes, dark r +0.047 plain and −0.037 with grades,
+blurred r −0.008 to −0.012 plain and −0.001 to −0.003 with grades, so today's set stays the default. Untested causes of
+the remaining gap: the layer model's 13–17 % underestimate at one layer (ISSUE-050), the lightest layer darker
+relative to the ceiling, 3.2 N contours close to the ceiling, and the reference 4B saturating at every band force.
+The reference set's arm copy (forces 1–2.4 N on the 4,000 N/m holder) is 20 % lighter than its replay.
 
 ## Next Experiment
 
-Derive the ceiling and forces from the selected layer table and replay the four test targets with the reference set.
+Rebuild the tables at matched sub-pixel offsets (ISSUE-050) and evaluate again; a milder 4B, or HB and 2B only; the
+reference set with a softer holder (about 1,600 N/m keeps today's press depths, `--holder-stiffness`).
 
 ## Resolution
 

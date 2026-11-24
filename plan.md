@@ -107,7 +107,7 @@ New defaults equal the earlier optional runs; the old flags reproduce the earlie
 
 ## Phase 2
 
-Phase Status: active
+Phase Status: completed
 
 Round: 2
 
@@ -122,7 +122,8 @@ least as good on the four test targets.
 
 ### Structures
 
-To be set when the phase starts.
+`LoopSettings.calibration` (`calibration_table`), `ForceRule`, `GradeSet(pencil, grades, layers, calibration)`;
+`configs/pencil_reference.json`. Outcome: the reference set stays selectable, the default set stays the default.
 
 ### Affected Modules
 
