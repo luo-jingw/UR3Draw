@@ -22,7 +22,9 @@ writing order, all at depth >= 0, and `kept`, the unit deflection the brush keep
    The corner arc of a sample swings at the depth of the sample's last row before it: the sample's depth, or the depth
    of its last held row when held rows change the depth (a press or a lift in place before the turn, 顿笔 or 提 then
    折), with the handle on the circle of the lag at that depth in the arc's directions. Without such held rows the arc
-   rows are those of `ContactPathPlanner`, as in the builder.
+   rows are those of `ContactPathPlanner`, as in the builder. When the segment that made the sample has a step below
+   the arc spacing, the move into each arc row is split into rows of at most that step (on the chord, inside the
+   arc's circle), as the builder splits the arc rows of a sample at its slow step.
 3. Poses: the touch-down, swing and plunge rows take sample 0's pose, held rows their own, arc rows their sample's,
    the rise rows the pose of the stroke's last row.
 
@@ -90,7 +92,7 @@ class ContactStrokeLayout:
         return dragged.lag_touch + dragged.k_lag * d
 
     def layout(self, points: list[ContactPoint], kept: np.ndarray) -> ContactStroke:
-        xy, depth, pose, held, sample_keypoint = self._samples(points)
+        xy, depth, pose, held, sample_keypoint, sample_step = self._samples(points)
         cr = self.arcs.handle_rows(xy, depth, self.lag(depth))
         top = self.top
         lead = (cr.handle_xy - xy[cr.sample_of_row]) / self.lag(cr.depth)[:, None]
@@ -135,7 +137,14 @@ class ContactStrokeLayout:
                 h = cr.handle_xy[i]
                 if arc_depth != cr.depth[i]:
                     h = xy[k] + float(self.lag(arc_depth)) * lead[i]
-                rows.append(HandleRow(np.array([h[0], h[1], top - arc_depth]), pose[k], NO_KEYPOINT))
+                arc_row = np.array([h[0], h[1], top - arc_depth])
+                step = sample_step[k]
+                if step is not None and step < self.arcs.spacing:
+                    start = rows[-1].xyz
+                    n = max(1, int(np.ceil(float(np.linalg.norm(arc_row[:2] - start[:2])) / step - ROW_EPS)))
+                    for j in range(1, n):
+                        rows.append(HandleRow(start + (arc_row - start) * j / n, pose[k], NO_KEYPOINT))
+                rows.append(HandleRow(arc_row, pose[k], NO_KEYPOINT))
                 if arc_depth > 0.0:
                     pressed_lead = lead[i]
         last_row = rows[-1]
@@ -153,14 +162,16 @@ class ContactStrokeLayout:
 
     @staticmethod
     def _samples(points: list[ContactPoint]) -> tuple[np.ndarray, np.ndarray, list[ProgramPose], list[list[_Held]],
-                                                     list[int]]:
-        """Contact samples (xy, depth, pose), the rows held at each and the keypoint each sample reaches (step 1)."""
+                                                     list[int], list[float | None]]:
+        """Contact samples (xy, depth, pose), the rows held at each, the keypoint each sample reaches and the step of
+        the segment that made it (step 1; None for sample 0)."""
         first = points[0]
         xy: list[np.ndarray] = [np.asarray(first.xy, dtype=float)]
         depth: list[float] = [first.depth]
         pose: list[ProgramPose] = [first.pose]
         held: list[list[_Held]] = [[_Held(first.depth, first.pose, NO_KEYPOINT) for _ in range(first.dwell)]]
         keypoint: list[int] = [0]
+        step: list[float | None] = [None]
         prev = first
         for i, point in enumerate(points[1:], start=1):
             move = float(np.linalg.norm(point.xy - prev.xy))
@@ -179,6 +190,7 @@ class ContactStrokeLayout:
                 pose.append(p)
                 held.append([])
                 keypoint.append(reached)
+                step.append(point.step)
             held[-1].extend(_Held(point.depth, point.pose, NO_KEYPOINT) for _ in range(point.dwell))
             prev = point
-        return np.array(xy), np.array(depth), pose, held, keypoint
+        return np.array(xy), np.array(depth), pose, held, keypoint, step

@@ -125,7 +125,7 @@ class ProgramOverlay:
                 a, b = np.array(screen[i - 1]), np.array(screen[i])
                 if np.linalg.norm(b - a) >= ARROW_MIN_MM * mm_px:
                     self._arrow(draw, a, b)
-            labels: dict[tuple[float, float], list[str]] = {}
+            labels: dict[tuple[float, float], list[tuple[int, str]]] = {}
             order = sorted(range(len(points)), key=lambda i: float(stroke.keypoints[i].depth_mm))
             many = len(points) > LABEL_ALL
             for i in order:
@@ -147,9 +147,9 @@ class ProgramOverlay:
                     draw.line((x, y) + tip, fill=LEAN, width=2)
                 if not many or i % LABEL_EVERY == 0 or i == len(points) - 1:
                     text = str(i + 1) + (f" t{k.twist_deg:+.0f}" if k.twist_deg != 0.0 else "")
-                    labels.setdefault((round(x), round(y)), []).append(text)
+                    labels.setdefault((round(x), round(y)), []).append((i, text))
             for (x, y), texts in labels.items():
-                draw.text((x + 6, y - 14), "/".join(texts), fill=LABEL, font=small)
+                draw.text((x + 6, y - 14), "/".join(t for _, t in sorted(texts)), fill=LABEL, font=small)
             x, y = screen[0]
             label = str(n + 1) if stroke.stroke == n else f"{n + 1}:s{stroke.stroke + 1}"
             box = draw.textbbox((x - 18, y - 18), label, font=number_font, anchor="mm")
