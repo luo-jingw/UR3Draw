@@ -7,8 +7,10 @@ Settings of a run:
   (m), the contours' XDoG threshold `--edge-epsilon`, the budget `--max-strokes` (its default when not given),
   `--max-mark-diameter`, and the motion: row sample spacing along a stroke `--spacing`, row step in the air
   `--travel-step` and of the plunge and rise `--press-step` (m) and the depth lead `--depth-lead` (rows; each the
-  planner's own `LoopSettings` motion when not given), and `--follow-base on|off` (`GlideSettings.follow_base`: the round pencil's yaw turns with the arm's base;
-  the planner's when not given); or `level` (`SketchPlanner`), described next.
+  planner's own `LoopSettings` motion when not given), `--follow-base on|off` (`GlideSettings.follow_base`: the round
+  pencil's yaw turns with the arm's base; the planner's when not given) and the stop rule `--min-gain` (darkness,
+  `LoopSettings.min_gain`: a hatched area whose group lowered the step's deficit by less takes no more lines; 0, the
+  default, turns it off); or `level` (`SketchPlanner`), described next.
 - level planner: `SketchSettings.default()` with the first `--levels` tone thresholds and the hatch layers of those levels,
   every layer spacing `--layer-spacing` (m), the stroke budget `--max-strokes`, `--max-mark-diameter` (m), the
   spread of the hatch line gaps `--gap-spread` (`Hatching`), the layers' turns `--turns` (degrees, comma-separated),
@@ -463,7 +465,7 @@ def loop_settings_of(args: argparse.Namespace) -> LoopSettings:
                                    corner_dwell=base.glide.corner_dwell if args.corner_dwell is None
                                    else args.corner_dwell),
                                grades=grades_of(args), layer_tables=GRADE_SETS[args.grade_set].layers,
-                               sharpen_radius=args.sharpen_radius)
+                               sharpen_radius=args.sharpen_radius, min_gain=args.min_gain)
 
 
 def grades_of(args: argparse.Namespace) -> tuple[str, ...]:
@@ -589,6 +591,8 @@ def main() -> None:
                         help="m per sharpening, every grade; the grade set's when not given")
     parser.add_argument("--stations", choices=("on", "off"), help="tray and sharpening pad (on with grades or sharpening)")
     parser.add_argument("--sharpen-radius", type=float, default=0.0, help="m, loop planner: sharpen above it; 0 never")
+    parser.add_argument("--min-gain", type=float, default=loop_defaults.min_gain,
+                        help="darkness, loop planner stop rule: hatched areas whose group gained less stall; 0 off")
     parser.add_argument("--feedback", choices=("replay", "camera"), default="replay",
                         help="loop planner: drawing read from an ideal replay, or drawn on the arm and read by cam_high")
     parser.add_argument("--sensor", choices=("off", "on"), default="off",

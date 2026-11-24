@@ -19,7 +19,8 @@ hatch where it is still lighter than the goal, coarse to fine.
       target's window, blurred with `SAMPLE_SIGMA` against aliasing and sampled bilinearly at the target's pixel
       centres); `ReplaySource` replays the rows with ideal tracking (`drawing_source.py`);
    b. region and force bands: `ForceRegions(forces, margin, detail_area, detail_delta, compare_eps).regions(step,
-      goal, drawing)` (the comparison at the step's scale is done there);
+      goal, drawing, ..., stalled)` (the comparison at the step's scale is done there), without the stalled pixels of
+      the stop rule (f);
    c. lines: `RegionLines(max_hatch_gap, tip_radius, coverage_area, min_line).lines(step, regions, zones, T',
       placement)`, each line a hatch stroke with `layer` = s whose segments take their bands' forces (the force
       changes along the stroke where the line crosses a band border);
@@ -27,6 +28,10 @@ hatch where it is still lighter than the goal, coarse to fine.
       (`StepRegions.deficit` at the line's midpoint) are kept up to the budget and the loop ends after this step;
    e. the step's strokes in `StrokeOrder` order from the last stroke drawn, improved by `StrokeOrder.improve`
       (2-opt with reversal; a reversed stroke keeps each segment's force).
+   f. stop rule (`min_gain` > 0; 0 turns it off): the area a group hatched is the part of its step's region within
+      half the step's spacing of the group's lines (`LayerCount.counts`); at the next reading, its pixels where
+      `ForceRegions.gain` (how much the group lowered the step's deficit, at the step's scale) is below `min_gain`
+      become stalled and stay out of the regions of every later step. The stalled mask is local to one `plan`.
 2. Backdrop: `BackdropHatching(backdrop).strokes(subject, ToneGoal.whole(target, px_per_m, top), spacing of step 0,
    forces, min_line, placement, layer k)` in improved `StrokeOrder` order from the last stroke, up to what is left of
    `max_strokes`; drawn after the steps, not compared with the goal.
@@ -58,6 +63,7 @@ from ur3_draw.sketch_planning.contour_lines import ContourLines
 from ur3_draw.sketch_planning.drawing_source import DrawingSource
 from ur3_draw.sketch_planning.force_regions import ForceRegions
 from ur3_draw.sketch_planning.hatch_directions import HatchDirections
+from ur3_draw.sketch_planning.layer_count import LayerCount
 from ur3_draw.sketch_planning.loop_schedule import TURNS, LoopSchedule, LoopStep
 from ur3_draw.sketch_planning.pencil_layer import LayerTable, PencilLayer
 from ur3_draw.sketch_planning.region_lines import RegionLines
@@ -111,6 +117,7 @@ class LoopSettings:
     grades: tuple[str, ...]  # pencil grades a step may take (tables in `layer_tables`); () one pencil, no visits
     layer_tables: str  # the grades' layer tables (`LayerTable.load_all`), relative to the workcell root
     sharpen_radius: float  # m, the held tip is sharpened before a group when its radius exceeds this; 0: never
+    min_gain: float  # darkness, stop rule (step 1f): hatched pixels whose group lowered the deficit less stall; 0: off
 
     @staticmethod
     def default() -> "LoopSettings":
@@ -128,7 +135,7 @@ class LoopSettings:
             backdrop=BackdropSettings.default(), glide=GlideSettings.default(),
             max_mark_diameter=level.max_mark_diameter,
             motion=dataclasses.replace(level.motion, spacing=MOTION_SPACING, travel_step=MOTION_TRAVEL_STEP),
-            grades=(), layer_tables=PENCIL_LAYERS, sharpen_radius=0.0)
+            grades=(), layer_tables=PENCIL_LAYERS, sharpen_radius=0.0, min_gain=0.0)
 
     def schedule(self) -> tuple[LoopStep, ...]:
         return LoopSchedule.geometric(self.steps, self.scale_max, self.scale_min, self.spacing_max, self.spacing_min,
@@ -171,8 +178,8 @@ class LoopPlanner:
             if missing:
                 raise ValueError(f"grades {sorted(missing)} have no layer table in {settings.layer_tables}")
             self.layers = {g: PencilLayer(tables[g]) for g in settings.grades}
-        if settings.sharpen_radius < 0.0:
-            raise ValueError("sharpen_radius must be non-negative")
+        if settings.sharpen_radius < 0.0 or settings.min_gain < 0.0:
+            raise ValueError("sharpen_radius and min_gain must be non-negative")
         self.stations = cell.pencil_setup.stations
         if (settings.grades or settings.sharpen_radius > 0.0) and self.stations is None:
             raise ValueError("grades or sharpening need the pencil setup's stations")
@@ -216,11 +223,16 @@ class LoopPlanner:
             position = stroke.points[-1]
         self.source.reset()
         self._feed(strokes, self._visits(first), -1, events)
+        stalled = np.zeros(target.shape, dtype=bool) if s.min_gain > 0.0 else None
+        judged: tuple[LoopStep, np.ndarray, np.ndarray] | None = None  # last group: step, hatched area, reading before
         for index, step in enumerate(schedule):
             drawn = self.source.drawn(box, target.shape)
-            grade = self._grade(step, goal, drawn, px_per_m)
+            if stalled is not None and judged is not None:
+                last, hatched, before = judged
+                stalled |= hatched & (self.regions.gain(last, goal, before, drawn, px_per_m) < s.min_gain)
+            grade = self._grade(step, goal, drawn, px_per_m, stalled)
             layer = self.reference if grade is None else self.layers[grade]
-            regions = self.regions.regions(step, goal, drawn, px_per_m, layer)
+            regions = self.regions.regions(step, goal, drawn, px_per_m, layer, stalled)
             lines = list(self.lines.lines(step, regions, zones, remapped, placement)) if regions.region.any() else []
             left = s.max_strokes - len(strokes)
             full = len(lines) > left
@@ -233,6 +245,9 @@ class LoopPlanner:
             if ordered:
                 self._feed(ordered, self._visits(grade), len(strokes) - 1, events)
                 position = ordered[-1].points[-1]
+            judged = None
+            if stalled is not None and ordered:
+                judged = (step, regions.region & self._hatched(ordered, schedule, target.shape, placement), drawn)
             strokes += ordered
             if full:
                 break
@@ -282,15 +297,16 @@ class LoopPlanner:
                                                          events=tuple(visits))))
         events += [dataclasses.replace(visit, after_stroke=after) for visit in visits]
 
-    def _grade(self, step: LoopStep, goal: np.ndarray, drawn: np.ndarray, px_per_m: float) -> str | None:
+    def _grade(self, step: LoopStep, goal: np.ndarray, drawn: np.ndarray, px_per_m: float,
+               stalled: np.ndarray | None) -> str | None:
         """The step's grade (step 1, grades): the grade whose middle-force layer at the step's spacing is nearest to
-        the median deficit of the step's region compared with today's pencil; the held grade when that region is
-        empty; None without grades."""
+        the median deficit of the step's region (without `stalled`) compared with today's pencil; the held grade when
+        that region is empty; None without grades."""
         s = self.settings
         if not s.grades:
             return None
         held = self.source.held().grade
-        regions = self.regions.regions(step, goal, drawn, px_per_m, self.reference)
+        regions = self.regions.regions(step, goal, drawn, px_per_m, self.reference, stalled)
         if not regions.region.any():
             return held if held in self.layers else s.grades[0]
         need = float(np.median(regions.deficit[regions.region]))
@@ -321,6 +337,13 @@ class LoopPlanner:
             visits.append(ToolEvent(after_stroke=-1, kind=SHARPEN, touch=(x, y, stations.sharpener_top_z),
                                     dwell_rows=stations.dwell_rows, grade=None))
         return visits
+
+    @staticmethod
+    def _hatched(group: list[SketchStroke], schedule: tuple[LoopStep, ...], shape: tuple[int, int],
+                 placement: GlyphPlacement) -> np.ndarray:
+        """Pixels within half its step's spacing of a line of `group` (one step's hatch strokes, step 1f)."""
+        strokes = SketchStrokes(strokes=tuple(group), max_strokes=len(group), spacing_scale=1.0, dropped_contours=0)
+        return LayerCount.counts(strokes, tuple(step.spacing for step in schedule), shape, placement) > 0
 
     @staticmethod
     def _deficit_at(points: np.ndarray, deficit: np.ndarray, placement: GlyphPlacement, px_per_m: float) -> float:

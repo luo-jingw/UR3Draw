@@ -1,8 +1,9 @@
 """The hatch region of one loop step: where the drawing still lacks tone, and the force each part of it takes.
 
-`ForceRegions(forces, margin, detail_area, detail_delta, compare_eps).regions(step, goal, drawn, px_per_m, layer)` ->
-`StepRegions`, for the pencil grade of `layer` (`PencilLayer`); maps (H, W) on the target grid, darkness 0 paper: `goal` the goal darkness (`ToneGoal`), `drawn` the
-drawing's darkness (hatch texture included).
+`ForceRegions(forces, margin, detail_area, detail_delta, compare_eps).regions(step, goal, drawn, px_per_m, layer,
+stalled=None)` -> `StepRegions`, for the pencil grade of `layer` (`PencilLayer`); maps (H, W) on the target grid,
+darkness 0 paper: `goal` the goal darkness (`ToneGoal`), `drawn` the drawing's darkness (hatch texture included),
+`stalled` (bool) pixels that may not take lines (the loop planner's stop rule, `LoopSettings.min_gain`), None: none.
 1. Comparison at the step's scale without crossing the goal's edges: S(x) = `GuidedFilter.smooth(x, goal, scale px,
    compare_eps)` for x = goal and x = drawn, so that each side of a goal edge is averaged only with itself (a Gaussian
    of the drawing alone lets the dark side of an edge count as tone on the light side, which is then left light; a
@@ -11,12 +12,18 @@ drawing's darkness (hatch texture included).
    darkness a layer must add on fresh paper to close it (`PencilLayer.darkness`).
 2. Layer darkness of each force at the step's spacing: d_k = `layer.line_integral(forces[k])` / spacing.
 3. Region: n smoothed with sigma = scale / 4 at least d_0 / 2 + `margin` (the lightest layer brings the drawing closer
-   to the goal by more than the margin), opened with a disk of scale / 2 and closed with a disk of scale / 4
-   (`RegionMask`, px = m x px_per_m). An 8-connected component smaller than `detail_area` (m^2) is kept only when
-   its mean structure goal - G * goal is at least `detail_delta`: a small region is a detail of the target (darker
-   than its surroundings at the step's scale), not a speck of a flat area whose drawing came out a little light.
+   to the goal by more than the margin) and not `stalled`, opened with a disk of scale / 2 and closed with a disk of
+   scale / 4 (`RegionMask`, px = m x px_per_m; the opening removes the slivers a stalled area leaves, the closing may
+   fill a stalled hole narrower than about scale / 2). An 8-connected component smaller than `detail_area` (m^2) is
+   kept only when its mean structure goal - G * goal is at least `detail_delta`: a small region is a detail of the
+   target (darker than its surroundings at the step's scale), not a speck of a flat area whose drawing came out a
+   little light.
 4. Force: over the region, the index k of the force whose d_k is nearest to n smoothed with sigma = scale / 2 (one
    force per area; the bands tile the region without gaps); -1 outside.
+
+`gain(step, goal, before, after, px_per_m)` -> (H, W): S(after) - S(before), S the comparison of step 1 at the step's
+scale (the guided filter is linear in the image for a fixed guide, so this is S(after - before)): how much the drawing
+from `before` to `after` lowered the step's deficit, before its clip at 0.
 """
 
 from dataclasses import dataclass
@@ -56,13 +63,15 @@ class ForceRegions:
         self.compare_eps = compare_eps
 
     def regions(self, step: LoopStep, goal: np.ndarray, drawn: np.ndarray, px_per_m: float,
-                layer: PencilLayer) -> StepRegions:
+                layer: PencilLayer, stalled: np.ndarray | None = None) -> StepRegions:
         radius = step.scale * px_per_m
         drawn_s = GuidedFilter.smooth(drawn, goal, radius, self.compare_eps)
         deficit = np.clip(GuidedFilter.smooth(goal, goal, radius, self.compare_eps) - drawn_s, 0.0, None)
         need = deficit / np.maximum(1.0 - drawn_s / layer.saturation, MIN_HEADROOM)
         layers = np.array([layer.line_integral(f) / step.spacing for f in self.forces])
         region = BlurredTone.blur(need, step.scale / 4.0, px_per_m) >= 0.5 * layers[0] + self.margin
+        if stalled is not None:
+            region &= ~stalled
         region = RegionMask.open(region, 0.5 * step.scale * px_per_m)
         region = RegionMask.close(region, 0.25 * step.scale * px_per_m)
         structure = goal - BlurredTone.blur(goal, step.scale, px_per_m)
@@ -70,6 +79,10 @@ class ForceRegions:
         smooth = BlurredTone.blur(need, step.scale / 2.0, px_per_m)
         band = np.argmin(np.abs(smooth[..., None] - layers[None, None, :]), axis=-1)
         return StepRegions(region=region, band=np.where(region, band, -1), forces=self.forces, deficit=deficit)
+
+    def gain(self, step: LoopStep, goal: np.ndarray, before: np.ndarray, after: np.ndarray,
+             px_per_m: float) -> np.ndarray:
+        return GuidedFilter.smooth(after - before, goal, step.scale * px_per_m, self.compare_eps)
 
     def _details_only(self, mask: np.ndarray, structure: np.ndarray, min_px: float) -> np.ndarray:
         """`mask` without its components smaller than `min_px` whose mean structure is below `detail_delta`."""
