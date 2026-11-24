@@ -305,7 +305,8 @@ What a new contributor must read or know before making the first change.
     (`scripts/report_stroke_types.py` flags them).
   - Pool runs of `scripts/profile_glyph_sources.py` use `OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1`.
 - `python -I` ignores `PYTHONPATH`, so in a worktree it imports the main checkout's packages. Scripts run from a
-  worktree without `-I`.
+  worktree without `-I`. `python -c` and `python -` put the current directory before `PYTHONPATH`, so run from the
+  main checkout's root they import its packages even with `PYTHONPATH=<worktree>`; scripts run by path do not.
 - In `nvidia-smi`, EGL rendering processes appear with type "G".
 - The workcell frame is the `ur3_cloth_sim` sim world: x across the table away from the robot bases, y towards the
   left arm, z up, table top at z = 0.75 m (`assets/workcell/real_20261103.json`).

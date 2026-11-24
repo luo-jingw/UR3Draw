@@ -896,6 +896,46 @@ vertex contact error 0.08 mm mean (0.01 / 0.21 / 0.33 mm at 20 / 50 / 70°) with
 character at 15 cm, against 15.0 and 42 at 20°; 20° brings the 折 outer corner 0.1 W closer to its target and swells
 hooks and shoulders slightly more; 50° and above leave corners split into two turns of about 45° without an arc.
 
+### Arm lag
+
+The arm follows its rows with a lag (`docs/ur3_generator.md` → Command delay): at 2 mm per row the pressed tip runs
+2.0 mm, about one row, behind its row on average (Measurements → Arm lag at landings and bends). `ArmLagSettings` (`target_builder.py`) adds rows for it: `BrushTargetBuilder(...,
+contact_path, arm_lag)`, `GlyphPlanner(..., contact_path, arm_lag)`. With None no row is added; plans of every brush,
+technique and contact path are then bitwise those of the builder without the option, and so are plans with settings
+whose holds are 0 and whose slow step is off.
+
+The written path of a stroke is its written samples in writing order: without a technique the samples; with a
+technique the entry, body and exit samples (the contact samples of the contact path), so the reversals at the end of a
+reverse move and at the start of a return move are part of it. s_k is the arc length of written sample k along it.
+
+| Field | Rows |
+|---|---|
+| `landing_dwell` | more rows at the first contact row, the row the plunge reaches; without a technique after the `dwell_steps` rows there (dwell_steps + landing_dwell rows in all) |
+| `bend_dwell` | more rows at each bend sample, right after its row (before the technique's press, dwell or hold rows at the same sample) |
+| `bend_angle`, `bend_window` | bends: the turn at an interior written sample k is the angle between the chords from the point at s_k − `bend_window` to c_k and from c_k to the point at s_k + `bend_window` (points on the polyline of the written samples, clipped to its ends); a run of consecutive samples turning by at least `bend_angle` holds one bend sample, the one of the largest turn, so a vertex of the median that falls between two samples gives one bend |
+| `bend_spacing` | slow step: the move into the row of written sample k is split into rows of at most `bend_spacing` in xy (xyz linear) when sample k or k − 1 lies within `bend_window` of arc of a bend sample; None: one row per sample |
+
+With a contact path the rows of both holds are rows held at their contact sample (Contact path, step 3: depth d_k of
+the sample's row, handle at c_k + r(d_k) t_k), as the dwell and the technique's held rows, so the contact stays planted
+on c_k while the arm catches up. At a corner with an arc they come before the arc rows, with the handle on the
+incoming direction. The slow step also splits the arc rows of a sample within `bend_window` of a bend. A split row
+lies on the line between two rows (between arc rows on the chord inside the arc's circle), the path the ink model's
+sub-steps take between them, so the contact path's construction holds as without the split. `PlannedStroke.rows`
+stay the rows on the samples.
+
+`write_glyphs.py` and `refine_glyphs.py` take `--landing-dwell N`, `--bend-dwell N`, `--bend-angle-deg X` (default
+`DEFAULT_BEND_ANGLE_DEG`, 45°), `--bend-window M` (m, default `DEFAULT_BEND_WINDOW`, 0.002) and `--bend-spacing M`
+(m). The settings are used when a hold is above 0 or `--bend-spacing` is given; the angle or the window alone is
+refused. The `motion` attribute records them as `arm_lag` (the `ArmLagSettings` fields), absent without them;
+`report_planning.py` and `report_stroke_shapes.py` refuse a `motion` record with `arm_lag` (an unknown field), as they
+rebuild plans without it.
+
+Measured on the agent-round setting (Measurements → Arm lag at landings and bends): a landing hold does not change the
+arm's ink, because the brush descends vertically above its first contact row (about 18 rows at the same xy) and the arm
+has stopped in xy before it lands; a bend hold raises the arm's IoU and bend recall but grows the dragged belly under
+ideal tracking (held rows grow the press level); the slow step raises the arm's IoU without changing the replay, more
+the more of the path it slows; 1 mm per row on the whole written path closes most of the gap between arm and replay.
+
 ### Measures
 
 - `GlyphRasterizer(frame).mask(glyph, placement, raster)`: the union of the stroke outlines (nonzero winding per
@@ -948,8 +988,9 @@ per episode, with `--planner naive|direction`, `--technique none|ends` and `--br
 technique options `--contact-depth`, `--press-step`, `--reverse-length`, `--head-factor`, `--head-dwell-rows`,
 `--return-length` and `--tail-hold-rows` set `TechniqueSettings` (defaults `TechniqueSettings.default()`).
 `--contact-path` (dragged brush) plans with the contact path, `--arc-threshold-deg` setting its threshold (default
-`ContactPathSettings.default()`). `--command-delay N` runs the arm with a command delay of N control steps
-(`docs/ur3_generator.md` → Command delay, default 0).
+`ContactPathSettings.default()`). `--landing-dwell`, `--bend-dwell`, `--bend-angle-deg`, `--bend-window` and
+`--bend-spacing` set the arm-lag rows (section Arm lag; none by default). `--command-delay N` runs the arm with a
+command delay of N control steps (`docs/ur3_generator.md` → Command delay, default 0).
 `--cache-dir` reads registered glyphs through the registration cache. Each episode carries the brush episode keys
 plus `arrays/press_depth_planned` (T,), `arrays/yaw_planned` (T,) (rad about world z, pen_yaw + `BrushPlan.yaw`)
 and `arrays/stroke_index` (T,), and the attributes `char`, `font`,
@@ -957,7 +998,7 @@ and `arrays/stroke_index` (T,), and the attributes `char`, `font`,
 `width_error`. `motion` (`GlyphPlanner.motion_record`, also in `summary.json`) holds the `MotionSettings` fields,
 `technique` ("none" or "ends"), and `technique_settings` and `end_settings` (`TechniqueSettings`,
 `StrokeEndSettings`; null for "none"); with a contact path also `contact_path` (`ContactPathSettings`), absent
-without one. The file's language is "write the character with a brush"; the character is
+without one; with arm-lag settings also `arm_lag` (`ArmLagSettings`), absent without them. The file's language is "write the character with a brush"; the character is
 the attribute `char`. The episode source is `{"kind": "svg", "path": "glyph:<font>:<char>"}`. A failed registration
 skips the job (`failures.json`). `--replay-only` measures the replay ink without the arm and writes no canonical
 file. Per-episode measures: `episodes.jsonl`; per sample: `samples.npz`; per row: `rows.npz` (planned and actual
@@ -1051,7 +1092,9 @@ sources of one run directory `--out-dir` (under `runs/brush_refine/`), one recor
 `--size`, default 7 cm, centred on the canvas centre; brush `--brush`, default `configs/brush.json`; `--planner`,
 default direction; technique `ends` with `TechniqueSettings.default()` except `--reverse-length`, `--return-length`
 and `--head-factor`, defaults those of `TechniqueSettings.default()`; `ADOPTED_MOTION`; with `--contact-path`, dragged
-brush only, the contact path with `ContactPathSettings.default()`, else none), replays the plan, and writes under
+brush only, the contact path with `ContactPathSettings.default()`, else none; with `--landing-dwell`, `--bend-dwell`,
+`--bend-angle-deg`, `--bend-window`, `--bend-spacing` the arm-lag rows of section Arm lag, else none), replays the
+plan, and writes under
 `rounds/r<r>/` the overlay `<font>_<char>_overlay.png`, the diagnostics `<font>_<char>_diagnostics.json` and a
 Markdown table `<font>_<char>_diagnostics.md` (glyph measures; the record's note; per stroke the entry and exit kinds
 of `StrokeEndAnalyzer(StrokeEndSettings.default())` and of the record, head and tail IoU, missing and excess pixels;
@@ -1139,21 +1182,26 @@ class ContactPathPlanner:
 # ur3_draw/brush_planning/target_builder.py
 MotionSettings(spacing, travel_step, lift_height, approach_height, approach_step, plunge_step, rise_step,
                dwell_steps, depth_lead_steps)
+ArmLagSettings(landing_dwell, bend_dwell, bend_angle, bend_window, bend_spacing)  # rows, rows, rad, m, m | None
+DEFAULT_BEND_ANGLE_DEG = 45.0; DEFAULT_BEND_WINDOW = 0.002  # m; the scripts' defaults of the bend options
 PlannedStroke(glyph, stroke, samples, profile, rows)
 BrushPlan(targets_burger, depth, stroke_index, strokes, yaw)  # yaw (T,) rad offset from CanvasConfig.pen_yaw
 class BrushTargetBuilder:
     def __init__(self, profiler: StrokeProfiler, planner: PressPlanner, model: FootprintModel,
                  canvas: CanvasConfig, motion: MotionSettings, technique: StrokeTechniquePlanner | None = None,
                  ends: StrokeEndAnalyzer | None = None,
-                 contact_path: ContactPathPlanner | None = None) -> None: ...  # contact_path: planner.config.dragged set
+                 contact_path: ContactPathPlanner | None = None,  # planner.config.dragged set
+                 arm_lag: ArmLagSettings | None = None) -> None: ...  # None: no arm-lag rows
     def build(self, glyphs: list[tuple[Glyph, GlyphPlacement]],
               adjustments: list[GlyphAdjustment | None] | None = None) -> BrushPlan: ...  # one record per glyph
+    def bend_samples(self, xy: np.ndarray) -> np.ndarray: ...  # (B,) int bend samples of a written path (K, 2)
 
 # ur3_draw/brush_planning/glyph_planner.py
 class GlyphPlanner:
     def __init__(self, cell: Workcell, motion: MotionSettings, planner_mode: str,
                  technique: TechniqueSettings | None = None,
-                 contact_path: ContactPathSettings | None = None) -> None: ...
+                 contact_path: ContactPathSettings | None = None,
+                 arm_lag: ArmLagSettings | None = None) -> None: ...
     planner_record: dict[str, str | int]  # the `planner` episode attribute
     motion_record: dict[str, object]  # the `motion` episode attribute
     def placement(self, size: float) -> GlyphPlacement: ...
@@ -2697,6 +2745,117 @@ Arm, per character, IoU / precision / recall / mean |width error| (mm) / head / 
 - Runtime: a replay round of the six characters takes a few seconds; an arm run of the six characters 13 s
   (2,238–2,265 steps, 1.7 GB resident memory).
 
+#### Arm lag at landings and bends
+
+Measured on 2026-11-24 with the options of section Arm lag. Scripts (gitignored) and raw output:
+`runs/realism/brush/` (`scripts/settings.sh` holds the options of each setting; `scripts/run_settings.sh`,
+`plan_identity.py`, `measure_settings.py`, `tables.py`, `tracking.py`, `figure_hooks.py`, `bend_survey.py`;
+`identity/`, `measures_round0.json`, `tables_round0.md`, `tracking_round0.md`, `hooks_today_S1w6_S1all.png`, and one
+directory per setting with the round-0 records, `rounds/r0/` and `rounds/r0_arm/` and `measures.jsonl`); arm episodes
+`data/generated/ur3/brush_refine/realism_lag_<setting>_r0.canonical.h5` (92–129 MB each). Setup: the setting of the
+agent rounds (`configs/brush_dragged.json`, contact path, `ends` with reverse 1 b, return 1 b and head factor 1.2,
+direction planner, `ADOPTED_MOTION`, em box 7 cm centred on the canvas centre), 永我心天风大 in `makemeahanzi`, round 0:
+`refine_glyphs.py prepare --round 0` (the neutral record, whose plan equals the plan without a record; ideal replay)
+and `arm --round 0`, one arm process at a time (6–8 s each, 1.7–1.9 GB resident memory). No episode has an
+unconverged IK step, a contact or a speed violation.
+
+The rows without arm-lag settings are today's:
+- Plans: `plan_identity.py` saved the plan arrays (targets, depth, stroke index, yaw, and per stroke the samples, the
+  rows and the profile) of 永我心天风大你好世界 × `makemeahanzi`, `ma_shan_zheng`, `lxgw_wenkai`, `noto_serif_sc` × 7 / 15 cm
+  × naive / direction × technique `none` / `ends` (default) / `ends` (agent-round settings) with the code of the main
+  checkout at `0684d40` (its brush planning is that of `06f740a`), for the kinematic brush, the dragged brush and the
+  dragged brush with the contact path: 480 plans and 27,852 arrays each. The new code without `arm_lag` gives every
+  array bitwise equal, the planner and motion records included; with holds 0 and no slow step every array but the
+  motion record (which then holds `arm_lag`) is equal (`identity/compare_*.txt`).
+- Episodes: the arm run of today's rows with the code of `0684d40` and with the new code: the 20 datasets of each of
+  the six episodes and every episode and file attribute are bitwise equal. Both also equal the round-0 episodes of the
+  agent rounds (`agent_dragged_path_moves_7cm_r0`, written on 2026-11-23) except the file attribute `backend_config`,
+  which has gained `command_delay` since (`identity/episodes_*.txt`).
+- In every measured setting the plan rebuilt from an episode's `motion` and `planner` attributes equals the targets
+  stored in the episode bitwise.
+
+Measures: IoU, precision, recall, head and tail disc IoU and mean |width error| are means over the six characters, as
+in Agent rounds (`refine_glyphs.py`); the replay is the ideal replay of the same plan. Bend recall: the sharp bends of
+the glyph's medians. Each stroke's own median is resampled every 0.1 mm; the turn at a point is the angle between the
+chords from the point 2 mm of arc before it to it and from it to the point 2 mm after it (none within 2 mm of a median
+end); a run of points turning by at least 45° gives one bend, at its largest turn. The six characters have 13 bends:
+永 strokes 2 (the hook of 横折钩), 3 (the corner of 横撇) and 4; 我 3 (the hook of 竖钩), 5 (the hook of 斜钩) and 6; 心 2
+(卧钩); 天 3; 风 2 (corner and hook of 横斜钩); 大 2. Bend recall is the share of the glyph's pixels within 2 mm of a bend
+that are inked, pixels pooled over the 13 bends. Ink within those discs lies on the glyph in every setting, on the arm
+and in the replay (bend precision 1.000). The settings use bends from 45° and a window of 2 mm unless stated.
+
+| Setting | Rows | Arm IoU | Arm precision | Arm recall | Replay IoU | Arm − replay IoU | Bend recall arm / replay | Head / tail disc IoU arm | Mean \|width error\| arm mm |
+|---|---|---|---|---|---|---|---|---|---|
+| today | 2,238 | 0.812 | 0.957 | 0.843 | 0.885 | −0.073 | 0.784 / 0.986 | 0.647 / 0.803 | 0.488 |
+| landing hold 3 | 2,319 | 0.812 | 0.953 | 0.846 | 0.885 | −0.072 | 0.785 / 0.986 | 0.659 / 0.804 | 0.482 |
+| landing hold 6 | 2,400 | 0.812 | 0.951 | 0.847 | 0.883 | −0.071 | 0.785 / 0.986 | 0.657 / 0.804 | 0.481 |
+| bend hold 3 | 2,328 | 0.822 | 0.957 | 0.854 | 0.879 | −0.057 | 0.907 / 0.994 | 0.653 / 0.792 | 0.479 |
+| bend hold 6 | 2,418 | 0.825 | 0.957 | 0.857 | 0.867 | −0.042 | 0.922 / 0.995 | 0.651 / 0.785 | 0.474 |
+| landing 3 + bend 3 | 2,409 | 0.822 | 0.953 | 0.857 | 0.879 | −0.056 | 0.908 / 0.994 | 0.667 / 0.793 | 0.477 |
+| landing 6 + bend 6 | 2,580 | 0.825 | 0.950 | 0.861 | 0.866 | −0.041 | 0.922 / 0.995 | 0.662 / 0.786 | 0.463 |
+| slow bends 1 mm | 2,480 | 0.827 | 0.957 | 0.858 | 0.884 | −0.058 | 0.931 / 0.987 | 0.671 / 0.807 | 0.467 |
+| slow bends 0.5 mm | 2,878 | 0.829 | 0.954 | 0.863 | 0.884 | −0.055 | 0.942 / 0.988 | 0.678 / 0.801 | 0.456 |
+| slow bends 1 mm, bends from 30° | 2,529 | 0.832 | 0.958 | 0.864 | 0.885 | −0.052 | 0.957 / 0.988 | 0.675 / 0.806 | 0.451 |
+| slow bends 1 mm, window 4 mm | 2,563 | 0.836 | 0.958 | 0.867 | 0.885 | −0.049 | 0.965 / 0.988 | 0.674 / 0.814 | 0.424 |
+| slow bends 1 mm, window 4 mm, bends from 30° | 2,594 | 0.837 | 0.958 | 0.868 | 0.885 | −0.048 | 0.969 / 0.988 | 0.676 / 0.814 | 0.425 |
+| slow bends 1 mm, window 6 mm | 2,622 | 0.841 | 0.959 | 0.872 | 0.885 | −0.044 | 0.970 / 0.988 | 0.674 / 0.825 | 0.412 |
+| landing 3 + slow 1 mm | 2,561 | 0.827 | 0.954 | 0.861 | 0.884 | −0.057 | 0.929 / 0.987 | 0.685 / 0.807 | 0.458 |
+| bend 3 + slow 1 mm | 2,570 | 0.829 | 0.956 | 0.861 | 0.878 | −0.049 | 0.938 / 0.995 | 0.673 / 0.794 | 0.462 |
+| landing 6 + bend 6 + slow 1 mm | 2,822 | 0.829 | 0.950 | 0.867 | 0.864 | −0.035 | 0.940 / 0.995 | 0.683 / 0.788 | 0.450 |
+| 1 mm per row on the whole written path | 3,207 | 0.872 | 0.968 | 0.898 | 0.886 | −0.014 | 0.970 / 0.988 | 0.702 / 0.837 | 0.348 |
+
+The last row is the slow step with bends from 0.01° and a window of 1 m: it slows every move of all 27 strokes (606
+of 606 written samples), the same plan at half the speed (2 cm/s).
+
+Per character, arm IoU (replay IoU):
+
+| Setting | 永 | 我 | 心 | 天 | 风 | 大 |
+|---|---|---|---|---|---|---|
+| today | 0.767 (0.844) | 0.805 (0.846) | 0.761 (0.876) | 0.859 (0.925) | 0.812 (0.878) | 0.869 (0.941) |
+| landing hold 6 | 0.770 (0.842) | 0.804 (0.846) | 0.760 (0.872) | 0.859 (0.924) | 0.810 (0.877) | 0.869 (0.940) |
+| bend hold 6 | 0.799 (0.808) | 0.826 (0.807) | 0.760 (0.873) | 0.865 (0.923) | 0.831 (0.853) | 0.869 (0.939) |
+| landing 6 + bend 6 | 0.802 (0.806) | 0.825 (0.807) | 0.759 (0.869) | 0.865 (0.922) | 0.829 (0.853) | 0.869 (0.938) |
+| slow bends 1 mm | 0.791 (0.842) | 0.828 (0.845) | 0.766 (0.876) | 0.868 (0.924) | 0.834 (0.878) | 0.874 (0.941) |
+| slow bends 1 mm, window 6 mm | 0.804 (0.843) | 0.842 (0.845) | 0.805 (0.877) | 0.872 (0.925) | 0.840 (0.878) | 0.882 (0.942) |
+| landing 6 + bend 6 + slow 1 mm | 0.803 (0.803) | 0.832 (0.803) | 0.761 (0.868) | 0.868 (0.921) | 0.837 (0.851) | 0.873 (0.938) |
+| 1 mm per row on the whole written path | 0.831 (0.843) | 0.853 (0.846) | 0.850 (0.879) | 0.912 (0.926) | 0.865 (0.879) | 0.923 (0.943) |
+
+Tracking on the rows planned pressed (executed press depth after step t against row t's planned depth; tip xy after
+step t against row t's target; held rows track well, so holds lower the means by adding rows):
+
+| Setting | Rows planned pressed | Depth executed − planned mean / p5 mm | \|depth error\| mean mm | Tip xy error mean / p95 mm | Rows planned pressed, not pressed |
+|---|---|---|---|---|---|
+| today | 971 | −0.097 / −1.000 | 0.445 | 1.98 / 3.23 | 81 |
+| landing hold 6 | 1,133 | −0.083 / −0.893 | 0.382 | 1.70 / 3.20 | 81 |
+| bend hold 6 | 1,151 | −0.079 / −1.000 | 0.381 | 1.74 / 3.22 | 81 |
+| slow bends 1 mm | 1,213 | −0.073 / −0.801 | 0.367 | 1.65 / 3.19 | 81 |
+| slow bends 1 mm, window 6 mm | 1,355 | −0.065 / −0.728 | 0.341 | 1.49 / 3.14 | 81 |
+| slow bends 0.5 mm | 1,611 | −0.053 / −0.673 | 0.280 | 1.27 / 3.14 | 81 |
+| 1 mm per row on the whole written path | 1,940 | −0.044 / −0.564 | 0.245 | 1.04 / 1.43 | 81 |
+
+- A landing hold leaves the arm's ink as it is (IoU 0.812, head disc IoU +0.010 to +0.012). The brush descends
+  vertically above its first contact row, so the arm has stopped in xy before it lands. The 81 planned-pressed rows
+  the arm does not press are the first three rows of every stroke (planned 0.5–1.0 mm deep: the touch-down, the swing
+  at the touch depth and the start of the plunge), before the first contact row, in every setting.
+- A bend hold fills the bends on the arm (bend recall 0.784 → 0.907 / 0.922 with 3 / 6 rows; IoU +0.010 / +0.013),
+  but its held rows grow the dragged belly: under ideal tracking the bends get excess ink (replay IoU 0.885 → 0.879 /
+  0.867; 永 and 我 0.844 / 0.846 → 0.808 / 0.807 with 6 rows), and the arm's tail disc IoU falls (0.803 → 0.792 /
+  0.785; the reversals of the return moves are among the held bends).
+- The slow step keeps the replay (IoU 0.884–0.886 in every slow setting without holds) and raises the arm's IoU the
+  more of the path it slows: windows of 2 / 4 / 6 mm give 0.827 / 0.836 / 0.841, bends from 30° instead of 45° 0.832.
+  0.5 mm per row instead of 1 mm adds 0.002 for 398 more rows. Holds on top of it add little on the arm and cost replay
+  IoU as without it.
+- 1 mm per row on the whole written path brings the arm to 0.872 (recall 0.898), 0.014 below its replay; the mostly
+  straight 天 and 大 gain as much (+0.053, +0.054) as the curved 心 (+0.089) and 永 (+0.064). The tip lags its row by
+  about one row in time, so at half the speed it is half as far behind (1.04 mm against 1.98 mm) and the depth error
+  halves (0.245 against 0.445 mm): the ink loss is spread over ends, depth ramps and curves, not only over landings
+  and bends. Per 100 added rows the arm's IoU rises by 0.006–0.008 with the slow
+  step (window 2 mm 0.0062, 4 mm 0.0074, 6 mm 0.0075, whole path 0.0062) and by 0.007 with a 6-row bend hold.
+- Crops of the bends of 永 and 我 (`hooks_today_S1w6_S1all.png`, rows: today, slow bends 1 mm with a 6 mm window, the
+  whole path at 1 mm per row, each on the arm, and today's replay): today's arm ink cuts the inside of the hooks of 永 2
+  and 我 3 and stops short in the hook of 我 5; with the slow step it reaches the corners as in the replay. The outer
+  foot of the hooks (永 2, 我 3) is missing in every row, the replay included (ISSUE-053).
+
 ## Reproduction
 
 From the repository root (worktree: add `PYTHONPATH=<worktree>`):
@@ -2992,3 +3151,41 @@ Rounds 2 and 3 repeat the record and `next` steps with `round2.json` / `--round 
 The compare runs were made for `--record none`, `empty` and `neutral` and both brushes (`$Q/identity/compare_*.txt`).
 `run_arm.sh` runs `refine_glyphs.py arm` for agent round 3, agent round 0 and auto round 3, one process at a time,
 each after the GPU shows 12,800 MiB free.
+
+Arm lag at landings and bends (`B=runs/realism/brush`; worktree code through `PYTHONPATH` and the worktree's scripts;
+`run_settings.sh` runs `refine_glyphs.py prepare --round 0` and then `arm --round 0` per setting, each arm run inside
+the shared GPU lock `runs/realism/gpu.lock` after 12,900 MiB are free; `$B/scripts/settings.sh` holds the options of
+every setting and the agent-round setting `S`):
+
+```bash
+for c in "kin configs/brush.json" "drag configs/brush_dragged.json" "path configs/brush_dragged.json --contact-path"; do
+  set -- $c
+  CODE_ROOT=<main checkout at 0684d40> .venv/bin/python $B/scripts/plan_identity.py save \
+      $B/identity/baseline_master_$1.npz --brush $2 $3
+  for lag in absent zero; do
+    CODE_ROOT=<worktree> .venv/bin/python $B/scripts/plan_identity.py compare $B/identity/baseline_master_$1.npz \
+        --brush $2 $3 --arm-lag $lag > $B/identity/compare_$1_$lag.txt
+  done
+done
+bash $B/scripts/run_settings.sh <main checkout at 0684d40> master_today
+bash $B/scripts/run_settings.sh <worktree> today L3 L6 B3 B6 L3B3 L6B6 S1 L6B6S1 S05 S1w4 S1a30 B3S1 L3S1 S1w6 \
+    S1w4a30 S1all
+G=data/generated/ur3/brush_refine
+.venv/bin/python runs/brush_model_eval/phase6/scripts/compare_canonical.py $G/realism_lag_master_today_r0.canonical.h5 \
+    $G/realism_lag_today_r0.canonical.h5 > $B/identity/episodes_master_vs_today.txt
+N="master_today today L3 L6 B3 B6 L3B3 L6B6 S1 S05 S1w4 S1w6 S1a30 S1w4a30 B3S1 L3S1 L6B6S1 S1all"
+PYTHONPATH=<worktree> .venv/bin/python $B/scripts/measure_settings.py $B/measures_round0.json $N
+.venv/bin/python $B/scripts/tables.py $B/measures_round0.json $N > $B/tables_round0.md
+.venv/bin/python $B/scripts/tracking.py today L6 B6 S1 S1w6 S05 S1all > $B/tracking_round0.md
+PYTHONPATH=<worktree> .venv/bin/python $B/scripts/figure_hooks.py $B/hooks_today_S1w6_S1all.png today S1w6 S1all
+```
+
+A setting's arm run is, for example (slow bends 1 mm with a 6 mm window):
+
+```bash
+S="--brush configs/brush_dragged.json --contact-path --reverse-length 1 --return-length 1 --head-factor 1.2"
+.venv/bin/python scripts/refine_glyphs.py prepare --chars 永我心天风大 --fonts makemeahanzi --round 0 $S \
+    --bend-spacing 0.001 --bend-window 0.006 --out-dir runs/realism/brush/S1w6
+MUJOCO_GL=egl .venv/bin/python scripts/refine_glyphs.py arm --chars 永我心天风大 --fonts makemeahanzi --round 0 $S \
+    --bend-spacing 0.001 --bend-window 0.006 --name realism_lag_S1w6_r0 --out-dir runs/realism/brush/S1w6
+```
