@@ -1,6 +1,6 @@
 # Plan
 
-Plan Status: approved
+Plan Status: completed
 
 # Problem
 
@@ -412,7 +412,7 @@ Arm against replay on 永我心天风大 (IoU, recall, offset towards the inside
 
 ## Phase 8
 
-Phase Status: active
+Phase Status: completed
 
 Round: 4
 
@@ -443,7 +443,7 @@ arm's ink, against the replay-judged rounds of the previous plan.
 
 ## Phase 9
 
-Phase Status: pending
+Phase Status: completed
 
 Round: 5
 

@@ -1760,8 +1760,11 @@ bends).
 
 ## Next Experiment
 
-A stroke-wide row step option (like the pencil's `contour_spacing`) and its rows against IoU; the hook foot in the
-planner.
+Rounds judged by the arm's ink close most of the rest: with the slower step through bends, three arm-judged rounds
+reach arm IoU 0.907 (automatic correction) and 0.912 (agent) against 0.839 for the best replay-judged round
+(`docs/ur3_brush.md` → Rounds judged by the arm). Still wrong in every run: the outer feet of the hooks (永 2, 我 3,
+我 5, 风 2) and the outer corner of 心's 卧钩, excess ink outside hook corners, and 永's 横撇 cutting its outer
+corner. Next: the hook foot in the planner (missing in replay too); a local corner edit in the record.
 
 ## Resolution
 
@@ -1974,6 +1977,38 @@ averaged over several images.
 
 Pass the signed reading to the planner (clip only where a darkness in [0, 1] is required), or average 2–4 images per
 survey, and compare blank-paper bias and strokes.
+
+## Resolution
+
+# ISSUE-060
+
+Status: open
+
+Area: brush records judged by the simulated arm (`scripts/refine_glyphs.py --ink arm`)
+
+## Observation
+
+Arm-judged records lower their own replay IoU (0.885 → 0.875 automatic, 0.870 agent) while the arm scores above the
+replay (+0.031, +0.042): they compensate the simulated servo's lag. Correcting the station at a hook tip lowers the
+tail disc on the arm (automatic: 我 3 0.76 → 0.55, 我 5 0.84 → 0.61, 风 2 0.78 → 0.69), which the agent undid in its
+third round; under replay judging the effect is mixed.
+
+## Impact
+
+Records tuned on the simulated arm carry its lag model; they need re-judging if the servo model changes (ISSUE-056)
+and would need judging on the real arm's ink for the real rig.
+
+## Evidence
+
+`runs/realism/brush_rounds/` (`tables_rounds.md`, `agent_decisions/`).
+
+## Hypotheses
+
+The automatic correction reads the hook tip's lag as a width or offset error and pushes the tip the wrong way.
+
+## Next Experiment
+
+Exclude hook-tip stations from the automatic correction, or damp them, and rerun the arm-judged rounds.
 
 ## Resolution
 
