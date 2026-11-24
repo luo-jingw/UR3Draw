@@ -1121,3 +1121,31 @@ Arm IoU against rows for step 2 / 1.5 / 1 mm over the whole stroke and over bend
 
 The brush episodes' speed is fixed by a time budget, or the agent rounds on the arm need the extra accuracy.
 
+# OPT-038
+
+Status: proposed
+
+Area: brush refinement diagnostics (`draw_metrics/glyph_diagnostics.py`, `draw_metrics/hook_tips.py`)
+
+## Observation
+
+The agent rounds read per-stroke station tables; hook-tip stations, where the arm's lag makes an offset correction
+harmful, are not marked in them. A slower final approach was not tested as an alternative to the touch-down hold.
+
+## Opportunity
+
+Mark hook-tip stations in the diagnostics tables the agent reads; compare a slower final approach with the hold.
+
+## Expected Mechanism
+
+Hypothesis: the agent avoids the hook-tip reverts it made by hand; a slower approach may reach the touch-down with
+fewer rows than a 5-row hold.
+
+## Required Evidence
+
+Agent rounds with marked tables; arm round 0 with a slower approach against the hold (rows, head disc).
+
+## Promotion Condition
+
+More agent rounds are planned, or the brush episodes' row budget becomes tight.
+

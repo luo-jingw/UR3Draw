@@ -1922,38 +1922,6 @@ reference set with a softer holder (about 1,600 N/m keeps today's press depths, 
 
 ## Resolution
 
-# ISSUE-058
-
-Status: open
-
-Area: brush stroke heads on the arm (`ur3_draw/brush_planning/target_builder.py`)
-
-## Observation
-
-The first three rows of every stroke (the touch-down, the swing at touch depth and the start of the plunge, 0.5–1.0 mm
-planned depth) are never pressed on the arm, in every arm-lag setting: 81 rows over the 27 strokes of 永我心天风大. The
-head-disc IoU stays 0.647–0.702 on the arm against 0.797 in replay. The landing hold comes after these rows.
-
-## Impact
-
-Stroke heads (起笔) are short or missing on the arm.
-
-## Evidence
-
-`runs/realism/brush/` (Phase 7 of the realism plan).
-
-## Hypotheses
-
-The arm lags the vertical plunge by about one row, so the first rows' planned depth is reached only after the rows
-have moved on.
-
-## Next Experiment
-
-A hold at the touch-down row before the swing, or a depth lead on the plunge, measured by the head-disc IoU on the
-arm.
-
-## Resolution
-
 # ISSUE-059
 
 Status: open
@@ -1995,27 +1963,29 @@ Area: brush records judged by the simulated arm (`scripts/refine_glyphs.py --ink
 
 ## Observation
 
-Arm-judged records lower their own replay IoU (0.885 → 0.875 automatic, 0.870 agent) while the arm scores above the
-replay (+0.031, +0.042): they compensate the simulated servo's lag. Correcting the station at a hook tip lowers the
-tail disc on the arm (automatic: 我 3 0.76 → 0.55, 我 5 0.84 → 0.61, 风 2 0.78 → 0.69), which the agent undid in its
-third round; under replay judging the effect is mixed.
+Arm-judged records lower their own replay IoU (0.885 → 0.875 automatic, 0.870 agent in the first arm-judged rounds)
+while the arm scores above the replay: they compensate the simulated servo's lag. The automatic correction now keeps
+the offset at hook tips (`--hook-tips on`, factor 0; `draw_metrics/hook_tips.py`), which restores 我 3, 我 5 and 风 2
+(tail disc 0.55 / 0.61 / 0.69 → 0.72 / 0.85 / 0.87), but the rule also catches 心 2 (卧钩), whose tip correction was
+helping (0.88 → 0.76).
 
 ## Impact
 
-Records tuned on the simulated arm carry its lag model; they need re-judging if the servo model changes (ISSUE-056)
-and would need judging on the real arm's ink for the real rig.
+Records tuned on the simulated arm carry its lag model and need re-judging if the servo model changes (ISSUE-056);
+the hook-tip rule costs 心's 卧钩.
 
 ## Evidence
 
-`runs/realism/brush_rounds/` (`tables_rounds.md`, `agent_decisions/`).
+`runs/realism/brush_rounds/`, `runs/next/brush/` (`tables_rounds.md`).
 
 ## Hypotheses
 
-The automatic correction reads the hook tip's lag as a width or offset error and pushes the tip the wrong way.
+A 卧钩 turns gradually over its whole length rather than at a hook near the end; a rule on the length of the stroke
+after the bend would separate it.
 
 ## Next Experiment
 
-Exclude hook-tip stations from the automatic correction, or damp them, and rerun the arm-judged rounds.
+Separate 卧钩 from end hooks in `HookTips` and rerun the arm-judged automatic rounds.
 
 ## Resolution
 

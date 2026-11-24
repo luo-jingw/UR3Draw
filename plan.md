@@ -140,7 +140,7 @@ target; one arm copy.
 
 ## Phase 3
 
-Phase Status: active
+Phase Status: completed
 
 Round: 2
 

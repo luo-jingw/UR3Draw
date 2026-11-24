@@ -90,6 +90,8 @@ layout matches the real rig. The literature context is the `vla-drawing-writing`
     lock file, `runs/realism/gpu.lock`: `flock runs/realism/gpu.lock bash -c 'until [ "$(nvidia-smi
     --query-gpu=memory.free --format=csv,noheader,nounits | head -1)" -ge <MIN_FREE_MIB + the run's MiB + 100> ]; do
     sleep 20; done; <run>'`, so two runs never pass their free-memory checks at the same moment.
+  - A run queued behind that lock imports the code only when it starts; editing the worktree meanwhile changes what
+    it runs. Queued runs take a frozen copy of the code (`runs/next/brush/scripts/snapshot.sh`).
   - `refine_glyphs.py --ink arm` takes about 7 s per round of six characters on the arm and 1.6 GB RSS; the wrist
     camera of episodes recorded one after another on one rig can differ in a single pixel value.
 
