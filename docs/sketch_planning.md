@@ -462,14 +462,24 @@ station, across, down onto the station, `dwell_rows` + 3 rows there, up again. `
 `configs/stations.json`) and the planner together. With no grades and no sharpening the plans equal those before
 grades existed (still_life_012, camera, gemini_capsule: level, optimised and loop rows identical, `plan_snapshot.py`).
 
-Replays of still_life_012 (`runs/sketch/grades_loop/`, `replays.png`; first pass, not tuned):
+The ideal-tracking replay (`PlanInkReplay.tips_world`, used by `ReplaySource` and by the episode's replay) places
+rows with a planned depth at paper top − depth and air rows at their commanded height, at least the paper top, so the
+replay's tip reaches the stations. Replays of still_life_012 at the current defaults (`runs/realism/replay_fix/`;
+first pass, not tuned):
 
-| Setting | Strokes | Rows | Exchanges | Sharpenings | Strokes HB / 2B / 4B | Darkest-area layers |
-|---|---|---|---|---|---|---|
-| default | 328 | 3,936 | 0 | 0 | — | 4.01 |
-| grades HB, 2B, 4B | 365 | 4,530 | 3 | 0 | 203 / 59 / 103 | 4.00 |
-| grades, wear, sharpen above 0.45 mm | 359 | 5,653 | 3 | 11 | 200 / 56 / 103 | 4.00 |
-| HB only, wear, sharpen above 0.45 mm | 322 | 5,148 | 0 | 12 | 322 / 0 / 0 | 4.01 |
+| Setting | Strokes | Rows | Exchanges | Sharpenings | Strokes HB / 2B / 4B | Darkest-area layers | Replay dark r |
+|---|---|---|---|---|---|---|---|
+| default | 330 | 4,288 | 0 | 0 | — | 4.01 | 0.697 |
+| grades HB, 2B, 4B | 298 | 3,904 | 2 | 0 | 200 / 0 / 98 | 3.01 | 0.774 |
+| grades, wear, sharpen above 0.45 mm | 277 | 3,667 | 2 | 0 | 182 / 0 / 95 | 2.32 | 0.767 |
+| the same, Archard wear, shortening 2 mm | 285 | 3,814 | 2 | 1 | 191 / 0 / 94 | 2.45 | 0.788 |
+| HB only (`--grades HB`), wear, sharpen above 0.45 mm | 329 | 4,475 | 0 | 2 | 329 / 0 / 0 | 4.01 | 0.834 |
+
+The two exchanges take the 4B for the darkest steps and the HB back; no step chose the 2B. In the HB-only replay the
+tip reached 0.468 and 0.453 mm before its two sharpenings, and the pencil 129.0 mm after them. Until this change every
+replay row lay at paper top − planned depth, air rows at the paper top: the replay never reached a station, kept the
+first pencil and its growing radius, and plans repeated exchanges and sharpenings that the replay never performed
+(earlier table of this section: 3 exchanges and 11 sharpenings planned, none performed).
 
 A station visit costs about 100 rows: the stations stand 12–20 mm above the paper and the rows move at most 1 mm of z
 per row. Worn tips draw wider, lighter lines (the replays look softer).
@@ -484,9 +494,10 @@ still_012_gws`; `data/generated/ur3/sketch_grades/`, run 44.5 s; figures `runs/s
 | default | 3,936 | — | 2.96 / 4.68 mm | 5.8 mm | 0.9966, 0.0060 |
 | grades, wear, sharpen above 0.45 mm | 5,653 | 14 of 14 | 2.80 / 4.61 mm | 23.7 mm | 0.9958, 0.0036 |
 
-The executed tip dwelt at least `dwell_rows` rows at every planned station (3 exchanges, 11 sharpenings; 14 rows
-each), so the arm's pencil ink performed the same visits as the replay. No IK non-convergence, contacts or speed
-violations. The air-row error comes from the transits to and from the stations: the tip lags the target by up to
+That arm copy was planned with the replay that never reached a station. The executed tip dwelt at least
+`dwell_rows` rows at every planned station (3 exchanges, 11 sharpenings; 14 rows each), so the arm performed visits
+the plan had not seen: its second visit to the 4B slot put the HB back in hand, and its pencil was sharpened before
+groups the plan read as drawn with a blunt tip. No IK non-convergence, contacts or speed violations. The air-row error comes from the transits to and from the stations: the tip lags the target by up to
 25 mm on the 0.15 m moves sideways and catches up during the dwell.
 
 ### Camera-fed loop

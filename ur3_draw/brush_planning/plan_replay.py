@@ -45,9 +45,12 @@ class PlanInkReplay:
         self.frame = frame
 
     def tips_world(self, plan: RowPlan) -> np.ndarray:
-        """(T, 3) world m."""
+        """(T, 3) world m: rows with a planned depth at paper top - depth; rows without one (in the air) at their
+        commanded height, at least the paper top, so the tip reaches what the plan visits above the paper (the
+        pencil's station visits)."""
         painter = self.canvas.canvas_map.to_ur3(plan.targets_burger)
-        painter[:, 2] = self.canvas.canvas_map.paper_top_z - plan.depth
+        top = self.canvas.canvas_map.paper_top_z
+        painter[:, 2] = np.where(plan.depth > 0.0, top - plan.depth, np.maximum(painter[:, 2], top))
         return self.frame.to_world(painter)
 
     def yaws(self, plan: RowPlan) -> np.ndarray:
