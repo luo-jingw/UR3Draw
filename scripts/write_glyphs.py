@@ -38,6 +38,9 @@ The technique options (`--contact-depth` ... `--tail-hold-rows`, defaults `Techn
 `--brush` selects the brush and its footprint model (`configs/brush.json` kinematic, `configs/brush_dragged.json`
 dragged-contact); `summary.json` records it as the `generation` attribute does (`UR3CanonicalOutput.brush_record`).
 
+`--command-delay` (control steps, default 0) delays every joint command of the arm (`UR3DrawingEnv`): the command of
+step t becomes the servo setpoint at step t + d; the canonical file's `backend_config` records it.
+
 `--contact-path` (dragged brush only) plans the handle rows so that the dragged contact follows the samples
 (`ContactPathPlanner`, `ur3_draw/brush_planning/contact_path.py`), with corner arcs above `--arc-threshold-deg`
 (default `ContactPathSettings.default()`); the `motion` attribute records it as `contact_path`.
@@ -176,6 +179,8 @@ def main() -> None:
     parser.add_argument("--rise-step", type=float, default=ADOPTED_MOTION.rise_step)
     parser.add_argument("--dwell-steps", type=int, default=ADOPTED_MOTION.dwell_steps)
     parser.add_argument("--depth-lead", type=int, default=ADOPTED_MOTION.depth_lead_steps)
+    parser.add_argument("--command-delay", type=int, default=0,
+                        help="control steps from a joint command to its servo setpoint on the arm")
     parser.add_argument("--replay-only", action="store_true")
     parser.add_argument("--run", help="output run directory (not with --replay-only)")
     parser.add_argument("--name", help="canonical file name (not with --replay-only)")
@@ -217,7 +222,7 @@ def main() -> None:
         used, total, _ = GpuSampler.sample(set())
         if total - used < MIN_FREE_MIB + PROCESS_MIB:
             raise SystemExit(f"GPU: {total - used} MiB free, {MIN_FREE_MIB} + {PROCESS_MIB} MiB needed")
-        backend = cell.backend_config(CAM_HIGH_SIZE, WRIST_SIZE)
+        backend = cell.backend_config(CAM_HIGH_SIZE, WRIST_SIZE, args.command_delay)
         rig = DrawingRig.build(cell, 1, backend, "brush")
         replay_ink = rig.ink
         run_dir = OUTPUT_ROOT / args.run

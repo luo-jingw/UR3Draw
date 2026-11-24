@@ -948,7 +948,8 @@ per episode, with `--planner naive|direction`, `--technique none|ends` and `--br
 technique options `--contact-depth`, `--press-step`, `--reverse-length`, `--head-factor`, `--head-dwell-rows`,
 `--return-length` and `--tail-hold-rows` set `TechniqueSettings` (defaults `TechniqueSettings.default()`).
 `--contact-path` (dragged brush) plans with the contact path, `--arc-threshold-deg` setting its threshold (default
-`ContactPathSettings.default()`).
+`ContactPathSettings.default()`). `--command-delay N` runs the arm with a command delay of N control steps
+(`docs/ur3_generator.md` → Command delay, default 0).
 `--cache-dir` reads registered glyphs through the registration cache. Each episode carries the brush episode keys
 plus `arrays/press_depth_planned` (T,), `arrays/yaw_planned` (T,) (rad about world z, pen_yaw + `BrushPlan.yaw`)
 and `arrays/stroke_index` (T,), and the attributes `char`, `font`,

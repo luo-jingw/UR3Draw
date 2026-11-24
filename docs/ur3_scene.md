@@ -69,7 +69,7 @@ meshes and the pen are visual only.
 | Item | Value |
 |---|---|
 | Joints | `shoulder_pan`, `shoulder_lift`, `wrist_1`, `wrist_2`: range ±6.28319; `elbow`: ±3.1415; `wrist_3`: unlimited. Armature 0.1, damping 0.5 |
-| Joint servos | `general` actuators, kp 1000 / kv 100 (shoulder, elbow), kp 300 / kv 30 (wrists); ctrlrange ±6.2831, elbow ±3.1415; joint actuator force range ±56 (shoulder), ±28 (elbow), ±12 N m (wrists) |
+| Joint servos | `general` actuators, kp 1000 / kv 100 (shoulder, elbow), kp 300 / kv 30 (wrists); ctrlrange ±6.2831, elbow ±3.1415; joint actuator force range ±56 (shoulder), ±28 (elbow), ±12 N m (wrists); the drawing environment can delay their setpoints by whole control steps (`docs/ur3_generator.md` → Command delay) |
 | Gravity compensation | arm bodies `base` … `tool0` and `d405`: `gravcomp` 1, applied through the actuators (`actuatorgravcomp`); gripper bodies: none |
 | Gripper | AG-105: `fingers_actuator` on `left_main_joint`, kp 20, kv 1, ctrlrange 0 … 0.931244, force ±5; equalities couple `left_tip_joint` = −q, `right_main_joint` = −q, `right_tip_joint` = q |
 | Pinch site | `gripper/pinch` at (3.0e-6, 0, 0.248459) m in `gripper/base_mount`, rotated 90° about z; z = approach axis, y = finger closing axis |
