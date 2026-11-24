@@ -218,7 +218,7 @@ Every value has a source and its conditions; values without one are listed as as
 
 ## Phase 2
 
-Phase Status: active
+Phase Status: completed
 
 Round: 2
 

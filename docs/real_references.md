@@ -21,11 +21,14 @@ correlation with the measured velocity, the gain the least-squares slope at that
 | Delay per joint (p50), base … wrist 3 | 147, 158, 172, 174, 138, 155 ms | as above |
 | Gain, measured / commanded velocity, p10 / p50 / p90 | 0.59 / 0.70 / 0.81 | as above |
 
-The simulated arm measured the same way on a pencil episode (`sketch_stiff/still_012_k4000`, joint targets at 20 Hz,
-target velocity = difference of consecutive targets; an observation row is the state before its step, which adds one
-step, 50 ms): delay 85–102 ms on the four moving joints, correlation 0.94–0.98, gain 0.57–0.87. The two arms are
-driven differently (velocity commands from a teleoperator against position targets from a plan), so the comparison
-gives the order of the lag, not a calibration.
+The simulated arm measured the same way on a pencil episode (`sketch_stiff/still_012_k4000`, joint targets at 20 Hz;
+an observation row is the state before its step): with central differences of targets and joint states (`np.gradient`)
+the delay is 85–102 ms on the four moving joints (correlation 0.94–0.98, gain 0.57–0.87); with forward differences
+(target velocity of row t = a[t+1] − a[t], `runs/realism/arm/sim_response.py`) 75–96 ms, median 91 ms (correlation
+0.88–0.97). Which timing convention matches the real recording's (command stamped when sent, held about 33 ms)
+decides whether one or two steps of command delay match the real arm (`docs/ur3_generator.md` → Command delay). The
+two arms are driven differently (velocity commands from a teleoperator against position targets from a plan), so the
+comparison gives the order of the lag, not a calibration.
 
 ## Camera: real top camera images
 

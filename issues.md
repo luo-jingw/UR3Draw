@@ -1827,3 +1827,38 @@ Ask for those samples; until then keep the values as stated assumptions.
 
 ## Resolution
 
+# ISSUE-056
+
+Status: open
+
+Area: simulated arm against the real arm's response (`docs/ur3_generator.md` → Command delay, `docs/real_references.md` → Arm)
+
+## Observation
+
+A command delay of one control step brings the simulated response to 141 ms (real 156 ms) under the forward-difference
+convention, two steps to 141 ms when the 50 ms of the observation-row offset is removed. The real arm's wrists lag
+more than its base and shoulder (172 / 174 ms against 147 / 158 ms); the simulated wrists lag less (136 / 125 ms at
+one step). A pencil plan ends 2 rows after its last pressed row, so a delay of 2 steps ends the episode with the pencil
+pressed (0.39 mm) and 3 or more would drop pressed commands.
+
+## Impact
+
+A delay only shifts an open-loop episode in time (identical ink and tone); it changes how observations line up with
+commands and the camera-fed loop. The servo shape (wrist lag) is not matched.
+
+## Evidence
+
+`runs/realism/arm/` (`delay_table.md`, `sim_response.txt`, `real_response.jsonl`).
+
+## Hypotheses
+
+The real rig's drawing controller (speedJ as recorded, or servoJ) decides the right model; a per-joint servo gain fit
+to the real recordings would match the wrists.
+
+## Next Experiment
+
+Decide the drawing controller; fit per-joint servo gains to the real step responses; end pencil plans with at least
+the delay in held air rows.
+
+## Resolution
+
