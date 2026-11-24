@@ -47,6 +47,7 @@ LAYOUT: str = "assets/workcell/real_20261103.json"  # relative to the repository
 PEN: str = "configs/pen.json"
 BRUSH: str = "configs/brush.json"
 PENCIL: str = "configs/pencil.json"
+PENCIL_REFERENCE: str = "configs/pencil_reference.json"  # the plain pencil of the reference grade set (its HB)
 PENCIL_LAYERS: str = "configs/pencil_layers.json"  # per-grade layer tables (`scripts/probe_pencil.py`)
 PENCIL_GRADES: str = "configs/pencil_grades.json"
 PENCIL_GRADES_REFERENCE: str = "configs/pencil_grades_reference.json"  # grades refitted to the references

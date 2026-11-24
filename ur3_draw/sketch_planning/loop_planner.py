@@ -3,9 +3,10 @@ hatch where it is still lighter than the goal, coarse to fine.
 
 `LoopPlanner(settings, pencil, cell, source).plan(target, placement)` -> `SketchStrokes`; the target must have a subject
 (`TargetImage.subject`, `ValueError` otherwise):
-0. Ceiling and goal: top = `PencilLayer.stacked(max(forces), spacings of the first dark_layers steps)` / the goal's
-   `base_gain`, so that the goal's flat darkest areas (`base_gain` x top) take `dark_layers` layers at the largest
-   force; goal = `ToneGoal(settings.goal).goal(target, px_per_m, top)` (0 outside the subject). The remapped target
+0. Ceiling and goal: the plan is calibrated on the layer table of `calibration` (`LoopSettings.calibration_table`:
+   the plain pencil of the grade set, `LayerTable.reference()` for today's pencil); top = `PencilLayer.stacked(
+   max(forces), spacings of the first dark_layers steps)` of that table / the goal's `base_gain`, so that the goal's
+   flat darkest areas (`base_gain` x top) take `dark_layers` layers of that pencil at the largest force; goal = `ToneGoal(settings.goal).goal(target, px_per_m, top)` (0 outside the subject). The remapped target
    T' = top x `ToneGoal.mapped(target)` (the whole image) gives the contours (`ContourLines` with `line_map`,
    `contour_tolerance`, `min_contour_length`), of which the pieces within `contour_reach` of the subject at least
    `min_contour_length` long are kept (sampled every `CONTOUR_SAMPLE` to cut them, then simplified again with
@@ -19,8 +20,8 @@ hatch where it is still lighter than the goal, coarse to fine.
       target's window, blurred with `SAMPLE_SIGMA` against aliasing and sampled bilinearly at the target's pixel
       centres); `ReplaySource` replays the rows with ideal tracking (`drawing_source.py`);
    b. region and force bands: `ForceRegions(forces, margin, detail_area, detail_delta, compare_eps).regions(step,
-      goal, drawing, ..., stalled)` (the comparison at the step's scale is done there), without the stalled pixels of
-      the stop rule (f);
+      goal, drawing, ..., layer, stalled)` (the comparison at the step's scale is done there), without the stalled
+      pixels of the stop rule (f); `layer` is the step's grade's table with grades, the calibration table without;
    c. lines: `RegionLines(max_hatch_gap, tip_radius, coverage_area, min_line).lines(step, regions, zones, T',
       placement)`, each line a hatch stroke with `layer` = s whose segments take their bands' forces (the force
       changes along the stroke where the line crosses a band border);
@@ -33,19 +34,21 @@ hatch where it is still lighter than the goal, coarse to fine.
       `ForceRegions.gain` (how much the group lowered the step's deficit, at the step's scale) is below `min_gain`
       become stalled and stay out of the regions of every later step. The stalled mask is local to one `plan`.
 2. Backdrop: `BackdropHatching(backdrop).strokes(subject, ToneGoal.whole(target, px_per_m, top), spacing of step 0,
-   forces, min_line, placement, layer k)` in improved `StrokeOrder` order from the last stroke, up to what is left of
+   forces, min_line, placement, layer k, the first grade's table or the calibration table)` in improved `StrokeOrder` order from the last stroke, up to what is left of
    `max_strokes`; drawn after the steps, not compared with the goal.
 The plan is a deterministic function of the target, the placement, the settings, the pencil and the workcell.
 `SketchStrokes.spacing_scale` is 1 (spacings are the schedule's); `dropped_contours` as `SketchPlanner`.
 
 `LoopSettings.default()` holds the defaults (`docs/sketch_planning.md` → Loop planner); its motion is the level
-planner's with `MOTION_SPACING` along a stroke and `MOTION_TRAVEL_STEP` in the air. The pencil's mark diameter
-(2 `tip_radius`) must not exceed `max_mark_diameter` and the smallest spacing must exceed the mark diameter
-(`ValueError` when the planner is made).
+planner's with `MOTION_SPACING` along a stroke and `MOTION_TRAVEL_STEP` in the air; its forces are those chosen for
+today's pencil, and `ForceRule.scaled` (`force_rule.py`) scales them for the pencil of another calibration table. The
+pencil's mark diameter (2 `tip_radius`) must not exceed `max_mark_diameter`, the smallest spacing must exceed the mark
+diameter and the forces must lie within the calibration table's (`ValueError` when the planner is made).
 """
 
 import dataclasses
 from dataclasses import dataclass
+from pathlib import Path
 
 import numpy as np
 from scipy.ndimage import distance_transform_edt
@@ -116,6 +119,8 @@ class LoopSettings:
     motion: MotionSettings
     grades: tuple[str, ...]  # pencil grades a step may take (tables in `layer_tables`); () one pencil, no visits
     layer_tables: str  # the grades' layer tables (`LayerTable.load_all`), relative to the workcell root
+    calibration: str | None  # table in `layer_tables` of the plain pencil the plan is calibrated on (ceiling, bands
+    # without grades, grade choice, backdrop without grades); None: today's pencil (`LayerTable.reference()`)
     sharpen_radius: float  # m, the held tip is sharpened before a group when its radius exceeds this; 0: never
     min_gain: float  # darkness, stop rule (step 1f): hatched pixels whose group lowered the deficit less stall; 0: off
 
@@ -135,11 +140,21 @@ class LoopSettings:
             backdrop=BackdropSettings.default(), glide=GlideSettings.default(),
             max_mark_diameter=level.max_mark_diameter,
             motion=dataclasses.replace(level.motion, spacing=MOTION_SPACING, travel_step=MOTION_TRAVEL_STEP),
-            grades=(), layer_tables=PENCIL_LAYERS, sharpen_radius=0.0, min_gain=0.01)
+            grades=(), layer_tables=PENCIL_LAYERS, calibration=None, sharpen_radius=0.0, min_gain=0.01)
 
     def schedule(self) -> tuple[LoopStep, ...]:
         return LoopSchedule.geometric(self.steps, self.scale_max, self.scale_min, self.spacing_max, self.spacing_min,
                                       self.turns)
+
+    def calibration_table(self, root: Path) -> LayerTable:
+        """The layer table the plan is calibrated on: `calibration` in `layer_tables` (relative to `root`), or
+        `LayerTable.reference()` when `calibration` is None."""
+        if self.calibration is None:
+            return LayerTable.reference()
+        tables = LayerTable.load_all(root / self.layer_tables)
+        if self.calibration not in tables:
+            raise ValueError(f"calibration table {self.calibration} not in {self.layer_tables}")
+        return tables[self.calibration]
 
 
 class LoopPlanner:
@@ -170,7 +185,9 @@ class LoopPlanner:
         self.backdrop = BackdropHatching(settings.backdrop)
         self.builder = GlideTargetBuilder(cell.canvas, pencil, settings.motion, settings.contour_force, settings.glide)
         self.source = source
-        self.reference = PencilLayer(LayerTable.reference())
+        self.base = PencilLayer(settings.calibration_table(cell.root))
+        for force in settings.forces:
+            self.base.line_integral(force)  # raises outside the calibration table's forces
         self.layers: dict[str, PencilLayer] = {}
         if settings.grades:
             tables = LayerTable.load_all(cell.root / settings.layer_tables)
@@ -185,10 +202,11 @@ class LoopPlanner:
             raise ValueError("grades or sharpening need the pencil setup's stations")
 
     def ceiling(self) -> float:
-        """The goal's ceiling `top` (step 0): `dark_layers` layers at the largest force / the goal's base gain."""
+        """The goal's ceiling `top` (step 0): `dark_layers` layers of the calibration table at the largest force / the
+        goal's base gain."""
         s = self.settings
         spacings = tuple(step.spacing for step in s.schedule()[:s.dark_layers])
-        top = self.reference.stacked(max(s.forces), spacings) / s.goal.base_gain
+        top = self.base.stacked(max(s.forces), spacings) / s.goal.base_gain
         if top > 1.0:
             raise ValueError(f"ceiling {top:.3f} of {s.dark_layers} layers exceeds darkness 1")
         return top
@@ -231,7 +249,7 @@ class LoopPlanner:
                 last, hatched, before = judged
                 stalled |= hatched & (self.regions.gain(last, goal, before, drawn, px_per_m) < s.min_gain)
             grade = self._grade(step, goal, drawn, px_per_m, stalled)
-            layer = self.reference if grade is None else self.layers[grade]
+            layer = self.base if grade is None else self.layers[grade]
             regions = self.regions.regions(step, goal, drawn, px_per_m, layer, stalled)
             lines = list(self.lines.lines(step, regions, zones, remapped, placement)) if regions.region.any() else []
             left = s.max_strokes - len(strokes)
@@ -251,7 +269,7 @@ class LoopPlanner:
             strokes += ordered
             if full:
                 break
-        backdrop_layer = self.reference if first is None else self.layers[first]
+        backdrop_layer = self.base if first is None else self.layers[first]
         backdrop = [dataclasses.replace(b, grade=first) for b in self.backdrop.strokes(
             target.subject, self.tone_goal.whole(target, px_per_m, top), schedule[0].spacing, s.forces, s.min_line,
             placement, len(schedule), backdrop_layer)]
@@ -300,13 +318,13 @@ class LoopPlanner:
     def _grade(self, step: LoopStep, goal: np.ndarray, drawn: np.ndarray, px_per_m: float,
                stalled: np.ndarray | None) -> str | None:
         """The step's grade (step 1, grades): the grade whose middle-force layer at the step's spacing is nearest to
-        the median deficit of the step's region (without `stalled`) compared with today's pencil; the held grade when
-        that region is empty; None without grades."""
+        the median deficit of the step's region (without `stalled`) of the calibration table; the held grade when that
+        region is empty; None without grades."""
         s = self.settings
         if not s.grades:
             return None
         held = self.source.held().grade
-        regions = self.regions.regions(step, goal, drawn, px_per_m, self.reference, stalled)
+        regions = self.regions.regions(step, goal, drawn, px_per_m, self.base, stalled)
         if not regions.region.any():
             return held if held in self.layers else s.grades[0]
         need = float(np.median(regions.deficit[regions.region]))
