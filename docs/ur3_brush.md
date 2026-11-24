@@ -1086,37 +1086,43 @@ W the target width) and offset o_adj ← o_adj − g_o o (o the measured offset)
 4 decimals; stations without a measure, the extensions and the kinds are kept. `refine_glyphs.py` uses g_w = g_o =
 0.5.
 
-`scripts/refine_glyphs.py` runs rounds under ideal tracking (`PlanInkReplay` on `BrushInk`, no arm) for characters ×
-sources of one run directory `--out-dir` (under `runs/brush_refine/`), one record per glyph and round,
-`adjustments/<font>_<char>_r<round>.json`, and one round on the arm (mode `arm`). Round r plans with record r (em box
-`--size`, default 7 cm, centred on the canvas centre; brush `--brush`, default `configs/brush.json`; `--planner`,
-default direction; technique `ends` with `TechniqueSettings.default()` except `--reverse-length`, `--return-length`
-and `--head-factor`, defaults those of `TechniqueSettings.default()`; `ADOPTED_MOTION`; with `--contact-path`, dragged
-brush only, the contact path with `ContactPathSettings.default()`, else none; with `--landing-dwell`, `--bend-dwell`,
-`--bend-angle-deg`, `--bend-window`, `--bend-spacing` the arm-lag rows of section Arm lag, else none), replays the
-plan, and writes under
-`rounds/r<r>/` the overlay `<font>_<char>_overlay.png`, the diagnostics `<font>_<char>_diagnostics.json` and a
-Markdown table `<font>_<char>_diagnostics.md` (glyph measures; the record's note; per stroke the entry and exit kinds
-of `StrokeEndAnalyzer(StrokeEndSettings.default())` and of the record, head and tail IoU, missing and excess pixels;
-per station target width, width error, offset and the record's scale and offset; the fields and bounds of the next
-record), and one line per glyph in `measures.jsonl`: the ink (`replay` or `arm`), IoU, precision, recall, mean |width
-error| (over the counted lines of all strokes), mean |offset| (station offsets weighted by their inked lines), mean
-head and tail disc IoU over the strokes, missing and excess pixels, rows. An agent writes one line per stroke into the
-record's note: the stroke's number and name, the kinds it chose and the reason of its edits.
+`scripts/refine_glyphs.py` runs rounds for characters × sources of one run directory `--out-dir`, one record per glyph
+and round, `adjustments/<font>_<char>_r<round>.json`, each round judged by one ink: the ink under ideal tracking
+(`PlanInkReplay` on `BrushInk`, no arm) or the ink of the arm. Round r plans with record r (em box `--size`, default
+7 cm, centred on the canvas centre; brush `--brush`, default `configs/brush.json`; `--planner`, default direction;
+technique `ends` with `TechniqueSettings.default()` except `--reverse-length`, `--return-length` and `--head-factor`,
+defaults those of `TechniqueSettings.default()`; `ADOPTED_MOTION`; with `--contact-path`, dragged brush only, the
+contact path with `ContactPathSettings.default()`, else none; with `--landing-dwell`, `--bend-dwell`,
+`--bend-angle-deg`, `--bend-window`, `--bend-spacing` the arm-lag rows of section Arm lag, else none), takes the ink of
+the plan (ink `replay`: the replay; ink `arm`: the paper mask of the plan's episode on the arm), and writes under
+`rounds/r<r>/` (ink `arm`: `rounds/r<r>_arm/`) the overlay `<font>_<char>_overlay.png`, the diagnostics
+`<font>_<char>_diagnostics.json` and a Markdown table `<font>_<char>_diagnostics.md` (glyph measures; the record's
+note; per stroke the entry and exit kinds of `StrokeEndAnalyzer(StrokeEndSettings.default())` and of the record, head
+and tail IoU, missing and excess pixels; per station target width, width error, offset and the record's scale and
+offset; the fields and bounds of the next record), and one line per glyph in `measures.jsonl`: the ink (`replay` or
+`arm`), IoU, precision, recall, mean |width error| (over the counted lines of all strokes), mean |offset| (station
+offsets weighted by their inked lines), mean head and tail disc IoU over the strokes, missing and excess pixels, rows.
+An agent writes one line per stroke into the record's note: the stroke's number and name, the kinds it chose and the
+reason of its edits.
 Modes:
 - `auto --rounds N`: round 0 with a neutral record (the unrefined plan), then rounds 1 … N with the
   `AutoCorrection` of the previous record and its diagnostics.
 - `prepare --round R`: round R with record R (round 0: a neutral record with author "agent" is written first), then
   the template of round R + 1 (record R with round R + 1, author "agent", empty note) for an agent session to edit.
 - `next --round R`: round R + 1 with the edited record R + 1, then the template of round R + 2.
-- `arm --round R --name NAME`: record R of every glyph on the brush rig (`DrawingRig` and its `EpisodeRunner`, the rig
-  of `write_glyphs.py`: `MUJOCO_GL=egl`, cameras at 180 × 320 and 240 × 320, and 12,288 + 512 MiB of free GPU memory
-  at the start, else it stops). One canonical file `data/generated/ur3/brush_refine/<NAME>.canonical.h5` (never
-  overwritten) with one episode per glyph, carrying `arrays/press_depth_planned`, `arrays/yaw_planned`,
-  `arrays/stroke_index` and the attributes `char`, `font`, `placement`, `planner`, `motion`, `adjustment` (the record
-  as saved) and `glyph_overlap`. The episode's `arrays/paper_mask` is measured as round R's ink: overlay and tables
-  under `rounds/r<R>_arm/`, the episode metrics (tip error, IK, contacts, limits) in `rounds/r<R>_arm/episodes.jsonl`,
-  and a `measures.jsonl` line with ink `arm`. No template is written.
+- `arm --round R --name NAME`: record R of every glyph judged by the arm. No template is written.
+`--ink replay|arm` (modes `auto`, `prepare`, `next`; mode `arm` refuses it): the ink that judges every round of the
+invocation; without it, `replay`, so the diagnostics and the next record come from the ideal replay as before the
+option existed. Arm rounds (mode `arm` and `--ink arm`) run on the brush rig (`DrawingRig` and its `EpisodeRunner`, the
+rig of `write_glyphs.py`: `MUJOCO_GL=egl`, cameras at 180 × 320 and 240 × 320, and 12,288 + 512 MiB of free GPU
+memory at the start, else it stops) and need `--name NAME`: every arm round of the invocation is one episode, in the
+order run (`auto`: per glyph rounds 0 … N), of one canonical file `data/generated/ur3/brush_refine/<NAME>.canonical.h5`
+(never overwritten), carrying `arrays/press_depth_planned`, `arrays/yaw_planned`, `arrays/stroke_index` and the
+attributes `char`, `font`, `placement`, `planner`, `motion`, `adjustment` (the record as saved) and `glyph_overlap`;
+the episode metrics (tip error, IK, contacts, limits) go to `rounds/r<r>_arm/episodes.jsonl` and the `measures.jsonl`
+line has ink `arm`. With `--ink arm` the records an invocation reads or writes are checked before the rig is built.
+The rig stays built for the whole invocation, so an `auto --ink arm` run holds the GPU for all its rounds; each
+episode starts from the reset of the environment at the IK solution of its first target.
 An existing record is never overwritten; `invocations.jsonl` holds each invocation's arguments and the brush, planner
 and motion records.
 

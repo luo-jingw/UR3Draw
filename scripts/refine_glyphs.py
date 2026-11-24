@@ -1,15 +1,16 @@
-"""Refinement rounds of brush glyph plans: plan -> ink -> diagnostics -> next record; under ideal tracking (no arm),
-and on the arm for one round.
+"""Refinement rounds of brush glyph plans: plan -> ink -> diagnostics -> next record; each round judged by the ink
+under ideal tracking (no arm) or by the ink of the arm.
 
 Every (font, character) of a run directory (`--out-dir`) has one adjustment record per round,
 `<out-dir>/adjustments/<font>_<char>_r<round>.json` (`GlyphAdjustment`, `ur3_draw/brush_planning/
 stroke_adjustment.py`). Round r of a glyph:
 1. `GlyphPlanner.plan(glyph, placement, record_r)`: placement centred on the canvas centre with an em box of `--size`;
-2. the ink under ideal tracking: `PlanInkReplay` on the brush's `BrushInk` (no arm), its paper mask (mode `arm`: the
-   episode's `arrays/paper_mask` on the brush rig);
+2. the ink: with ink "replay" the ink under ideal tracking, `PlanInkReplay` on the brush's `BrushInk` (no arm), its
+   paper mask; with ink "arm" the episode's `arrays/paper_mask` on the brush rig (`DrawingRig` and its
+   `EpisodeRunner`, the rig path of `scripts/write_glyphs.py`);
 3. measures: `glyph_overlap` of the ink against the glyph raster (IoU, precision, recall) and
    `GlyphDiagnostics.measure` (`draw_metrics/glyph_diagnostics.py`, `DEFAULT_STATIONS` stations per stroke);
-4. under `<out-dir>/rounds/r<r>/` (mode `arm`: `rounds/r<r>_arm/`): `<font>_<char>_overlay.png`
+4. under `<out-dir>/rounds/r<r>/` (ink "arm": `rounds/r<r>_arm/`): `<font>_<char>_overlay.png`
    (`GlyphDiagnostics.overlay`), `<font>_<char>_diagnostics.json` and `<font>_<char>_diagnostics.md` (the record's
    note, the per-stroke table with the entry and exit kinds of `StrokeEndAnalyzer(StrokeEndSettings.default())` and
    those of the record); one line per glyph and round in `<out-dir>/measures.jsonl`.
@@ -21,13 +22,17 @@ Modes:
   the template of round R + 1: record R with round R + 1, author "agent" and an empty note, for an agent session to
   edit after reading the overlay and the table.
 - `next --round R`: round R + 1 with the edited record R + 1, then the template of round R + 2.
-- `arm --round R --name NAME`: record R of every glyph on the brush rig (`DrawingRig` and its `EpisodeRunner`, the rig
-  path of `scripts/write_glyphs.py`: `MUJOCO_GL=egl`, and `MIN_FREE_MIB` + `PROCESS_MIB` of free GPU memory at the
-  start), one episode per glyph in `data/generated/ur3/brush_refine/<NAME>.canonical.h5` with
-  `arrays/press_depth_planned`, `arrays/yaw_planned`, `arrays/stroke_index` and the attributes `char`, `font`,
-  `placement`, `planner`, `motion`, `adjustment` (the record as saved) and `glyph_overlap`; its paper mask is measured
-  as round R's ink with `ink` "arm" (step 4). No template is written.
+- `arm --round R --name NAME`: record R of every glyph on the arm (ink "arm"). No template is written.
+`--ink` (modes auto, prepare, next): the ink that judges every round of the invocation, "replay" (default) or "arm".
 An existing record is never overwritten: a mode that would write one stops instead.
+
+Arm rounds (mode `arm`, and `--ink arm`): `MUJOCO_GL=egl`, `MIN_FREE_MIB` + `PROCESS_MIB` of free GPU memory at the
+start, and `--name NAME`: every arm round of the invocation is one episode, in the order run, of
+`data/generated/ur3/brush_refine/<NAME>.canonical.h5` (never overwritten), with `arrays/press_depth_planned`,
+`arrays/yaw_planned`, `arrays/stroke_index` and the attributes `char`, `font`, `placement`, `planner`, `motion`,
+`adjustment` (the record as saved) and `glyph_overlap`; the episode metrics (tip error, IK, contacts, limits) go to
+`rounds/r<r>_arm/episodes.jsonl`. With `--ink arm` the records an invocation reads or writes are checked before the
+rig is built.
 
 Planner: brush `--brush` (default `configs/brush.json`, as `scripts/write_glyphs.py`), planner mode `--planner`
 (default "direction"), technique "ends" with `TechniqueSettings.default()` except `--reverse-length`,
@@ -52,11 +57,14 @@ Usage (repository root; worktree: add `PYTHONPATH=<worktree>`):
       --out-dir runs/brush_refine/agent_7cm
   MUJOCO_GL=egl .venv/bin/python scripts/refine_glyphs.py arm --chars 永 --fonts makemeahanzi --round 1 \
       --name agent_7cm_r1 --out-dir runs/brush_refine/agent_7cm
+  MUJOCO_GL=egl .venv/bin/python scripts/refine_glyphs.py next --ink arm --chars 永 --fonts makemeahanzi --round 0 \
+      --name agent_arm_7cm_r1 --out-dir runs/brush_refine/agent_arm_7cm
 """
 
 import argparse
 import json
 import os
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 
@@ -92,6 +100,7 @@ ARM_OUTPUT: Path = REPOSITORY_ROOT / "data/generated/ur3/brush_refine"
 WIDTH_GAIN: float = 0.5
 OFFSET_GAIN: float = 0.5
 MODES: tuple[str, str, str, str] = ("auto", "prepare", "next", "arm")
+INKS: tuple[str, str] = ("replay", "arm")
 CAM_HIGH_SIZE: tuple[int, int] = (180, 320)  # as scripts/write_glyphs.py
 WRIST_SIZE: tuple[int, int] = (240, 320)
 MIN_FREE_MIB: int = 12288  # device memory that stays free (PROJECT.md), as scripts/write_glyphs.py
@@ -318,6 +327,36 @@ class RefinementRun:
         return "\n".join(lines)
 
 
+class ArmSession:
+    """The brush rig of one invocation's arm rounds and their canonical file (module docstring, Arm rounds)."""
+
+    def __init__(self, run: RefinementRun, name: str) -> None:
+        used, total, _ = GpuSampler.sample(set())
+        if total - used < MIN_FREE_MIB + PROCESS_MIB:
+            raise SystemExit(f"GPU: {total - used} MiB free, {MIN_FREE_MIB} + {PROCESS_MIB} MiB needed")
+        path = ARM_OUTPUT / f"{name}.canonical.h5"
+        if path.exists():
+            raise SystemExit(f"{path} exists; canonical files are not overwritten")
+        ARM_OUTPUT.mkdir(parents=True, exist_ok=True)
+        backend = run.cell.backend_config(CAM_HIGH_SIZE, WRIST_SIZE)
+        self.run = run
+        self.path = path
+        self.rig = DrawingRig.build(run.cell, 1, backend, "brush")
+        self.output = UR3CanonicalOutput(path, LANGUAGE, backend, run.brush)
+        self.index = 0
+
+    def run_round(self, glyph: Glyph, record: GlyphAdjustment) -> RoundResult:
+        """Round `record.round` on the arm, its episode added to the canonical file."""
+        result, episode = self.run.run_arm(glyph, record, self.rig, self.index)
+        self.output.add(episode)
+        self.index += 1
+        return result
+
+    def close(self) -> None:
+        print(json.dumps(dict(file=str(self.path), validation=self.output.close()), ensure_ascii=False))
+        self.rig.close()
+
+
 def arm_lag_of(args: argparse.Namespace) -> ArmLagSettings | None:
     """The arm-lag settings of the options (as `scripts/write_glyphs.py`), or None when no hold is above 0 and
     `--bend-spacing` is not given."""
@@ -346,7 +385,8 @@ def main() -> None:
     parser.add_argument("--out-dir", type=Path, required=True)
     parser.add_argument("--rounds", type=int, help="auto: rounds after round 0")
     parser.add_argument("--round", type=int, help="prepare, arm: the round to plan; next: the round before it")
-    parser.add_argument("--name", help="arm: canonical file name under data/generated/ur3/brush_refine/")
+    parser.add_argument("--ink", choices=INKS, help="auto, prepare, next: the ink that judges the rounds; default replay")
+    parser.add_argument("--name", help="arm, --ink arm: canonical file name under data/generated/ur3/brush_refine/")
     parser.add_argument("--size", type=float, default=0.07, help="em box side, m")
     parser.add_argument("--planner", choices=("naive", "direction"), default="direction")
     parser.add_argument("--brush", type=Path, default=REPOSITORY_ROOT / BRUSH)
@@ -364,10 +404,14 @@ def main() -> None:
     args = parser.parse_args()
     if (args.mode == "auto") != (args.rounds is not None) or (args.mode != "auto") != (args.round is not None):
         raise SystemExit("auto takes --rounds, prepare, next and arm take --round")
-    if (args.mode == "arm") != (args.name is not None):
-        raise SystemExit("arm takes --name, the other modes do not")
-    if args.mode == "arm" and os.environ.get("MUJOCO_GL") != "egl":
-        raise SystemExit("arm needs MUJOCO_GL=egl")
+    if args.mode == "arm" and args.ink is not None:
+        raise SystemExit("arm takes no --ink: its round is judged by the arm")
+    ink = "replay" if args.ink is None else args.ink
+    on_arm = args.mode == "arm" or ink == "arm"
+    if on_arm != (args.name is not None):
+        raise SystemExit("arm and --ink arm take --name, the other invocations do not")
+    if on_arm and os.environ.get("MUJOCO_GL") != "egl":
+        raise SystemExit("arm rounds need MUJOCO_GL=egl")
     fonts = [f for f in args.fonts.split(",") if f]
     technique = replace(TechniqueSettings.default(), reverse_length=args.reverse_length,
                         return_length=args.return_length, head_factor=args.head_factor)
@@ -378,6 +422,12 @@ def main() -> None:
     if args.mode == "arm":
         arm(run, fonts, args.chars, args.round, args.name)
         return
+    session = None
+    judge: Callable[[Glyph, GlyphAdjustment], RoundResult] = run.run_round
+    if ink == "arm":
+        check_records(run, args.mode, fonts, args.chars, args.rounds, args.round)
+        session = ArmSession(run, args.name)
+        judge = session.run_round
     for font in fonts:
         for char in args.chars:
             glyph = run.glyph(font, char)
@@ -386,7 +436,7 @@ def main() -> None:
                 run.save_new(record)
                 correction = AutoCorrection(WIDTH_GAIN, OFFSET_GAIN)
                 for r in range(args.rounds + 1):
-                    result = run.run_round(glyph, record)
+                    result = judge(glyph, record)
                     print(json.dumps(asdict(result.measures), ensure_ascii=False))
                     if r < args.rounds:
                         record = correction.adjust(record, result.diagnostics)
@@ -397,9 +447,31 @@ def main() -> None:
             if args.mode == "prepare" and current == 0 and not path.exists():
                 run.save_new(GlyphAdjustment.neutral(font, char, 0, "agent", len(glyph.strokes), DEFAULT_STATIONS))
             record = load_round(path, current)
-            result = run.run_round(glyph, record)
+            result = judge(glyph, record)
             print(json.dumps(asdict(result.measures), ensure_ascii=False))
             print(f"template: {run.save_new(template(record))}")
+    if session is not None:
+        session.close()
+
+
+def check_records(run: RefinementRun, mode: str, fonts: list[str], chars: str, rounds: int | None,
+                  round_: int | None) -> None:
+    """Stops unless every record that mode `mode` (auto, prepare, next) reads exists with its round and none that it
+    writes exists."""
+    for font in fonts:
+        for char in chars:
+            if mode == "auto":
+                read, written = [], list(range(rounds + 1))
+            elif mode == "prepare":
+                read = [] if round_ == 0 and not run.record_path(font, char, 0).exists() else [round_]
+                written = [round_ + 1]
+            else:
+                read, written = [round_ + 1], [round_ + 2]
+            for r in read:
+                load_round(run.record_path(font, char, r), r)
+            for r in written:
+                if run.record_path(font, char, r).exists():
+                    raise SystemExit(f"{run.record_path(font, char, r)} exists; records are not overwritten")
 
 
 def load_round(path: Path, round_: int) -> GlyphAdjustment:
@@ -411,27 +483,14 @@ def load_round(path: Path, round_: int) -> GlyphAdjustment:
 
 def arm(run: RefinementRun, fonts: list[str], chars: str, round_: int, name: str) -> None:
     """Mode `arm`: record `round_` of every glyph on the brush rig, one canonical file `name`."""
-    used, total, _ = GpuSampler.sample(set())
-    if total - used < MIN_FREE_MIB + PROCESS_MIB:
-        raise SystemExit(f"GPU: {total - used} MiB free, {MIN_FREE_MIB} + {PROCESS_MIB} MiB needed")
-    path = ARM_OUTPUT / f"{name}.canonical.h5"
-    if path.exists():
-        raise SystemExit(f"{path} exists; canonical files are not overwritten")
-    ARM_OUTPUT.mkdir(parents=True, exist_ok=True)
-    backend = run.cell.backend_config(CAM_HIGH_SIZE, WRIST_SIZE)
-    rig = DrawingRig.build(run.cell, 1, backend, "brush")
-    output = UR3CanonicalOutput(path, LANGUAGE, backend, run.brush)
-    index = 0
+    session = ArmSession(run, name)
     for font in fonts:
         for char in chars:
             glyph = run.glyph(font, char)
             record = load_round(run.record_path(font, char, round_), round_)
-            result, episode = run.run_arm(glyph, record, rig, index)
-            output.add(episode)
-            index += 1
+            result = session.run_round(glyph, record)
             print(json.dumps(asdict(result.measures), ensure_ascii=False))
-    print(json.dumps(dict(file=str(path), validation=output.close()), ensure_ascii=False))
-    rig.close()
+    session.close()
 
 
 if __name__ == "__main__":
