@@ -1,13 +1,17 @@
 """Drawing source that draws on the arm and reads the drawing back from the top camera (`DrawingSource`).
 
-`ArmCameraSource(rig, cell, builder, view, capacity)`:
-- `reset()`: a new episode on the rig (`EpisodeRunner.segments(capacity)`); no rows yet.
+`ArmCameraSource(rig, cell, builder, view, capacity, sensor=None, sensor_seed=0)`:
+- `reset()`: a new episode on the rig (`EpisodeRunner.segments(capacity)`); no rows yet; with `sensor` settings a new
+  `SensorModel(sensor, sensor_seed)`, so the noise of an episode's images does not depend on the episodes before.
 - `add(plan)`: the arm runs, as one more segment of the episode (`SegmentRunner.run`): the transit from where the
   tip is to the plan's first row (after the first plan), the plan's rows, the transit to the survey pose (the tip
   `SURVEY_HEIGHT` above the paper top at painter `SURVEY_XY`, where the arm leaves the camera's view of the paper,
   `docs/paper_view.md`) and `SETTLE_ROWS` rows held there. Transits are `GlideTargetBuilder.transit` rows with its
   yaw (`yaw_of`). Then `cam_high` is rendered at `FEEDBACK_SIZE` (1080 x 1920, a mode of the real D435i) by a
-  renderer of its own after uploading the paper texture (the model's offscreen buffer is enlarged to that size).
+  renderer of its own after uploading the paper texture (the model's offscreen buffer is enlarged to that size), and
+  passed through the sensor model when `sensor` is given (`ur3_draw/runtime/sensor_model.py`; its settings must be of
+  `FEEDBACK_SIZE` and of the model's `cam_high` field of view). `view` reads the image: with the sensor, a view
+  calibrated through the same sensor (and its flat field, `docs/paper_view.md` → Sensor model).
 - `drawn(box, shape)`: `PaperView.darkness` of the last image on the box grid, blurred and sampled on the target's
   grid like `ReplaySource` (`sample_on_grid`); zeros before the first image. Each call after an image also samples
   the rig's ink (`paper_tone` of the box, the graphite actually on the paper) the same way and keeps both as a
@@ -33,6 +37,7 @@ from ur3_draw.runtime.drawing_rig import DrawingRig, Workcell
 from ur3_draw.runtime.episode_runner import EpisodeMetrics, SegmentRunner
 from ur3_draw.runtime.paper_view import PaperView
 from ur3_draw.runtime.pencil_ink import PencilInk
+from ur3_draw.runtime.sensor_model import SensorModel, SensorSettings
 from ur3_draw.sketch_planning.drawing_source import sample_on_grid
 from ur3_draw.sketch_planning.glide_target_builder import GlideTargetBuilder
 from ur3_draw.sketch_planning.sketch_episode import TONE_SCALE, SketchBox
@@ -68,7 +73,7 @@ class _Rows:
 
 class ArmCameraSource:
     def __init__(self, rig: DrawingRig, cell: Workcell, builder: GlideTargetBuilder, view: PaperView,
-                 capacity: int) -> None:
+                 capacity: int, sensor: SensorSettings | None = None, sensor_seed: int = 0) -> None:
         if not isinstance(rig.ink, PencilInk):
             raise TypeError("the camera source needs a pencil rig")
         self.ink: PencilInk = rig.ink
@@ -78,6 +83,14 @@ class ArmCameraSource:
         self.view = view
         self.capacity = capacity
         model = rig.scene.arm_scene.model
+        if sensor is not None:
+            fovy = float(model.cam_fovy[model.camera(CAM_HIGH).id])
+            if sensor.size != FEEDBACK_SIZE or not np.isclose(sensor.fovy_deg, fovy, rtol=0.0, atol=1e-9):
+                raise ValueError(f"sensor of {sensor.size} at fovy {sensor.fovy_deg}, feedback camera "
+                                 f"{FEEDBACK_SIZE} at {fovy}")
+        self.sensor_settings = sensor
+        self.sensor_seed = sensor_seed
+        self._sensor: SensorModel | None = None
         model.vis.global_.offwidth = max(int(model.vis.global_.offwidth), FEEDBACK_SIZE[1])
         model.vis.global_.offheight = max(int(model.vis.global_.offheight), FEEDBACK_SIZE[0])
         self.renderer = CameraRenderer(model, {CAM_HIGH: FEEDBACK_SIZE})
@@ -93,6 +106,7 @@ class ArmCameraSource:
 
     def reset(self) -> None:
         self._runner = self.rig.runner.segments(self.capacity)
+        self._sensor = None if self.sensor_settings is None else SensorModel(self.sensor_settings, self.sensor_seed)
         self._image = None
         self._tip = None
         self._parts = []
@@ -117,7 +131,8 @@ class ArmCameraSource:
         self._run_air(np.vstack([to_survey, np.repeat(self.survey[None, :], SETTLE_ROWS, axis=0)]))
         self._tip = self.survey
         self.renderer.upload_texture(self.rig.scene.paper_texture_id)
-        self._image = self.renderer.render(self.rig.env.data, CAM_HIGH)
+        image = self.renderer.render(self.rig.env.data, CAM_HIGH)
+        self._image = image if self._sensor is None else self._sensor.apply(image)
         self._images += 1
 
     def drawn(self, box: SketchBox, shape: tuple[int, int]) -> np.ndarray:

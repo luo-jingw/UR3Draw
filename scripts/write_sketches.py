@@ -68,6 +68,12 @@ Measures, one `episodes.jsonl` line per job (`SketchLog`):
 `<index>_<target>_feedback.jsonl` (one line per reading of the loop: `FeedbackReading` without its arrays) and
 `_feedback.npz` (`camera`, `ink`: (readings, H, W) uint8 darkness on the target's grid).
 
+Camera sensor (`--sensor`, with `--feedback camera`): `off` (the default) reads the ideal render with the map of
+`PAPER_VIEW`; `on` passes each feedback image through the sensor model (`SENSOR`, `SensorModel` seeded
+`FEEDBACK_SEED` per episode) and reads it with the flat field `SENSOR_FLAT_IMAGE` and the map of flat-corrected grey
+`SENSOR_FLAT_MAP`, both written by `scripts/check_paper_view.py calibrate --sensor on` (`docs/paper_view.md` → Sensor
+model). `summary.json` records the sensor settings (`sensor`, None when off).
+
 GPU: without `--replay-only`, the run stops before building the rig when the device has less than `MIN_FREE_MIB` +
 `PROCESS_MIB` (+ `FEEDBACK_MIB` with `--feedback camera`) free (`PROJECT.md`).
 
@@ -125,6 +131,7 @@ from ur3_draw.sketch_planning.sketch_target_builder import SketchTargetBuilder
 from ur3_draw.sketch_planning.stroke_optimizer import OptimizerSettings, StrokeOptimizer
 from ur3_draw.runtime.drawing_env import CAM_HIGH
 from ur3_draw.runtime.paper_view import PaperView, PhotometricMap
+from ur3_draw.runtime.sensor_model import SensorSettings
 from ur3_draw.sketch_planning.camera_source import FEEDBACK_SIZE, ArmCameraSource
 from ur3_draw.sketch_planning.drawing_source import DrawingSource, ReplaySource
 from ur3_draw.sketch_planning.tool_events import EXCHANGE, SHARPEN
@@ -136,6 +143,10 @@ CAM_HIGH_SIZE: tuple[int, int] = (180, 320)  # as scripts/generate_ur3.py
 WRIST_SIZE: tuple[int, int] = (240, 320)
 MIN_FREE_MIB: int = 12288  # device memory that stays free (PROJECT.md)
 PAPER_VIEW: str = "configs/paper_view.json"  # photometric calibration of the feedback camera
+SENSOR: str = "configs/sensor.json"  # sensor model of the feedback camera (--sensor on)
+SENSOR_FLAT_MAP: str = "configs/paper_view_sensor_flat.json"  # its calibration of flat-corrected grey
+SENSOR_FLAT_IMAGE: str = "configs/paper_view_sensor_flat_1920x1080.png"  # its flat field
+FEEDBACK_SEED: int = 4  # sensor noise seed of the feedback images (calibration frames use 1 to 3)
 CAMERA_CAPACITY: int = 20000  # rows the camera-fed episode reserves at the start
 PROCESS_MIB: int = 512  # GPU memory of one pencil rendering process, rounded up
 FEEDBACK_MIB: int = 384  # GPU memory of the 1080 x 1920 feedback renderer (`docs/paper_view.md`), rounded up
@@ -543,6 +554,8 @@ def main() -> None:
     parser.add_argument("--sharpen-radius", type=float, default=0.0, help="m, loop planner: sharpen above it; 0 never")
     parser.add_argument("--feedback", choices=("replay", "camera"), default="replay",
                         help="loop planner: drawing read from an ideal replay, or drawn on the arm and read by cam_high")
+    parser.add_argument("--sensor", choices=("off", "on"), default="off",
+                        help="--feedback camera: feedback images through the sensor model, read with its flat field")
     parser.add_argument("--optimize", default="off", help="comma-separated choices of off, on")
     parser.add_argument("--replay-only", action="store_true")
     parser.add_argument("--run", help="output run directory (not with --replay-only)")
@@ -551,6 +564,8 @@ def main() -> None:
     args = parser.parse_args()
     if not args.replay_only and (args.run is None or args.name is None or os.environ.get("MUJOCO_GL") != "egl"):
         raise SystemExit("episodes need --run, --name and MUJOCO_GL=egl")
+    if args.sensor == "on" and args.feedback != "camera":
+        raise SystemExit("--sensor on needs --feedback camera")
     choices = [c for c in args.optimize.split(",") if c]
     if not choices or any(c not in OPTIMIZE_CHOICES for c in choices):
         raise SystemExit(f"--optimize {args.optimize!r}, expected choices of {sorted(OPTIMIZE_CHOICES)}")
@@ -611,14 +626,22 @@ def main() -> None:
     if not isinstance(replay_ink, PencilInk):
         raise TypeError("the pencil rig has no PencilInk")
     camera: ArmCameraSource | None = None
+    sensor: SensorSettings | None = None
     if args.planner == "loop":
         source: DrawingSource
         if args.feedback == "camera":
             if rig is None:
                 raise SystemExit("--feedback camera needs the arm (not --replay-only)")
-            view = PaperView(CAM_HIGH, FEEDBACK_SIZE, PhotometricMap.load(REPOSITORY_ROOT / PAPER_VIEW, CAM_HIGH,
-                                                                         FEEDBACK_SIZE), replay_ink.raster_shape())
-            camera = ArmCameraSource(rig, cell, builder, view, CAMERA_CAPACITY)
+            if args.sensor == "on":
+                sensor = SensorSettings.load(REPOSITORY_ROOT / SENSOR)
+                flat = np.asarray(Image.open(REPOSITORY_ROOT / SENSOR_FLAT_IMAGE).convert("RGB"))
+                view = PaperView(CAM_HIGH, FEEDBACK_SIZE, PhotometricMap.load(REPOSITORY_ROOT / SENSOR_FLAT_MAP,
+                                                                             CAM_HIGH, FEEDBACK_SIZE),
+                                 replay_ink.raster_shape(), flat)
+            else:
+                view = PaperView(CAM_HIGH, FEEDBACK_SIZE, PhotometricMap.load(REPOSITORY_ROOT / PAPER_VIEW, CAM_HIGH,
+                                                                             FEEDBACK_SIZE), replay_ink.raster_shape())
+            camera = ArmCameraSource(rig, cell, builder, view, CAMERA_CAPACITY, sensor, FEEDBACK_SEED)
             source = camera
         else:
             source = ReplaySource(cell)
@@ -723,7 +746,7 @@ def main() -> None:
                    sketch_settings=planner.settings_record(), pencil=asdict(pencil),
                    optimizer_settings=None if optimizer is None else asdict(optimizer.settings),
                    mark_diameter=measures.mark_diameter, min_gap=measures.min_gap, sigmas=list(SIGMAS),
-                   args={k: str(v) for k, v in vars(args).items()})
+                   sensor=None if sensor is None else asdict(sensor), args={k: str(v) for k, v in vars(args).items()})
     (obs_dir / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
     print(json.dumps({k: summary[k] for k in ("jobs", "setup_s", "wall_s", "gpu_mib", "max_rss_mib", "validation",
                                               "file_bytes")}, indent=2))
