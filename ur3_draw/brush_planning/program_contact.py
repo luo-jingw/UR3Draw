@@ -19,6 +19,10 @@ writing order, all at depth >= 0, and `kept`, the unit deflection the brush keep
    and its corner-arc rows; the rise in place from the last row's depth to 0 at `rise_step` per row with the handle at
    c + r(d) t of the last sample. A stroke whose first sample has depth 0 starts at its first row, without touch-down.
    The slow step of `ArmLagSettings` is not applied: a program sets the speed through its keypoints' steps.
+   The corner arc of a sample swings at the depth of the sample's last row before it: the sample's depth, or the depth
+   of its last held row when held rows change the depth (a press or a lift in place before the turn, 顿笔 or 提 then
+   折), with the handle on the circle of the lag at that depth in the arc's directions. Without such held rows the arc
+   rows are those of `ContactPathPlanner`, as in the builder.
 3. Poses: the touch-down, swing and plunge rows take sample 0's pose, held rows their own, arc rows their sample's,
    the rise rows the pose of the stroke's last row.
 
@@ -120,15 +124,19 @@ class ContactStrokeLayout:
                 rows.append(HandleRow(np.array([h[0], h[1], top - cr.depth[main]]), pose[k], sample_keypoint[k]))
             if cr.depth[main] > 0.0:
                 pressed_lead = lead[main]
+            arc_depth = float(cr.depth[main])
             for row in held[k]:
                 p = xy[k] + float(self.lag(row.depth)) * lead[main]
                 rows.append(HandleRow(np.array([p[0], p[1], top - row.depth]), row.pose, row.keypoint))
+                arc_depth = row.depth
                 if row.depth > 0.0:
                     pressed_lead = lead[main]
             for i in served[1:]:
                 h = cr.handle_xy[i]
-                rows.append(HandleRow(np.array([h[0], h[1], top - cr.depth[i]]), pose[k], NO_KEYPOINT))
-                if cr.depth[i] > 0.0:
+                if arc_depth != cr.depth[i]:
+                    h = xy[k] + float(self.lag(arc_depth)) * lead[i]
+                rows.append(HandleRow(np.array([h[0], h[1], top - arc_depth]), pose[k], NO_KEYPOINT))
+                if arc_depth > 0.0:
                     pressed_lead = lead[i]
         last_row = rows[-1]
         last_depth = max(0.0, top - float(last_row.xyz[2]))

@@ -78,7 +78,7 @@ from ur3_draw.runtime.gpu_sampler import GpuSampler
 ARM_LAG_SPACING: float = 0.001  # m per row through bends, as scripts/refine_glyphs.py
 ARM_LAG_WINDOW: float = 0.006  # m of arc on each side of a bend
 ARM_LAG_TOUCH_DWELL: int = 5  # rows held at the paper top before each stroke touches down
-TOLERANCE_MM: float = 0.1  # Ramer-Douglas-Peucker tolerance of the simplified export when not given
+TOLERANCE_MM: float = 0.2  # Ramer-Douglas-Peucker tolerance of the simplified export when not given
 
 REPOSITORY_ROOT: Path = Path(__file__).resolve().parents[1]
 GLYPH_ROOT: Path = REPOSITORY_ROOT / "data/glyph_sources"
