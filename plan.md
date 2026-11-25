@@ -77,7 +77,7 @@ Per phase.
 
 ## Phase 1
 
-Phase Status: active
+Phase Status: completed
 
 Round: 1
 
@@ -139,7 +139,7 @@ Scores of the font outlines, BCSS samples and the agent's round-3 arm ink of 永
 
 ## Phase 3
 
-Phase Status: pending
+Phase Status: active
 
 Round: 2
 

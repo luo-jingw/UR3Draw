@@ -2099,3 +2099,38 @@ Judge Phase 3's tilt techniques by the feature rows; consider brush-written targ
 
 ## Resolution
 
+# ISSUE-065
+
+Status: open
+
+Area: leaned footprint (`ur3_draw/brush/lean_section.py`, `configs/brush_dragged_lean.json`, `docs/ur3_brush.md` →
+Leaned footprint)
+
+## Observation
+
+With the leaned footprint a lean widens strokes (along the motion 10 / 20°: × 1.11 / 1.27; across: × 1.10 / 1.66) and
+the planner does not know it: a constant compensated lean over 永我心天风大 gives replay IoU 0.914 / 0.868 / 0.796 /
+0.716 at 5 / 10 / 15 / 20° against 0.911 / 0.902 / 0.893 / 0.887 with the option off; `swept_width` ignores the lean.
+Parameters: `tip_gain` and `width_gain` from WM21 Eq. 3 read through a fetch tool's summary (to be checked against the
+paper), the section's cone half-angle assumed; CCD23's 0 / 5 / 10° footprint numbers were not read (IEEE Xplore refused
+the fetch). Beyond 10°, leans against the tip, and the depth independence of the rates are extrapolations; the heel
+grows faster than WM21 (× 1.23 at 10° against × 1.15) and the widest point sits nearer the tip than CCD-BSM.
+
+## Impact
+
+Programs with leans must lower the press as they lean; tilt results above 10° rest on extrapolation.
+
+## Evidence
+
+`runs/brush/lean_footprint/` (probe tables and figures).
+
+## Hypotheses
+
+A depth that keeps the swept width under the lean (from the model's width gain) restores IoU.
+
+## Next Experiment
+
+Depth compensation for leans in the compiler or the programs; check WM21 Eq. 3 and CCD23 against the papers.
+
+## Resolution
+
