@@ -1,14 +1,19 @@
 """Evaluate the planner and plan-residual policies on the three glyph sets, under ideal tracking and on the arm.
 
-Sets as `brush_learning_plan_check.py` (Make Me a Hanzi `--hanzi`; LXGW WenKai `--other` and `--pseudo` invented
-glyphs through the skeleton). Variants: `planner` (the plan replayed, `PlanReplayController`), one plan actor per
-`--actor NAME=PATH` (closed loop) and, with `--optimise`, the plans optimised per glyph through the world model
-(`PlanOptimiser`, `--world-model`) from the planner's plan (`opt_planner`) and from each actor's corrected plan
-(`opt_<actor>`), replayed. Ideal tracking: `BrushStepper`; with `--arm`, also the UR3 (`ArmBrushStepper`, actions
-anchored at the simulated tip, so a replayed plan runs open loop) on the first `--arm-per-set` glyphs of each set.
+Sets as `brush_learning_plan_check.py`: hanzi `--hanzi` from `--hanzi-font` (Make Me a Hanzi, or a registered font
+of `GlyphSourceSet` such as Ma Shan Zheng, the template's strokes registered onto its outline); LXGW WenKai `--other`
+and `--pseudo` invented glyphs through the skeleton; an empty `--other` or `--pseudo 0` drops the set.
+
+Variants: `planner` (the plan replayed, `PlanReplayController`), one plan actor per `--actor NAME=PATH` (closed
+loop) and, with `--optimise`, the plans optimised per glyph through the world model (`PlanOptimiser`,
+`--world-model`) from the planner's plan (`opt_planner`) and from each actor's corrected plan (`opt_<actor>`),
+replayed. Ideal tracking: `BrushStepper`; with `--arm`, also the UR3 (`ArmBrushStepper`, actions anchored at the
+simulated tip, so a replayed plan runs open loop) on the first `--arm-per-set` glyphs of each set.
+
 Writes `--out/plan_eval.json` (per glyph and variant: IoU, precision, recall, optimisation time; arm IoU and
-tracking errors), one sheet per set and mode (`plan_<set>_<mode>.png`, rows: variants; target grey, ink inside
-black, outside red) and the plans of every variant but the planner (`plans/<variant>/<glyph>.npy`, canvas mm).
+tracking errors), one sheet per set and mode (`plan_<set>_<mode>.png`, cells of `--tile` px, rows: variants; target
+grey, ink inside black, outside red) and the plans of every variant but the planner (`plans/<variant>/<glyph>.npy`,
+canvas mm).
 
 Usage: .venv/bin/python scripts/brush_learning_plan_eval.py --out runs/brush_learning/plan/eval_p1 \
     --actor p1=runs/brush_learning/plan/policy_p1/best_actor.pt [--arm]
@@ -24,7 +29,7 @@ import torch
 from PIL import Image, ImageDraw
 
 from glyph_sources.font_catalog import FontCatalog
-from glyph_sources.hanzi_graphics import MakeMeAHanziSource
+from glyph_sources.source_set import GlyphSourceSet
 from glyph_sources.ring_raster import RingRasterizer
 from ur3_draw.brush_learning.arm_stepper import ArmBrushStepper
 from ur3_draw.brush_learning.brush_stepper import BrushStepper
@@ -40,21 +45,21 @@ from ur3_draw.runtime.drawing_rig import DrawingRig, Workcell
 
 REPO = Path(__file__).resolve().parents[1]
 CANVAS_MM, EM_MM, ORIGIN_MM = 100.0, 70.0, 15.0
-TILE = 150
+TILE = 150  # default sheet cell (px); `--tile` sets it
 CAMERA = (64, 64)
 
 
-def tile(mask: np.ndarray, target: np.ndarray) -> Image.Image:
+def tile(mask: np.ndarray, target: np.ndarray, size: int) -> Image.Image:
     img = np.full((*target.shape, 3), 255, np.uint8)
     img[target] = (205, 205, 205)
     img[mask & target] = (20, 20, 20)
     img[mask & ~target] = (225, 50, 50)
-    return Image.fromarray(img).resize((TILE, TILE))
+    return Image.fromarray(img).resize((size, size))
 
 
 def glyph_sets(args: argparse.Namespace, builder: PlannedGlyphBuilder, px: float) -> dict[str, list[PlannedGlyph]]:
     catalog = FontCatalog(args.glyph_data)
-    hanzi = MakeMeAHanziSource(catalog.path(catalog.template()))
+    sources = GlyphSourceSet(args.glyph_data, [args.hanzi_font], None)
     reader = catalog.reader("lxgw_wenkai")
     skeleton = SkeletonGlyph(EM_MM, ORIGIN_MM, px)
     pseudo = PseudoGlyphs(PseudoGlyphSettings(), CANVAS_MM, px, EM_MM, ORIGIN_MM)
@@ -70,8 +75,9 @@ def glyph_sets(args: argparse.Namespace, builder: PlannedGlyphBuilder, px: float
         mask[o:o + em_px, o:o + em_px] = RingRasterizer(em_px).mask(reader.outline(c).rings)
         other.append(from_mask(f"lxgw_wenkai:{c}", mask))
     rng = np.random.default_rng(11)
-    return {"hanzi": [builder.build(hanzi.glyph(c)) for c in args.hanzi], "other": other,
+    sets = {"hanzi": [builder.build(sources.glyph(args.hanzi_font, c)) for c in args.hanzi], "other": other,
             "pseudo": [from_mask(f"pseudo:{i}", pseudo.mask(rng)) for i in range(args.pseudo)]}
+    return {k: v for k, v in sets.items() if v}
 
 
 def main() -> None:
@@ -79,6 +85,8 @@ def main() -> None:
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--glyph-data", type=Path, default=REPO / "data/glyph_sources")
     parser.add_argument("--hanzi", default="中国人文字书法学写画山水")
+    parser.add_argument("--hanzi-font", default="makemeahanzi",
+                        help="glyph source id (Kai: makemeahanzi, ma_shan_zheng)")
     parser.add_argument("--other", default="ABRSag&3ΩЖあク")
     parser.add_argument("--pseudo", type=int, default=8)
     parser.add_argument("--brush", type=Path, default=REPO / "configs/brush_dragged.json")
@@ -86,6 +94,7 @@ def main() -> None:
     parser.add_argument("--optimise", action="store_true")
     parser.add_argument("--world-model", type=Path, default=REPO / "runs/brush_learning/wm/parametric_v1/model.pt")
     parser.add_argument("--opt-iterations", type=int, default=40)
+    parser.add_argument("--tile", type=int, default=TILE, help="sheet cell size, px")
     parser.add_argument("--arm", action="store_true")
     parser.add_argument("--arm-per-set", type=int, default=5)
     args = parser.parse_args()
@@ -122,13 +131,13 @@ def main() -> None:
         for g in glyphs:
             rec = PlanRollout(ideal).run(g, replay)
             record(set_name, "ideal", "planner", g, rec.score, {})
-            sheet.setdefault("planner", []).append(tile(rec.mask, g.target))
+            sheet.setdefault("planner", []).append(tile(rec.mask, g.target, args.tile))
             plans.setdefault("planner", {})[g.name] = g
             starts = {"planner": g}
             for name, controller in actors.items():
                 rec = PlanRollout(ideal).run(g, controller)
                 record(set_name, "ideal", name, g, rec.score, {})
-                sheet.setdefault(name, []).append(tile(rec.mask, g.target))
+                sheet.setdefault(name, []).append(tile(rec.mask, g.target, args.tile))
                 corrected = replace(g, rows=rec.commanded)
                 starts[name] = corrected
                 plans.setdefault(name, {})[g.name] = corrected
@@ -140,7 +149,7 @@ def main() -> None:
                     record(set_name, "ideal", variant, g, rec.score,
                            {"opt_seconds": result.seconds, "opt_iterations": result.iterations,
                             "opt_accepted": result.accepted, "start_iou": result.initial.iou})
-                    sheet.setdefault(variant, []).append(tile(rec.mask, g.target))
+                    sheet.setdefault(variant, []).append(tile(rec.mask, g.target, args.tile))
                     plans.setdefault(variant, {})[g.name] = result.planned
     for variant, per in plans.items():
         if variant == "planner":
@@ -166,16 +175,16 @@ def main() -> None:
                     xy = np.array([e[0] for e in arm.errors]) if arm.errors else np.zeros(1)
                     record(set_name, "arm", variant, g, rec.score,
                            {"track_xy_mm_mean": float(xy.mean()), "track_xy_mm_p95": float(np.percentile(xy, 95))})
-                    sheet.setdefault(variant, []).append(tile(rec.mask, g.target))
+                    sheet.setdefault(variant, []).append(tile(rec.mask, g.target, args.tile))
     for (set_name, mode), per in sheets.items():
         names = list(per)
         width = max(len(v) for v in per.values())
-        image = Image.new("RGB", (120 + TILE * width, TILE * len(names)), "white")
+        image = Image.new("RGB", (120 + args.tile * width, args.tile * len(names)), "white")
         draw = ImageDraw.Draw(image)
         for r, name in enumerate(names):
-            draw.text((4, r * TILE + TILE // 2), name, fill=(0, 0, 0))
+            draw.text((4, r * args.tile + args.tile // 2), name, fill=(0, 0, 0))
             for c, im in enumerate(per[name]):
-                image.paste(im, (120 + c * TILE, r * TILE))
+                image.paste(im, (120 + c * args.tile, r * args.tile))
         image.save(args.out / f"plan_{set_name}_{mode}.png")
     summary: dict[str, dict[str, dict[str, float]]] = {}
     for r in rows:
