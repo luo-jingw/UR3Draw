@@ -1,6 +1,6 @@
 # Plan
 
-Plan Status: approved
+Plan Status: completed
 
 # Problem
 
@@ -109,7 +109,7 @@ As in Structure → State Ownership.
 
 ## Phase 1
 
-Phase Status: pending
+Phase Status: completed
 
 Round: 1
 
@@ -142,7 +142,7 @@ transition counts, collection rate, depth and speed histograms.
 
 ## Phase 2
 
-Phase Status: pending
+Phase Status: completed
 
 Round: 2
 
@@ -173,7 +173,7 @@ open-loop rollouts; training time and GPU memory.
 
 ## Phase 3
 
-Phase Status: pending
+Phase Status: completed
 
 Round: 3
 
@@ -205,7 +205,7 @@ BPTT policy; training curves and time.
 
 ## Phase 4
 
-Phase Status: pending
+Phase Status: completed
 
 Round: 4
 
@@ -236,7 +236,7 @@ Glyph IoU, precision, recall against the outline mask (4 px/mm) for the policy a
 
 ## Phase 5
 
-Phase Status: pending
+Phase Status: completed
 
 Round: 5
 
@@ -267,7 +267,7 @@ Arm IoU against the stepper IoU of the same glyphs; tracking error; limit report
 
 ## Phase 6
 
-Phase Status: pending
+Phase Status: completed
 
 Round: 6
 

@@ -87,7 +87,15 @@ class BrushStepper:
         return StepRecord(pose_before=before, pose_after=self._pose.copy(), footprints=footprints,
                           state_after=self.state_vector())
 
+    def goto(self, pose_mm: np.ndarray) -> StepRecord:
+        """One control step to the commanded pose `pose_mm` (x, y, depth)."""
+        return self.step(np.asarray(pose_mm, dtype=float) - self._pose)
+
     def pose(self) -> np.ndarray:
+        return self._pose.copy()
+
+    def commanded(self) -> np.ndarray:
+        """The commanded pose, equal to `pose()` (ideal tracking)."""
         return self._pose.copy()
 
     def mask(self) -> np.ndarray:

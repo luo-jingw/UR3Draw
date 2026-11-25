@@ -1242,3 +1242,61 @@ against brush-written targets.
 
 The user chooses the target style (a calligraphy source with a usable licence).
 
+
+# OPT-043
+
+Status: proposed
+
+Area: stroke-policy reward (`ur3_draw/brush_learning/policy_bptt.py`, `snapshot_buffer.py`)
+
+## Observation
+
+The step reward only counts new ink (+1 inside the stroke's target, −1 outside the glyph); not inking earns 0, and
+actors with the critic term drifted to not inking (ISSUE-066).
+
+## Opportunity
+
+Charge, at every step, the target cells that the progress has passed and that are still uncovered (soft ink, so the
+charge is differentiable), and add the remaining uncovered target ahead as a terminal term computed from the canvas.
+
+## Expected Mechanism
+
+Hypothesis: skipping or lifting then costs within the 16 imagined steps, the objective has no do-nothing optimum,
+and a terminal term computed from the canvas replaces the learned critic's long-range value.
+
+## Required Evidence
+
+Validation IoU curves with and without the charge, with and without the critic term; recall on font strokes.
+
+## Promotion Condition
+
+The next stroke-policy plan.
+
+# OPT-044
+
+Status: proposed
+
+Area: stroke policy on the arm and with a leaned brush (`arm_stepper.py`, `brush_stepper.py`, `world_model.py`)
+
+## Observation
+
+The policy is trained under ideal tracking with a vertical handle; the arm lags about 1.45 rows and the brush's tilt
+techniques need a lean (`docs/ur3_brush.md` → Tilt techniques).
+
+## Opportunity
+
+Train with the arm's response (a command delay in the stepper, or transitions from arm episodes in the world model)
+and add lean and azimuth to the action, with the leaned footprint in the stepper and the world model.
+
+## Expected Mechanism
+
+Hypothesis: the policy then compensates the lag it sees in its state, and leans become a learned technique rather
+than macros.
+
+## Required Evidence
+
+Arm IoU against ideal-tracking IoU with and without lag-aware training; IoU and stroke-end shapes with leans.
+
+## Promotion Condition
+
+The learned policy is chosen as the brush controller for the arm.
