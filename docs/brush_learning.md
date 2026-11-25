@@ -123,6 +123,7 @@ Measured on the validation strokes during training (`runs/brush_learning/policy/
 | residual actor (`residual_r1_critic`) | same | IoU 0 from about 750 iterations; actor loss 3.45 at 1,000 iterations, i.e. a critic value near −65 at the horizon against an imagined 16-step reward of −0.24 |
 | residual actor (`residual_r1`) | 16-step return only | 0.436 → 0.607 over 3,000 iterations, rising throughout; continued from there, 1,250 more iterations stay at 0.59–0.61 (`policy/discarded/residual_r1_cont_plateau.log`) |
 | residual actor, glyph pool (`residual_r2`) | 16-step return only | 0.526 → 0.669 over 4,000 iterations (validation of 16 strokes and 24 glyphs) |
+| continued from `residual_r2` (`residual_r2_cont`) | 16-step return only | 0.701 at 1,500 more iterations, then a slow decline to 0.567 at 6,000 |
 
 - The world model is not what fails: imagined and real 16-step returns from the same snapshots agree with a
   correlation of 0.952 (bias −0.006, 406 windows) for the untrained residual actor and 0.995 (bias −0.021, 257
@@ -133,6 +134,10 @@ Measured on the validation strokes during training (`runs/brush_learning/policy/
   rates pressed states low pulls the actor towards lifting.
 - Without the critic the 16-step return covers the ink a step makes and the few steps the dragged contact carries
   its effect; the residual base keeps the start above the do-nothing point.
+- The slow decline of the continued run is not model exploitation either: for its last actor imagined and real
+  returns still correlate at 0.955 (bias −0.010; 0.980 for `residual_r2`), and its imagined return fell with the
+  real one (0.046 against 0.058; `runs/brush_learning/eval/diagnose_r2_cont.json`). The constant learning rate
+  (5e-5) over a changing snapshot buffer is the likely cause; the best validation checkpoint is kept.
 
 ## Results on glyphs
 
@@ -147,6 +152,7 @@ characters of other scripts split by the skeleton (A B R S a g & 3 Ω Ж あ ク
 | Behaviour cloning | 0.073 | 0.126 | 0.090 |
 | Residual BPTT, strokes only (`residual_r1`) | 0.632 (0.852 / 0.707) | 0.703 (0.896 / 0.764) | 0.609 (0.860 / 0.676) |
 | Residual BPTT, glyph pool (`residual_r2`) | 0.768 (0.931 / 0.815) | 0.820 (0.917 / 0.886) | 0.778 (0.915 / 0.838) |
+| Residual BPTT, glyph pool, continued (`residual_r2_cont`, best) | 0.789 (0.926 / 0.842) | 0.821 (0.915 / 0.889) | 0.787 (0.907 / 0.856) |
 | Glyph planner (`refine_glyphs.py prepare`, replay ink) | 0.869 (0.950 / 0.910) | — | — |
 
 The glyph pool (`--glyphs`, `task_pool.py`) draws 30 % hindsight strokes, 30 % of 600 Make Me a Hanzi characters
@@ -206,6 +212,12 @@ R=runs/brush_learning
 A="--actor r1=$R/policy/residual_r1/best_actor.pt --actor r2=$R/policy/residual_r2/best_actor.pt"
 .venv/bin/python scripts/brush_learning_eval_strokes.py --data $R/data/v1 --out $R/eval/strokes_r1_r2 $A
 .venv/bin/python scripts/brush_learning_eval_glyphs.py --out $R/eval/glyphs_r1_r2 $A
+.venv/bin/python scripts/brush_learning_train_policy.py bptt --residual --no-critic-bootstrap --critic-warmup 0 \
+    --actor $R/policy/residual_r2/best_actor.pt --world-model $R/wm/parametric_v1/model.pt --data $R/data/v1 \
+    --train-shards 6,7,8,9,10,11,12,13,14,15,16,17,18,19,20 --out $R/policy/residual_r2_cont --iterations 6000 \
+    --reward-clip 5 --glyphs --collect-tasks 8 --initial-tasks 40
+.venv/bin/python scripts/brush_learning_eval_glyphs.py --out $R/eval/glyphs_r2_cont \
+    --actor r2=$R/policy/residual_r2/best_actor.pt --actor r2_cont_best=$R/policy/residual_r2_cont/best_actor.pt
 for anchor in commanded actual; do
   MUJOCO_GL=egl .venv/bin/python scripts/brush_learning_eval_arm.py --anchor $anchor \
       --out $R/eval/arm_r2_anchor_$anchor --actor r2=$R/policy/residual_r2/best_actor.pt
