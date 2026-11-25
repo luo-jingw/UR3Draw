@@ -29,6 +29,7 @@ import torch
 from ur3_draw.brush_learning.stroke_stepper import StrokeStepper
 from ur3_draw.brush_learning.policy_observation import (LOOKAHEAD, LOOKAHEAD_SPACING_MM, VECTOR_DIM, PolicyObservation,
                                                         crop, pooled, reference_features, vector_of, window_origin)
+from ur3_draw.brush_learning.pose6 import vertical
 from ur3_draw.brush_learning.stroke_policy import StrokeActor
 from ur3_draw.brush_learning.stroke_task import ProgressTracker, StrokeTask, stroke_width_mm
 
@@ -57,7 +58,7 @@ class RolloutRecord:
     patches: np.ndarray  # (T, 2, PATCH_PX, PATCH_PX) uint8, value * 255
     actions: np.ndarray  # (T, 3)
     states: np.ndarray  # (T + 1, STATE_DIM)
-    poses: np.ndarray  # (T + 1, 3)
+    poses: np.ndarray  # (T + 1, 6)
     progress: np.ndarray  # (T + 1,)
     score: InkScore
     mask: np.ndarray  # final canvas raster, bool
@@ -112,7 +113,7 @@ class StrokeRollout:
             if record:
                 vectors.append(obs.vector())
                 patches.append(np.round(obs.patches * 255.0).astype(np.uint8))
-            st.step(action)
+            st.step(vertical(action))  # these controllers move position and depth only
             contact = st.contact_mm()
             tracker.update(contact if contact is not None else st.pose()[:2])
             previous = action

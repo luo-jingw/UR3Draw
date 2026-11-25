@@ -25,6 +25,7 @@ import numpy as np
 
 from scipy import ndimage
 
+from ur3_draw.brush_learning.pose6 import vertical
 from ur3_draw.brush_learning.transition_recorder import EpisodeTransitions
 
 REFERENCE_STEP_MM: float = 1.0
@@ -55,7 +56,7 @@ class StrokeTask:
     target: np.ndarray  # (h, w) bool crop
     target_box: np.ndarray  # (4,) int, canvas px
     reference: np.ndarray  # (M, 2) canvas mm, every REFERENCE_STEP_MM
-    start: np.ndarray  # (3,) x, y, depth mm
+    start: np.ndarray  # (6,) 6-axis pose (`pose6.py`)
 
     @property
     def length_mm(self) -> float:
@@ -71,7 +72,7 @@ class StrokeTask:
     def from_reference(target: np.ndarray, target_box: np.ndarray, reference: np.ndarray) -> "StrokeTask":
         ref = resample(reference, REFERENCE_STEP_MM)
         return StrokeTask(target=target, target_box=np.asarray(target_box, dtype=np.int64), reference=ref,
-                          start=np.array([ref[0, 0], ref[0, 1], -START_HEIGHT_MM]))
+                          start=vertical(np.array([ref[0, 0], ref[0, 1], -START_HEIGHT_MM])))
 
     @staticmethod
     def from_episode(episode: EpisodeTransitions, program_start: bool) -> "StrokeTask":

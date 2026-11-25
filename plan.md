@@ -110,7 +110,7 @@ As in Structure → State Ownership.
 
 ## Phase 1
 
-Phase Status: pending
+Phase Status: completed
 
 Round: 1
 
@@ -142,7 +142,7 @@ stepper.
 
 ## Phase 2
 
-Phase Status: pending
+Phase Status: active
 
 Round: 2
 

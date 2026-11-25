@@ -12,6 +12,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from ur3_draw.brush_learning.brush_stepper import BrushStepper
+from ur3_draw.brush_learning.pose6 import POSE6_DIM, vertical
 from ur3_draw.brush_learning.stroke_sampler import HandleProgram
 from ur3_draw.runtime.brush_ink import INK_SUBSTEPS
 
@@ -22,7 +23,7 @@ FOOTPRINT_DIM: int = 5  # centre x, y, radius, tip x, y
 class EpisodeTransitions:
     states: np.ndarray  # (T + 1, STATE_DIM)
     actions: np.ndarray  # (T, 3)
-    poses: np.ndarray  # (T + 1, 3) commanded poses after clipping
+    poses: np.ndarray  # (T + 1, 6) commanded poses after clipping
     footprints: np.ndarray  # (T, INK_SUBSTEPS, FOOTPRINT_DIM) relative to poses[t, :2]
     valid: np.ndarray  # (T, INK_SUBSTEPS) bool
     contact_path: np.ndarray  # (M, 2) canvas mm
@@ -37,15 +38,15 @@ class TransitionRecorder:
     def record(self, program: HandleProgram) -> EpisodeTransitions:
         st = self.stepper
         steps = len(program.actions)
-        states = np.zeros((steps + 1, len(st.reset(program.start))))
+        states = np.zeros((steps + 1, len(st.reset(vertical(program.start)))))
         states[0] = st.state_vector()
-        poses = np.zeros((steps + 1, 3))
+        poses = np.zeros((steps + 1, POSE6_DIM))
         poses[0] = st.pose()
         footprints = np.zeros((steps, INK_SUBSTEPS, FOOTPRINT_DIM))
         valid = np.zeros((steps, INK_SUBSTEPS), dtype=bool)
         path: list[np.ndarray] = []
         for t, action in enumerate(program.actions):
-            rec = st.step(action)
+            rec = st.step(vertical(action))
             if len(rec.footprints) != INK_SUBSTEPS:
                 raise RuntimeError(f"step {t}: {len(rec.footprints)} sub-steps, expected {INK_SUBSTEPS}")
             handle = rec.pose_before[:2]
