@@ -2023,3 +2023,39 @@ Clamp the press to the floor and swing at the reached depth; measure the glyphs 
 
 ## Resolution
 
+# ISSUE-063
+
+Status: open
+
+Area: brush programs on the arm (`docs/ur3_brush.md` → Stroke programs → Process diagnostics)
+
+## Observation
+
+Process diagnostics of the agent's round-3 programs: the press depth lags its ramps by about 1.5 rows (the press after
+touch-down 0.8–1.2 mm shallow at the second keypoint, lifts in place 0.5–0.7 mm deep at their end, 1 mm exit keypoints
+0.3–1.5 mm deep, 永 5 2.39 mm, 大 3 2.54 mm); the tip trails 2.9–3.1 mm on 2 mm-per-row stretches while the contact stays
+on the path (miss 0.11–0.17 mm). In a corner arc with the arm behind, the handle stays inside the lag circle, the
+contact is loose and the press level grows (p 0.3–0.5), widening the belly into a blob (永 3); slowing the arc lowers
+the tracking error but grows the press level further (excess 321 → 348 px). A one-row back-move of a 逆锋 entry is not
+completed by the arm (永 4, contact 0.65 mm short) and the bristles flip about 180° in its arc.
+
+## Impact
+
+Heads, corners and exits keep errors that the programs' positions do not explain.
+
+## Evidence
+
+`runs/brush/program_tools/r3/` (process tables, crops), `variants/`.
+
+## Hypotheses
+
+A depth feedforward (leading depth keypoints by about 1.5 rows) removes the ramp lag; whether a loose contact keeps
+growing its press while the handle swings around it behind the plan is a model assumption (swing_growth covers pure
+swings only) to check against the references.
+
+## Next Experiment
+
+Depth lead in the programs; corner arcs that keep the handle outside the lag circle; back-moves of at least 2–3 rows.
+
+## Resolution
+

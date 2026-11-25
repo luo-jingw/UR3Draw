@@ -78,7 +78,7 @@ Per phase.
 
 ## Phase 1
 
-Phase Status: active
+Phase Status: completed
 
 Round: 1
 
@@ -110,7 +110,7 @@ program that compiles and runs.
 
 ## Phase 2
 
-Phase Status: pending
+Phase Status: active
 
 Round: 2
 
