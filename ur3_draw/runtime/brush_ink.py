@@ -9,12 +9,13 @@ kinematic `BrushFootprintModel` when `BrushConfig.dragged` is None, otherwise th
 Press depth d = paper-top height - tip-site z (world m); the brush is pressed when d > 0. Each `update` with the
 post-step tip, its yaw psi (rad about world z) and its lean beta (rad from vertical) towards the azimuth phi (rad,
 world xy; `InkModel`, `ToolOrientation`):
-1. Sub-steps from the previous step's tip to this one (`INK_SUBSTEPS`, the first update after `reset` has one):
-   the tip xy is interpolated linearly; the depth is interpolated while the brush is pressed at both ends, otherwise
-   the sub-steps before the last have depth 0 and the last has this step's depth (touch-down and lift happen at a
-   step boundary); the yaw is interpolated linearly over the yaw change wrapped to [-pi, pi], psi_prev + a *
-   remainder(psi - psi_prev, 2 pi) at a = k / `INK_SUBSTEPS`; the lean as the vector beta (cos phi, sin phi), linearly,
-   so a lean passing through vertical has no azimuth jump (a vertical tool at both ends stays exactly vertical).
+1. Sub-steps from the previous step's tip to this one (`InkSubsteps` of `INK_SUBSTEPS`, `ink_substeps.py`; the
+   first update after `reset` has one): the tip xy is interpolated linearly; the depth is interpolated while the brush
+   is pressed at both ends, otherwise the sub-steps before the last have depth 0 and the last has this step's depth
+   (touch-down and lift happen at a step boundary); the yaw is interpolated linearly over the yaw change wrapped to
+   [-pi, pi], psi_prev + a * remainder(psi - psi_prev, 2 pi) at a = k / `INK_SUBSTEPS`; the lean as the vector beta
+   (cos phi, sin phi), linearly, so a lean passing through vertical has no azimuth jump (a vertical tool at both ends
+   stays exactly vertical).
 2. Each sub-step sets the footprint model's yaw (`FootprintModel.set_yaw`, the first call after `reset` sets the
    model's reference) and lean (`FootprintModel.set_lean`) and advances it (`FootprintModel.advance`); each footprint
    is stamped into `PaperRaster`.
@@ -47,6 +48,7 @@ from ur3_draw.config.canvas_config import CanvasConfig
 from ur3_draw.kinematics.painter_frame import PainterFrame
 from ur3_draw.runtime.episode_runner import CONTROL_FREQ
 from ur3_draw.runtime.ink_model import InkChange, InkRecord
+from ur3_draw.runtime.ink_substeps import InkSubsteps, SubstepPose
 
 INK_SUBSTEPS: int = 8  # footprint updates per control step
 INK_SUBSTEP_DT: float = 1.0 / (CONTROL_FREQ * INK_SUBSTEPS)  # s per footprint update
@@ -84,10 +86,8 @@ class BrushInk:
         mujoco.mju_quat2Mat(rotation, model.geom_quat[tuft_geom_id])
         self._tuft_axis = rotation.reshape(3, 3)[:, 2]  # body frame, from the ferrule towards the tip
         self._tuft_depth = 0.0
-        self._last_xy: np.ndarray | None = None
-        self._last_depth = 0.0
-        self._last_yaw = 0.0
-        self._last_lean = np.zeros(2)  # beta (cos phi, sin phi) of the previous update
+        self._substeps = InkSubsteps(INK_SUBSTEPS)
+        self._last: SubstepPose | None = None  # pose of the previous update
         self._count = 0
         self._depth: list[float] = []
         self._dir: list[np.ndarray] = []
@@ -100,10 +100,7 @@ class BrushInk:
         self._footprints.reset()
         self._footprint = None
         self._set_tuft(0.0)
-        self._last_xy = None
-        self._last_depth = 0.0
-        self._last_yaw = 0.0
-        self._last_lean = np.zeros(2)
+        self._last = None
         self._count = 0
         self._depth.clear()
         self._dir.clear()
@@ -122,11 +119,12 @@ class BrushInk:
         box_lo = np.array([np.inf, np.inf])
         box_hi = np.array([-np.inf, -np.inf])
         last = None
-        for sub_xy, sub_depth, sub_yaw, sub_lean in self._substeps(xy, depth, yaw, lean):
-            self._footprints.set_yaw(sub_yaw)
-            self._footprints.set_lean(math.hypot(float(sub_lean[0]), float(sub_lean[1])),
-                                      math.atan2(float(sub_lean[1]), float(sub_lean[0])))
-            footprint = self._footprints.advance(sub_xy, sub_depth)
+        current = SubstepPose(xy=xy, depth=depth, yaw=yaw, lean=lean)
+        for sub in self._substeps.split(self._last, current):
+            self._footprints.set_yaw(sub.yaw)
+            self._footprints.set_lean(math.hypot(float(sub.lean[0]), float(sub.lean[1])),
+                                      math.atan2(float(sub.lean[1]), float(sub.lean[0])))
+            footprint = self._footprints.advance(sub.xy, sub.depth)
             last = footprint
             if footprint is None:
                 continue
@@ -134,10 +132,7 @@ class BrushInk:
             px = self._raster.world_to_px(footprint.polygon_xy)
             box_lo = np.minimum(box_lo, px.min(axis=0))
             box_hi = np.maximum(box_hi, px.max(axis=0))
-        self._last_xy = xy
-        self._last_depth = depth
-        self._last_yaw = yaw
-        self._last_lean = lean
+        self._last = current
         self._footprint = last
         stamped = bool(np.all(np.isfinite(box_lo)))
         if stamped:
@@ -175,25 +170,6 @@ class BrushInk:
                          footprint_radius=np.array(self._radius, dtype=float),
                          paper_mask=self._raster.mask().copy(), yaw=np.array(self._yaw, dtype=float),
                          paper_tone=None)
-
-    def _substeps(self, xy: np.ndarray, depth: float, yaw: float,
-                  lean: np.ndarray) -> list[tuple[np.ndarray, float, float, np.ndarray]]:
-        """(tip xy, depth, yaw, lean vector beta (cos phi, sin phi)) of each sub-step from the previous update to this
-        one (module docstring, step 1)."""
-        if self._last_xy is None:
-            return [(xy, depth, yaw, lean)]
-        pressed = self._last_depth > 0.0 and depth > 0.0
-        turn = math.remainder(yaw - self._last_yaw, 2.0 * math.pi)
-        steps = []
-        for k in range(1, INK_SUBSTEPS + 1):
-            a = k / INK_SUBSTEPS
-            sub_xy = (1.0 - a) * self._last_xy + a * xy
-            if pressed:
-                sub_depth = (1.0 - a) * self._last_depth + a * depth
-            else:
-                sub_depth = depth if k == INK_SUBSTEPS else 0.0
-            steps.append((sub_xy, sub_depth, self._last_yaw + a * turn, (1.0 - a) * self._last_lean + a * lean))
-        return steps
 
     def _write_texels(self, box_lo: np.ndarray, box_hi: np.ndarray) -> None:
         """Texels over raster rows i0..i1 and columns j0..j1 (continuous bounds `box_lo`, `box_hi`)."""

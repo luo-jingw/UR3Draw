@@ -72,6 +72,9 @@ reference; each later call with a change delta = yaw - previous yaw (wrapped to 
 - while lifted: the kept deflection u by delta. In the air the bunch hangs from the ferrule and turns with the handle;
   twist_gain describes the planted contact turning against the paper's friction and applies on the paper only.
 
+`state()` returns a copy of the contact, the deflection, the press level and the last pressed anchor
+(`DraggedBrushState`, `dragged_brush_state.py`); it changes nothing.
+
 `reset()` lifts the brush, sets u to the view angle `init_angle_deg` (view right = world +y, view up = world -x),
 clears the yaw reference and sets the lean to vertical.
 
@@ -87,6 +90,7 @@ import math
 
 import numpy as np
 
+from ur3_draw.brush.dragged_brush_state import DraggedBrushState
 from ur3_draw.brush.footprint_model import ARC_VERTICES
 from ur3_draw.brush.footprint_protocol import BrushFootprint, FootprintModel
 from ur3_draw.brush.lean_section import SectionOutline, SectionShape
@@ -129,6 +133,12 @@ class DraggedFootprintModel(FootprintModel):
         self._lean = 0.0
         self._lean_dir = np.array([1.0, 0.0])
         self._section = None
+
+    def state(self) -> DraggedBrushState:
+        """A copy of the bristle state (module docstring)."""
+        return DraggedBrushState(contact=None if self._contact is None else self._contact.copy(),
+                                 deflection=self._dir.copy(), press=float(self._press),
+                                 anchor=None if self._handle is None else self._handle.copy())
 
     def set_lean(self, lean: float, lean_azimuth: float) -> None:
         """Handle lean (rad from vertical, [0, pi / 2)) towards the world-xy azimuth `lean_azimuth` (rad) for the next
