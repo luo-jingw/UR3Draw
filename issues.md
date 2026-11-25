@@ -2063,3 +2063,39 @@ hardly matters); whether a loose contact's press growth during a swing behind th
 
 ## Resolution
 
+# ISSUE-064
+
+Status: open
+
+Area: stroke-shape score (`draw_metrics/stroke_shape_score.py`, `docs/stroke_shapes.md` → Shape score)
+
+## Observation
+
+The score places each end, corner and hook in the BCSS distribution of its kind. The BCSS images themselves score 0.50
+(median per image), the makemeahanzi outline 0.52 and LXGW WenKai 0.53, Ma Shan Zheng 0.44, Noto Serif SC 0.42: it
+measures closeness to the typical brush-written part, not brush-likeness. Ink that maximises IoU against makemeahanzi
+caps near 0.53; along the agent rounds IoU rises 0.846 → 0.951 while the score moves 0.46 → 0.51. IoU and the score
+pull opposite ways at 撇 tails (a longer end hold gains pixels and loses score), hooks (all sources 0.16–0.31) and 横
+heads (the press below the head). About 30 % of parts are unscored (撇, 点, 提, 捺 heads; 捺 and 提 tails), so 捺 铺毫
+cannot be judged; corners and hooks rest on 15–18 BCSS samples.
+
+## Impact
+
+The score cannot replace IoU as the target; its feature rows (e.g. the 横 head press below, the 竖 head overhang to the
+left) are what can show tilt techniques.
+
+## Evidence
+
+`runs/brush/shape_score/` (`round_scores.md`, `bcss_scores.json`, `fonts/scores.json`).
+
+## Hypotheses
+
+A target that is brush-written (a style's own calligraphy images) rather than a font outline would make IoU and shape
+agree; a 捺 class needs a branch classifier on the full BCSS set (by email).
+
+## Next Experiment
+
+Judge Phase 3's tilt techniques by the feature rows; consider brush-written targets for the agent rounds.
+
+## Resolution
+

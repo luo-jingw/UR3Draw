@@ -109,7 +109,7 @@ today's.
 
 ## Phase 2
 
-Phase Status: active
+Phase Status: completed
 
 Round: 1
 
