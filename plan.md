@@ -1,6 +1,6 @@
 # Plan
 
-Plan Status: approved
+Plan Status: completed
 
 # Problem
 
@@ -139,7 +139,7 @@ Scores of the font outlines, BCSS samples and the agent's round-3 arm ink of 永
 
 ## Phase 3
 
-Phase Status: active
+Phase Status: completed
 
 Round: 2
 
@@ -170,7 +170,7 @@ IoU and shape score per round against the current best (0.951); controlled compa
 
 ## Phase 4
 
-Phase Status: pending
+Phase Status: completed
 
 Round: 3
 

@@ -2095,7 +2095,10 @@ agree; a 捺 class needs a branch classifier on the full BCSS set (by email).
 
 ## Next Experiment
 
-Judge Phase 3's tilt techniques by the feature rows; consider brush-written targets for the agent rounds.
+Tilt techniques confirm it: a BCSS-like 横 head (侧锋入笔 with a press offset, 天 1 head score 0.53 → 0.79) costs
++150 px against the makemeahanzi outline; 捺 铺毫 has no shape measure. Over three rounds with tilt macros arm IoU moved
+0.9513 → 0.9516 and the shape score 0.507 → 0.508; only four strokes kept a tilt technique (我 3 竖 head, 天 3 and 我 6
+撇 heads, 我 7 侧点). Judging tilt techniques needs brush-written targets of the style.
 
 ## Resolution
 
@@ -2130,7 +2133,12 @@ A depth that keeps the swept width under the lean (from the model's width gain) 
 
 ## Next Experiment
 
-Depth compensation for leans in the compiler or the programs; check WM21 Eq. 3 and CCD23 against the papers.
+The lean depth rule (`LeanDepthRule`, macros in `tilt_macros.py`) restores the swept width: constant compensated
+leans give replay IoU 0.886 / 0.881 / 0.875 at 10 / 15 / 20° against 0.868 / 0.796 / 0.716 without it (0.913 vertical);
+the rest comes from the band's shape and the transients at landings and turns. On the arm, lean changes above 2° per
+row lag about 2° and double the tip residual (0.26 → 0.58 mm median); at most 1° per row on the paper tracks as the
+vertical handle. Open: the compiler does not bound the lean rate; down-right leaned 横 heads run 0.1–0.25 mm higher on
+the arm than in replay; the 侧点 rows held through the 回锋 are not checked for the anchor's lead.
 
 ## Resolution
 

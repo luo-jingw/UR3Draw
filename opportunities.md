@@ -1212,3 +1212,33 @@ A round with the automatic choice and swept margins against the agent's round.
 
 More characters are refined, or the rounds run unattended.
 
+# OPT-042
+
+Status: proposed
+
+Area: brush targets of a written style (`sketch_targets` / glyph sources, `draw_metrics/`)
+
+## Observation
+
+Brush techniques that make a stroke look brush-written (侧锋 entries, 铺毫 feet, the 横 head's press below with a flush
+top) lose pixels against font outlines, which are symmetric and clean (ISSUE-064); the agent's tilt rounds kept only
+four tilt strokes for that reason.
+
+## Opportunity
+
+Targets that are brush-written images of one style (segmented calligraphy, per-stroke masks), so that IoU and the
+shape features agree, together with a technique library that maps local marks of the style to program fragments.
+
+## Expected Mechanism
+
+Hypothesis: against brush-written targets, techniques that reproduce the marks gain pixels instead of losing them.
+
+## Required Evidence
+
+The same programs scored against font outlines and against brush-written targets of the same characters; agent rounds
+against brush-written targets.
+
+## Promotion Condition
+
+The user chooses the target style (a calligraphy source with a usable licence).
+
