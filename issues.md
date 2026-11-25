@@ -2175,10 +2175,14 @@ against real returns: correlation 0.95 / 0.995, so the world model is not the ca
 - The reward gives 0 for not inking and less for a poor stroke, so lower values of pressed states pull the actor
   towards lifting.
 
+Without the critic term, a long run still declines slowly after its best (continued glyph-pool run: 0.701 at 1,500
+iterations, 0.567 at 6,000) while its imagined return falls too and imagined and real returns stay correlated
+(0.955), so the decline is in the optimisation, not in the model.
+
 ## Next Experiment
 
 A reward that charges the target left uncovered behind the progress (OPT-043), then the critic term again; a critic
-with the whole-canvas remaining target as input.
+with the whole-canvas remaining target as input; a decaying actor learning rate for long runs.
 
 # ISSUE-067
 
@@ -2208,6 +2212,6 @@ training on glyph strokes (`--glyphs`, `residual_r2`) should raise the recall.
 
 ## Next Experiment
 
-Done for the glyph pool (`residual_r2`): hanzi IoU 0.768 (recall 0.815), other scripts 0.820, invented 0.778, still
-below the planner on hanzi (0.869); the remaining loss is mostly at the Kai stroke ends. Next: longer training, a
+Done for the glyph pool (`residual_r2`): hanzi IoU 0.768 (recall 0.815), other scripts 0.820, invented 0.778; its
+continued best 0.789 / 0.821 / 0.787, still below the planner on hanzi (0.869); the remaining loss is mostly at the Kai stroke ends. Next: longer training, a
 reward that charges uncovered target (OPT-043), stroke-end views in the observation.
