@@ -4120,7 +4120,7 @@ contact distance is signed against the compiled contact path):
   finish (the contact stops 0.65 mm short of its end); the bristles swing round by about 180° in the 6 arc rows at its
   end (u −2° from trailing the back-move at kp 2, 3° from trailing the return at kp 3). The press in place reaches 2.84
   of 3.43 mm at kp 4 (3.23 after its 2 dwell rows) with the press level at 0.26–0.30, a belly 1.25–1.3 times the
-  dragged one (ρ 1.85–2.08 mm), while the tip trails up-left at a reach of 2.0–3.6 mm into the excess above the head;
+  dragged one (ρ 1.85–2.08 mm), while the tip trails up-left at a reach of 2.0–3.7 mm into the excess above the head;
   the stroke leaves 0.65 mm shallow at kp 5 (3.95 / 4.60 mm). The contact stays within 0.27 mm of kp 3–4, while the
   head station is 1.6 mm too wide and 0.94 mm off to the left: the belly grown in the press in place and its trailing
   tip, not the contact position, widen the head.
