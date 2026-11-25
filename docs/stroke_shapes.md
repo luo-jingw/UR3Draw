@@ -4,7 +4,9 @@
 hook, as ratios to widths measured on the same mask. It applies alike to a brush-written character image, a glyph
 outline (the target of the brush planner) and brush ink, so the three can be compared.
 `scripts/report_stroke_shapes.py` applies it to the BCSS sample images, to glyph outlines of the four main sources
-and to the ideal-tracking ink of the existing planner.
+and to the ideal-tracking ink of the existing planner. The shape score (section Shape score,
+`draw_metrics/stroke_shape_score.py`) places each measured part of a glyph's ink in the BCSS distribution of its kind;
+`scripts/program_glyphs.py` reports it beside IoU (`docs/ur3_brush.md` → Stroke programs).
 
 ## Interface
 
@@ -561,6 +563,275 @@ LXGW WenKai.
   (Make Me a Hanzi 1.42–1.69 against 1.19–1.48 on these characters). LXGW WenKai and Noto Serif SC hooks taper over
   1.0–2.6 W.
 
+## Shape score
+
+`draw_metrics/stroke_shape_score.py` scores the measured ends, 折 corners and hooks of a glyph's ink by where each
+feature falls in the distribution of the same part category in the BCSS brush-written 楷书 samples
+(`draw_metrics/bcss_shape_reference.py`). IoU against a Kai outline rewards the outline's own end and corner shapes;
+the score rewards the shapes of brush-written ends (a 横 head pressed below its body, a 竖 head sticking out to the
+left, thin long 撇 tails, corners without shoulders, hooks whose bend does not swell), whatever the target outline
+does there.
+
+### Interface
+
+```python
+# draw_metrics/stroke_shape_score.py
+FeatureReference(feature, n, median, low, high)   # feature: attribute of EndShape / CornerShape / HookShape;
+                                                  # .of(feature, values) median and quartiles of the finite values
+EndCategory(name, end, kinds, theta_deg, features)  # end "head" / "tail", limb kinds, inclusive outward-angle range
+JointCategory(name, kinds, features)                # corner or hook: (limb before, limb after) kinds
+PartSample(category, shape)                         # one reference part
+ShapeReference(name, ends, corners, hooks)
+    .end_category(shape) / .corner_category(shape) / .hook_category(shape) -> category | None
+    .category(name) -> EndCategory | JointCategory
+    .fitted(samples: list[PartSample], name) -> ShapeReference  # same categories, statistics from the samples
+class MissingParts(Enum): ZERO, EXCLUDED
+class StrokeShapeScorer:
+    def __init__(self, reference: ShapeReference, missing: MissingParts) -> None: ...
+    @staticmethod
+    def feature(reference: FeatureReference, value: float) -> FeatureScore: ...
+    def part(self, part: str, category: EndCategory | JointCategory,
+             shape: EndShape | CornerShape | HookShape) -> PartScore: ...
+    def stroke(self, stroke: int, ink: StrokeShape | None, expected: StrokeShape | None,
+               in_range: bool) -> StrokeShapeScore: ...
+    @staticmethod
+    def glyph(strokes: tuple[StrokeShapeScore, ...]) -> GlyphShapeScore: ...
+FeatureScore(feature, value, median, low, high, z, score)
+PartScore(part, category, status, reason, score, features)   # status "scored" | "missing"
+UnscoredPart(part, label, reason)
+StrokeShapeScore(stroke, score, parts, unscored)
+GlyphShapeScore(score, parts, missing, unscored, strokes)     # .to_record() on each: JSON-ready, NaN as None
+
+# draw_metrics/bcss_shape_reference.py
+BCSS_REFERENCE: ShapeReference
+
+# draw_metrics/glyph_stroke_shapes.py
+class GlyphStrokeShapes:
+    def __init__(self, raster: PaperRaster, origin_xy: np.ndarray, types: StrokeTypeTable) -> None: ...
+    def inputs(self, glyph: Glyph, placement: GlyphPlacement) -> GlyphStrokeInputs: ...  # crop, medians, w, segments
+    @staticmethod
+    def measure(inputs: GlyphStrokeInputs, glyph_mask: np.ndarray, stroke_masks: list[np.ndarray],
+                ink: np.ndarray | None) -> tuple[MeasuredStrokeShape, ...]: ...  # ink None: the target outlines
+
+# draw_metrics/shape_score_table.py
+class ShapeScoreTable:
+    @staticmethod
+    def markdown(title: str, notes: list[str], score: GlyphShapeScore, target: GlyphShapeScore | None) -> str: ...
+```
+
+`GlyphStrokeShapes` holds the per-stroke inputs of section Glyph outlines and ideal-tracking ink (median on the raster,
+w, segmentation, crop of 0.15 em around the em box, `own_stroke_ink` for ink); `report_stroke_shapes.py glyphs` and
+`program_glyphs.py` both measure through it. The score types and `BCSS_REFERENCE` are exported from `draw_metrics`.
+
+### Definition
+
+Feature score. For a feature value x of a part in category c, with the BCSS median m and quartiles q1 ≤ m ≤ q3 of that
+feature in c:
+
+- z = (x − m) / max(q3 − m, 0.02) for x ≥ m, z = (x − m) / max(m − q1, 0.02) for x < m (± 1 at the quartiles; the
+  0.02 floor only guards a zero spread);
+- s = erfc(Q75 |z| / √2) = 2 (1 − Φ(Q75 |z|)), Q75 = Φ⁻¹(0.75) = 0.6745: the two-sided tail probability of x under the
+  split normal distribution with that median and those quartiles. s = 1 at the median, 0.5 at a quartile, 0.18 at
+  twice the quartile's distance, 0.04 at three times. A value drawn from that distribution scores 0.5 on average.
+
+Part score: the mean of the scores of its features with a finite value (an overhang along the other axis, a taper not
+reached in its window and NaN reference values are left out); a part with no finite feature is unscored. Stroke
+score: the mean of its counted parts. Glyph score: the mean over every counted part of the glyph, so each end, corner
+and hook weighs the same.
+
+Parts. The parts of a stroke are listed by its target outline: the outline and the ink are measured with the same
+median, w and segmentation, so a part the outline measures is skipped on the ink only for a reason of the ink (no ink
+on the end limb, fewer inked chords than needed, no ink at the corner or bend). Such a part is missing: it scores 0 and
+counts (`MissingParts.ZERO`, the default), or is listed as unscored (`MissingParts.EXCLUDED`). A part measured on the
+ink but not on the outline is unscored ("ink only"); so is every part of a stroke with a limb out of its direction
+range, and every part without a category. Without a target (scoring an outline or a BCSS image), the parts are the
+measured ones.
+
+Categories and features (`BCSS_REFERENCE`; θ the outward math angle of the end, −`EndShape.direction_deg`, 0 right,
+90 up, inclusive, as the BCSS end classes):
+
+| Category | Glyph parts | θ range | n | Features: median [interquartile range] |
+|---|---|---|---|---|
+| 横 head | head of a 横 | \|θ\| ≥ 155° | 152 | widest 1.04 [0.92, 1.17], taper 0.67 [0.45, 0.96], overhang above −0.04 [−0.26, 0.40], below 0.38 [0.14, 0.88] |
+| 横 tail | tail of a 横 or 横(折) | −15° to 30° | 105 | widest 1.24 [1.10, 1.44], taper 0.24 [0.16, 0.46], above 0.30 [−0.01, 0.64], below 0.22 [−0.02, 0.71] |
+| 竖 head | head of a 竖 | 65° to 115° | 43 | widest 1.03 [0.94, 1.16], taper 0.70 [0.45, 0.94], left 0.76 [0.26, 1.14], right 0.14 [−0.12, 0.68] |
+| 竖 tail | tail of a 竖 or 竖(折) | −115° to −65° | 45 | widest 1.16 [1.06, 1.36], taper 0.29 [0.19, 0.42], left 0.18 [0.05, 0.86], right 0.01 [−0.12, 0.22] |
+| 撇 tail | tail of a 撇 | −155° to −115° | 51 | widest 0.69 [0.62, 0.74], taper 1.90 [1.65, 2.21] |
+| down-right | tail of a 点 | −60° to −15° | 53 (37) | widest 1.52 [1.31, 1.78], taper 0.26 [0.14, 0.38], above −0.38 [−0.79, −0.24], below 1.32 [0.95, 1.60] (37 horizontal-ish) |
+| 横折 corner | 横 → 竖(折) | — | 18 | shoulder before 0.08 [0.03, 0.50], after 0.03 [0.00, 0.11], mitre inset 0.58 [0.24, 0.82] |
+| hook | 竖, 竖(折), 弯(下) → 钩(左上); 斜, 卧 → 钩(上) | — | 15 | bend ratio 1.13 [1.04, 1.20], tip taper 0.94 [0.88, 1.15] |
+
+Values in W of the same mask, tapers from the tip (the BCSS sample images table above, rounded here; the module holds
+4 decimals). Not scored: the hook angle (it depends only on the median, which the ink shares with its target), the
+撇 tail overhang (14 horizontal-ish BCSS ends), 横 → 钩(左下) and 弯(右) → 钩(上) hooks (the BCSS hooks are branches
+whose body runs down into the bend, −150° ≤ θ_f ≤ −20°), 弯(耳) hooks, other 折 corners, and every end kind without a
+BCSS class: heads of 撇, 点, 提 and 捺, tails of 捺 and 提. 捺 tails, where 铺毫 shows, therefore have no score.
+
+Caveats of the reference:
+- the BCSS ends were separated geometrically, so about 10–25 % of the heads are misassigned, and the images mix
+  writers and brush sizes: the quartiles are wider than one writer's, and the score is lenient;
+- a BCSS image is one mask for the whole character, so crossing strokes widen its chords; the ink's strokes are
+  attributed with `own_stroke_ink`;
+- the BCSS images have 400 px per em, the ink at 7 cm 280: pointed tapers read slightly shorter on the coarser raster
+  (Synthetic check);
+- the 撇 tail class requires a taper of at least 1.5 W, which cuts its distribution below;
+- corners (n 18) and hooks (n 15) rest on few samples.
+
+### Calibration
+
+#### BCSS samples
+
+`report_stroke_shapes.py bcss --scores` (12 s, one process): the 482 parts of the eight categories in the 100 images,
+scored against `BCSS_REFERENCE` (plain) and against the reference refitted without the image they belong to
+(leave-one-out). `BCSS_REFERENCE` differs from the reference fitted on the same samples by at most 4.9e-5 (rounding),
+with equal counts.
+
+| Scored | Image score median [IQR] | Image score mean | Part score median [IQR] | Part score mean |
+|---|---|---|---|---|
+| plain | 0.50 [0.41, 0.55] | 0.478 | 0.49 [0.34, 0.64] | 0.487 |
+| leave-one-out | 0.49 [0.40, 0.54] | 0.467 | 0.49 [0.32, 0.64] | 0.476 |
+
+Mean part score per category, plain / leave-one-out: 横 head 0.49 / 0.49, 横 tail 0.48 / 0.48, 竖 head 0.50 / 0.48,
+竖 tail 0.47 / 0.46, 撇 tail 0.51 / 0.50, down-right 0.48 / 0.47, 横折 corner 0.47 / 0.44, hook 0.46 / 0.42; every
+feature 0.42–0.52 plain. The samples sit at the middle, as a split normal fitted to their quartiles predicts (0.5);
+leaving an image out lowers its score by 0.011 on average, most for the corners and hooks (few samples).
+
+#### Glyph outlines
+
+`report_stroke_shapes.py glyphs --scores` on the 300 characters of the section above, target outlines only, each glyph
+on its own measured parts (16 processes, 36 s). Glyph score median [IQR] / mean, counted / unscored parts:
+
+| Source | 7 cm | 15 cm | Parts counted / unscored (15 cm) |
+|---|---|---|---|
+| makemeahanzi | 0.52 [0.48, 0.55] / 0.516 | 0.52 [0.48, 0.56] / 0.522 | 4,253 / 1,721 |
+| ma_shan_zheng | 0.44 [0.40, 0.49] / 0.439 | 0.44 [0.39, 0.48] / 0.436 | 3,913 / 1,611 |
+| lxgw_wenkai | 0.54 [0.49, 0.57] / 0.530 | 0.54 [0.50, 0.58] / 0.539 | 4,165 / 1,758 |
+| noto_serif_sc | 0.41 [0.38, 0.45] / 0.418 | 0.41 [0.38, 0.45] / 0.417 | 3,853 / 2,009 |
+| main four | 0.48 [0.42, 0.53] / 0.476 | 0.48 [0.42, 0.54] / 0.479 | 16,184 / 7,099 |
+
+Unscored parts of the main four at 15 cm: 5,907 without a category (heads of 撇 1,971, of 点 1,336, tails of 提 488,
+...), 946 ends of a scored kind whose direction lies outside the category's range, 246 parts of strokes out of range.
+
+Mean part score per category at 15 cm (7 cm within 0.04 except makemeahanzi 撇 tails 0.42 against 0.49 and 横折
+corners 0.42 against 0.38):
+
+| Category | makemeahanzi | ma_shan_zheng | lxgw_wenkai | noto_serif_sc | main four |
+|---|---|---|---|---|---|
+| 横 head | 0.59 | 0.43 | 0.56 | 0.47 | 0.51 |
+| 横 tail | 0.53 | 0.53 | 0.61 | 0.34 | 0.51 |
+| 竖 head | 0.49 | 0.46 | 0.57 | 0.48 | 0.50 |
+| 竖 tail | 0.44 | 0.43 | 0.56 | 0.49 | 0.48 |
+| 撇 tail | 0.49 | 0.30 | 0.43 | 0.38 | 0.40 |
+| down-right | 0.68 | 0.41 | 0.44 | 0.43 | 0.51 |
+| 横折 corner | 0.38 | 0.54 | 0.61 | 0.07 | 0.39 |
+| hook | 0.22 | 0.31 | 0.16 | 0.29 | 0.24 |
+
+- The two Kai sources score 0.52–0.54 (median per glyph), at or slightly above the BCSS images themselves (median
+  0.50, mean 0.48): their parts sit nearer the BCSS medians on many features than a single brush-written sample does.
+  The score measures closeness to the typical brush-written part, not brush-likeness as such: a clean Kai outline
+  scores as high as brush ink. The Song face (Noto Serif SC)
+  scores lowest (0.41), through its 横 tail blobs (widest 1.65), 横折 knobs (shoulders 1.20 / 0.61) and flat heads.
+- Every source scores low on hooks (0.16–0.31): their bends swell (bend ratio 1.21–1.48 against 1.13) and their tips
+  taper longer (Make Me a Hanzi 1.21, LXGW WenKai 1.57, Noto Serif SC 1.59 against 0.94).
+- Make Me a Hanzi, the target of the agent rounds, departs most at the 竖 head (widest 1.41 against 1.03, feature score
+  0.10), the hook bend (1.48, 0.02), the 横折 shoulder after the turn (0.30 against 0.03, 0.10) and the 横 / 竖 tail
+  tapers (0.53 / 0.50 against 0.24 / 0.29, 0.39 / 0.30); its 横 head press below the body is half the BCSS one (0.18
+  against 0.38).
+
+#### Arm ink of the agent rounds
+
+`program_glyphs.py process` on the stored arm episodes of the agent rounds (`docs/ur3_brush.md` → Agent rounds with
+stroke programs, P0–P3: `prog3_r{0,1,2,3}`; Agent rounds with process diagnostics and variants, V0–V3:
+`var2_r{0,1,2,3}`): 永我心天风大, `makemeahanzi`, 7 cm; 29 counted parts per round (no part missing on the ink), 2.4 s
+per file of six episodes. Target: the Make Me a Hanzi outline scored on its own parts. Means over the six characters:
+
+| Round | Arm IoU | Glyph shape score | 横 head (7) | 横 tail (4) | 竖 head (1) | 撇 tail (6) | down-right (5) | 横折 corner (1) | hook (5) |
+|---|---|---|---|---|---|---|---|---|---|
+| target | 1 | 0.528 | 0.65 | 0.51 | 0.70 | 0.62 | 0.61 | 0.47 | 0.11 |
+| P0 (export) | 0.846 | 0.460 | 0.51 | 0.40 | 0.42 | 0.54 | 0.60 | 0.53 | 0.05 |
+| P1 | 0.905 | 0.540 | 0.60 | 0.41 | 0.49 | 0.72 | 0.67 | 0.49 | 0.07 |
+| P2 | 0.920 | 0.500 | 0.57 | 0.42 | 0.39 | 0.63 | 0.67 | 0.50 | 0.02 |
+| P3 = V0 | 0.930 | 0.515 | 0.57 | 0.43 | 0.37 | 0.70 | 0.67 | 0.50 | 0.03 |
+| V1 | 0.938 | 0.502 | 0.55 | 0.43 | 0.37 | 0.63 | 0.68 | 0.49 | 0.03 |
+| V2 | 0.947 | 0.499 | 0.55 | 0.45 | 0.37 | 0.60 | 0.67 | 0.52 | 0.05 |
+| V3 (best) | 0.951 | 0.509 | 0.56 | 0.44 | 0.37 | 0.62 | 0.67 | 0.52 | 0.12 |
+
+Per character, arm IoU / shape score (target score in the first row):
+
+| Round | 永 | 我 | 心 | 天 | 风 | 大 |
+|---|---|---|---|---|---|---|
+| target | 0.514 | 0.549 | 0.555 | 0.582 | 0.365 | 0.602 |
+| P0 | 0.807 / 0.332 | 0.840 / 0.435 | 0.809 / 0.535 | 0.881 / 0.502 | 0.845 / 0.368 | 0.894 / 0.588 |
+| P1 | 0.862 / 0.494 | 0.886 / 0.443 | 0.900 / 0.650 | 0.940 / 0.552 | 0.905 / 0.454 | 0.937 / 0.645 |
+| P3 | 0.893 / 0.441 | 0.914 / 0.447 | 0.935 / 0.574 | 0.954 / 0.581 | 0.934 / 0.408 | 0.950 / 0.638 |
+| V3 | 0.931 / 0.449 | 0.936 / 0.509 | 0.951 / 0.579 | 0.967 / 0.555 | 0.955 / 0.337 | 0.965 / 0.625 |
+
+Mean feature score (median value) where the target or the ink is far from BCSS, target / P0 / V3:
+
+| Category, feature | BCSS median | Target | P0 | V3 |
+|---|---|---|---|---|
+| 横 head, overhang below | 0.38 | 0.54 (0.13) | 0.37 (0.05) | 0.38 (0.03) |
+| 横 head, taper | 0.67 | 0.61 (0.67) | 0.38 (0.91) | 0.44 (0.73) |
+| 横 tail, taper | 0.24 | 0.32 (0.58) | 0.17 (0.73) | 0.28 (0.57) |
+| 竖 head, widest | 1.03 | 0.07 (1.36) | 0.13 (1.31) | 0.05 (1.38) |
+| 竖 head, overhang left | 0.76 | 0.95 (0.72) | 0.71 (0.97) | 0.51 (1.13) |
+| 撇 tail, taper | 1.90 | 0.68 (1.89) | 0.45 (2.22) | 0.66 (1.85) |
+| 横折 corner, shoulder after | 0.03 | 0.01 (0.32) | 0.31 (0.15) | 0.07 (0.25) |
+| hook, bend ratio | 1.13 | 0.00 (1.47) | 0.03 (1.44) | 0.00 (1.44) |
+| hook, tip taper | 0.94 | 0.21 (1.62) | 0.07 (1.61) | 0.23 (1.62) |
+
+#### IoU against the shape score
+
+- Over the rounds the arm IoU rises from 0.846 to 0.951 while the shape score rises once, from 0.460 (P0) to 0.540
+  (P1), and stays at 0.50–0.52 after it, below the target's 0.528. The ink of the first round moved its ends towards
+  the target's; the later IoU gains (station widths and offsets along the bodies) do not touch the measured parts,
+  and where they move a part towards the outline they move it towards the outline's departures from BCSS.
+- Stroke level, the 160 stroke-rounds with a score (Spearman): stroke score against missing + excess pixels
+  ρ = −0.44 (p 4.5e-9); head part score against head disc IoU ρ = +0.03 (p 0.81), tail part score against tail disc
+  IoU ρ = +0.05 (p 0.58). The parts' shape is a measure apart from the end discs.
+- P0 → V3 per stroke (20 strokes with a score): 10 better in both (pixels −65 to −508, score +0.05 to +0.33, largest
+  永 3 横撇 0.34 → 0.67), 9 better in pixels with the score within ±0.05 (the hooks 心 2, 我 5, 永 2, 风 2 at
+  0.01–0.29), and one conflict: 风 3 (撇), −187 px while its score falls 0.81 → 0.42 as its tail follows the target's
+  blunter 撇 tail (widest 0.67 → 0.75, taper 1.79 → 1.63; target 0.76 / 1.52, BCSS 0.69 / 1.90).
+- Levers of the variant runs (each variant against its parent on the strokes it edits, as in `docs/ur3_brush.md` →
+  Agent rounds with process diagnostics and variants; 221 stroke comparisons with a score; better / worse at
+  ±0.05 score and ±5 px; strokes with an identical program in variant and parent differ by at most 0.066, 90th
+  percentile 0):
+
+| Round | Variant | Lever | Strokes | Δpx median | Δ stroke score median [min, max] | Score better / worse | Pixels better / worse | Agree / conflict | Δ glyph IoU mean | Δ glyph score mean |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 1 | a | stations and position fixes | 20 | −16 | 0.00 [−0.17, +0.14] | 2 / 2 | 13 / 3 | 1 / 2 | +0.0054 | −0.003 |
+| 1 | b | 出锋 (lift while moving) | 11 | +12 | 0.00 [−0.44, +0.14] | 2 / 4 | 0 / 10 | 4 / 2 | −0.0036 | −0.035 |
+| 1 | c | 逆锋 back-move 3 rows | 11 | +2 | 0.00 [−0.08, +0.01] | 0 / 1 | 3 / 5 | 0 / 1 | −0.0008 | −0.017 |
+| 1 | d | arc margin 0.3 mm | 20 | +2 | 0.00 [−0.10, +0.03] | 0 / 1 | 5 / 3 | 1 / 0 | +0.0004 | −0.008 |
+| 1 | e | depth lead 1.4 rows | 6 | +72 | −0.04 [−0.24, +0.05] | 0 / 2 | 0 / 6 | 2 / 0 | −0.0456 | −0.063 |
+| 2 | a | stations and position fixes | 17 | −13 | 0.00 [−0.08, +0.09] | 2 / 1 | 11 / 0 | 1 / 0 | +0.0058 | +0.007 |
+| 2 | b | end hold 4 → 2 rows | 20 | −3 | 0.00 [−0.12, +0.03] | 0 / 3 | 5 / 0 | 0 / 2 | +0.0013 | −0.009 |
+| 2 | c | head press hold → 0 rows | 9 | −1 | 0.00 [−0.01, +0.02] | 0 / 0 | 0 / 1 | 0 / 0 | 0.0000 | 0.000 |
+| 2 | d | speed 3 mm per row | 16 | +11 | +0.01 [−0.37, +0.18] | 2 / 3 | 0 / 12 | 3 / 1 | −0.0064 | −0.013 |
+| 2 | e | lean 8° on 撇 / 捺 bodies | 7 | +108 | −0.06 [−0.16, +0.14] | 2 / 4 | 1 / 5 | 3 / 2 | −0.0221 | −0.012 |
+| 2 | f | air twist (first form) | 16 | 0 | 0.00 [−0.03, +0.03] | 0 / 0 | 3 / 3 | 0 / 0 | −0.0018 | 0.000 |
+| 2 | g | arc margin 0.6 mm | 5 | −4 | 0.00 [0.00, +0.11] | 1 / 0 | 2 / 2 | 0 / 1 | +0.0011 | +0.018 |
+| 3 | a | stations, fixes, end hold 4 → 2 | 19 | −8 | 0.00 [−0.08, +0.11] | 2 / 1 | 12 / 1 | 2 / 0 | +0.0031 | +0.005 |
+| 3 | b | end hold 2 → 0 rows | 18 | +4 | 0.00 [−0.34, +0.09] | 3 / 6 | 1 / 8 | 6 / 1 | −0.0019 | −0.037 |
+| 3 | c | air twist, swing direction kept | 20 | 0 | 0.00 [−0.01, +0.05] | 1 / 0 | 1 / 3 | 0 / 1 | −0.0006 | +0.008 |
+| 3 | d | arc margin 1.0 / 0.6 / 0.3 mm | 6 | +4 | 0.00 [−0.02, +0.05] | 0 / 0 | 2 / 2 | 0 / 0 | −0.0004 | +0.003 |
+
+  The score moves (by 0.05 or more) on 45 of the 221 comparisons; of the 36 where the pixels move too, 23 agree and
+  13 conflict. Agreement: the depth lead, the removed end hold (2 → 0) and the speed-up worsen both; the station
+  corrections mostly leave the score unchanged. The conflicts lie where the Make Me a Hanzi outline departs from BCSS:
+  - 撇 tails (7: 永 3 in rounds 1a, 1b, 3b; 风 1 and 风 3 in 2b; 风 3 in 2d, 2e): the outline's 撇 tails are blunter
+    and shorter than the BCSS ones (风 3: widest 0.76, taper 1.52 against 0.69, 1.90), and the ink's lie on either
+    side of the BCSS medians. A change towards the outline gains pixels and loses score (a longer end hold, 2 rows
+    against 4: 风 1, 风 3 −0.12 and −0.07 with 5–7 px fewer); a change from a thinner, longer tail to the BCSS
+    medians gains score and loses pixels (出锋 on 永 3: widest 0.62 → 0.69, taper 2.08 → 1.81, +0.14 with 15 px
+    more);
+  - hook tips (2: 我 3 in 1a, 1b): a shorter tip taper (1.44 → 1.30 → 1.07, BCSS 0.94) raises the score with more
+    pixels off the outline, whose tip tapers over 1.62;
+  - 横 heads (4: 天 1 in 1c, 永 2 in 2e and 2g, 风 2 in 3c): the press below the head shrinks towards the BCSS 0.38
+    (永 2: 0.85 → 0.44 when its corner lean is removed, 0.85 → 0.50 with the arc margin; 风 2 0.84 → 0.67) with more
+    pixels; the longer 逆锋 back-move of 天 1 lengthens the head taper 0.68 → 1.11 (BCSS 0.67) with fewer.
+
 ## Commands
 
 From the repository root (a worktree needs `PYTHONPATH=<worktree>`), CPU only:
@@ -577,12 +848,29 @@ OMP_NUM_THREADS=1 PYTHONPATH=. .venv/bin/python scripts/report_stroke_shapes.py 
 OMP_NUM_THREADS=1 PYTHONPATH=. .venv/bin/python scripts/report_stroke_shapes.py overlays --chars 永口心我九司 \
     --fonts lxgw_wenkai --size 0.15 --dirs runs/brush/technique_eval/phase5/ideal/{none,ends}_15_lxgw_wenkai \
     --cache-dir data/generated/ur3/phase5_glyph_cache --out-dir runs/brush/model_eval/phase2/overlays
+# shape score: the BCSS samples (plain and leave-one-out) and the target outlines
+OMP_NUM_THREADS=1 PYTHONPATH=. .venv/bin/python scripts/report_stroke_shapes.py bcss --images <BCSS clone>/instances \
+    --corner-exclude <as above> --scores runs/brush/shape_score/bcss_scores.json
+OMP_NUM_THREADS=1 PYTHONPATH=. .venv/bin/python scripts/report_stroke_shapes.py glyphs \
+    --chars runs/brush/technique_eval/phase5/chars300_seed0.txt --cache-dir data/generated/ur3/phase5_glyph_cache \
+    --workers 16 --out-dir runs/brush/shape_score/fonts --scores runs/brush/shape_score/fonts/scores.json
+# shape score of stored arm episodes (one call per file)
+PYTHONPATH=. .venv/bin/python scripts/program_glyphs.py process --brush configs/brush_dragged.json \
+    --cache-dir data/generated/ur3/phase5_glyph_cache --out-dir runs/brush/shape_score/rounds \
+    --episodes data/generated/ur3/brush_program/var2_r3.canonical.h5
 ```
 
 The BCSS images (github.com/Rvosuke/BCSS, `instances/`) carry no licence for redistribution; they are read from a
 local clone, and the gallery crops stay outside the repository and `runs/`. `runs/brush/model_eval/phase2/` holds
 `bcss.json`, `glyphs.json` (counts, skip reasons and the tables of every category, including those not shown here),
 `records.csv.gz` (one row per measured or skipped part), the logs and the overlays.
+
+`runs/brush/shape_score/` holds the score's calibration: `bcss_scores.json` (per image and category, numbers and
+image file names only), `fonts/` (`scores.json`, and the `glyphs` outputs of that run), `rounds/process_<file>/`
+(`_process.*` and `_shape.*` per episode of `prog3_r{0,1,2,3}`, `var2_r{0,1,2,3}` and the variant runs
+`var2_r{1,2,3}v`), `round_scores.md` and the scratch tools in `scripts/` (`round_scores.py`: the round, stroke and
+lever tables; `lever_detail.py`; `inspect_parts.py`: inspection tiles of the measured parts of an episode;
+`missing_check.py`: the missing-part rules on an erased stroke; `compare_identity.py`: outputs against master).
 
 `glyphs` and `overlays` also read obs dirs of the dragged model (the recorded `dragged` object rebuilt as a
 `DraggedFootprintConfig`) and of the contact path (`motion.contact_path`); their mask labels are the technique followed
