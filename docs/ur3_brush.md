@@ -7,13 +7,14 @@ and the raster is shown through a paper texture that `cam_high` and the right wr
 limits and canvas fit are those of the pen: the brush tip is the same site at the same offset. The handle may lean
 per row (section Brush in the scene → Lean).
 
-Files: `configs/brush.json`, `configs/brush_dragged.json`, `ur3_draw/config/brush_config.py`,
-`ur3_draw/config/dragged_footprint_config.py`, `ur3_draw/brush/` (`footprint_protocol.py`, `footprint_model.py`,
-`dragged_footprint.py`, `footprint_factory.py`, `paper_raster.py`), `ur3_draw/scene/brush_spec.py`, `ur3_draw/scene/sheet_spec.py`, `ur3_draw/scene/scene_factory.py`,
-`ur3_draw/runtime/` (`ink_model.py`, `brush_ink.py`, `ink_pool.py`, `camera_renderer.py`, `drawing_env.py`,
-`episode_runner.py`, `canonical_output.py`), `scripts/generate_ur3.py` (`--tool`), `scripts/check_brush.py`,
-`scripts/probe_footprint.py`. Brush
-planning from glyphs: section Brush planning.
+Files: `configs/brush.json`, `configs/brush_dragged.json`, `configs/brush_dragged_lean.json`,
+`ur3_draw/config/brush_config.py`, `ur3_draw/config/dragged_footprint_config.py`,
+`ur3_draw/config/lean_footprint_config.py`, `ur3_draw/brush/` (`footprint_protocol.py`, `footprint_model.py`,
+`dragged_footprint.py`, `lean_section.py`, `footprint_factory.py`, `paper_raster.py`), `ur3_draw/scene/brush_spec.py`,
+`ur3_draw/scene/sheet_spec.py`, `ur3_draw/scene/scene_factory.py`, `ur3_draw/runtime/` (`ink_model.py`, `brush_ink.py`,
+`ink_pool.py`, `camera_renderer.py`, `drawing_env.py`, `episode_runner.py`, `canonical_output.py`),
+`scripts/generate_ur3.py` (`--tool`), `scripts/check_brush.py`, `scripts/probe_footprint.py`. Brush planning from
+glyphs: section Brush planning.
 
 ## Brush in the scene
 
@@ -97,7 +98,9 @@ leaned handle the twist of `ToolOrientation`) and the lean β towards φ that of
 ### Model selection
 
 `BrushConfig.dragged` selects the model: absent from the brush JSON (`configs/brush.json`), the kinematic model;
-present (`configs/brush_dragged.json`), the dragged-contact model with its parameters. Every consumer builds the model
+present (`configs/brush_dragged.json`), the dragged-contact model with its parameters; present with the nested
+`lean_footprint` object (`configs/brush_dragged_lean.json`), the dragged-contact model with the leaned footprint
+(section Dragged-contact model, Leaned footprint). Every consumer builds the model
 with `build_footprint_model` or receives it as a `FootprintModel`:
 
 | Consumer | Model |
@@ -109,14 +112,16 @@ with `build_footprint_model` or receives it as a `FootprintModel`:
 | `scripts/brush_episode_video.py` | `BrushInk` of the recorded brush; the panel outline is `BrushInk.footprint().polygon_xy` |
 | `scripts/probe_footprint.py` | the factory per configuration |
 
-`scripts/write_glyphs.py --brush configs/brush_dragged.json` writes episodes with the dragged model.
+`scripts/write_glyphs.py --brush configs/brush_dragged.json` writes episodes with the dragged model; `write_glyphs.py`,
+`program_glyphs.py` and `refine_glyphs.py` take `--brush configs/brush_dragged_lean.json` for the leaned footprint.
 `scripts/generate_ur3.py --tool brush` and `scripts/generate_glyph_batch.py` read `configs/brush.json`.
 
 Records: the `generation` attribute of a brush file and the `brush` object of `write_glyphs.py`'s `summary.json` hold
-`UR3CanonicalOutput.brush_record(brush)`: the `BrushConfig` fields, plus the `dragged` object only when it is set, so a
-kinematic brush is recorded as before the dragged model existed (files written at commits `287c0e4` to `b967e85`
-carry `"dragged": null`). `report_planning.py` (`EndInputs.brush`) and `brush_episode_video.py` rebuild the
-`dragged` object as a `DraggedFootprintConfig` and read a record without it, or with null, as kinematic.
+`UR3CanonicalOutput.brush_record(brush)` = `BrushConfig.record()`: the `BrushConfig` fields, plus the `dragged` object
+only when it is set and its `lean_footprint` object only when that is set, so a kinematic brush is recorded as before
+the dragged model existed (files written at commits `287c0e4` to `b967e85` carry `"dragged": null`) and a dragged brush
+without the leaned footprint as before it existed. `report_planning.py` (`EndInputs.brush`) and `brush_episode_video.py`
+rebuild the `dragged` object as a `DraggedFootprintConfig` and read a record without it, or with null, as kinematic.
 
 ### Kinematic model
 
@@ -190,6 +195,30 @@ forward and the tip leads the contact. At the evidence's posture (sideways lean 
 k_o tan β = 7.35–9.25 mm, 0.92–1.16 W, against the 十 竖's contact about 1 W beside the ferrule. With β = 0, A = F = h
 and the model runs the operations of the vertical handle, bit for bit (Measurements → Handle lean).
 
+Leaned footprint (`DraggedFootprintConfig.lean_footprint`, `LeanFootprintConfig`, `configs/brush_dragged_lean.json`):
+without it a lean moves only the anchor and the trail, and the footprint keeps its upright outline. With it and
+β > 0, step 5 also depends on the lean (`ur3_draw/brush/lean_section.py`). The tilt in the deflection plane is
+β_u = β (−u · t): β when the handle's top leans away from the tip, −β when it leans over the tip, 0 across it.
+- Tip: R ← R (1 + tip_gain β_u), the tip length against tilt of WM21.
+- Belly radius: ρ ← ρ (1 + width_gain β_u), the belly half-width against tilt of WM21.
+- Belly outline: the oblique section of the contact cone, scaled by ρ. The cone has its apex at the tip site (d below
+  the paper), its axis along the handle and the half-angle atan(k_width), so its vertical section at the paper is the
+  dragged belly disc; it leans by β′ = section · β towards t. The paper cuts it in an ellipse symmetric about the lean
+  plane, with the semi-axes ρ · along(β′) along t and ρ · across(β′) across t, centred at c + ρ · offset(β′) · t
+  (`SectionShape`; c, the contact, is the cone's axis point).
+- Outline: the convex hull of the ellipse and the tip c + R u (the tip, the two tangent points and the far arc in 32
+  segments), or the ellipse alone when the tip lies inside it (`SectionOutline`). `BrushFootprint.radius` is the
+  scaled ρ, and `centre_xy` stays the contact.
+
+For k_width 0.5, along / across / offset are 1.010 / 1.005 / 0.044 at 5°, 1.039 / 1.019 / 0.092 at 10°,
+1.091 / 1.045 / 0.146 at 15° and 1.171 / 1.082 / 0.213 at 20°. The belly therefore reaches 1.13 / 1.38 ρ on the lean
+side (under the ferrule, where the cone's lowest generator lies flattest) and 0.95 / 0.96 ρ on the other side at
+10 / 20°. A sideways lean thus widens the band on its own side with the round belly and on the far side with the tip
+corner (Measurements → Leaned footprint). The contact, the deflection, the press level and the anchor evolve as without
+the option. `set_lean` rejects a lean at which tip_gain β or width_gain β reaches 1, or section β + atan(k_width)
+reaches 90°: 52.5° and 63.4° with the values of `configs/brush_dragged_lean.json`. At β = 0, or without
+`lean_footprint`, step 5 is unchanged, bit for bit. `swept_width` ignores the lean, as before.
+
 `swept_width(d, h, u)` = ρ₀ + max(ρ₀, k_tip · d · |u · n|) with ρ₀ = k_width · d (p = 0, no compression). In
 `BrushInk` a touch-down or a lift happens at a row boundary (the sub-steps of a row that starts or ends lifted are
 lifted except the last), so a touch-down while moving is a touch-down at the row's end point followed by the pursuit.
@@ -221,6 +250,25 @@ configuration `rev` (the Phase 4 parameters plus the four new mechanisms at thei
 | `twist_gain` | 1 | rotating a running brush by 30° about its axis rotated the footprint by 30° (LO06, one trial); GUO25 sets the tip angle through the handle's self-rotation (assumption); CS25, WM21 (practice) | LO06's gain; probe: at rest the deflection turns by exactly the yaw step. The planners plan no twist yet (`BrushPlan.yaw` 0) |
 | `init_angle_deg` | 150 | a vertical press leaves a teardrop pointing as the brush's state sets it (WM21 Fig. 2); the tip points left-front at 起笔 (WM21); deflection persists after a stroke (KAR24) | the kinematic tip-set direction: view left, 30° above horizontal |
 
+### Parameters of the leaned footprint
+
+`configs/brush_dragged_lean.json` is `configs/brush_dragged.json` plus `dragged.lean_footprint`. WM21 (full text, read
+on 2026-11-24) fits static presses (tilt the brush, descend to the depth h, lift) at h 8–20 mm and tilts α 0–10° with a
+footprint of two cubic Bézier curves defined by the tip length Lt (笔锋长度), the root length Lh (笔根长度) and the belly
+length Lr (笔肚长度); with the control points at 4 Lr / 3 (Eq. 2), Lr is the curves' largest offset from their axis, the
+half-width. Its Eq. 3 is a linear regression, α in degrees:
+Lt = 0.2055 h + 0.0405 α + 0.4814, Lh = 0.0011 h² + 0.0048 α + 0.2407, Lr = 0.0575 h + 0.0097 α + 0.4134.
+The units of the lengths and the brush are not stated, and the tilt's direction against the tip is not varied. CCD23's
+abstract describes its stroke model as an oblique section of a cone and two tangent curves, dilated by a fixed
+coefficient. Its full text was not available for this record, so its tilted-footprint dimensions (tilts 0 / 5 / 10°)
+are not used: no CCD23 number enters the parameters.
+
+| Parameter | Value | Evidence | Choice |
+|---|---|---|---|
+| `tip_gain` | 1.092 per rad (1.91 % per degree) | WM21 Lt: 0.0405 per degree against Lt(h 8 mm) = 2.125: +9.5 % at 5°, +19.1 % at 10°; the relative rate is 1.21 % per degree at h 14 mm and 0.88 % at 20 mm | WM21's relative rate at h 8 mm, where WM21's (Lt + Lh) / (2 Lr) = 1.40 equals the dragged teardrop's length / width (1.40 at k_tip 0.9). Assumptions: the rate does not depend on the depth; the lean acts through its component in the deflection plane, linearly and with the opposite sign when the top leans over the tip; the line continues beyond 10° |
+| `width_gain` | 0.515 per rad | WM21 Lr: +1.11 % per degree at h 8 mm (+5.6 % at 5°, +11.1 % at 10°) | together with the section's own widening across t (×1.019 at 10°), the footprint of a press with the tip away from the lean widens by WM21's 11.1 % at 10° (5.0 % at 5°); same assumptions as `tip_gain`. 0 keeps only the section's widening (`runs/brush/lean_footprint/configs/lean_no_width.json`) |
+| `section` | 1 | CCD23: a cone cut obliquely, asymmetric along the tilt plane (form only, from its abstract) | the cone leans with the handle. The half-angle atan(k_width) and the apex at the tip site, which make the vertical section the dragged belly disc, are assumptions of this model, not CCD23 values. 0 keeps the belly a disc |
+
 ### Canonical-motion probe
 
 `scripts/probe_footprint.py --brush configs/brush.json runs/brush/model_eval/phase5/configs/{dragged_phase4,
@@ -238,6 +286,12 @@ Configurations: kinematic (`configs/brush.json`); "Phase 4" (`dragged_phase4.jso
 Phase 4 parameters plus one mechanism at its evidence value (`m_tip_growth`: tip_growth 1; `m_compression`:
 tip_compression 1; `m_release`: 1.75 mm + 1.58 d; `m_swing`: swing_growth 0); all four (`revised`); calibrated
 (`configs/brush_dragged.json`).
+
+`--lean` runs the lean families instead, on every configuration with a `dragged` section: static footprints at
+leans 0–20° and five azimuths against the kept deflection, primed 横 / 竖 / 撇 strokes and 点 with leans along, against
+and across the motion (`lean.csv`, `lean.md`, `lean_{static,stroke,dot}_<config>.png`; the probe's docstring defines
+every quantity; results in Measurements → Leaned footprint). Without `--lean` the probe's outputs are those of the
+code before the lean families (byte-equal, Measurements → Leaned footprint).
 
 Measured on 2026-11-20:
 
@@ -441,14 +495,22 @@ BrushConfig(tip_offset, handle_diameter, tuft_length, tuft_diameter, k_radius, k
             tip_set_angle_deg, max_depth, ink_rgb, paper_px_per_m, dragged: DraggedFootprintConfig | None = None)
     @staticmethod
     def load(path: Path) -> "BrushConfig": ...
-    def save(self, path: Path) -> None: ...
+    def record(self) -> dict[str, object]: ...  # without dragged when None; dragged as DraggedFootprintConfig.record
+    def save(self, path: Path) -> None: ...  # writes record()
 
 # ur3_draw/config/dragged_footprint_config.py
 DraggedFootprintConfig(k_width, lag_touch, k_lag, k_tip, press_ratio, press_time, release_length, init_angle_deg,
-                       tip_growth=0.0, tip_compression=0.0, k_release=0.0, swing_growth=1.0, twist_gain=1.0)
+                       tip_growth=0.0, tip_compression=0.0, k_release=0.0, swing_growth=1.0, twist_gain=1.0,
+                       lean_footprint: LeanFootprintConfig | None = None)
     def release_at(self, depth: float) -> float: ...  # release_length + k_release * depth
+    def record(self) -> dict[str, object]: ...  # the fields, without lean_footprint when None
+    @staticmethod  # the 8 REQUIRED_KEYS and any OPTIONAL_KEYS
+    def from_record(record: dict[str, object]) -> "DraggedFootprintConfig": ...
+
+# ur3_draw/config/lean_footprint_config.py
+LeanFootprintConfig(tip_gain, width_gain, section)  # per rad, per rad, [0, 1]
     @staticmethod
-    def from_record(record: dict[str, float]) -> "DraggedFootprintConfig": ...  # the 8 REQUIRED_KEYS, any OPTIONAL_KEYS
+    def from_record(record: dict[str, object]) -> "LeanFootprintConfig": ...  # exactly the 3 REQUIRED_KEYS
 
 # ur3_draw/brush/footprint_protocol.py
 BrushFootprint(centre_xy, radius, tip_xy, bristle_dir, polygon_xy, handle_xy)
@@ -467,6 +529,15 @@ class BrushFootprintModel(FootprintModel):
 class DraggedFootprintModel(FootprintModel):
     def __init__(self, config: DraggedFootprintConfig, max_depth: float, substep_dt: float,
                  ferrule_length: float) -> None: ...
+
+# ur3_draw/brush/lean_section.py
+SectionShape(along, across, offset)  # per upright belly radius
+    @staticmethod
+    def of(lean: float, k: float) -> "SectionShape": ...  # cone of half-angle atan(k) leaned by lean (rad)
+class SectionOutline:
+    @staticmethod
+    def polygon(contact: np.ndarray, radius: float, lean_dir: np.ndarray, shape: SectionShape, tip: np.ndarray,
+                vertices: int) -> np.ndarray: ...  # (K, 2) hull of the section and the tip, counter-clockwise
 
 # ur3_draw/brush/footprint_factory.py
 def build_footprint_model(config: BrushConfig, substep_dt: float) -> FootprintModel: ...
@@ -504,7 +575,8 @@ class BrushInk:  # InkModel
 `UR3CanonicalOutput` are listed in `docs/ur3_generator.md`.
 
 State ownership: `BrushFootprintModel` owns the bristle direction and the last tip xy. `DraggedFootprintModel` owns
-the contact, the deflection, the press level, the last pressed anchor, the handle yaw and the lean. `build_footprint_model`
+the contact, the deflection, the press level, the last pressed anchor, the handle yaw, the lean and the leaned
+footprint's section shape of that lean. `build_footprint_model`
 alone maps a `BrushConfig` to a model. `PaperRaster` owns the mask.
 `BrushInk` owns its footprint model, the paper texture's `model.tex_data`, the tuft's `geom_size` and `geom_pos`, the
 previous update's lean and the step records (depth, bristle direction, belly radius, yaw).
@@ -746,6 +818,142 @@ pressed tip by −t d tan β (the axis meeting the paper on the plan) recovers 0
 deflection taken from the ferrule. The leaned arm runs have no IK failures or contacts (min elbow bend 49.5° at 20°),
 `arrays/lean` stays within 19.965–20.025° and its azimuth within 44.91–45.11°, the twist within 0.023° of
 `yaw_planned`, and `brush_episode_video.py` rebuilds the 20° 永 from the stored tips, yaw and lean with 0 differing px.
+
+### Leaned footprint
+
+Measured on 2026-11-24 with `configs/brush_dragged.json` (option off) and `configs/brush_dragged_lean.json` (option
+on). Variants in `runs/brush/lean_footprint/configs/` isolate the mechanisms: `lean_no_width` (width_gain 0),
+`lean_tip_only` (tip_gain only) and `lean_section_only` (section only). Raw output in `runs/brush/lean_footprint/`:
+`probe/` (`probe_footprint.py --lean`, about 3 s per configuration on the CPU), `identity/`, `replay/` and `arm/`.
+Scripts are in its `scripts/`.
+
+Option off, and lean 0 with the option on, against master (`8c7d178`, a `git archive` copy):
+
+| Run | Compared | Result |
+|---|---|---|
+| Model alone: 6,000 updates of a random path with lifts and twists (`dump_footprints.py`); per footprint the outline, contact, tip, deflection, anchor and radius | option off without `set_lean`, at lean 0 with random azimuths, and at leans 0–25°; option on without `set_lean` and at lean 0, against master's `brush_dragged.json` | byte-equal, 5,700 footprints each |
+| `probe_footprint.py --sweep`, `brush.json` and `brush_dragged.json`; and `brush_dragged_lean.json` in place of `brush_dragged.json` | `measurements.csv`, `sweep.csv`, 42 PNGs; `summary.md` | byte-equal; equal except the sweep's timing line |
+| `probe_lean.py --mode ink` (`BrushInk` at constant leans 0–30°, 52 cases), option off | `cases.csv`, `masks.npz`, PNGs | byte-equal |
+| `write_glyphs.py --replay-only`: 永我心天风大 × LXGW WenKai, `makemeahanzi` × 7 / 15 cm, dragged, direction, `ends`, contact path (24 episodes), option off and on; LXGW WenKai 7 cm, kinematic, naive, `none` (6) | `samples.npz`, `ends.npz`, `failures.json`; `episodes.jsonl`; `summary.json` | byte-equal; equal except the timing fields; equal except timing, `args` and, option on, the record's `lean_footprint` |
+| Arm, `write_glyphs.py --lean-deg 10 --lean-azimuth-deg 45`, 永 (LXGW WenKai, 7 cm, dragged, direction, `ends`, contact path, 527 rows), option off | canonical file; `samples.npz`, `rows.npz`, `ends.npz` | 24 datasets (camera images included) and every attribute equal; byte-equal |
+| Arm, the same 永 without a lean, option on against master's option off | canonical file; npz files | 20 datasets equal, the file's `generation` attribute differs (the record's `lean_footprint`); byte-equal |
+| `BrushConfig.load` then `save` of the three brush JSONs | file bytes; records of `brush.json` and `brush_dragged.json` against master's | byte-equal |
+
+Static footprints (`lean_static`, d 8 mm, the touch-down footprint; ψ is the azimuth of the handle's top from −u0, the
+kept deflection reversed; ψ 0 is WM21's static press with the tip away from the lean). Without the option the
+footprint keeps length / width 1.40, tip reach 7.25 mm, width 8.05 mm, root 4.03 mm, widest chord at 0.63 of the
+length from the tip and tip half-angle 33.7° at every lean and azimuth; only its direction turns. Option on, ψ 0, with
+ratios against lean 0:
+
+| β (°) | Length / width | Tip reach | Width | Root (outline behind the contact) | Widest chord from the tip | Tip half-angle (°) | Length / width, `lean_no_width` / `lean_tip_only` / `lean_section_only` |
+|---|---|---|---|---|---|---|---|
+| 0 | 1.40 | 1 | 1 | 1 | 0.63 | 33.7 | 1.40 / 1.40 / 1.40 |
+| 5 | 1.46 | 1.095 | 1.051 | 1.10 | 0.65 | 31.4 | 1.51 / 1.49 / 1.42 |
+| 10 | 1.52 | 1.191 | 1.112 | 1.23 | 0.66 | 29.9 | 1.61 / 1.57 / 1.44 |
+| 15 | 1.57 | 1.286 | 1.187 | 1.40 | 0.67 | 28.9 | 1.70 / 1.66 / 1.46 |
+| 20 | 1.61 | 1.381 | 1.278 | 1.63 | 0.66 | 28.4 | 1.79 / 1.75 / 1.47 |
+| WM21 at h 8 mm, 5 / 10° | 1.44 / 1.49 ((Lt + Lh) / (2 Lr)) | Lt 1.095 / 1.191 | Lr 1.056 / 1.111 | Lh 1.077 / 1.154 | — | — | |
+| CCD-BSM pressed footprints (tilt not given) | 1.4–1.7, median 1.56 | | | | 0.69–0.79 | 15–33 | |
+
+- The tip and the width follow WM21 at 5 and 10°, by construction of the two gains at h 8 mm; at h 14 mm WM21's
+  relative rates are about two thirds of these (Lt 1.060 / 1.121, Lr 1.040 / 1.080).
+- The root (WM21's Lh) is not fitted. It grows faster than WM21's, ×1.23 against ×1.15 at 10°, because the section
+  reaches 1.13 ρ on the lean side (×1.13) and the width gain scales it (×1.09).
+- Length / width stays inside CCD-BSM's range up to 20° (1.46–1.61), and the tip half-angle stays inside 15–33°. The
+  widest chord moves from 0.63 to 0.65–0.67 of the length, still below CCD-BSM's 0.69–0.79.
+- The same ratios hold at d 4 mm and after a 0.3 s hold, since the tip and the belly grow together with the press
+  (tip_growth 1).
+
+Other azimuths (d 8 mm, option on; the off model turns the tip the same way and keeps length / width 1.40):
+
+| β (°) | ψ 90: tip from −t (°) | Length / width | Width | Belly centroid towards the lean (mm) | Outline beyond the contact, lean side / far side (ρ₀) | ψ 180: tip from −t (°) | Length / width | Tip reach |
+|---|---|---|---|---|---|---|---|---|
+| 5 | 73 | 1.41 | 1.022 | 0.16 | 1.07 / 0.98 | 180 | 1.33 | 0.905 |
+| 10 | 59 | 1.43 | 1.082 | 0.30 | 1.18 / 1.02 | 180 | 1.25 | 0.809 |
+| 15 | 48 | 1.46 | 1.167 | 0.43 | 1.35 / 1.43 | 180 | 1.16 | 0.714 |
+| 20 | 41 | 1.49 | 1.274 | 0.57 | 1.57 / 1.76 | 0 | 1.61 | 1.381 |
+
+- A sideways lean makes the footprint asymmetric across its axis (half-widths differing by 4–12 % of the width), with
+  the belly bulging towards the lean.
+- A lean over the tip shortens it, by the sign-symmetric extrapolation of WM21. At 20° and 8 mm the anchor's offset
+  k_o tan β (7.35 mm) exceeds the lag (6.3 mm), so the touch-down turns the deflection away from the lean (ISSUE-061's
+  regime) and the footprint is that of ψ 0. At d 4 mm this happens from 10° on.
+
+Probe strokes (`lean_stroke`, primed, d 8 mm, steady 35–50 mm of travel). W / d by lean; 横, 竖 and 撇 agree within
+0.01 (撇 0.996 vertical). Across is towards the writer's lower right.
+
+| Lean | Off | On | `lean_no_width` | `lean_section_only` | `lean_tip_only` | δ (°) |
+|---|---|---|---|---|---|---|
+| vertical | 1.00 | 1.00 | 1.00 | 1.00 | 1.00 | 0 |
+| along 10 / 20° | 1.00 / 1.00 | 1.11 / 1.27 | 1.01 / 1.07 | 1.01 / 1.07 | 1.00 / 1.00 | 0 / 0 |
+| against 10 / 20° | 1.00 / 1.00 | 0.93 / 1.27 | 1.01 / 1.07 | 1.01 / 1.07 | 1.00 / 1.00 | 0 / 180 |
+| across 10 / 20° | 1.00 / 1.18 | 1.10 / 1.66 | 1.07 / 1.57 | 1.04 / 1.37 | 1.01 / 1.38 | 31 / 49 |
+| across 10 / 20°, d 4 mm (竖) | 1.18 / 1.30 | 1.36 / 1.89 | 1.32 / 1.76 | 1.24 / 1.49 | 1.26 / 1.57 | 49 / 66 |
+
+Edges of the across leans, 竖 at d 8 mm (横 and 撇 within 0.03 W, the sides mirrored); lean side / far side. The
+outline radius and the contact-time rise come from the steady footprint: the rise is the distance inwards from the
+edge until the footprint's chord along the motion, the contact time of a steady drag at that offset, reaches half its
+largest value. The corners come from the ink: the travel from the stroke's end until the edge stays within 0.05 W of
+its steady offset, and the largest excess beyond the steady edge within 3 W of the end.
+
+| Quantity | Off 10° | On 10° | Off 20° | On 20° |
+|---|---|---|---|---|
+| band edge from the anchor line (mm) | 3.96 / 3.99 | 4.71 / 4.04 | 3.96 / 5.44 | 6.26 / 6.99 |
+| part of the footprint at the edge | belly / belly | belly / tip | belly / tip | belly / tip |
+| outline radius there (mm) | 4.00 / 4.00 | 4.19 / 0 | 4.00 / 0 | 4.55 / 0 |
+| contact-time rise (mm) | 0.67 / 0.15 | 0.72 / 0.09 | 0.55 / 1.18 | 0.74 / 2.06 |
+| head corner (W) | 2.54 / 2.54 | 2.28 / 2.20 | 2.01 / 1.66 | 1.33 / 0.01 |
+| head excess beyond the steady edge (W) | −0.03 / 1.22 | −0.02 / 1.27 | −0.01 / 0.93 | 0.00 / 0.77 |
+| tail corner (W) | 0.38 / 0.40 | 0.35 / 0.38 | 0.34 / 0.86 | 0.21 / 0.69 |
+
+- Across the motion, the leaned footprint puts the round belly edge on the lean side and the tip corner on the far
+  side from 10° on; the off model reaches the tip corner only at 20°. The band widens on both sides, by 0.75 / 2.30 mm
+  on the lean side and 0.05 / 1.55 mm on the far side at 10 / 20°.
+- The far side's contact time rises over 2.06 mm at 20° (0.26 W), the lean side's over 0.74 mm. The binary ink shows
+  both edges as straight lines; which edge a wet ink would render crisp is not modelled.
+- At the head the tip side reaches its steady edge at once, while the belly side rounds in over 1.33 W at 20°. Both
+  models show the entry spur on the tip side (0.77–1.27 W beyond the edge): the touch-down turns the tip to −t.
+- Along the motion the side edges are the section's flanks, with radius 4.62 / 5.98 mm at 10 / 20° (off 4.00) and
+  contact-time rise 1.33 / 1.52 mm (off 1.09). Against the motion at 10° the band narrows to 0.93 W, and the head blob
+  grows to 1.68 W (off 1.46 W).
+
+Dots (`lean_dot`, 点 towards the writer's lower right, d 8 mm, 0.2 s hold; vertical 13.7 × 9.8 mm, length / width
+1.40, 87 mm²):
+
+| Lean | Off: length × width (mm), length / width, area (mm²) | On |
+|---|---|---|
+| along 10 / 20° | 13.7 × 9.8, 1.40, 87 / the same | 16.5 × 10.9, 1.52, 114 / 20.1 × 12.5, 1.61, 160 |
+| against 10 / 20° | 10.7 × 10.7, 1.00, 90 / the same | 12.1 × 11.9, 1.02, 113 / 14.8 × 13.7, 1.08, 158 |
+| across 10 / 20° | 14.2 × 10.4, 1.38, 96 / 13.9 × 9.9, 1.40, 90 | 16.7 × 11.4, 1.47, 122 / 20.0 × 12.6, 1.59, 161 |
+
+Glyph replay at a constant lean (`replay_lean_cfg.py`). The six characters (LXGW WenKai, 7 cm, direction, `ends`,
+contact path) are fed to the ink alone at φ 45°, towards the writer's lower right, with every pressed tip moved by
+−t d tan β so that the anchor lies on the plan. Mean IoU, vertical 0.913:
+
+| β (°) | Off | On | `lean_no_width` | Off, tips at the plan | On, tips at the plan |
+|---|---|---|---|---|---|
+| 5 | 0.911 | 0.914 | 0.909 | 0.871 | 0.861 |
+| 10 | 0.902 | 0.868 | 0.887 | 0.821 | 0.791 |
+| 15 | 0.893 | 0.796 | 0.842 | 0.761 | 0.719 |
+| 20 | 0.887 | 0.716 | 0.781 | 0.698 | 0.652 |
+
+The planners choose depths for the upright footprint, so under a constant lean the leaned footprint thickens every
+stroke: with the anchor compensated it loses 0.034 IoU against the off model at 10° and 0.17 at 20°. A program that
+leans has to press less where the lean widens the footprint.
+
+Arm, option on: `write_glyphs.py --lean-deg 10 --lean-azimuth-deg 45` on 永 (7 cm, 527 rows; `arm/on_lean10`). The
+run had no IK non-convergence and no contacts, a pen-down tip error of 1.50 mm, and an executed lean of
+9.992–10.007° on the pressed rows. Against option off at the same lean, the joints, tips and lean arrays are equal;
+only the ink and the images that show it differ (`paper_mask`, `footprint_radius`, camera images, the glyph measures):
+
+| 永, 7 cm | IoU | Precision | Recall | Inked px | Width error, mean (mm) |
+|---|---|---|---|---|---|
+| vertical (option off and on alike) | 0.855 | 0.984 | 0.868 | 13,098 | −0.77 |
+| lean 10°, option off | 0.822 | 0.938 | 0.870 | 13,764 | −0.45 |
+| lean 10°, option on | 0.805 | 0.870 | 0.915 | 15,608 | +0.55 |
+
+`brush_episode_video.py` rebuilds the option-on episode's ink from the file's brush record, tips, yaw and lean with 0
+differing px.
 
 ## Brush planning
 
@@ -4925,4 +5133,27 @@ $R/.venv/bin/python scripts/interaction_noise.py 2; $R/.venv/bin/python scripts/
 $R/.venv/bin/python scripts/figure_rounds.py
 $R/.venv/bin/python scripts/compare_episodes.py $R/data/generated/ur3/brush_program/var2_r0.canonical.h5 \
     $R/data/generated/ur3/brush_program/var2_r1v.canonical.h5 "round 1 variant o"
+```
+
+Leaned footprint (`F=runs/brush/lean_footprint`; `MASTER` a `git archive 8c7d178` copy and `CODE` a frozen copy of
+the code, both with `data` and `third_party` linked; `arm_check.sh` runs inside the GPU lock):
+
+```bash
+.venv/bin/python scripts/probe_footprint.py --brush configs/brush.json configs/brush_dragged.json \
+    configs/brush_dragged_lean.json $F/configs/lean_no_width.json $F/configs/lean_tip_only.json \
+    $F/configs/lean_section_only.json --out $F/probe --lean
+bash $F/scripts/identity_cpu.sh $PWD $MASTER
+.venv/bin/python $F/scripts/replay_lean_cfg.py configs/brush_dragged.json $F/replay/off.md       # PYTHONPATH=$PWD
+.venv/bin/python $F/scripts/replay_lean_cfg.py configs/brush_dragged_lean.json $F/replay/on.md
+.venv/bin/python $F/scripts/replay_lean_cfg.py $PWD/$F/configs/lean_no_width.json $F/replay/no_width.md
+bash $F/scripts/arm_check.sh $MASTER master_off configs/brush_dragged.json 10
+bash $F/scripts/arm_check.sh $CODE off configs/brush_dragged.json 10
+bash $F/scripts/arm_check.sh $CODE on configs/brush_dragged_lean.json 10
+bash $F/scripts/arm_check.sh $CODE on configs/brush_dragged_lean.json 0
+bash $F/scripts/arm_check.sh $MASTER master_off configs/brush_dragged.json 0
+G=data/generated/ur3/lean_footprint
+T=runs/brush/tilt/scripts
+.venv/bin/python $T/compare_canonical.py $G/master_off_lean10.canonical.h5 $G/off_lean10.canonical.h5
+.venv/bin/python $T/compare_canonical.py $G/master_off_lean0.canonical.h5 $G/on_lean0.canonical.h5
+.venv/bin/python scripts/brush_episode_video.py $G/on_lean10.canonical.h5 ep_0 "永 lean 10" $F/arm/on_lean10.mp4
 ```
