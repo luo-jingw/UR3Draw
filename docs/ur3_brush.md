@@ -1308,11 +1308,16 @@ A stroke program is a glyph's plan written as keypoints that an agent edits dire
 positions with the press depth, the handle's twist and tilt, dwells and the speed. `ProgramCompiler` turns it into rows
 that run where a `BrushPlan` runs (`PlanInkReplay`, `EpisodeRunner.run`), with a lean and an azimuth per row for a
 tilted handle. The builder's plan exports to a program that compiles back to its rows bit for bit, and to a simplified
-program of few keypoints per stroke; technique macros write 逆锋入笔 / 藏锋, 顿笔, 回锋 and 折笔 as keypoints.
+program of few keypoints per stroke; technique macros write 逆锋入笔 / 藏锋, 顿笔, 回锋 and 折笔 as keypoints. A run's
+process, what the arm and the bristles did at each keypoint, is measured from the ink model rebuilt row by row; several
+variants of a glyph's program run side by side with per-stroke measures, and a program composes from a chosen variant
+per stroke.
 
 Files: `ur3_draw/brush_planning/` `stroke_program.py` (schema, JSON), `program_frame.py` (glyph frame against the
 painter frame), `program_rows.py` (rows and poses), `program_contact.py` (contact strokes), `program_compiler.py`,
-`program_export.py`, `technique_macros.py`; `draw_metrics/program_overlay.py`; `scripts/program_glyphs.py`.
+`program_export.py`, `technique_macros.py`, `program_compose.py`; `draw_metrics/` `program_overlay.py`,
+`ink_trace.py` (the ink model's state per row), `program_episode.py` (a stored program episode), `program_process.py`
+(process measures), `process_table.py`, `hook_feet.py`, `variant_table.py`; `scripts/program_glyphs.py`.
 
 Frame and units. Positions are millimetres in the glyph frame: origin at the em box's top-left corner, x to the right
 and y down in the top-down view (the view of `arrays/paper_mask`, `cam_high` and the overlays), x_mm = em x · size,
@@ -1436,6 +1441,57 @@ numbers per stroke (every tenth above 40 keypoints), several at one position joi
 box ("2:s3" when program stroke 2 writes glyph stroke 3); an arrowhead on each segment longer than 1.5 mm in the
 direction of travel; a square and "xN" for N dwell rows; "t±deg" for a twist and an arrow towards the lean's azimuth.
 
+Process diagnostics. `InkTracer(ink, frame, canvas, brush).trace(tips, yaw, lean, azimuth, rows)` resets the brush
+scene's `BrushInk` and updates it once per row, as `scripts/brush_episode_video.py` rebuilds an episode's ink: for an
+arm episode (`ProgramEpisode`) row t with `obs/pen_tip_world[t + 1]`, the tip after step t, and `arrays/yaw[t]`,
+`arrays/lean[t]`, `arrays/lean_azimuth[t]` (vertical without lean arrays), rows 0 … T − 2 (the tip after the last step
+is not stored); for the ideal replay the replay's tips and the planned pose. After each update it reads the footprint of
+the update's last sub-step (`BrushInk.footprint`): the contact c (belly centre), the handle axis at the paper plane, the
+deflection u, the belly radius ρ, the bristle reach R (belly centre to bristle tip) and the press level
+p = (ρ / (k_width d) − 1) / (press_ratio − 1), d = min(depth, `max_depth`) (NaN for the kinematic model). The rebuilt
+paper mask and press depths are compared with the run's and the result heads the process table. `ProcessMeter`
+measures, at the row each keypoint compiles to (`CompiledStroke.keypoint_rows`), in glyph-frame mm, "left" being the
+left of the writing direction in the top-down view (the sign of the diagnostics' offsets):
+
+| Column | Meaning |
+|---|---|
+| kp, row, Δrows, dwell | keypoint number (1-based, as in the overlay), its row, the rows since the previous keypoint, its dwell |
+| depth plan / exec / leave | planned and executed press depth at the row; the executed depth after the keypoint's dwell rows, where the next segment starts |
+| tip lag / cross | executed minus planned tip along the planned motion m (lag > 0: behind) and across it (> 0: left); m is the chord from the latest earlier row of the stroke whose planned tip lies more than 1 µm away |
+| contact lag / cross | executed contact minus the keypoint along and across the contact direction m_c (contact stroke: from the latest earlier keypoint at another position; handle stroke: m) |
+| miss @ late | closest approach of the executed contact path (the polyline through the rows' contacts within ±10 rows) to the keypoint, and the fractional row, relative to the keypoint's, at which the path first comes within 0.05 mm of it; none for a keypoint planned at depth 0 |
+| u° | deflection from trailing (−m_c), positive when the bristle tip points left; 0 trailing, ±180 leading |
+| p / leave, ρ / R | press level at the row and after the dwell rows; belly radius and bristle reach |
+| twist, lean, azimuth plan / exec | for a stroke with a planned twist or lean (an azimuth where its lean is at least 0.1°) |
+
+Per stroke the table's heading gives its rows, its pressed rows, the mean tip error over its traced pressed rows and
+the largest tip lag, |cross|, contact miss and |depth error| over its keypoints. `ProgramOverlay.image(…, process)`
+adds the process layer: the executed contact path (magenta), at each keypoint the executed contact at its row (a ring
+joined to the keypoint), the bristle tick from that contact along u to the bristle tip (brown) and the tip error as an
+arrow from the keypoint (black); the keypoint discs are filled by the tip lag (white 0, red 4 mm behind, blue 2 mm
+ahead), their radius still the depth.
+
+Variants. A variant is one program of a glyph, labelled by its file stem `<font>_<char>_<label>`. The variants of one
+invocation run one after another; on the arm each is one episode on one rig, and an episode's ink, tips and depths do
+not depend on the episodes before it, only its camera images may, by 1 of 255 in a few pixels (sections Measurements →
+Stroke programs and Process diagnostics and variant trials). `VariantTable` gives per glyph the glyph measures of every
+variant and per glyph stroke and variant the head, tail and foot discs, missing and excess pixels, mean |width error|
+and the process summary (pressed rows, largest tip lag, |cross|, contact miss and |depth error| over the keypoints of
+the program strokes writing it). The foot disc (`HookFeet`) is defined for a stroke whose median's last bend from 45°
+over 2 mm lies in the last quarter of its arc: the disc of 0.04 em around the outline vertex furthest along the limb's
+direction into that bend, within 0.1 em of it (the foot of section Measurements → Agent rounds with stroke programs); on
+永我心天风大 these are the five hook strokes with the same feet.
+
+Composition. `ProgramComposer.compose(variants, choice, note)` takes variants of one font, character, em box and
+`ProgramMotion`, each with auto air and its program strokes in non-decreasing glyph-stroke order, and a variant per
+glyph stroke (every glyph stroke the variants write); the composed program (author "agent") writes the glyph strokes in
+their order, each with the program strokes of its chosen variant. Air between strokes: for every auto stroke the
+compiler adds the travel at lift height from the previous stroke's lift-off, the approach, the touch-down hold and the
+lift-off, so strokes of different variants join without rows of their own; an explicit-air stroke holds air rows
+written for its own predecessor and is refused. A contact stroke's touch-down and swing follow the deflection kept from
+the composed program's previous stroke, so they can differ from those in its variant; its rows from its first keypoint
+to its lift-off are its variant's (`compose` checks them).
+
 `scripts/program_glyphs.py` (`--brush`, `--cache-dir`; outputs under `--out-dir`, each invocation's arguments in
 `invocations.jsonl`):
 - `export --chars --fonts` with the planner options of `refine_glyphs.py` (`--size`, `--planner`, `--reverse-length`,
@@ -1457,7 +1513,24 @@ direction of travel; a square and "xN" for N dwell rows; "t±deg" for a twist an
   The runner gets every row's twist, lean and azimuth (`EpisodeRunner.run(sequence, index, yaw, lean, azimuth)`): a
   program with a lean on any row runs as a leaned episode (the ink reads the simulated tool's lean, the episode
   records `arrays/lean_planned`, `lean_azimuth_planned`, `lean`, `lean_azimuth`), one without as before leans existed;
-- `overlay --programs [--ink-mask]`: `overlay/<stem>.png`.
+- `overlay --programs [--ink-mask]`: `overlay/<stem>.png`;
+- `--process` (`replay`, `arm`): per program `<stem>_process.md` (the table), `_process.json` (every measure and the
+  executed contact path per stroke) and `_process.png` (the overlay with the process layer) in the ink's directory; on
+  the arm from the episode in memory;
+- `--variants` (`replay`, `arm`; implies `--process`): `variants.md` and `variants.json` in the ink's directory; a
+  program whose stem is not `<font>_<char>_<label>` is refused;
+- `replay --name NAME`: the replay's outputs under `replay_<NAME>/` instead of `replay/` (`--variants` with `replay`
+  needs it);
+- `process --episodes FILE...`: the process outputs of every episode of canonical files written by `arm`, in
+  `process_<file name>/<font>_<char>_ep_<k>_process.*`; the episode's program must compile to its commanded rows (row
+  count, targets, planned depths and stroke indices bit for bit), rows whose stored planned yaw or lean differ from
+  today's compile are counted in the notes and the stored ones are used, and the file's brush record must be
+  `--brush`;
+- `compose --programs --choice JSON --name NAME`: `programs/<font>_<char>_<NAME>.json` (never overwritten) from the
+  variants and the choice file, `{"<glyph stroke from 1>": "<variant label>", …}`; one line per program stroke in
+  `compose.jsonl`: its variant and whether its rows from its first keypoint to its lift-off equal its variant's.
+Without `--process` and `--variants` the outputs are those of before these options (`invocations.jsonl` lines list the
+new options).
 
 ### Interfaces
 
@@ -1645,6 +1718,14 @@ class TechniqueMacros:  # static methods, glyph-frame mm
                  step_mm: float) -> list[ProgramKeypoint]: ...
     def arc_lengths(body) -> np.ndarray: ...  # (K,) mm along the body's path
 
+# ur3_draw/brush_planning/program_compose.py
+ProgramVariant(label: str, program: GlyphProgram)
+ComposedProgram(program: GlyphProgram, sources: tuple[tuple[str, int], ...])  # per program stroke (label, index)
+class ProgramComposer:
+    @staticmethod
+    def compose(variants: tuple[ProgramVariant, ...], choice: dict[int, str], note: str) -> ComposedProgram: ...
+        # choice: glyph stroke (0-based) -> variant label
+
 # ur3_draw/brush_planning/plan_replay.py
 class PlanInkReplay:
     def __init__(self, canvas: CanvasConfig, frame: PainterFrame) -> None: ...
@@ -1694,7 +1775,77 @@ class AutoCorrection:
 class ProgramOverlay:
     def __init__(self, cell: Workcell, brush: BrushConfig) -> None: ...
     def image(self, program: GlyphProgram, plan: ProgramPlan, frame: ProgramFrame, glyph: Glyph,
-              ink_mask: np.ndarray | None, title: str) -> np.ndarray: ...  # (H, W, 3) uint8
+              ink_mask: np.ndarray | None, title: str,
+              process: ProgramProcess | None = None) -> np.ndarray: ...  # (H, W, 3) uint8; with the process layer
+
+# draw_metrics/ink_trace.py
+InkTrace(rows, traced, tip_xyz, depth, contact_xy, anchor_xy, bristle_dir, radius, reach, press_level, twist, lean,
+         azimuth, paper_mask)  # (T, ...) painter m / rad per row, NaN lifted or not traced; the rebuilt raster
+class InkTracer:
+    def __init__(self, ink: BrushInk, frame: PainterFrame, canvas: CanvasConfig, brush: BrushConfig) -> None: ...
+    def trace(self, tips_world: np.ndarray, yaw: np.ndarray, lean: np.ndarray | None, azimuth: np.ndarray | None,
+              rows: int) -> InkTrace: ...  # (N, 3) world m, (N,) rad; N <= rows
+
+# draw_metrics/program_episode.py
+@dataclass(frozen=True)
+class ProgramEpisode:  # commanded rows (targets_world, depth_planned, yaw_planned, lean_planned, azimuth_planned,
+                       # stroke_index) and executed ones (tip_world, yaw, lean, azimuth, press_depth, paper_mask)
+    program: GlyphProgram; program_text: str
+    @staticmethod
+    def of(obs: dict[str, np.ndarray], arrays: dict[str, np.ndarray], program_text: str) -> "ProgramEpisode": ...
+    @staticmethod
+    def load(path: Path, group: str) -> "ProgramEpisode": ...
+    @staticmethod
+    def program_of(path: Path, group: str) -> GlyphProgram: ...
+    @staticmethod
+    def brush_record(path: Path) -> dict[str, object]: ...
+    @staticmethod
+    def groups(path: Path) -> list[str]: ...
+    def rows(self) -> int: ...
+    def ink_inputs(self) -> tuple[np.ndarray, np.ndarray, np.ndarray | None, np.ndarray | None]: ...
+
+# draw_metrics/program_process.py
+PlannedRows(tip_xyz, depth, twist, lean, azimuth)  # .of_replay(plan, replay, frame), .of_episode(episode, frame,
+                                                   # pen_yaw)
+KeypointProcess(keypoint, row, rows_from_previous, dwell, position_mm, depth_planned_mm, depth_mm, depth_leave_mm,
+                tip_lag_mm, tip_cross_mm, contact_mm, contact_lag_mm, contact_cross_mm, contact_miss_mm,
+                contact_late_rows, bristle_deg, press_level, press_leave, radius_mm, reach_mm, tip_error_mm,
+                bristle_dir, twist_planned_deg, twist_deg, lean_planned_deg, lean_deg, azimuth_planned_deg,
+                azimuth_deg)  # glyph-frame mm, deg; .to_record()
+StrokeProcess(program_stroke, stroke, positions, first_row, last_row, pressed_rows, tip_error_mean_mm,
+              tip_lag_max_mm, tip_cross_max_mm, contact_miss_max_mm, depth_error_max_mm, posed, keypoints,
+              contact_path_mm)
+ProgramProcess(rows, traced, strokes)
+class ProcessMeter:
+    def __init__(self, placement: GlyphPlacement) -> None: ...
+    def glyph_mm(self, painter_xy: np.ndarray) -> np.ndarray: ...  # (N, 2) painter m -> glyph-frame mm
+    def measure(self, program: GlyphProgram, plan: ProgramPlan, planned: PlannedRows,
+                trace: InkTrace) -> ProgramProcess: ...
+
+# draw_metrics/process_table.py
+class ProcessTable:
+    @staticmethod
+    def markdown(title: str, notes: list[str], process: ProgramProcess) -> str: ...
+
+# draw_metrics/hook_feet.py
+HookFootSettings(bend_angle, bend_window, tail_fraction, reach_em)  # rad, m, in (0, 1], em; .default()
+class HookFeet:
+    def __init__(self, settings: HookFootSettings) -> None: ...
+    def feet(self, glyph: Glyph, placement: GlyphPlacement) -> tuple[np.ndarray | None, ...]: ...  # painter m
+    @staticmethod
+    def overlaps(ink_mask: np.ndarray, glyph_mask: np.ndarray, feet: tuple[np.ndarray | None, ...],
+                 raster: PaperRaster, origin_xy: np.ndarray, radius_px: float) -> np.ndarray: ...  # (S,) NaN: none
+
+# draw_metrics/variant_table.py
+VariantStroke(stroke, head, tail, foot, missing_px, excess_px, abs_width_error_mm, pressed_rows, tip_lag_max_mm,
+              tip_cross_max_mm, contact_miss_max_mm, depth_error_max_mm)
+VariantMeasures(label, program, font, char, iou, precision, recall, replay_iou, rows, missing_px, excess_px, strokes)
+class VariantTable:
+    @staticmethod
+    def strokes(diagnostics: tuple[StrokeDiagnostics, ...], feet: np.ndarray,
+                process: ProgramProcess) -> tuple[VariantStroke, ...]: ...
+    @staticmethod
+    def markdown(title: str, glyphs: list[list[VariantMeasures]]) -> str: ...
 
 # draw_metrics/hook_tips.py
 HookTipSettings(bend_angle, bend_window, offset_factor)  # rad, m, in [0, 1]
@@ -1719,6 +1870,9 @@ settings of an episode are `motion.contact_path`.
 A stroke program (`<run>/programs/<font>_<char>_<name>.json`) is written by `ProgramExporter` or by an agent and read by
 `ProgramCompiler`, which never changes it; `ProgramPlan` owns the rows of a program, with the per-row lean and azimuth,
 and is written only by `ProgramCompiler.compile`. A program episode's `program` attribute is the program's JSON text.
+A composed program is written once by `program_glyphs.py compose` (`ProgramComposer`) and never overwritten. `InkTrace`
+and `ProgramProcess` are computed per run from the run's tips and not stored beyond the process outputs; `InkTracer`
+resets the `BrushInk` it is given (the invocation's replay ink, never the rig's).
 
 ### Measurements
 
@@ -3886,6 +4040,116 @@ Examples of the agent's reasons (`agent_decisions/round<R>.json`):
 - Figure: `runs/brush/program_rounds/figure/rounds_r0_r3.png` (per character the round-0 and round-3 arm overlays);
   a worked example of 永 2 through the rounds: `runs/brush/program_rounds/agent_example/index.html`.
 
+#### Process diagnostics and variant trials
+
+Measured on 2026-11-24 with the process diagnostics, variants and composition of section Stroke programs. Scripts
+(gitignored) and raw output: `runs/brush/program_tools/` (`scripts/`: `identity_cpu.sh`, `compare_arm.py`,
+`make_variants.py`, `compare_composed.py`, `remaining_rows.py`, `crop_process.py`, `run_locked.sh`; outputs
+`identity/` (`cpu/`, `arm_master/`, `arm_new/`, `compare_arm.txt`), `r3/` (`process_prog3_r3/`, `remaining_rows.txt`,
+`crops/`), `variants/` (`programs/`, `choice_mix.json`, `compose.jsonl`, `arm_var1_yong/`, `arm_var1_yong_mix/`,
+`process_var1_yong/`, `compare_composed.txt`), `logs/`); arm episodes `data/generated/ur3/brush_program/`
+`var1_id_master.canonical.h5`, `var1_id_new.canonical.h5` (six each), `var1_yong.canonical.h5` (three) and
+`var1_yong_mix.canonical.h5` (two). Every arm invocation ran alone inside the shared GPU lock after 12,900 MiB were
+free, from a frozen `git archive` copy (master `c181f19`, `baed5f7`, `f432977`): 4.4–8.1 s per invocation, 1.70–1.85 GB
+resident memory. `process` takes 2.1 s for the six round-3 episodes; `replay --variants` 2.2 s for three programs.
+
+Rebuild. The ink rebuilt from the round-3 episodes (`prog3_r3`) equals the stored paper mask in all six (0 of 997,920
+pixels differ) and the stored press depth on every rebuilt row (difference 0); the replay's trace equals the replay's
+mask. The six programs compile to their episodes' targets, depths and stroke indices bit for bit; 心's stored planned
+yaw differs from today's compile on 12 rows (the arc-pose change, section Agent rounds with stroke programs), and the
+process uses the stored one.
+
+Default unchanged. Without the new options, `export` (永风), `compile`, `replay` and `overlay` (with and without an ink
+mask) of the 12 round-0 and round-3 programs and 12 constant-lean programs write 132 of 132 files byte-equal to master
+(`identity/cpu/`, logs with the output directory normalised); the six round-3 programs on the arm give 242 of 242
+datasets and attributes (camera images included) and 19 of 19 output files and `measures.jsonl` equal to master's
+(`identity/compare_arm.txt`). The round-3 永 episode of the `--variants` run equals that of the default run in 43 of 43
+datasets and attributes.
+
+Process of round 3 on the arm (`r3/process_prog3_r3/`), per character over the keypoints (median / largest; depth error
+executed − planned over pressed keypoints; tip error over pressed rows):
+
+| Character | Strokes | Keypoints | Pressed rows | Tip error mean mm | Tip lag mm | \|Cross\| mm | Contact miss mm | Depth error mm | Largest p |
+|---|---|---|---|---|---|---|---|---|---|
+| 永 | 5 | 77 | 263 | 1.36 | 1.63 / 3.44 | 0.18 / 0.81 | 0.11 / 0.65 | −1.21 / +1.48 | 0.39 |
+| 我 | 7 | 111 | 409 | 1.27 | 1.45 / 3.23 | 0.15 / 0.96 | 0.13 / 0.59 | −1.47 / +1.10 | 0.20 |
+| 心 | 4 | 52 | 173 | 1.33 | 1.89 / 3.48 | 0.24 / 0.98 | 0.17 / 0.45 | −1.46 / +1.17 | 0.11 |
+| 天 | 4 | 64 | 217 | 1.50 | 1.95 / 3.29 | 0.12 / 0.68 | 0.11 / 0.64 | −0.95 / +1.31 | 0.27 |
+| 风 | 4 | 76 | 258 | 1.54 | 1.93 / 3.36 | 0.18 / 0.71 | 0.12 / 0.59 | −1.00 / +1.09 | 0.15 |
+| 大 | 3 | 48 | 156 | 1.74 | 2.49 / 3.62 | 0.19 / 1.03 | 0.16 / 0.67 | −1.08 / +1.54 | 0.29 |
+
+Excerpt, 永 stroke 2 (横折钩) around its hook (`makemeahanzi_永_ep_0_process.md`; pose columns left out):
+
+| kp | row | Δrows | dwell | depth plan / exec / leave | tip lag / cross | contact lag / cross | miss @ late | u° | p / leave | ρ / R |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 18 | 157 | 2 | 0 | 5.65 / 5.33 / 5.33 | 1.59 / 0.67 | 1.51 / -0.25 | 0.01 @ +1.7 | -8 | 0.00 / 0.00 | 2.67 / 4.80 |
+| 19 | 161 | 4 | 1 | 5.78 / 5.70 / 5.73 | 1.28 / -0.05 | 1.24 / -0.02 | 0.04 @ +5.0 | 0 | 0.00 / 0.00 | 2.85 / 5.13 |
+| 20 | 167 | 6 | 0 | 3.28 / 3.98 / 3.98 | 0.38 / 0.01 | 0.04 / -0.02 | 0.04 @ -1.0 | 0 | 0.00 / 0.00 | 1.99 / 3.59 |
+| 21 | 183 | 16 | 0 | 3.83 / 3.64 / 3.64 | 1.17 / 0.50 | 1.17 / 0.12 | 0.28 @ +1.4 | -3 | 0.00 / 0.00 | 1.82 / 3.27 |
+| 22 | 185 | 2 | 0 | 3.18 / 3.44 / 3.44 | 1.20 / -0.30 | 1.36 / 0.20 | 0.06 @ +1.6 | 7 | 0.00 / 0.00 | 1.72 / 3.10 |
+
+What the process shows (keypoint rows of the process tables; the rows between them in `r3/remaining_rows.txt`, whose
+contact distance is signed against the compiled contact path):
+- Tracking. On stretches at 2 mm per row the tip trails the plan by 2.9–3.1 mm (1.5 rows) and the contact by the same,
+  across-track within 1 mm; the contact-path compensation keeps the contact on its path (median miss 0.11–0.17 mm) and
+  the arm's lag delays it. The depth lags its ramps: the plunge after a touch-down is 0.8–1.2 mm short at the stroke's
+  second keypoint, a lift in place ends 0.5–0.7 mm deep, and the tail keypoint at 1 mm is reached 0.3–1.5 mm deep
+  (捺 and 撇 ends the most: 永 5 2.39 mm, 大 3 2.54 mm, 天 4 2.31 mm).
+- Hook bases (永 2 kp 19–21, 我 5 kp 24–26, 风 2 kp 29–31). The contact reaches the foot (miss 0.02–0.09 mm) and stays on
+  its path through the lift and the turn (12–14 arc rows; within 0.04 mm). The lift in place before the turn ends
+  0.6–0.7 mm deep (3.98 / 4.02 / 4.10 against 3.28 / 3.39 / 3.42 mm planned) and settles about 5 rows into the turn,
+  so the bristle tip (reach 3.6–4.1 mm when the turn starts) sweeps round the contact while u turns 110–130° from
+  trailing the limb; the press level rises to 0.07–0.12 in the turn (it grows only while the contact is loose: the
+  handle, 0.8–1.0 mm behind along the arc, stays within the lag). After the turn the arm overshoots across (tip cross
+  ±0.5–0.8 mm) and the contact leaves the path by 0.2–0.35 mm at the first hook keypoints (风 2 kp 31–32: 0.30 and 0.34
+  mm). 我 5's stations put its remaining error at the foot's width (−0.21 mm at the foot's station; executed depth at
+  the foot 5.86 against 6.02 mm) and the hook tip's (+0.41 mm; the taper 0.3–0.45 mm deep). A dwell of 2 rows after
+  永 2's lift (variant dwell2) brings the depth when the turn starts to 3.52 mm (from 3.98) and changes the stroke's
+  missing / excess pixels by −2 / +6: the late lift does not limit the hook base.
+- 永 3's 横撇 corner (kp 9–11). The corner is pressed 0.29 mm short (4.61 of 4.90 mm), the lift in place ends 0.53 mm
+  deep (3.73 / 3.20) and settles within 5 of the 8 arc rows. During the arc the handle lags 0.5–1.05 mm along the arc
+  and the press level grows from 0.04 to 0.32, then to 0.39 with the press to 4.3 mm right after the turn (kp 11: ρ
+  3.21 mm, 1.38 times the belly at that depth; the reach 5.30 mm on the next row): the corner's excess (321 px; width
+  error +0.51 mm at the station whose probe lines hold the corner) is a blob grown in the arc and in the press after
+  it. At half the speed through the corner (variant slow3: steps 0.5 mm, the lift 0.25 mm per row) the tip lag at the
+  corner falls from 1.34–2.51 to 0.76–0.93 mm and the lift ends 0.35 mm deep instead of 0.53, but the 20-row arc grows
+  the press level to 0.50 and the excess to 348 px.
+- 永 4's head (逆锋 with a press in place, kp 1–5). The 0.92 mm back-move at 0.6 mm is one row, which the arm does not
+  finish (the contact stops 0.65 mm short of its end); the bristles swing round by about 180° in the 6 arc rows at its
+  end (u −2° from trailing the back-move at kp 2, 3° from trailing the return at kp 3). The press in place reaches 2.84
+  of 3.43 mm at kp 4 (3.23 after its 2 dwell rows) with the press level at 0.26–0.30, a belly 1.25–1.3 times the
+  dragged one (ρ 1.85–2.08 mm), and the stroke leaves 0.65 mm shallow at kp 5 (3.95 / 4.60 mm). The contact stays
+  within 0.27 mm of kp 3–4, while the head station is 1.6 mm too wide and 0.94 mm off to the left: the belly grown in
+  the press in place, not the contact position, widens the head.
+
+Variant trial, 永 on the arm (`variants/arm_var1_yong/variants.md`): r3 is the round-3 program; slow3 and dwell2 are
+built by `make_variants.py`. Glyph measures, and stroke 2 (横折钩) and 3 (横撇), the strokes that differ (strokes 1, 4
+and 5 are equal in all three):
+
+| Variant | IoU | Precision | Recall | Replay IoU | Rows | Missing / excess px |
+|---|---|---|---|---|---|---|
+| r3 | 0.893 | 0.936 | 0.950 | 0.872 | 521 | 532 / 684 |
+| slow3 | 0.891 | 0.934 | 0.951 | 0.855 | 541 | 526 / 711 |
+| dwell2 | 0.892 | 0.936 | 0.950 | 0.870 | 523 | 530 / 690 |
+
+| Stroke | Variant | Head | Tail | Foot | Missing | Excess | \|W err\| mm | Pressed rows | Tip lag max mm | \|Cross\| max mm | Contact miss max mm | \|Depth err\| max mm |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 2 | r3 | 0.77 | 0.85 | 0.92 | 222 | 114 | 0.26 | 96 | 3.06 | 0.72 | 0.48 | 1.03 |
+| 2 | slow3 | 0.77 | 0.85 | 0.92 | 222 | 114 | 0.26 | 96 | 3.06 | 0.72 | 0.48 | 1.03 |
+| 2 | dwell2 | 0.77 | 0.85 | 0.92 | 220 | 120 | 0.26 | 98 | 3.06 | 0.72 | 0.48 | 1.03 |
+| 3 | r3 | 0.75 | 0.85 | – | 128 | 321 | 0.81 | 61 | 2.73 | 0.51 | 0.38 | 1.16 |
+| 3 | slow3 | 0.75 | 0.85 | – | 122 | 348 | 0.77 | 81 | 2.73 | 0.49 | 0.38 | 1.16 |
+| 3 | dwell2 | 0.75 | 0.85 | – | 128 | 321 | 0.81 | 61 | 2.73 | 0.51 | 0.38 | 1.16 |
+
+By missing + excess per stroke neither variant improves its stroke, so that choice keeps r3 everywhere. Composition was
+exercised with stroke 2 from dwell2 and stroke 3 from slow3 (`choice_mix.json`, program `makemeahanzi_永_mix`, 543
+rows): every composed stroke's rows from its first keypoint equal its variant's, and so do the rows before it (`compose`
+check). On the arm (`variants/arm_var1_yong_mix/`, run beside r3) the composed program gives IoU 0.891 (r3 0.893),
+replay IoU 0.853, missing / excess 524 / 717 px, and every stroke's measures equal those of its variant in the trial
+(stroke 2: 220 / 120 px as dwell2, stroke 3: 122 / 348 px as slow3); the executed tips and press depths of each composed
+stroke equal those of the stroke in its variant's episode within 7.8e-16 m (`compare_composed.txt`): strokes of
+different variants compose without interacting.
+
 ## Reproduction
 
 From the repository root (worktree: add `PYTHONPATH=<worktree>`). The commands run with the scripts' current
@@ -4408,4 +4672,34 @@ done
 (cd $P/scripts && PYTHONPATH=$R:. $R/.venv/bin/python local_measures.py && PYTHONPATH=$R:. $R/.venv/bin/python record_feet.py)
 .venv/bin/python $P/scripts/figure_rounds.py
 bash $P/scripts/identity_arc_pose.sh $R     # the arc-pose change against the code of the rounds
+```
+
+Process diagnostics and variant trials (`Q=runs/brush/program_tools`, `C` and `R` as above; `CODE` a frozen
+`git archive` copy of the code with `data` and `third_party` linked, `MASTER` one of `c181f19`; `run_locked.sh` runs an
+arm invocation inside the GPU lock):
+
+```bash
+bash $Q/scripts/identity_cpu.sh $R $MASTER $Q/identity/cpu
+S="--brush configs/brush_dragged.json --cache-dir $C"; P3=runs/brush/program_rounds/rounds/programs
+PROGS=$(for c in 永 我 心 天 风 大; do echo $P3/makemeahanzi_${c}_r3.json; done)
+bash $Q/scripts/run_locked.sh $MASTER $Q/logs/arm_id_master.log scripts/program_glyphs.py arm $S --name var1_id_master \
+    --out-dir $Q/identity/arm_master --programs $PROGS
+bash $Q/scripts/run_locked.sh $CODE $Q/logs/arm_id_new.log scripts/program_glyphs.py arm $S --name var1_id_new \
+    --out-dir $Q/identity/arm_new --programs $PROGS
+.venv/bin/python $Q/scripts/compare_arm.py data/generated/ur3/brush_program/var1_id_{master,new}.canonical.h5 \
+    $Q/identity/arm_master/arm_var1_id_master $Q/identity/arm_new/arm_var1_id_new
+.venv/bin/python scripts/program_glyphs.py process $S --out-dir $Q/r3 \
+    --episodes data/generated/ur3/brush_program/prog3_r3.canonical.h5
+(cd $Q/scripts && PYTHONPATH=$R $R/.venv/bin/python remaining_rows.py > ../r3/remaining_rows.txt)
+(cd $Q/scripts && PYTHONPATH=$R $R/.venv/bin/python make_variants.py)
+V=$Q/variants/programs; VARS="$V/makemeahanzi_永_r3.json $V/makemeahanzi_永_slow3.json $V/makemeahanzi_永_dwell2.json"
+bash $Q/scripts/run_locked.sh $CODE $Q/logs/arm_var1_yong.log scripts/program_glyphs.py arm $S --name var1_yong \
+    --variants --out-dir $Q/variants --programs $VARS
+.venv/bin/python scripts/program_glyphs.py process $S --out-dir $Q/variants \
+    --episodes data/generated/ur3/brush_program/var1_yong.canonical.h5
+.venv/bin/python scripts/program_glyphs.py compose $S --out-dir $Q/variants --name mix \
+    --choice $Q/variants/choice_mix.json --programs $VARS
+bash $Q/scripts/run_locked.sh $CODE $Q/logs/arm_var1_yong_mix.log scripts/program_glyphs.py arm $S \
+    --name var1_yong_mix --variants --out-dir $Q/variants --programs $V/makemeahanzi_永_r3.json $V/makemeahanzi_永_mix.json
+(cd $Q/scripts && PYTHONPATH=$R $R/.venv/bin/python compare_composed.py > ../variants/compare_composed.txt)
 ```
