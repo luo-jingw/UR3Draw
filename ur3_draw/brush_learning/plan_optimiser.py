@@ -9,8 +9,8 @@ the plan's rows plus the offsets (depth clipped as in the stepper). One iteratio
 2. return R = sum of the new ink weighted +1 on the glyph target and -overdraw outside, divided by the target area;
    loss -R + `regularisation` * mean((o / limit)^2); one Adam step on z with learning rate eta;
 3. the candidate rows replayed in the judge (`PlanReplayController`; the brush stepper, or another stroke stepper such
-   as the arm, `judge`); the step is kept when the judge's IoU beats the best so far (eta *= `lr_up`, at most the initial `lr`), otherwise z and the Adam state are restored and eta *=
-   `lr_down`.
+   as the arm, `judge`); the step is kept when the judge's IoU beats the best so far (eta *= `lr_up`, at most the
+   initial `lr`), otherwise z and the Adam state are restored and eta *= `lr_down`.
 Stops after `iterations` or when eta falls below `min_lr`. The whole-glyph imagination alone drifts from the stepper
 after about ten steps (`docs/brush_learning.md`), hence the check.
 """
