@@ -233,7 +233,7 @@ IoU per round per character, 3 characters first, then the 12.
 
 ## Phase 5
 
-Phase Status: pending
+Phase Status: active
 
 Round: 3
 
