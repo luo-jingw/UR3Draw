@@ -22,7 +22,8 @@ planner; the planner's knowledge (press inversion, contact path, stroke-end tech
 A residual policy over the planner's plan: the planned handle poses of the next steps in, an offset from the plan
 out, so that the policy with a zero residual is the planner and the corrected plan can be exported. Measured on the
 three glyph sets (hanzi, other scripts, invented) against the planner, under ideal tracking and on the arm; the
-planner made to run on any glyph through the skeleton strokes.
+planner made to run on any glyph through the skeleton strokes; and, per glyph, the plan optimised through the world
+model with each step checked in the stepper.
 
 # Structure
 
@@ -94,7 +95,7 @@ As in Structure → State Ownership.
 
 ## Phase 1
 
-Phase Status: pending
+Phase Status: completed
 
 Round: 1
 
@@ -125,7 +126,7 @@ Stepper IoU of the replayed plans against the planner's replay IoU on the 12 eva
 
 ## Phase 2
 
-Phase Status: pending
+Phase Status: completed
 
 Round: 2
 
@@ -155,7 +156,7 @@ Planner IoU, precision, recall on the other-script and invented sets; overlay sh
 
 ## Phase 3
 
-Phase Status: pending
+Phase Status: active
 
 Round: 3
 
@@ -192,8 +193,41 @@ Round: 4
 
 ### Goal
 
-Planner and plan policy on the arm (actions anchored at the tip: the zero residual replays the plan); corrected
-plans exported.
+Per-glyph optimisation of the plan through the world model: the offsets of every plan row, from the planner's plan
+or from the plan policy's corrected plan, improved by the gradient of the imagined glyph return, each step accepted
+only when the real stepper replay improves (the open-loop imagination of a whole glyph otherwise drifts from the
+stepper after about ten steps: 中 0.921 then 0.898 against an imagined return still rising).
+
+### Files
+
+`ur3_draw/brush_learning/plan_optimiser.py`, `scripts/brush_learning_plan_eval.py`.
+
+### Structures
+
+`PlanOptimiser`, `OptimiserSettings`, `OptimisedPlan`.
+
+### Affected Modules
+
+Brush-learning package.
+
+### Dependencies
+
+Phase 3.
+
+### Observation
+
+Glyph IoU of the optimised plans on the three sets against the planner and the plan policy; optimisation time.
+
+## Phase 5
+
+Phase Status: pending
+
+Round: 5
+
+### Goal
+
+Planner, plan policy and optimised plans on the arm (actions anchored at the tip: a plan replays open-loop);
+corrected plans exported.
 
 ### Files
 
@@ -209,17 +243,17 @@ Brush-learning package.
 
 ### Dependencies
 
-Phase 3.
+Phase 4.
 
 ### Observation
 
-Arm IoU against stepper IoU for planner and policy.
+Arm IoU against stepper IoU for each.
 
-## Phase 5
+## Phase 6
 
 Phase Status: pending
 
-Round: 5
+Round: 6
 
 ### Goal
 
@@ -239,7 +273,7 @@ Documentation.
 
 ### Dependencies
 
-Phases 1–4.
+Phases 1–5.
 
 ### Observation
 
