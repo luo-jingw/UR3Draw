@@ -29,6 +29,34 @@ outputs. Modes (all write under `--out-dir`; each invocation appends its argumen
   recorded as before leans existed.
 - `overlay --programs P... [--ink-mask PNG]`: `overlay/<stem>.png`, the program over the glyph (and over the ink mask
   written by `replay` or `arm` when given; one mask for one program).
+- `process --episodes FILE...`: the process diagnostics of the stored episodes of canonical files written by `arm`,
+  in `process_<file name without .canonical.h5>/<font>_<char>_ep_<k>_process.{md,json,png}`. Each episode's program
+  (its `program` attribute) is compiled and must give the episode's commanded rows (row count, targets, planned depths
+  and stroke indices bit for bit; refused otherwise); rows whose stored planned yaw, lean or azimuth differ from the
+  compile (an episode run with an earlier compiler) are counted in the notes, and the measures use the stored ones.
+  The file's brush record must be the `--brush` given.
+- `compose --programs P... --choice JSON --name NAME`: a program composed from variants of one glyph
+  (`ProgramComposer`, `ur3_draw/brush_planning/program_compose.py`): `programs/<font>_<char>_<NAME>.json` (never
+  overwritten). The choice file maps each glyph stroke the variants write, numbered from 1 as in the tables and
+  overlays, to a variant label: {"1": "r3", "2": "dwell", ...}. One line per program stroke in `compose.jsonl` (and on
+  stdout): its source variant and whether its rows from its first keypoint to its lift-off equal those it has in the
+  variant (the travel, approach and contact touch-down before them follow the composed program's previous stroke).
+
+Process diagnostics (`--process`, `replay` and `arm`; `draw_metrics/program_process.py`): per program the ink model's
+state rebuilt row by row from the run's tips (`InkTracer`, `draw_metrics/ink_trace.py`: for the arm the tip after each
+step, `obs/pen_tip_world[t + 1]`, with the yaw and lean given to the ink, as `scripts/brush_episode_video.py`; for the
+replay the replay's tips), checked against the run's paper mask and press depths (the notes of the table), and per
+keypoint the executed tip against the planned one, the depth, the contact against the keypoint, the bristle state
+and the pose: `<stem>_process.md` (`ProcessTable`), `<stem>_process.json` and `<stem>_process.png` (`ProgramOverlay`
+with the process layer) in the ink's directory.
+
+Variants (`--variants`, `replay` and `arm`; implies `--process`): the programs are variants labelled by their file
+stems `<font>_<char>_<label>` (a stem without that prefix is refused). After the run, `variants.md` and
+`variants.json` in the ink's directory hold per glyph the measures of every variant (`VariantTable`,
+`draw_metrics/variant_table.py`): the glyph measures and per glyph stroke the head, tail and foot discs, missing and
+excess pixels, mean |width error| and the process summary. `replay` with `--variants` needs `--name`.
+
+`replay --name NAME` writes its outputs to `replay_<NAME>/` instead of `replay/`.
 `--brush` (default `configs/brush.json`; contact positions need the dragged model, `configs/brush_dragged.json`) sets
 the brush of the compile, the replay and the rig; `--cache-dir` reads registered glyphs through the registration cache.
 
@@ -45,6 +73,12 @@ Usage (repository root; a worktree adds `PYTHONPATH=<worktree>`):
       --programs runs/brush/program/demo/programs/makemeahanzi_永_simple.json --out-dir runs/brush/program/demo
   MUJOCO_GL=egl .venv/bin/python scripts/program_glyphs.py arm --brush configs/brush_dragged.json --name demo \
       --programs runs/brush/program/demo/programs/makemeahanzi_永_simple.json --out-dir runs/brush/program/demo
+  .venv/bin/python scripts/program_glyphs.py process --brush configs/brush_dragged.json --out-dir D \
+      --episodes data/generated/ur3/brush_program/demo.canonical.h5
+  MUJOCO_GL=egl .venv/bin/python scripts/program_glyphs.py arm --brush configs/brush_dragged.json --name trial \
+      --variants --out-dir D --programs D/programs/makemeahanzi_永_a.json D/programs/makemeahanzi_永_b.json
+  .venv/bin/python scripts/program_glyphs.py compose --brush configs/brush_dragged.json --out-dir D --name ab \
+      --choice D/choice.json --programs D/programs/makemeahanzi_永_a.json D/programs/makemeahanzi_永_b.json
 """
 
 import argparse
@@ -57,9 +91,15 @@ import numpy as np
 from PIL import Image
 
 from burger_repro.target_sequence import TargetSequence, TargetSource
-from draw_metrics.glyph_diagnostics import GlyphDiagnostics, StrokeDiagnostics, StrokePath
+from draw_metrics.glyph_diagnostics import END_RADIUS_EM, GlyphDiagnostics, StrokeDiagnostics, StrokePath
 from draw_metrics.glyph_overlap import GlyphOverlap, glyph_overlap
+from draw_metrics.hook_feet import HookFeet, HookFootSettings
+from draw_metrics.ink_trace import InkTrace, InkTracer
+from draw_metrics.process_table import ProcessTable
+from draw_metrics.program_episode import ProgramEpisode
 from draw_metrics.program_overlay import ProgramOverlay
+from draw_metrics.program_process import PlannedRows, ProcessMeter, ProgramProcess
+from draw_metrics.variant_table import VariantMeasures, VariantTable
 from glyph_sources.glyph import Glyph
 from glyph_sources.source_set import GlyphSourceSet
 from ur3_draw.brush.footprint_factory import build_footprint_model
@@ -68,6 +108,7 @@ from ur3_draw.brush_planning.glyph_episode import LANGUAGE
 from ur3_draw.brush_planning.glyph_planner import ADOPTED_MOTION, GlyphPlanner
 from ur3_draw.brush_planning.plan_replay import PlanInkReplay
 from ur3_draw.brush_planning.program_compiler import ProgramCompiler, ProgramPlan
+from ur3_draw.brush_planning.program_compose import ProgramComposer, ProgramVariant
 from ur3_draw.brush_planning.program_export import ProgramExporter
 from ur3_draw.brush_planning.stroke_adjustment import DEFAULT_STATIONS
 from ur3_draw.brush_planning.stroke_program import GlyphProgram
@@ -87,7 +128,7 @@ TOLERANCE_MM: float = 0.2  # Ramer-Douglas-Peucker tolerance of the simplified e
 REPOSITORY_ROOT: Path = Path(__file__).resolve().parents[1]
 GLYPH_ROOT: Path = REPOSITORY_ROOT / "data/glyph_sources"
 ARM_OUTPUT: Path = REPOSITORY_ROOT / "data/generated/ur3/brush_program"
-MODES: tuple[str, ...] = ("export", "compile", "replay", "arm", "overlay")
+MODES: tuple[str, ...] = ("export", "compile", "replay", "arm", "overlay", "process", "compose")
 CAM_HIGH_SIZE: tuple[int, int] = (180, 320)  # as scripts/write_glyphs.py
 WRIST_SIZE: tuple[int, int] = (240, 320)
 MIN_FREE_MIB: int = 12288  # device memory that stays free (PROJECT.md), as scripts/write_glyphs.py
@@ -131,6 +172,8 @@ class ProgramRun:
         self.replay = PlanInkReplay(self.cell.canvas, self.cell.frame)
         self.diagnostics = GlyphDiagnostics(self.cell, self.brush, DEFAULT_STATIONS)
         self.overlay = ProgramOverlay(self.cell, self.brush)
+        self.tracer = InkTracer(self.ink, self.cell.frame, self.cell.canvas, self.brush)
+        self.feet = HookFeet(HookFootSettings.default())
 
     def directory(self, name: str) -> Path:
         path = self.out_dir / name
@@ -153,8 +196,9 @@ class ProgramRun:
         return mask
 
     def measure(self, stem: str, program: GlyphProgram, glyph: Glyph, plan: ProgramPlan, ink_mask: np.ndarray,
-                ink: str, replay_iou: float, out: Path) -> ProgramMeasures:
-        """Measures, overlay, ink image and diagnostics of one program's ink (`ink`: "replay" | "arm")."""
+                ink: str, replay_iou: float, out: Path) -> tuple[ProgramMeasures, tuple[StrokeDiagnostics, ...]]:
+        """Measures, overlay, ink image and diagnostics of one program's ink (`ink`: "replay" | "arm"); the measures
+        and the per-stroke diagnostics."""
         frame = self.compiler.frame(program)
         glyph_mask, _ = self.diagnostics.masks(glyph, frame.placement)
         overlap = glyph_overlap(ink_mask, glyph_mask)
@@ -171,12 +215,80 @@ class ProgramRun:
                                                       encoding="utf-8")
         with open(self.out_dir / "measures.jsonl", "a", encoding="utf-8") as log:
             log.write(json.dumps(asdict(measures), ensure_ascii=False) + "\n")
-        return measures
+        return measures, strokes
+
+    def replay_trace(self, plan: ProgramPlan) -> tuple[PlannedRows, InkTrace]:
+        """The planned rows and the ink trace of the ideal replay (the planned leans when any row leans)."""
+        tips = self.replay.tips_world(plan)
+        leaned = bool(np.any(plan.lean > 0.0))
+        trace = self.tracer.trace(tips, self.replay.yaws(plan), plan.lean if leaned else None,
+                                  plan.azimuth if leaned else None, len(plan.depth))
+        return PlannedRows.of_replay(plan, self.replay, self.cell.frame), trace
+
+    def episode_trace(self, episode: ProgramEpisode) -> tuple[PlannedRows, InkTrace, list[str]]:
+        """The commanded rows, the ink trace rebuilt from the episode, and the rebuild check as notes."""
+        tips, yaw, lean, azimuth = episode.ink_inputs()
+        trace = self.tracer.trace(tips, yaw, lean, azimuth, episode.rows())
+        differing = int(np.count_nonzero(trace.paper_mask != episode.paper_mask))
+        depth = float(np.max(np.abs(trace.depth[:trace.traced] - episode.press_depth[:trace.traced])))
+        notes = [f"ink rebuilt from the episode's tips (rows 0..{trace.traced - 1}): {differing} of "
+                 f"{trace.paper_mask.size} px differ from the stored paper mask; press depth max |rebuilt - stored| "
+                 f"{depth:.3e} m"]
+        if differing or depth:
+            print(json.dumps(dict(warning="rebuilt ink differs from the episode", differing_px=differing,
+                                  depth_m=depth)))
+        return PlannedRows.of_episode(episode, self.cell.frame, self.cell.canvas.pen_yaw), trace, notes
+
+    def process(self, stem: str, program: GlyphProgram, glyph: Glyph, plan: ProgramPlan, planned: PlannedRows,
+                trace: InkTrace, ink_mask: np.ndarray, ink: str, notes: list[str], out: Path) -> ProgramProcess:
+        """Process diagnostics of one program's run: `<stem>_process.{md,json,png}` in `out`."""
+        frame = self.compiler.frame(program)
+        process = ProcessMeter(frame.placement).measure(program, plan, planned, trace)
+        title = f"Process of {stem} ({ink})"
+        (out / f"{stem}_process.md").write_text(ProcessTable.markdown(title, notes, process), encoding="utf-8")
+        record = dict(program=stem, font=program.font, char=program.char, ink=ink, notes=notes, **process.to_record())
+        (out / f"{stem}_process.json").write_text(json.dumps(record, ensure_ascii=False) + "\n", encoding="utf-8")
+        image = self.overlay.image(program, plan, frame, glyph, ink_mask,
+                                   f"process of {ProgramRun.label(stem, program)} ({ink})", process)
+        Image.fromarray(image).save(out / f"{stem}_process.png")
+        return process
+
+    def variant(self, stem: str, program: GlyphProgram, glyph: Glyph, measures: ProgramMeasures,
+                strokes: tuple[StrokeDiagnostics, ...], process: ProgramProcess,
+                ink_mask: np.ndarray) -> VariantMeasures:
+        """The measures of one variant (`VariantTable`)."""
+        placement = self.compiler.placement(program)
+        glyph_mask, _ = self.diagnostics.masks(glyph, placement)
+        radius_px = END_RADIUS_EM * placement.size * self.brush.paper_px_per_m
+        feet = HookFeet.overlaps(ink_mask, glyph_mask, self.feet.feet(glyph, placement), self.diagnostics.raster,
+                                 self.cell.frame.origin_world[:2], radius_px)
+        return VariantMeasures(label=ProgramRun.variant_label(stem, program), program=stem, font=program.font,
+                               char=program.char, iou=measures.iou, precision=measures.precision,
+                               recall=measures.recall, replay_iou=measures.replay_iou, rows=measures.rows,
+                               missing_px=measures.missing_px, excess_px=measures.excess_px,
+                               strokes=VariantTable.strokes(strokes, feet, process))
+
+    def write_variants(self, title: str, variants: list[VariantMeasures], out: Path) -> None:
+        """`variants.md` and `variants.json` in `out`, the variants grouped by glyph in order of appearance."""
+        glyphs: dict[tuple[str, str], list[VariantMeasures]] = {}
+        for v in variants:
+            glyphs.setdefault((v.font, v.char), []).append(v)
+        (out / "variants.md").write_text(VariantTable.markdown(title, list(glyphs.values())), encoding="utf-8")
+        record = dict(title=title, glyphs=[[v.to_record() for v in vs] for vs in glyphs.values()])
+        (out / "variants.json").write_text(json.dumps(record, ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
 
     @staticmethod
     def label(stem: str, program: GlyphProgram) -> str:
         """The stem with the character as U+XXXX (the overlay font has no CJK glyphs)."""
         return stem.replace(program.char, f"U+{ord(program.char):04X}")
+
+    @staticmethod
+    def variant_label(stem: str, program: GlyphProgram) -> str:
+        """The variant label of a program file stem `<font>_<char>_<label>`."""
+        prefix = f"{program.font}_{program.char}_"
+        if not stem.startswith(prefix) or len(stem) == len(prefix):
+            raise SystemExit(f"{stem}: a variant's file stem is {prefix}<label>")
+        return stem[len(prefix):]
 
     @staticmethod
     def summarise(stem: str, program: GlyphProgram, ink: str, overlap: GlyphOverlap,
@@ -271,20 +383,35 @@ def compile_mode(run: ProgramRun, programs: list[tuple[str, GlyphProgram]]) -> N
                               lean_deg_max=float(np.degrees(plan.lean.max()))), ensure_ascii=False))
 
 
-def replay_mode(run: ProgramRun, programs: list[tuple[str, GlyphProgram]]) -> None:
-    out = run.directory("replay")
+def replay_mode(run: ProgramRun, programs: list[tuple[str, GlyphProgram]], name: str | None, process: bool,
+                variants: bool) -> None:
+    out = run.directory("replay" if name is None else f"replay_{name}")
+    labelled = []
     for stem, program in programs:
         glyph = run.glyph(program)
         plan = run.compiler.compile(program)
         mask = run.replay_mask(plan)
         replay_iou = glyph_overlap(mask, run.diagnostics.masks(glyph, run.compiler.placement(program))[0]).iou
-        m = run.measure(stem, program, glyph, plan, mask, "replay", replay_iou, out)
+        m, strokes = run.measure(stem, program, glyph, plan, mask, "replay", replay_iou, out)
         print(json.dumps(asdict(m), ensure_ascii=False))
+        if process or variants:
+            planned, trace = run.replay_trace(plan)
+            differing = int(np.count_nonzero(trace.paper_mask != mask))
+            notes = [f"ink traced from the replay's tips: {differing} of {mask.size} px differ from the replay's mask"]
+            diagnosed = run.process(stem, program, glyph, plan, planned, trace, mask, "replay", notes, out)
+            if variants:
+                labelled.append(run.variant(stem, program, glyph, m, strokes, diagnosed, mask))
+    if variants:
+        run.write_variants(f"Variants, replay{'' if name is None else ' ' + name}", labelled, out)
 
 
-def arm_mode(run: ProgramRun, programs: list[tuple[str, GlyphProgram]], name: str) -> None:
+def arm_mode(run: ProgramRun, programs: list[tuple[str, GlyphProgram]], name: str, process: bool,
+             variants: bool) -> None:
     if os.environ.get("MUJOCO_GL") != "egl":
         raise SystemExit("arm runs need MUJOCO_GL=egl")
+    if variants:
+        for stem, program in programs:
+            ProgramRun.variant_label(stem, program)
     used, total, _ = GpuSampler.sample(set())
     if total - used < MIN_FREE_MIB + PROCESS_MIB:
         raise SystemExit(f"GPU: {total - used} MiB free, {MIN_FREE_MIB} + {PROCESS_MIB} MiB needed")
@@ -296,6 +423,7 @@ def arm_mode(run: ProgramRun, programs: list[tuple[str, GlyphProgram]], name: st
     rig = DrawingRig.build(run.cell, 1, backend, "brush")
     output = UR3CanonicalOutput(path, LANGUAGE, backend, run.brush)
     out = run.directory(f"arm_{name}")
+    labelled = []
     for index, (stem, program) in enumerate(programs):
         glyph = run.glyph(program)
         plan = run.compiler.compile(program)
@@ -305,7 +433,7 @@ def arm_mode(run: ProgramRun, programs: list[tuple[str, GlyphProgram]], name: st
                                   source=TargetSource(kind="svg", path=f"glyph:{glyph.font}:{glyph.char}",
                                                       episode_index=-1, trimmed_rows=0))
         episode, metrics = rig.runner.run(sequence, index, plan.yaw, plan.lean, plan.azimuth)
-        m = run.measure(stem, program, glyph, plan, episode.arrays["paper_mask"], "arm", replay_iou, out)
+        m, strokes = run.measure(stem, program, glyph, plan, episode.arrays["paper_mask"], "arm", replay_iou, out)
         episode.arrays["press_depth_planned"] = plan.depth
         episode.arrays["yaw_planned"] = run.replay.yaws(plan)
         episode.arrays["stroke_index"] = plan.stroke_index
@@ -313,12 +441,20 @@ def arm_mode(run: ProgramRun, programs: list[tuple[str, GlyphProgram]], name: st
                             placement=dict(top_left_xy=placement.top_left_xy.tolist(), size=placement.size),
                             program=program.dumps(),
                             glyph_overlap=dict(iou=m.iou, precision=m.precision, recall=m.recall))
+        if process or variants:
+            stored = ProgramEpisode.of(episode.obs, episode.arrays, program.dumps())
+            planned, trace, notes = run.episode_trace(stored)
+            diagnosed = run.process(stem, program, glyph, plan, planned, trace, stored.paper_mask, "arm", notes, out)
+            if variants:
+                labelled.append(run.variant(stem, program, glyph, m, strokes, diagnosed, stored.paper_mask))
         output.add(episode)
         with open(out / "episodes.jsonl", "a", encoding="utf-8") as log:
             log.write(json.dumps(dict(program=stem, metrics=asdict(metrics)), ensure_ascii=False) + "\n")
         print(json.dumps(asdict(m), ensure_ascii=False))
     print(json.dumps(dict(file=str(path), validation=output.close()), ensure_ascii=False))
     rig.close()
+    if variants:
+        run.write_variants(f"Variants, arm {name}", labelled, out)
 
 
 def overlay_mode(run: ProgramRun, programs: list[tuple[str, GlyphProgram]], ink_mask: Path | None) -> None:
@@ -336,15 +472,85 @@ def overlay_mode(run: ProgramRun, programs: list[tuple[str, GlyphProgram]], ink_
         print(out / f"{stem}.png")
 
 
+def process_mode(run: ProgramRun, episodes: list[Path]) -> None:
+    """Mode `process` (module docstring)."""
+    brush = json.loads(json.dumps(UR3CanonicalOutput.brush_record(run.brush)))
+    for path in episodes:
+        if ProgramEpisode.brush_record(path) != brush:
+            raise SystemExit(f"{path}: the file's brush is not --brush")
+        out = run.directory(f"process_{path.name.removesuffix('.canonical.h5')}")
+        for group in ProgramEpisode.groups(path):
+            episode = ProgramEpisode.load(path, group)
+            program = episode.program
+            glyph = run.glyph(program)
+            plan = run.compiler.compile(program)
+            world = run.cell.frame.to_world(run.cell.canvas.canvas_map.to_ur3(plan.targets_burger))
+            if (len(plan.depth) != episode.rows() or not np.array_equal(world, episode.targets_world)
+                    or not np.array_equal(plan.depth, episode.depth_planned)
+                    or not np.array_equal(plan.stroke_index, episode.stroke_index)):
+                raise SystemExit(f"{path} {group}: the program does not compile to the episode's commanded rows")
+            yaw = int(np.count_nonzero(run.replay.yaws(plan) != episode.yaw_planned))
+            leaned = episode.lean_planned > 0.0
+            lean = int(np.count_nonzero((plan.lean != episode.lean_planned)
+                                        | ((plan.azimuth != episode.azimuth_planned) & leaned)))
+            notes = [f"episode {path.name} {group}; the program compiles to its rows; rows whose planned yaw / lean "
+                     f"differ from the compile (the stored ones are used): {yaw} / {lean}"]
+            planned, trace, rebuild = run.episode_trace(episode)
+            stem = f"{program.font}_{program.char}_{group}"
+            run.process(stem, program, glyph, plan, planned, trace, episode.paper_mask, "arm", notes + rebuild, out)
+            print(json.dumps(dict(file=str(path), episode=group, char=program.char, notes=notes + rebuild),
+                             ensure_ascii=False))
+
+
+def compose_mode(run: ProgramRun, programs: list[tuple[str, GlyphProgram]], choice_path: Path, name: str) -> None:
+    """Mode `compose` (module docstring)."""
+    variants = tuple(ProgramVariant(ProgramRun.variant_label(stem, program), program) for stem, program in programs)
+    raw = json.loads(choice_path.read_text(encoding="utf-8"))
+    if not isinstance(raw, dict) or not all(isinstance(k, str) and k.isdigit() and int(k) >= 1 and isinstance(v, str)
+                                            for k, v in raw.items()):
+        raise SystemExit(f"{choice_path}: expected {{\"<glyph stroke from 1>\": \"<variant label>\", ...}}")
+    choice = {int(k) - 1: v for k, v in raw.items()}
+    note = "composed from variants: " + ", ".join(f"s{k + 1} {choice[k]}" for k in sorted(choice))
+    composed = ProgramComposer.compose(variants, choice, note)
+    program = composed.program
+    path = run.directory("programs") / f"{program.font}_{program.char}_{name}.json"
+    if path.exists():
+        raise SystemExit(f"{path} exists; composed programs are not overwritten")
+    program.save(path)
+    plan = run.compiler.compile(GlyphProgram.load(path))
+    plans = {v.label: run.compiler.compile(v.program) for v in variants}
+    for n, (label, source) in enumerate(composed.sources):
+        mine, theirs = plan.strokes[n], plans[label].strokes[source]
+        a = slice(int(mine.keypoint_rows[0]), mine.last_row + 1)
+        b = slice(int(theirs.keypoint_rows[0]), theirs.last_row + 1)
+        equal = (a.stop - a.start == b.stop - b.start and np.array_equal(plan.painter[a], plans[label].painter[b])
+                 and all(np.array_equal(getattr(plan, f)[a], getattr(plans[label], f)[b])
+                         for f in ("depth", "yaw", "lean", "azimuth")))
+        line = dict(program=path.stem, program_stroke=n, stroke=mine.stroke, variant=label, variant_stroke=source,
+                    rows_from_first_keypoint_equal=bool(equal),
+                    rows_before_first_keypoint=[int(mine.keypoint_rows[0]) - mine.first_row,
+                                                int(theirs.keypoint_rows[0]) - theirs.first_row])
+        with open(run.out_dir / "compose.jsonl", "a", encoding="utf-8") as log:
+            log.write(json.dumps(line, ensure_ascii=False) + "\n")
+        print(json.dumps(line, ensure_ascii=False))
+    print(json.dumps(dict(program=str(path), rows=len(plan.depth), note=note), ensure_ascii=False))
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("mode", choices=MODES)
     parser.add_argument("--out-dir", type=Path, required=True)
-    parser.add_argument("--programs", type=Path, nargs="+", help="compile, replay, arm, overlay: program files")
+    parser.add_argument("--programs", type=Path, nargs="+",
+                        help="compile, replay, arm, overlay, compose: program files")
+    parser.add_argument("--episodes", type=Path, nargs="+", help="process: canonical files written by arm")
     parser.add_argument("--chars", help="export")
     parser.add_argument("--fonts", help="export: comma-separated source ids")
-    parser.add_argument("--name", help="arm: canonical file name under data/generated/ur3/brush_program/")
+    parser.add_argument("--name", help="arm: canonical file name under data/generated/ur3/brush_program/; replay: "
+                                       "outputs under replay_<NAME>/; compose: the composed program's label")
     parser.add_argument("--ink-mask", type=Path, help="overlay: an ink mask PNG written by replay or arm")
+    parser.add_argument("--process", action="store_true", help="replay, arm: process diagnostics per program")
+    parser.add_argument("--variants", action="store_true", help="replay, arm: the per-stroke table across variants")
+    parser.add_argument("--choice", type=Path, help="compose: JSON {glyph stroke from 1: variant label}")
     parser.add_argument("--brush", type=Path, default=REPOSITORY_ROOT / BRUSH)
     parser.add_argument("--cache-dir", type=Path, help="registration cache root; registers anew without it")
     parser.add_argument("--size", type=float, default=0.07, help="export: em box side, m")
@@ -363,28 +569,48 @@ def main() -> None:
     parser.add_argument("--bend-spacing", type=float)
     parser.add_argument("--tolerance-mm", type=float, default=TOLERANCE_MM, help="export: simplification tolerance")
     args = parser.parse_args()
-    if (args.mode == "export") == (args.programs is not None):
-        raise SystemExit("export takes --chars and --fonts, the other modes --programs")
+    takes_programs = args.mode in ("compile", "replay", "arm", "overlay", "compose")
     if args.mode == "export" and (args.chars is None or args.fonts is None):
         raise SystemExit("export takes --chars and --fonts")
-    if (args.mode == "arm") != (args.name is not None):
-        raise SystemExit("arm takes --name, the other modes do not")
+    if (args.programs is not None) != takes_programs:
+        raise SystemExit("compile, replay, arm, overlay and compose take --programs, export and process do not")
+    if (args.episodes is not None) != (args.mode == "process"):
+        raise SystemExit("process takes --episodes, the other modes do not")
+    if args.mode in ("arm", "compose") and args.name is None:
+        raise SystemExit(f"{args.mode} takes --name")
+    if args.mode not in ("arm", "compose", "replay") and args.name is not None:
+        raise SystemExit("--name goes with arm, replay and compose")
+    if (args.process or args.variants) and args.mode not in ("replay", "arm"):
+        raise SystemExit("--process and --variants go with replay and arm")
+    if args.mode == "replay" and args.variants and args.name is None:
+        raise SystemExit("replay with --variants takes --name")
+    if (args.choice is not None) != (args.mode == "compose"):
+        raise SystemExit("compose takes --choice, the other modes do not")
     out_dir = args.out_dir.resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
     with open(out_dir / "invocations.jsonl", "a", encoding="utf-8") as log:
         log.write(json.dumps(dict(args={k: str(v) for k, v in vars(args).items()}), ensure_ascii=False) + "\n")
     programs = [] if args.programs is None else load_programs(args.programs)
-    fonts = ([f for f in args.fonts.split(",") if f] if args.mode == "export"
-             else sorted({p.font for _, p in programs}))
+    if args.mode == "export":
+        fonts = [f for f in args.fonts.split(",") if f]
+    elif args.mode == "process":
+        fonts = sorted({ProgramEpisode.program_of(path, group).font for path in args.episodes
+                        for group in ProgramEpisode.groups(path)})
+    else:
+        fonts = sorted({p.font for _, p in programs})
     run = ProgramRun(out_dir, args.brush, args.cache_dir.resolve() if args.cache_dir else None, fonts)
     if args.mode == "export":
         export(run, args)
     elif args.mode == "compile":
         compile_mode(run, programs)
     elif args.mode == "replay":
-        replay_mode(run, programs)
+        replay_mode(run, programs, args.name, args.process, args.variants)
     elif args.mode == "arm":
-        arm_mode(run, programs, args.name)
+        arm_mode(run, programs, args.name, args.process, args.variants)
+    elif args.mode == "process":
+        process_mode(run, [p.resolve() for p in args.episodes])
+    elif args.mode == "compose":
+        compose_mode(run, programs, args.choice, args.name)
     else:
         overlay_mode(run, programs, args.ink_mask)
 
