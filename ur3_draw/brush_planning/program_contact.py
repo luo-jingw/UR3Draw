@@ -1,7 +1,8 @@
 """Handle rows of a contact stroke of a stroke program: the keypoints are the dragged model's ink contact, and the
 handle is placed so that the contact follows them (`ContactPathPlanner`, `ur3_draw/brush_planning/contact_path.py`).
 
-`ContactStrokeLayout(brush, paper_top_z, plunge_step, rise_step, arcs).layout(points, kept)` -> `ContactStroke`.
+`ContactStrokeLayout(brush, paper_top_z, plunge_step, rise_step, arcs).layout(points, kept, arc_margin)` ->
+`ContactStroke`.
 
 Inputs: the stroke's keypoints in the painter frame (`ContactPoint`: contact xy, depth, pose, dwell, step), in
 writing order, all at depth >= 0, and `kept`, the unit deflection the brush keeps from the previous stroke.
@@ -25,7 +26,10 @@ writing order, all at depth >= 0, and `kept`, the unit deflection the brush keep
    or lean set at the press or lift is kept through the turn). Without such held rows the arc rows are those of
    `ContactPathPlanner`, as in the builder. When the segment that made the sample has a step below
    the arc spacing, the move into each arc row is split into rows of at most that step (on the chord, inside the
-   arc's circle), as the builder splits the arc rows of a sample at its slow step.
+   arc's circle), as the builder splits the arc rows of a sample at its slow step. `arc_margin` (m, >= 0, default 0)
+   places every arc row at the lag of the arc's depth plus the margin from the planted contact, the handle outside
+   the lag circle, so that the sub-steps between arc rows and a handle cutting the arc stay outside it; 0 gives the
+   rows above, bit for bit.
 3. Poses: the touch-down, swing and plunge rows take sample 0's pose, held rows their own, arc rows the pose of the
    row before the arc (the sample's, or its last held row's), the rise rows the pose of the stroke's last row.
 
@@ -100,7 +104,9 @@ class ContactStrokeLayout:
         d = np.clip(np.asarray(depth, dtype=float), 0.0, self.brush.max_depth)
         return dragged.lag_touch + dragged.k_lag * d
 
-    def layout(self, points: list[ContactPoint], kept: np.ndarray) -> ContactStroke:
+    def layout(self, points: list[ContactPoint], kept: np.ndarray, arc_margin: float = 0.0) -> ContactStroke:
+        if not (np.isfinite(arc_margin) and arc_margin >= 0.0):
+            raise ValueError(f"arc margin {arc_margin} m, expected >= 0")
         xy, depth, pose, held, sample_keypoint, sample_step = self._samples(points)
         cr = self.arcs.handle_rows(xy, depth, self.lag(depth))
         top = self.top
@@ -146,8 +152,8 @@ class ContactStrokeLayout:
                     pressed_lead = lead[main]
             for i in served[1:]:
                 h = cr.handle_xy[i]
-                if arc_depth != cr.depth[i]:
-                    h = xy[k] + float(self.lag(arc_depth)) * lead[i]
+                if arc_depth != cr.depth[i] or arc_margin > 0.0:
+                    h = xy[k] + (float(self.lag(arc_depth)) + arc_margin) * lead[i]
                 arc_row = np.array([h[0], h[1], top - arc_depth])
                 step = sample_step[k]
                 if step is not None and step < self.arcs.spacing:

@@ -1337,7 +1337,14 @@ y_mm = em y · size. The em box is placed as `GlyphPlanner.placement` places it 
 A stroke (`StrokeProgram`) has `stroke` (the glyph stroke it writes, 0-based in the glyph's stroke order; several
 program strokes may write one glyph stroke), `positions` ("contact" or "handle"), `air` ("auto": the compiler adds the
 travel, approach and lift-off; "explicit": the keypoints hold every row, air rows included) and its keypoints. A
-contact stroke has auto air, depths ≥ 0 and a path of nonzero length; a dot pressed in place is a handle stroke. The
+contact stroke has auto air, depths ≥ 0 and a path of nonzero length; a dot pressed in place is a handle stroke. A
+contact stroke takes two options, which JSON holds after `air` only when they differ from their defaults; at the
+defaults the rows are those of before the options existed:
+
+| Stroke option | Default | Meaning |
+|---|---|---|
+| `arc_margin_mm` | 0 | its corner arcs swing the handle at the lag of the arc's depth plus this margin (mm) from the planted contact, outside the lag circle |
+| `air_twist_kept` | false | its touch-down takes the kept deflection turned counter-clockwise by its first keypoint's twist minus the twist of the row before it, the turn the air travel gives the lifted bunch (`set_yaw` while lifted); false: the kept deflection as the previous stroke left it | The
 program (`GlyphProgram`) holds `font`, `char`, `size_mm`, `author` ("export" | "agent"), `note`, the air moves and
 contact landing (`ProgramMotion`: `lift_height_mm`, `approach_height_mm`, `travel_step_mm`, `approach_step_mm`,
 `rise_step_mm`, `touch_dwell`, `plunge_step_mm`, `arc_step_mm`, `arc_threshold_deg`) and the strokes in writing order.
@@ -1390,10 +1397,11 @@ Contact strokes (`ContactStrokeLayout`, the dragged model; lag r(d) = lag_touch 
    model's after `reset` for the first contact stroke, then the model's deflection after the previous contact
    stroke's last pressed row: −t of that row for a vertical handle, for a leaned one the direction from the ferrule's
    xy F = A + t (0.03 sin β − d tan β) through the contact, which the rise holds at the last contact sample; after a
-   handle stroke the reverse of its last pressed move at any lean), the swing about c_0, the plunge at
+   handle stroke the reverse of its last pressed move at any lean; with `air_twist_kept` turned by the twist change
+   of the travel), the swing about c_0, the plunge at
    `plunge_step_mm`, per sample its
    `ContactPathPlanner` row, its held rows (handle at c_k + r(d′) t_k) and its corner-arc rows (a turn above
-   `arc_threshold_deg`, rows `arc_step_mm` apart), the rise in place;
+   `arc_threshold_deg`, rows `arc_step_mm` apart, at the lag plus the stroke's `arc_margin_mm`), the rise in place;
 3. a corner arc swings at the depth and in the pose of the sample's last row: its own, or the last held row's when a
    press or a lift in place comes before the turn (顿笔 or 提 before 折, a twist or lean set there is kept through the
    turn); when the segment into the sample has a step below the arc
@@ -1663,7 +1671,8 @@ ProgramKeypoint(x_mm, y_mm, depth_mm, twist_deg, lean_deg, azimuth_deg, dwell,
            step_mm=None) -> "ProgramKeypoint": ...  # from floats
     def moved(self, x_mm, y_mm) -> "ProgramKeypoint": ...
     def with_values(self, depth_mm, dwell: int, step_mm: float | None) -> "ProgramKeypoint": ...
-StrokeProgram(stroke, positions, air, keypoints)  # positions "contact" | "handle", air "auto" | "explicit"
+StrokeProgram(stroke, positions, air, keypoints, arc_margin_mm=0.0,
+              air_twist_kept=False)  # positions "contact" | "handle", air "auto" | "explicit"; options of contact strokes
 ProgramMotion(lift_height_mm, approach_height_mm, travel_step_mm, approach_step_mm, rise_step_mm, touch_dwell,
               plunge_step_mm, arc_step_mm, arc_threshold_deg)
 @dataclass(frozen=True)
@@ -4153,6 +4162,185 @@ replay IoU 0.853, missing / excess 524 / 717 px, and every stroke's measures equ
 stroke equal those of the stroke in its variant's episode within 7.8e-16 m (`compare_composed.txt`): strokes of
 different variants compose without interacting.
 
+#### Agent rounds with process diagnostics and variants
+
+Measured on 2026-11-24. Three agent rounds of stroke programs for 永我心天风大 (`makemeahanzi`, 7 cm,
+`configs/brush_dragged.json`) from the programs of section Agent rounds with stroke programs, round 3, using the process
+diagnostics, variant trials and composition of section Stroke programs. Scripts (gitignored) and raw output:
+`runs/brush/program_rounds2/` (`scripts/`: `run_round.sh`, `run_variants.sh`, `compose_round.sh`, `run_locked.sh`,
+`snapshot.sh`, `apply_variants.py`, `decide_r1.py`, `decide_r2.py`, `decide_r3.py`, `choice_r{1,2,3}.py`, `choose.py`,
+`round_measures.py`, `profile.py`, `text_crop.py`, `crop.py`, `show_round.py`, `stroke_ends.py`, `swing_check.py`,
+`axis_lag.py`, `interaction_noise.py`, `compile_dump.py`, `compare_dumps.py`, `compare_episodes.py`, `tables.py`,
+`figure_rounds.py`; `rounds/` with `programs/` (`makemeahanzi_<char>_r<R>.json` the round results,
+`makemeahanzi_<char>_r<R><label>.json` the variants), `arm_var2_r{0,1,2,3}/` and `replay_r{0,1,2,3}/` (the round
+results with their process outputs), `arm_var2_r{1,2,3}v/` and `replay_r{1,2,3}v/` (the variant runs, `variants.md`),
+`choice_r{1,2,3}/`, `measures_r{0,1,2,3}.json`, `profile_r{0,1,2}.json`, `axis_lag_r*.txt`, `tables.md`, `crops/`;
+`agent_decisions/round{1,2,3}.json`; `figure/`; `logs/`); arm episodes `data/generated/ur3/brush_program/`
+`var2_r{0,1,2,3}.canonical.h5` (six episodes each, 117 MB) and `var2_r{1,2,3}v.canonical.h5` (31, 41 and 28 episodes;
+0.6, 0.8 and 0.6 GB). Every arm invocation ran alone inside the shared GPU lock after 12,900 MiB were free, from a
+frozen copy of the code (round 0: `3775c91`; rounds 1-3: `ccfc731`): 8.9-9.1 s for six episodes, 36.9-53.6 s for a
+variant run, 1.8-1.9 GB resident memory.
+
+Stroke options. Two optional keys of contact strokes were added for these rounds (section Stroke programs):
+`arc_margin_mm` (corner arcs outside the lag circle) and `air_twist_kept` (the touch-down follows the deflection turned
+by a twist in the air). At their defaults the 126 programs under `runs/brush/program*/` compile to the same rows (2,284
+of 2,284 arrays: painter rows, targets, depth, stroke index, yaw, lean, azimuth, keypoint rows and paths, and the
+re-saved JSON text) as with `3775c91` (`compile_dump.py`, `compare_dumps.py`), and the round-0 programs run in the
+round-1 variant run give the round-0 episodes in every non-image dataset (camera images in 1 of 2 arrays per episode
+differ by 1 of 255).
+
+Procedure. Round 0 is the previous round 3 run again with `--process`: its episodes equal `prog3_r3` in every non-image
+dataset except 心, whose 12 arc rows after the lift now take the lift's pose (arm IoU 0.935 → 0.936). Before each round
+the agent read, per character, the process overlay and table of the previous round's result, a station profile of its
+arm ink with stations about 3 mm apart (`profile.py`: width error, offset and the two edge errors per station; up to
+21 stations per stroke against the 5 of the diagnostics) and text views of the ink against the glyph at 0.25-0.5 mm per
+character cell with the keypoints (`text_crop.py`). It wrote variants (`agent_decisions/round<R>.json`, applied by
+`apply_variants.py`): "o" the base unchanged, "a" the base with station corrections (gains 0.5 / 0.5 from the 3 mm
+profile; stations with |width error| > 0.8 mm or |offset| > 0.6 mm, the crossings, left out; no offset on hook tips)
+and position, depth and turning-point fixes, and further variants that each add one lever to "a" on the strokes it
+lists. All variants of a round ran in one `arm --variants` invocation. Per glyph stroke the agent then chose a variant
+from the variant table (`choose.py` proposes: fewest missing + excess px; a lever variant only when it beats "a" by at
+least 5 px, and any variant only when it beats "o" by at least 5 px; variants whose program of the stroke is that of
+"a" or "o" count as it) and recorded the choice and its reason; `program_glyphs.py compose` built the round's program,
+which ran on the arm with `--process` (the round's result) and in the ideal replay.
+
+Means over the six characters (as in section Agent rounds with stroke programs; rows at 20 Hz):
+
+| Round | Rows | Arm IoU | Arm precision | Arm recall | Mean \|width error\| arm mm | Head / tail disc IoU arm | Bend recall arm | Foot disc arm | Missing / excess px arm | Replay IoU | Arm − replay IoU |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| 0 (previous round 3) | 2,877 | 0.930 | 0.964 | 0.963 | 0.238 | 0.843 / 0.881 | 0.999 | 0.82 | 2,362 / 2,239 | 0.897 | +0.033 |
+| 1 | 2,913 | 0.938 | 0.965 | 0.971 | 0.203 | 0.857 / 0.884 | 0.999 | 0.80 | 1,844 / 2,199 | 0.895 | +0.044 |
+| 2 | 2,869 | 0.947 | 0.969 | 0.976 | 0.165 | 0.865 / 0.914 | 1.000 | 0.80 | 1,561 / 1,942 | 0.901 | +0.046 |
+| 3 | 2,887 | 0.951 | 0.973 | 0.977 | 0.160 | 0.865 / 0.922 | 1.000 | 0.82 | 1,487 / 1,705 | 0.903 | +0.047 |
+| records, agent judged by the arm, round 3 | 2,711 | 0.912 | 0.960 | 0.948 | 0.246 | 0.825 / 0.893 | 0.991 | 0.19 | 3,360 / 2,554 | 0.870 | +0.042 |
+
+Per character, arm IoU (replay IoU) / rows:
+
+| Round | 永 | 我 | 心 | 天 | 风 | 大 |
+|---|---|---|---|---|---|---|
+| 0 | 0.893 (0.872) / 521 | 0.914 (0.882) / 769 | 0.936 (0.888) / 374 | 0.954 (0.926) / 430 | 0.934 (0.890) / 470 | 0.950 (0.924) / 313 |
+| 1 | 0.907 (0.876) / 528 | 0.922 (0.873) / 771 | 0.942 (0.891) / 374 | 0.960 (0.927) / 432 | 0.942 (0.886) / 488 | 0.958 (0.914) / 320 |
+| 2 | 0.922 (0.885) / 521 | 0.932 (0.881) / 757 | 0.950 (0.897) / 368 | 0.967 (0.928) / 427 | 0.945 (0.898) / 483 | 0.963 (0.915) / 313 |
+| 3 | 0.931 (0.888) / 541 | 0.936 (0.888) / 753 | 0.951 (0.899) / 366 | 0.967 (0.929) / 429 | 0.955 (0.904) / 485 | 0.965 (0.912) / 313 |
+
+Hook strokes on the arm, foot / tail disc IoU (replay in parentheses):
+
+| Round | 永 2 | 我 3 | 我 5 | 心 2 | 风 2 |
+|---|---|---|---|---|---|
+| 0 | 0.92 / 0.85 (0.74 / 0.77) | 0.78 / 0.74 (0.59 / 0.66) | 0.80 / 0.70 (0.73 / 0.66) | 0.85 / 0.89 (0.72 / 0.67) | 0.76 / 0.88 (0.63 / 0.65) |
+| 1 | 0.92 / 0.86 (0.70 / 0.79) | 0.78 / 0.74 (0.59 / 0.66) | 0.77 / 0.72 (0.54 / 0.66) | 0.82 / 0.88 (0.70 / 0.69) | 0.71 / 0.87 (0.49 / 0.66) |
+| 2 | 0.91 / 0.92 (0.68 / 0.81) | 0.72 / 0.82 (0.50 / 0.78) | 0.83 / 0.69 (0.64 / 0.70) | 0.80 / 0.86 (0.73 / 0.68) | 0.73 / 0.87 (0.52 / 0.67) |
+| 3 | 0.87 / 0.92 (0.70 / 0.79) | 0.74 / 0.87 (0.48 / 0.78) | 0.83 / 0.69 (0.64 / 0.72) | 0.80 / 0.86 (0.73 / 0.68) | 0.84 / 0.97 (0.66 / 0.71) |
+
+Process on the arm per round (keypoints of the six characters pooled; the per-axis delay is the shift L in rows, 0.05
+steps, that minimises the mean squared difference between the executed value after step t and the planned value at
+t − L over the planned pressed rows, with the RMS left at that shift, `axis_lag.py`):
+
+| Round | Tip error mean (pressed rows) mm | Tip lag median / max mm | \|Cross\| median mm | Contact miss median mm | Depth executed − planned at keypoints, median [min, max] mm | Largest press level | xy delay rows (RMS mm) | Depth delay rows (RMS mm) |
+|---|---|---|---|---|---|---|---|---|
+| 0 | 1.43 | 1.91 / 3.62 | 0.18 | 0.13 | −0.08 [−1.47, +1.54] | 0.39 | 1.45 (0.36) | 1.35 (0.160) |
+| 1 | 1.41 | 1.89 / 3.67 | 0.17 | 0.13 | −0.08 [−1.49, +1.58] | 0.28 | 1.45 (0.36) | 1.35 (0.160) |
+| 2 | 1.44 | 1.85 / 3.70 | 0.18 | 0.13 | −0.07 [−1.51, +1.59] | 0.27 | 1.45 (0.37) | 1.35 (0.163) |
+| 3 | 1.44 | 1.86 / 3.72 | 0.17 | 0.14 | −0.08 [−1.51, +1.61] | 0.27 | 1.45 (0.37) | 1.34 (0.163) |
+
+The arm follows the plan as a delay common to all axes: 1.45 rows in xy and 1.35 rows in depth in every episode,
+leaving 0.34-0.40 mm (xy) and 0.14-0.20 mm (depth) RMS against 1.5-2.0 mm and 0.35-0.53 mm without the shift. The
+depth that the process table reads short at a press's keypoint row and deep at a lift's is that delay, which delays the
+position equally, so in position along the path the executed depth matches the plan to the 0.16 mm residual. No
+unconverged IK step or contact in the 124 episodes; tip error 2.12-2.51 mm mean per episode (1.31-1.70 mm pressed), at
+most 6.04 mm; joint speeds stay within the 2.5 rad/s limit except in the air-twist variants (1-15 rows over the limit
+in 7 of 10 such episodes, at most 3.76 rad/s); the composed results reach 2.45 rad/s.
+
+Levers, controlled comparisons from the variant runs (`tables.md`): each variant against its parent (o for a, a for the
+others) on the strokes whose program it changed, Δ = variant − parent in missing + excess px per stroke; better / worse
+counts strokes changing by at least 5 px; Δ rows summed over the characters it edits:
+
+| Round | Variant | Lever | Strokes | Δpx median [min, max] | Better / worse | Δ head disc mean | Δ tail disc mean | Δ foot disc mean | Δ rows | Δ glyph IoU mean |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 1 | a | stations (3 mm) and position fixes | 27 | −15 [−78, +132] | 18 / 3 | +0.002 | +0.004 | −0.039 | +40 | +0.0054 |
+| 1 | b | 出锋: the end hold at 1 mm replaced by a lift to 0 while moving 0.3 mm past the tail | 17 | +13 [+2, +29] | 0 / 16 | −0.002 | −0.180 | 0.000 | −62 | −0.0036 |
+| 1 | c | 逆锋 back-move in 3 rows (from 1-2; two keypoints inserted on it) | 14 | +2 [−9, +26] | 3 / 5 | −0.010 | 0.000 | 0.000 | +14 | −0.0008 |
+| 1 | d | arc margin 0.3 mm | 27 | +1 [−58, +9] | 5 / 4 | +0.003 | −0.006 | +0.007 | +20 | +0.0004 |
+| 1 | e | depth lead 1.4 rows (永, 天) | 9 | +91 [+49, +226] | 0 / 9 | −0.092 | −0.030 | +0.005 | +9 | −0.0456 |
+| 2 | a | stations and position fixes | 23 | −10 [−68, +3] | 15 / 0 | +0.006 | +0.004 | −0.007 | 0 | +0.0058 |
+| 2 | b | end hold 4 → 2 rows | 27 | −3 [−7, +2] | 9 / 0 | 0.000 | +0.031 | 0.000 | −54 | +0.0013 |
+| 2 | c | head press hold → 0 rows | 11 | −1 [−4, +5] | 0 / 1 | +0.003 | 0.000 | 0.000 | −22 | 0.0000 |
+| 2 | d | speed: 3 mm per row (from 2) on segments longer than 4 mm | 21 | +11 [−1, +82] | 0 / 17 | 0.000 | −0.011 | 0.000 | −60 | −0.0064 |
+| 2 | e | lean: 8° sideways on side-tip bodies (8 strokes); corner leans removed (3) | 11 | +134 [−6, +216] | 1 / 9 | +0.001 | −0.046 | 0.000 | 0 | −0.0221 |
+| 2 | f | air twist (空中调锋), first form | 20 | 0 [−9, +63] | 3 / 3 | −0.010 | 0.000 | +0.001 | −3 | −0.0018 |
+| 2 | g | arc margin 0.6 mm (永 3, 风 3, 大 1), 0.3 mm (永 2, 风 2) | 5 | −4 [−49, +23] | 2 / 2 | −0.008 | −0.017 | +0.008 | +6 | +0.0011 |
+| 3 | a | stations, position fixes, end hold 4 → 2 where still 4 | 25 | −5 [−87, +15] | 14 / 4 | −0.001 | +0.003 | +0.015 | +18 | +0.0031 |
+| 3 | b | end hold 2 → 0 rows | 25 | +5 [−8, +15] | 2 / 13 | +0.001 | −0.071 | 0.000 | −50 | −0.0019 |
+| 3 | c | air twist, swing direction kept | 27 | 0 [−5, +12] | 1 / 4 | +0.001 | +0.001 | −0.004 | −4 | −0.0006 |
+| 3 | d | arc margin 1.0 mm (永 3), 0.6 mm (风 2), 0.3 mm (我 3, 我 5, 心 2, 永 4) | 6 | +4 [−15, +23] | 2 / 2 | −0.003 | +0.002 | +0.009 | +6 | −0.0004 |
+
+What each lever does on the arm:
+- Depth lead. Leading every keypoint's depth by the arm's 1.4-row delay makes depth changes arrive 1.4 rows (about
+  2.8 mm at 2 mm per row) before the position they were planned for: heads press early and deep, lifts come early
+  (head disc −0.09, 永 0.902 → 0.857, 天 0.960 → 0.914). The ramp lag of the process tables is not a depth-only lag
+  (above), so it needs no feedforward.
+- Speed. 3 mm per row on long segments saves 2.1 % of the rows and leaves the ideal replay unchanged (IoU within
+  0.001), but the arm's residual beyond the delay grows from 0.34-0.40 to 0.39-0.43 mm RMS and the arm IoU falls by
+  0.003-0.009 per character.
+- Holds (press grows with time). The end hold at 1 mm of every tail and the 顿 hold before a 回锋: 4 → 2 rows is better or
+  equal on 24 of 27 strokes (−7 to +2 px, tail disc +0.031) and saves 54 rows; 2 → 0 is worse on 13 of 25 (tail disc
+  −0.071), so about 2 rows (0.1 s) fits the tails of these glyphs. The press-in-place hold at a 逆锋 head (1-2 rows → 0)
+  changes nothing measurable.
+- Exits. 出锋, lifting while moving with no end hold, loses every tail (tail disc −0.18 on 17 strokes): the Make Me a
+  Hanzi tails of 撇, 捺, 提 and 钩 end blunter than the taper a lift while moving leaves.
+- 逆锋 back-moves of 3 rows. Better on the 藏锋 heads of 横 (大 1 −7 px, head 0.88 → 0.92; 天 1 −5, 0.88 → 0.91), worse on
+  the pressed heads of 撇 (大 2 +26, 风 1 +17, 风 3 +9), which already had excess ink at their back (up-left) before.
+- Corner arcs outside the lag circle. At 永 3's 横撇 corner the arc margin cuts the corner blob: 0.3 mm −58 px (excess
+  348 → 277; the press level after the turn 0.39 → 0.28), 0.6 mm a further −49 px in round 2, 1.0 mm +23 px in round
+  3: about 0.6 mm is best there. 风 2's corner and foot −15 px at 0.6 mm (foot disc 0.78 → 0.84). On the other 25 strokes
+  of round 1, none with a grown press level at a corner, it changes them by −16 to +9 px (median +1).
+- Lean on side-tip strokes. 8° sideways on the bodies of 撇 and 捺 adds 108-216 px of excess on the tip side
+  (the tip deviates by atan2(k_o tan β, r) ≈ 49° at 4 mm and reaches R sin 49° = 2.7 mm against the belly's 2 mm),
+  where these bodies were already within ±0.1 mm on both edges; the corner leans of the previous phase are worth keeping
+  on 永 2 (removing them +36 px) and neutral on 永 3 and 风 2 (−3, −6).
+- Air twist (空中调锋). In the dragged model the deflection kept across a lift turns in the air only with the handle's
+  twist (`set_yaw` while lifted); the air approach direction does not set it. The touch-down swing at 0.5 mm (2-3 rows,
+  up to 172° on the strokes measured) can be shortened by a twist made during the travel, within ±90° of twist and
+  about 7° per travel row; the arm follows the twist to 0.06°. In round 2 the twists were chosen against the swing left
+  after the previous stroke's twist, which reversed two swings (心 3: −158° → +153°, head 0.83 → 0.65, +63 px; 永 3 head
+  0.79 → 0.65); where the swing only shrank, heads gained (我 7 +141° → +64°: head 0.82 → 0.89, −8 px; 心 4 −145° → −117°:
+  0.81 → 0.85, −5 px). In round 3, with every swing shrunk in its own direction (18 strokes), the strokes change by
+  −5 to +12 px (median 0): the bristle direction at a 0.5 mm touch-down has no consistent effect on the ink.
+- Station corrections and position fixes stay the main gain (median −15, −10, −5 px per stroke in rounds 1-3). The
+  3 mm profile locates offsets that the 5 stations average out (我 3's 竖 0.5 mm left at y 52-56 while its upper part
+  is centred).
+
+Interaction between strokes. A stroke whose program is identical in two variants differs between them by 0-10 px (90th
+percentile 1-2 px; head and tail disc by at most 0.043): its touch-down follows the deflection the previous stroke left,
+and its missing pixels depend on the ink of strokes that cross or join it (`interaction_noise.py`); hence the 5 px
+threshold. The composed strokes equal their variant's measures in 23, 25 and 20 of 27 (at most 7 px apart), and each
+composed glyph's IoU is at least that of its best variant (+0.0005 to +0.0018 on average).
+
+Examples of the agent's reasons (`agent_decisions/round<R>.json`):
+- 永 3, round 2, chosen g: "the 横 before the corner raised and shallower, the 撇 start 0.35 mm left (a: 368 -> 300 px)
+  and the arc margin 0.6 mm (g: 251 px, excess 205 -> 145): the corner blob shrinks further"
+- 永 4, round 3, chosen a: "提 to 3.4 mm at the 顿 point before the turn and the head 0.3 lower: excess 125 -> 52 px, the
+  tip no longer sweeps above the head, 180 -> 158 px; the head disc falls 0.78 -> 0.62 (the head now underfilled on its
+  right, 55 -> 106 missing)"
+- 心 2, round 2, chosen b over the air twist f (166 against 174 px): "心 3's twist went the wrong way (its swing flipped
+  from -158 to +153 deg, head 0.83 -> 0.65), and 心 3 must follow 心 2's twist"
+- 我 3, round 1, reverted to o: the 竖 was moved 0.35 mm left from an overlay crop whose colours had been misread; the
+  text view and the 3 mm profile showed it 0.5 mm left already, and round 2 moved it right (254 → 216 px).
+
+Results:
+- Three rounds take the arm IoU from 0.930 to 0.951 (record-based agent: 0.912), with every character gaining (永 +0.038,
+  我 +0.022, 心 +0.015, 天 +0.013, 风 +0.021, 大 +0.015); missing / excess 2,362 / 2,239 → 1,487 / 1,705 px; tail disc
+  0.881 → 0.922; the replay IoU rises too (0.897 → 0.903). Writing time is unchanged (2,877 → 2,887 rows).
+- Levers with a measured gain: station corrections and position fixes, end holds of 2 rows, arc margins at corners whose
+  press level grows (0.6 mm), 3-row back-moves on 横 heads. 永 4's 提 before the turn at its 顿 point, written together
+  with the head 0.3 mm lower, removes the tip's sweep above the head (excess 125 → 52 px, the stroke 180 → 158 px) and
+  leaves the head underfilled (head disc 0.78 → 0.62). Levers measured and left out: depth lead, 3 mm per row, 出锋, no
+  end hold, sideways lean on side-tip bodies, air twist.
+- Left: 风 2 373 px (the excess above the corner and around the foot), 我 5 251 (hook tail disc 0.69), 永 2 233, 永 3 214
+  (the shoulder above the corner), 我 3 196 (foot disc 0.74), 心 2 174 (the heel); 永 4's head disc 0.62.
+- Figures: `runs/brush/program_rounds2/figure/<char>_r0_r3.png` (per character the previous round 3 and this round 3,
+  arm overlays with the keypoints) and `figure/rounds_r0_r3.png` (all six).
+
 ## Reproduction
 
 From the repository root (worktree: add `PYTHONPATH=<worktree>`). The commands run with the scripts' current
@@ -4705,4 +4893,36 @@ bash $Q/scripts/run_locked.sh $CODE $Q/logs/arm_var1_yong.log scripts/program_gl
 bash $Q/scripts/run_locked.sh $CODE $Q/logs/arm_var1_yong_mix.log scripts/program_glyphs.py arm $S \
     --name var1_yong_mix --variants --out-dir $Q/variants --programs $V/makemeahanzi_永_r3.json $V/makemeahanzi_永_mix.json
 (cd $Q/scripts && PYTHONPATH=$R $R/.venv/bin/python compare_composed.py > ../variants/compare_composed.txt)
+```
+
+Agent rounds with process diagnostics and variants (`V=runs/brush/program_rounds2`, `C` and `R` as above; scripts in
+`$V/scripts/`, run with `PYTHONPATH=$R` from `$V`; `CODE` a frozen copy of the code made by `snapshot.sh`, `3775c91` for
+round 0 and `ccfc731` for rounds 1-3; `run_round.sh`, `run_variants.sh` run each arm invocation inside the GPU lock):
+
+```bash
+mkdir -p $V/rounds/programs
+for c in 永 我 心 天 风 大; do cp runs/brush/program_rounds/rounds/programs/makemeahanzi_${c}_r3.json \
+    $V/rounds/programs/makemeahanzi_${c}_r0.json; done
+# stroke options: every existing program compiles as before (two code copies)
+PYTHONPATH=<copy of 3775c91> .venv/bin/python $V/scripts/compile_dump.py <dir A> runs/brush/program runs/brush/program_rounds \
+    runs/brush/program_tools $V/rounds/programs
+PYTHONPATH=$R .venv/bin/python $V/scripts/compile_dump.py <dir B> <the same directories>
+.venv/bin/python $V/scripts/compare_dumps.py <dir A> <dir B>
+cd $V
+CODE=<copy> bash scripts/run_round.sh 0              # arm --process, replay, measures_r0.json, axis_lag_r0.txt
+for r in 1 2 3; do
+  PYTHONPATH=$R $R/.venv/bin/python scripts/profile.py arm_var2_r$((r - 1)) r$((r - 1)) rounds/profile_r$((r - 1)).json
+  # the agent reads the process overlays and tables, profile_r<R-1>.json and text_crop.py views, then:
+  PYTHONPATH=$R $R/.venv/bin/python scripts/decide_r$r.py && PYTHONPATH=$R $R/.venv/bin/python scripts/apply_variants.py $r
+  [ $r = 2 ] && PYTHONPATH=$R $R/.venv/bin/python scripts/decide_r2.py f && PYTHONPATH=$R $R/.venv/bin/python scripts/apply_variants.py 2
+  [ $r = 3 ] && PYTHONPATH=$R $R/.venv/bin/python scripts/decide_r3.py c && PYTHONPATH=$R $R/.venv/bin/python scripts/apply_variants.py 3
+  CODE=<copy> bash scripts/run_variants.sh $r $PWD/rounds/programs/makemeahanzi_*_r$r?.json
+  $R/.venv/bin/python scripts/choose.py $r             # the agent's choice: choice_r$r.py
+  $R/.venv/bin/python scripts/choice_r$r.py && CODE=<copy> bash scripts/compose_round.sh $r
+  CODE=<copy> bash scripts/run_round.sh $r
+done
+$R/.venv/bin/python scripts/interaction_noise.py 2; $R/.venv/bin/python scripts/tables.py
+$R/.venv/bin/python scripts/figure_rounds.py
+$R/.venv/bin/python scripts/compare_episodes.py $R/data/generated/ur3/brush_program/var2_r0.canonical.h5 \
+    $R/data/generated/ur3/brush_program/var2_r1v.canonical.h5 "round 1 variant o"
 ```

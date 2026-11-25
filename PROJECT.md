@@ -286,7 +286,8 @@ What a new contributor must read or know before making the first change.
   episodes go to `data/generated/ur3/brush_program/<NAME>.canonical.h5` (about 1 s per character at 7 cm, 1.8 GB
   resident memory for the invocation); `process` rebuilds six stored episodes in about 2 s on the CPU. Scratch tools
   and measurements: `runs/brush/program/`, `runs/brush/program_rounds/` (agent rounds), `runs/brush/program_tools/`
-  (process diagnostics and variant trials).
+  (process diagnostics and variant trials), `runs/brush/program_rounds2/` (agent rounds with variants; an arm run of
+  about 30-40 variant episodes takes 37-54 s and 1.9 GB resident memory, 0.6-0.8 GB on disk).
 - Stroke-shape metrics (`docs/stroke_shapes.md`): `scripts/report_stroke_shapes.py glyphs` takes 136–138 s with 16
   processes (`OMP_NUM_THREADS=1`) for 300 characters × 4 sources × 2 boxes plus 16 replay dirs; `bcss` 11.6 s for 100
   images. The BCSS sample images have no redistribution licence: they are passed by path from outside the repository

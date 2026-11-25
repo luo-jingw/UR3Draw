@@ -23,7 +23,12 @@ centre with side `size_mm` (painter x = top-left x + y_mm / 1000, painter y = to
 contact-path compensation; "handle": the positions are the handle itself), `air` ("auto": the compiler adds the
 travel at lift height, the approach and the lift-off around the keypoints; "explicit": the keypoints hold every row,
 air rows included) and `keypoints`. A contact stroke has auto air, keypoints at depth >= 0 and a path of nonzero
-length.
+length. Two options of contact strokes, at their defaults the compiler's rows of before they existed:
+- `arc_margin_mm` (>= 0, default 0): the corner arcs swing the handle at the lag plus this margin from the planted
+  contact instead of on the lag circle;
+- `air_twist_kept` (default False): the touch-down takes the deflection kept from the previous stroke turned by the
+  twist change of the air travel before the stroke (the bunch hanging in the air turns with the handle,
+  `DraggedFootprintModel.set_yaw` while lifted); False: the kept deflection as the previous stroke left it.
 
 `ProgramMotion`: the program's air moves and contact-stroke landing (lift and approach heights, steps per row, the rows
 held at the paper top before a touch-down, the contact strokes' plunge step, corner-arc spacing and threshold).
@@ -40,7 +45,8 @@ float as its shortest decimal, `repr`).
 
 JSON (`GlyphProgram.save` / `load`, `dumps` / `loads` for the text): an object with the keys of `GlyphProgram`, `motion` an object with the keys of
 `ProgramMotion`, each stroke an object with `stroke`, `positions`, `air` and `keypoints`, one keypoint object per line
-with all eight keys (`step_mm` null for one row). Every key is required; unknown keys are refused.
+with all eight keys (`step_mm` null for one row). Every key is required except the stroke options `arc_margin_mm` and
+`air_twist_kept`, which are written after `air` only when they differ from their defaults; unknown keys are refused.
 """
 
 import json
@@ -58,6 +64,7 @@ LEAN_BOUND_DEG: float = 90.0  # lean in [0, LEAN_BOUND_DEG)
 KEYPOINT_KEYS: tuple[str, ...] = ("x_mm", "y_mm", "depth_mm", "twist_deg", "lean_deg", "azimuth_deg", "dwell",
                                   "step_mm")
 STROKE_KEYS: tuple[str, ...] = ("stroke", "positions", "air", "keypoints")
+STROKE_OPTION_KEYS: tuple[str, ...] = ("arc_margin_mm", "air_twist_kept")  # optional, written when not default
 MOTION_KEYS: tuple[str, ...] = ("lift_height_mm", "approach_height_mm", "travel_step_mm", "approach_step_mm",
                                 "rise_step_mm", "touch_dwell", "plunge_step_mm", "arc_step_mm", "arc_threshold_deg")
 PROGRAM_KEYS: tuple[str, ...] = ("font", "char", "size_mm", "author", "note", "motion", "strokes")
@@ -187,10 +194,18 @@ class StrokeProgram:
     positions: str  # "contact" | "handle"
     air: str  # "auto" | "explicit"
     keypoints: tuple[ProgramKeypoint, ...]
+    arc_margin_mm: float = 0.0  # contact strokes: corner arcs at the lag plus this margin from the contact
+    air_twist_kept: bool = False  # contact strokes: the kept deflection turns with the air travel's twist change
 
     def __post_init__(self) -> None:
         if self.stroke < 0:
             raise ValueError(f"stroke index {self.stroke}")
+        if not (np.isfinite(self.arc_margin_mm) and self.arc_margin_mm >= 0.0):
+            raise ValueError(f"stroke {self.stroke}: arc margin {self.arc_margin_mm} mm, expected >= 0")
+        if not isinstance(self.air_twist_kept, bool):
+            raise ValueError(f"stroke {self.stroke}: air_twist_kept {self.air_twist_kept!r}, expected a bool")
+        if self.positions != "contact" and (self.arc_margin_mm != 0.0 or self.air_twist_kept):
+            raise ValueError(f"stroke {self.stroke}: arc_margin_mm and air_twist_kept are options of contact strokes")
         if self.positions not in POSITIONS:
             raise ValueError(f"positions {self.positions!r}, expected one of {POSITIONS}")
         if self.air not in AIRS:
@@ -208,24 +223,36 @@ class StrokeProgram:
                                  "(write a dot in handle positions)")
 
     def to_text(self) -> str:
+        options = ""
+        if self.arc_margin_mm != 0.0:
+            options += f"\"arc_margin_mm\": {ProgramNumbers.text(self.arc_margin_mm)}, "
+        if self.air_twist_kept:
+            options += "\"air_twist_kept\": true, "
         lines = [f"  {{\"stroke\": {self.stroke}, \"positions\": {json.dumps(self.positions)}, "
-                 f"\"air\": {json.dumps(self.air)}, \"keypoints\": ["]
+                 f"\"air\": {json.dumps(self.air)}, {options}\"keypoints\": ["]
         lines.append(",\n".join(f"   {k.to_text()}" for k in self.keypoints))
         lines.append("  ]}")
         return "\n".join(lines)
 
     @staticmethod
     def from_record(record: object) -> "StrokeProgram":
-        if not isinstance(record, dict) or set(record) != set(STROKE_KEYS):
-            raise ValueError(f"stroke {record!r}: expected the keys {STROKE_KEYS}")
+        if (not isinstance(record, dict) or not set(STROKE_KEYS) <= set(record)
+                or not set(record) <= set(STROKE_KEYS) | set(STROKE_OPTION_KEYS)):
+            raise ValueError(f"stroke {record!r}: expected the keys {STROKE_KEYS} and optionally {STROKE_OPTION_KEYS}")
         keypoints = record["keypoints"]
         if not isinstance(keypoints, list):
             raise ValueError("keypoints: expected a list")
         positions, air = record["positions"], record["air"]
         if not isinstance(positions, str) or not isinstance(air, str):
             raise ValueError(f"positions {positions!r} and air {air!r}: expected strings")
+        twist_kept = record.get("air_twist_kept", False)
+        if not isinstance(twist_kept, bool):
+            raise ValueError(f"air_twist_kept {twist_kept!r}: expected true or false")
+        margin = record.get("arc_margin_mm", 0)
         return StrokeProgram(stroke=ProgramNumbers.count(record["stroke"], "stroke"), positions=positions, air=air,
-                             keypoints=tuple(ProgramKeypoint.from_record(k) for k in keypoints))
+                             keypoints=tuple(ProgramKeypoint.from_record(k) for k in keypoints),
+                             arc_margin_mm=float(ProgramNumbers.real(margin, "arc_margin_mm")),
+                             air_twist_kept=twist_kept)
 
 
 @dataclass(frozen=True)
