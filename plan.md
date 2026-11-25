@@ -142,7 +142,7 @@ stepper.
 
 ## Phase 2
 
-Phase Status: active
+Phase Status: completed
 
 Round: 2
 
@@ -172,7 +172,7 @@ IoU, precision, recall, overlays of A (vertical, rules) on 3 characters, then th
 
 ## Phase 3
 
-Phase Status: pending
+Phase Status: active
 
 Round: 3
 

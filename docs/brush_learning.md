@@ -14,7 +14,7 @@ users' jobs, 32 CPU threads).
 | Part | File | Role |
 |---|---|---|
 | Ink sub-steps | `ur3_draw/runtime/ink_substeps.py` | control step → 8 footprint updates, shared with `BrushInk` |
-| Brush stepper | `brush_stepper.py`, `canvas_frame.py` | dragged-contact brush + paper raster under ideal tracking, canvas in mm |
+| Brush stepper | `brush_stepper.py`, `canvas_frame.py`, `pose6.py` | dragged-contact brush + paper raster under ideal tracking, canvas in mm, 6-axis handle pose |
 | Stroke programs | `stroke_sampler.py` | random handle programs; their ink is the hindsight target |
 | Transitions | `transition_recorder.py`, `transition_shard.py` | states, actions, sub-step footprints, final ink |
 | World model | `world_model.py`, `footprint_occupancy.py` | next brush state + the step's ink around the handle |
@@ -26,6 +26,7 @@ users' jobs, 32 CPU threads).
 | Over the planner | `planned_glyph.py`, `skeleton_glyph.py`, `plan_observation.py`, `plan_follower.py`, `plan_rollout.py` | the glyph planner's plan in the canvas frame, any glyph through the skeleton, the plan base |
 | Plan training | `plan_pool.py`, `plan_snapshots.py`, `plan_bptt.py`, `training_chars.py` | the plan-residual policy |
 | Plan optimisation | `plan_optimiser.py` | per-glyph plan offsets through the world model, checked in a stepper |
+| Plan orientation | `orientation_rules.py` | twist and lean of the planner's rows by rule (scheme A) |
 
 ## Brush stepper
 
@@ -253,6 +254,48 @@ open loop, the policy closed loop) on the first 5 of each set:
   prototype: 中 0.832 → 0.848, 人 0.873 → 0.894) accepts few steps, since the ideal-tracking gradient points
   elsewhere; an arm replay takes 0.3–0.6 s.
 
+## Six-axis schemes
+
+Three schemes write with the 6-axis handle pose under ideal tracking, on Ma Shan Zheng hanzi (the default Chinese
+target), LXGW WenKai other scripts and invented glyphs, with the leaned brush (`configs/brush_dragged_lean.json`):
+A the planner, B the planner improved by agent rounds, C the planner corrected by a residual policy. Comparison:
+`scripts/brush_learning_schemes.py`, outputs under `runs/brush_learning/six_axis/`.
+
+### Scheme A: the planner with rule-based orientation
+
+`OrientationRules` (`orientation_rules.py`) writes a lean and a twist into the planner's rows. The planner's rows are
+the vertical handle's lean anchors; a leaned row keeps its anchor there (the tip moves by minus d tan β along the lean
+direction), and its depth is compensated by the lean depth rule (`LeanDepthRule`, `docs/ur3_brush.md` → Tilt
+techniques) so that the steady band keeps the vertical handle's width. Lean direction: relative to the local heading
+(0 leans the top forward along the motion, 90 to its right) or a fixed program azimuth. Twist: the planner's, or the
+heading's turn since the stroke's first pressed row.
+
+12 hanzi (中国人文字书法学写画山水), 12 other-script characters (ABRSag&3ΩЖあク), 8 invented glyphs
+(`runs/brush_learning/six_axis/schemes_a/`). Mean IoU, and the rows whose anchor lead reaches half the lag (ISSUE-061),
+summed over each set:
+
+| Variant | Hanzi | Other | Invented | Lead rows (hanzi / other / invented) |
+|---|---|---|---|---|
+| Vertical (the planner) | 0.860 | 0.865 | 0.835 | 0 / 0 / 0 |
+| Lean 5° along the motion | 0.857 | 0.853 | 0.827 | 0 / 0 / 0 |
+| Lean 10° along the motion | 0.848 | 0.857 | 0.827 | 0 / 0 / 0 |
+| Lean 10° at 45° right of the motion | 0.842 | 0.863 | 0.832 | 0 / 0 / 0 |
+| Lean 5° to program azimuth 45° | 0.861 | 0.863 | 0.831 | 319 / 823 / 644 |
+| Lean 10° to program azimuth 45° | 0.857 | 0.825 | 0.815 | 474 / 1013 / 730 |
+| Twist with the heading | 0.540 | 0.667 | 0.619 | 0 / 0 / 0 |
+
+- The vertical planner equals the 3-axis planner on Ma Shan Zheng (0.8597, `runs/brush_learning/plan/eval_msz/`).
+- No orientation rule improves the planner by more than 0.001 IoU on any set: the planner's depths and stroke-end
+  techniques were tuned for the vertical handle, and a lean that keeps the band's width changes the band's shape
+  (one edge pushed out by the belly, the other by the tip) and the transients at touch-downs and turns.
+- On 中国人 (`runs/brush_learning/six_axis/schemes_a_small/`): the depth rule matters; lean 10° along the motion
+  gives 0.881 with it and 0.846 without (ink 1.12 of the target against 0.99); leans of 10° across the motion give
+  0.837 (right) and 0.846 (left) against 0.894 vertical.
+- Twisting the handle with the heading rotates the trailing contact about the anchor at every turn and at the
+  planner's reversals (回锋), which sweeps the tip around in fans (ink 1.6 of the target on hanzi). On 中国人 the
+  opposite sign gives 0.60–0.69 too, and dropping the per-row turns above 30° (the reversals) 0.72–0.76.
+- Scheme A's reference is the vertical planner; schemes B and C start from its rows.
+
 ## Reproduction
 
 ```bash
@@ -288,6 +331,12 @@ for anchor in commanded actual; do
   MUJOCO_GL=egl .venv/bin/python scripts/brush_learning_eval_arm.py --anchor $anchor \
       --out $R/eval/arm_r2_anchor_$anchor --actor r2=$R/policy/residual_r2/best_actor.pt
 done
+.venv/bin/python scripts/brush_learning_check_stepper.py --orientation --brush configs/brush_dragged_lean.json \
+    --out $R/six_axis/check_stepper
+.venv/bin/python scripts/brush_learning_schemes.py --out $R/six_axis/schemes_a --tile 160 \
+    --rule along5=lean:5 --rule along10=lean:10 --rule rel45_10=lean:10,rel:45 \
+    --rule fixed45_5=lean:5,mode:fixed,azimuth:45 --rule fixed45_10=lean:10,mode:fixed,azimuth:45 \
+    --rule twist=twist:heading
 ```
 
 The behaviour-cloning actor `bc_v1` was trained and evaluated with an observation of 31 entries, before the target
