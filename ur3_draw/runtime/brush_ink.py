@@ -30,6 +30,10 @@ world xy; `InkModel`, `ToolOrientation`):
 5. Recorded: d after the step (0 in the air), the bristle direction of the step's last footprint ((0, 0) in the air),
    its belly radius (0 in the air) and psi as given. `footprint()` returns that last footprint (None in the air).
 
+Read-outs (no change of state): `bristle_state()`, the dragged-contact model's bristle state (`DraggedBrushState`;
+None for the kinematic model), and `last_pose()`, the tip pose of the latest update (`SubstepPose`, None after
+`reset`).
+
 `BrushInk` owns the footprint model, the paper texture pixels, the tuft's `model.geom_size` and `model.geom_pos`,
 the step records and the inking count (updates that stamped at least one footprint). Coverage is the share of target
 points on inked raster pixels; points off the paper are not covered.
@@ -40,6 +44,8 @@ import math
 import mujoco
 import numpy as np
 
+from ur3_draw.brush.dragged_brush_state import DraggedBrushState
+from ur3_draw.brush.dragged_footprint import DraggedFootprintModel
 from ur3_draw.brush.footprint_factory import build_footprint_model
 from ur3_draw.brush.footprint_protocol import BrushFootprint, FootprintModel
 from ur3_draw.brush.paper_raster import INK, PaperRaster
@@ -144,6 +150,14 @@ class BrushInk:
         self._yaw.append(yaw)
         tuft_changed = self._set_tuft(min(max(depth, 0.0), self._config.max_depth) / math.cos(tip_lean))
         return InkChange(kinematics=tuft_changed, texture_id=self._texture_id if stamped else None)
+
+    def bristle_state(self) -> DraggedBrushState | None:
+        if isinstance(self._footprints, DraggedFootprintModel):
+            return self._footprints.state()
+        return None
+
+    def last_pose(self) -> SubstepPose | None:
+        return self._last
 
     def count(self) -> int:
         """Updates that stamped at least one footprint."""
