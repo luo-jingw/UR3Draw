@@ -90,6 +90,10 @@ class BrushStepper:
     def pose(self) -> np.ndarray:
         return self._pose.copy()
 
+    def commanded(self) -> np.ndarray:
+        """The commanded pose, equal to `pose()` (ideal tracking)."""
+        return self._pose.copy()
+
     def mask(self) -> np.ndarray:
         return self._raster.mask()
 
