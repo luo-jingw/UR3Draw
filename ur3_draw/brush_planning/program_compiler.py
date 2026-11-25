@@ -11,9 +11,12 @@ Placement: the em box of side `size_mm` centred on the canvas centre (`GlyphPlac
 Strokes in program order. Each stroke becomes a list of targets (painter xyz, pose, dwell, step):
 - handle positions: one target per keypoint, its position as given;
 - contact positions: the handle rows of `ContactStrokeLayout` (`program_contact.py`), each one row, from the
-  touch-down to the end of the rise in place; the kept deflection u starts as the planning model's deflection after
-  `reset` (the bristle direction of a touch-down footprint, as `BrushTargetBuilder`) and after each stroke is -t of
-  its last pressed row (contact) or the reverse of the last pressed handle move (handle).
+  touch-down to the end of the rise in place, with the stroke's `arc_margin_mm`; the kept deflection u starts as the
+  planning model's deflection after `reset` (the bristle direction of a touch-down footprint, as
+  `BrushTargetBuilder`) and after each stroke is -t of its last pressed row (contact) or the reverse of the last
+  pressed handle move (handle). A contact stroke with `air_twist_kept` takes u turned counter-clockwise by its first
+  keypoint's twist minus the twist of the last row before it (the change the travel makes in the air, which turns
+  the lifted bunch as `DraggedFootprintModel.set_yaw` does); without it u is used as kept.
 Rows (`ProgramRows`), per stroke:
 1. air "auto": travel at `lift_height` to above the first target (`travel_step` per row; the episode starts there),
    descent to `approach_height` (`travel_step`), then to the paper top (`approach_step`), or to the first target's
@@ -133,7 +136,9 @@ class ProgramCompiler:
                                        pose=ProgramPose(k.twist_deg, k.lean_deg, k.azimuth_deg), dwell=k.dwell,
                                        step=None if k.step_mm is None else ProgramFrame.metres(k.step_mm))
                           for k in stroke.keypoints]
-                laid = layout.layout(points, kept)
+                if stroke.air_twist_kept and not rows.empty():
+                    kept = self._turned(kept, stroke.keypoints[0].twist_deg - rows.pose[-1].twist_deg)
+                laid = layout.layout(points, kept, ProgramFrame.metres(stroke.arc_margin_mm))
                 targets = [_Target(r.xyz, r.pose, 0, None, r.keypoint) for r in laid.rows]
                 path = laid.contact_xy
                 kept = laid.kept
@@ -232,6 +237,12 @@ class ProgramCompiler:
         if footprint is None:
             raise ValueError("the planning model gave no touch-down footprint")
         return np.asarray(footprint.bristle_dir, dtype=float)
+
+    @staticmethod
+    def _turned(kept: np.ndarray, degrees: float) -> np.ndarray:
+        """(2,) the unit `kept` turned counter-clockwise by `degrees`."""
+        a = float(np.radians(degrees))
+        return np.array([np.cos(a) * kept[0] - np.sin(a) * kept[1], np.sin(a) * kept[0] + np.cos(a) * kept[1]])
 
     @staticmethod
     def _handle_deflection(pressed: np.ndarray, kept: np.ndarray) -> np.ndarray:

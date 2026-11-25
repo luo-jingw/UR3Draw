@@ -1337,7 +1337,14 @@ y_mm = em y · size. The em box is placed as `GlyphPlanner.placement` places it 
 A stroke (`StrokeProgram`) has `stroke` (the glyph stroke it writes, 0-based in the glyph's stroke order; several
 program strokes may write one glyph stroke), `positions` ("contact" or "handle"), `air` ("auto": the compiler adds the
 travel, approach and lift-off; "explicit": the keypoints hold every row, air rows included) and its keypoints. A
-contact stroke has auto air, depths ≥ 0 and a path of nonzero length; a dot pressed in place is a handle stroke. The
+contact stroke has auto air, depths ≥ 0 and a path of nonzero length; a dot pressed in place is a handle stroke. A
+contact stroke takes two options, which JSON holds after `air` only when they differ from their defaults; at the
+defaults the rows are those of before the options existed:
+
+| Stroke option | Default | Meaning |
+|---|---|---|
+| `arc_margin_mm` | 0 | its corner arcs swing the handle at the lag of the arc's depth plus this margin (mm) from the planted contact, outside the lag circle |
+| `air_twist_kept` | false | its touch-down takes the kept deflection turned counter-clockwise by its first keypoint's twist minus the twist of the row before it, the turn the air travel gives the lifted bunch (`set_yaw` while lifted); false: the kept deflection as the previous stroke left it | The
 program (`GlyphProgram`) holds `font`, `char`, `size_mm`, `author` ("export" | "agent"), `note`, the air moves and
 contact landing (`ProgramMotion`: `lift_height_mm`, `approach_height_mm`, `travel_step_mm`, `approach_step_mm`,
 `rise_step_mm`, `touch_dwell`, `plunge_step_mm`, `arc_step_mm`, `arc_threshold_deg`) and the strokes in writing order.
@@ -1390,10 +1397,11 @@ Contact strokes (`ContactStrokeLayout`, the dragged model; lag r(d) = lag_touch 
    model's after `reset` for the first contact stroke, then the model's deflection after the previous contact
    stroke's last pressed row: −t of that row for a vertical handle, for a leaned one the direction from the ferrule's
    xy F = A + t (0.03 sin β − d tan β) through the contact, which the rise holds at the last contact sample; after a
-   handle stroke the reverse of its last pressed move at any lean), the swing about c_0, the plunge at
+   handle stroke the reverse of its last pressed move at any lean; with `air_twist_kept` turned by the twist change
+   of the travel), the swing about c_0, the plunge at
    `plunge_step_mm`, per sample its
    `ContactPathPlanner` row, its held rows (handle at c_k + r(d′) t_k) and its corner-arc rows (a turn above
-   `arc_threshold_deg`, rows `arc_step_mm` apart), the rise in place;
+   `arc_threshold_deg`, rows `arc_step_mm` apart, at the lag plus the stroke's `arc_margin_mm`), the rise in place;
 3. a corner arc swings at the depth and in the pose of the sample's last row: its own, or the last held row's when a
    press or a lift in place comes before the turn (顿笔 or 提 before 折, a twist or lean set there is kept through the
    turn); when the segment into the sample has a step below the arc
@@ -1663,7 +1671,8 @@ ProgramKeypoint(x_mm, y_mm, depth_mm, twist_deg, lean_deg, azimuth_deg, dwell,
            step_mm=None) -> "ProgramKeypoint": ...  # from floats
     def moved(self, x_mm, y_mm) -> "ProgramKeypoint": ...
     def with_values(self, depth_mm, dwell: int, step_mm: float | None) -> "ProgramKeypoint": ...
-StrokeProgram(stroke, positions, air, keypoints)  # positions "contact" | "handle", air "auto" | "explicit"
+StrokeProgram(stroke, positions, air, keypoints, arc_margin_mm=0.0,
+              air_twist_kept=False)  # positions "contact" | "handle", air "auto" | "explicit"; options of contact strokes
 ProgramMotion(lift_height_mm, approach_height_mm, travel_step_mm, approach_step_mm, rise_step_mm, touch_dwell,
               plunge_step_mm, arc_step_mm, arc_threshold_deg)
 @dataclass(frozen=True)
