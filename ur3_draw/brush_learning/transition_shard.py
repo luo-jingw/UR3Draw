@@ -34,7 +34,8 @@ class TransitionShard:
 
     @staticmethod
     def load(path: Path) -> list[EpisodeTransitions]:
-        z = np.load(path)
+        with np.load(path) as f:
+            z = {key: f[key] for key in f.files}
         out = []
         steps, paths, moff = z["step_offset"], z["path_offset"], z["mask_offset"]
         for e in range(len(steps) - 1):
