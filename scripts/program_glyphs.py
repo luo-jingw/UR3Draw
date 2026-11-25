@@ -16,7 +16,8 @@ outputs. Modes (all write under `--out-dir`; each invocation appends its argumen
   program with a lean on any row passes every row's planned lean and azimuth to the ink, as a leaned episode does):
   `replay/<stem>_overlay.png` (`ProgramOverlay` over the ink), `replay/<stem>_ink.png` (the paper mask),
   `replay/<stem>_diagnostics.json` (glyph measures and `GlyphDiagnostics.measure_paths` per glyph stroke, the excess
-  ink attributed to the compiled paths), one line per program in `measures.jsonl` (ink "replay").
+  ink attributed to the compiled paths), `replay/<stem>_shape.md` and `_shape.json` (the stroke-shape score, below),
+  one line per program in `measures.jsonl` (ink "replay").
 - `arm --programs P... --name NAME`: every program one episode on the brush rig (`DrawingRig`, the rig of
   `scripts/write_glyphs.py`), in one canonical file `data/generated/ur3/brush_program/<NAME>.canonical.h5` (never
   overwritten) with `arrays/press_depth_planned`, `arrays/yaw_planned`, `arrays/stroke_index` and the attributes
@@ -34,7 +35,8 @@ outputs. Modes (all write under `--out-dir`; each invocation appends its argumen
   (its `program` attribute) is compiled and must give the episode's commanded rows (row count, targets, planned depths
   and stroke indices bit for bit; refused otherwise); rows whose stored planned yaw, lean or azimuth differ from the
   compile (an episode run with an earlier compiler) are counted in the notes, and the measures use the stored ones.
-  The file's brush record must be the `--brush` given.
+  The file's brush record must be the `--brush` given. Beside them `<font>_<char>_ep_<k>_shape.{md,json}`, the
+  stroke-shape score of the episode's paper mask; the stdout line per episode carries its glyph IoU and shape score.
 - `compose --programs P... --choice JSON --name NAME`: a program composed from variants of one glyph
   (`ProgramComposer`, `ur3_draw/brush_planning/program_compose.py`): `programs/<font>_<char>_<NAME>.json` (never
   overwritten). The choice file maps each glyph stroke the variants write, numbered from 1 as in the tables and
@@ -55,6 +57,16 @@ stems `<font>_<char>_<label>` (a stem without that prefix is refused). After the
 `variants.json` in the ink's directory hold per glyph the measures of every variant (`VariantTable`,
 `draw_metrics/variant_table.py`): the glyph measures and per glyph stroke the head, tail and foot discs, missing and
 excess pixels, mean |width error| and the process summary. `replay` with `--variants` needs `--name`.
+
+Stroke-shape score (`replay`, `arm`, `process`; `draw_metrics/stroke_shape_score.py`, `docs/stroke_shapes.md` ->
+Shape score): every stroke of the glyph measured on its target outline and on the ink (`GlyphStrokeShapes`, the ink
+attributed with `own_stroke_ink`) and scored against `BCSS_REFERENCE`, the parts listed by the target outline, a part
+the ink lacks scored 0 (`MissingParts.ZERO`). `<stem>_shape.md` (`ShapeScoreTable`: per scored feature its value and
+score with the target outline's in parentheses, the BCSS median and quartiles, the unscored parts) and
+`<stem>_shape.json` (glyph IoU, the score record and the target outline's own score record) in the ink's directory;
+`measures.jsonl`, the stdout line and the `measures` of `_diagnostics.json` gain `shape_score`, `shape_parts` and
+`shape_missing`; `variants.md` / `variants.json` a shape column per variant and per stroke. The other outputs are
+those of before the score.
 
 `replay --name NAME` writes its outputs to `replay_<NAME>/` instead of `replay/`.
 `--brush` (default `configs/brush.json`; contact positions need the dragged model, `configs/brush_dragged.json`) sets
@@ -91,19 +103,25 @@ import numpy as np
 from PIL import Image
 
 from burger_repro.target_sequence import TargetSequence, TargetSource
+from draw_metrics.bcss_shape_reference import BCSS_REFERENCE
 from draw_metrics.glyph_diagnostics import END_RADIUS_EM, GlyphDiagnostics, StrokeDiagnostics, StrokePath
 from draw_metrics.glyph_overlap import GlyphOverlap, glyph_overlap
+from draw_metrics.glyph_stroke_shapes import GlyphStrokeInputs, GlyphStrokeShapes, MeasuredStrokeShape
 from draw_metrics.hook_feet import HookFeet, HookFootSettings
 from draw_metrics.ink_trace import InkTrace, InkTracer
 from draw_metrics.process_table import ProcessTable
 from draw_metrics.program_episode import ProgramEpisode
 from draw_metrics.program_overlay import ProgramOverlay
 from draw_metrics.program_process import PlannedRows, ProcessMeter, ProgramProcess
+from draw_metrics.shape_score_table import ShapeScoreTable
+from draw_metrics.stroke_shape_score import GlyphShapeScore, MissingParts, StrokeShapeScorer
 from draw_metrics.variant_table import VariantMeasures, VariantTable
 from glyph_sources.glyph import Glyph
 from glyph_sources.source_set import GlyphSourceSet
+from glyph_sources.stroke_types import StrokeTypeTable
 from ur3_draw.brush.footprint_factory import build_footprint_model
 from ur3_draw.brush_planning.contact_path import ContactPathSettings
+from ur3_draw.brush_planning.glyph_placement import GlyphPlacement
 from ur3_draw.brush_planning.glyph_episode import LANGUAGE
 from ur3_draw.brush_planning.glyph_planner import ADOPTED_MOTION, GlyphPlanner
 from ur3_draw.brush_planning.plan_replay import PlanInkReplay
@@ -127,6 +145,7 @@ TOLERANCE_MM: float = 0.2  # Ramer-Douglas-Peucker tolerance of the simplified e
 
 REPOSITORY_ROOT: Path = Path(__file__).resolve().parents[1]
 GLYPH_ROOT: Path = REPOSITORY_ROOT / "data/glyph_sources"
+CNCHAR: Path = GLYPH_ROOT / "cnchar"
 ARM_OUTPUT: Path = REPOSITORY_ROOT / "data/generated/ur3/brush_program"
 MODES: tuple[str, ...] = ("export", "compile", "replay", "arm", "overlay", "process", "compose")
 CAM_HIGH_SIZE: tuple[int, int] = (180, 320)  # as scripts/write_glyphs.py
@@ -152,10 +171,24 @@ class ProgramMeasures:
     rows: int
     keypoints: int
     replay_iou: float  # IoU of the ideal replay of the same rows
+    shape_score: float  # stroke-shape score against BCSS (`GlyphShapeScore.score`); NaN without a counted part
+    shape_parts: int  # counted parts of the score
+    shape_missing: int  # counted parts that the ink lacks (scored 0)
+
+
+@dataclass(frozen=True)
+class TargetShapes:
+    """The stroke-shape inputs, masks, target shapes and the target's own shape score of one placed glyph, measured
+    once per invocation."""
+    inputs: GlyphStrokeInputs
+    glyph_mask: np.ndarray
+    stroke_masks: list[np.ndarray]
+    shapes: tuple[MeasuredStrokeShape, ...]
+    score: GlyphShapeScore
 
 
 class ProgramRun:
-    """Brush, compiler, replay, diagnostics and overlay of one invocation, and its files."""
+    """Brush, compiler, replay, diagnostics, overlay and shape score of one invocation, and its files."""
 
     def __init__(self, out_dir: Path, brush_path: Path, cache_dir: Path | None, fonts: list[str]) -> None:
         self.out_dir = out_dir
@@ -174,6 +207,10 @@ class ProgramRun:
         self.overlay = ProgramOverlay(self.cell, self.brush)
         self.tracer = InkTracer(self.ink, self.cell.frame, self.cell.canvas, self.brush)
         self.feet = HookFeet(HookFootSettings.default())
+        types = StrokeTypeTable(CNCHAR / "stroke-order-jian.json", CNCHAR / "stroke-table.json")
+        self.shapes = GlyphStrokeShapes(self.diagnostics.raster, self.cell.frame.origin_world[:2], types)
+        self.scorer = StrokeShapeScorer(BCSS_REFERENCE, MissingParts.ZERO)
+        self.targets: dict[tuple[str, str, tuple[float, ...]], TargetShapes] = {}
 
     def directory(self, name: str) -> Path:
         path = self.out_dir / name
@@ -196,15 +233,17 @@ class ProgramRun:
         return mask
 
     def measure(self, stem: str, program: GlyphProgram, glyph: Glyph, plan: ProgramPlan, ink_mask: np.ndarray,
-                ink: str, replay_iou: float, out: Path) -> tuple[ProgramMeasures, tuple[StrokeDiagnostics, ...]]:
-        """Measures, overlay, ink image and diagnostics of one program's ink (`ink`: "replay" | "arm"); the measures
-        and the per-stroke diagnostics."""
+                ink: str, replay_iou: float,
+                out: Path) -> tuple[ProgramMeasures, tuple[StrokeDiagnostics, ...], GlyphShapeScore]:
+        """Measures, overlay, ink image, diagnostics and shape score of one program's ink (`ink`: "replay" | "arm");
+        the measures, the per-stroke diagnostics and the shape score."""
         frame = self.compiler.frame(program)
         glyph_mask, _ = self.diagnostics.masks(glyph, frame.placement)
         overlap = glyph_overlap(ink_mask, glyph_mask)
         paths = tuple(StrokePath(stroke=s.stroke, xy=s.path_xy) for s in plan.strokes)
         strokes = self.diagnostics.measure_paths(ink_mask, glyph, frame.placement, paths)
-        measures = ProgramRun.summarise(stem, program, ink, overlap, strokes, len(plan.depth), replay_iou)
+        shape = self.shape(stem, program, glyph, frame.placement, ink_mask, overlap, ink, out)
+        measures = ProgramRun.summarise(stem, program, ink, overlap, strokes, len(plan.depth), replay_iou, shape)
         title = (f"{ProgramRun.label(stem, program)} ({ink}): IoU {overlap.iou:.3f} precision {overlap.precision:.3f}"
                  f" recall {overlap.recall:.3f}, {len(plan.depth)} rows, {measures.keypoints} keypoints")
         Image.fromarray(self.overlay.image(program, plan, frame, glyph, ink_mask, title)).save(
@@ -215,7 +254,37 @@ class ProgramRun:
                                                       encoding="utf-8")
         with open(self.out_dir / "measures.jsonl", "a", encoding="utf-8") as log:
             log.write(json.dumps(asdict(measures), ensure_ascii=False) + "\n")
-        return measures, strokes
+        return measures, strokes, shape
+
+    def shape(self, stem: str, program: GlyphProgram, glyph: Glyph, placement: GlyphPlacement,
+              ink_mask: np.ndarray, overlap: GlyphOverlap, ink: str, out: Path) -> GlyphShapeScore:
+        """The stroke-shape score of one program's ink against BCSS, each stroke's parts listed by its target outline
+        (`draw_metrics/stroke_shape_score.py`), and the target outline's own score: `<stem>_shape.md` and
+        `<stem>_shape.json` in `out`."""
+        key = (glyph.font, glyph.char, (*placement.top_left_xy.tolist(), placement.size))
+        if key not in self.targets:
+            glyph_mask, stroke_masks = self.diagnostics.masks(glyph, placement)
+            inputs = self.shapes.inputs(glyph, placement)
+            shapes = self.shapes.measure(inputs, glyph_mask, stroke_masks, None)
+            own = self.scorer.glyph(tuple(self.scorer.stroke(t.inputs.stroke, t.shape, None, t.inputs.in_range)
+                                          for t in shapes))
+            self.targets[key] = TargetShapes(inputs=inputs, glyph_mask=glyph_mask, stroke_masks=stroke_masks,
+                                             shapes=shapes, score=own)
+        target = self.targets[key]
+        measured = self.shapes.measure(target.inputs, target.glyph_mask, target.stroke_masks, ink_mask)
+        score = self.scorer.glyph(tuple(self.scorer.stroke(t.inputs.stroke, m.shape, t.shape, t.inputs.in_range)
+                                        for t, m in zip(target.shapes, measured)))
+        notes = [f"glyph IoU {overlap.iou:.3f}, precision {overlap.precision:.3f}, recall {overlap.recall:.3f}",
+                 f"reference {self.scorer.reference.name}; parts listed by the target outline; missing parts "
+                 f"{self.scorer.missing.value}; the target outline itself scores {target.score.score:.3f} over "
+                 f"{target.score.parts} parts (values and scores in parentheses)"]
+        table = ShapeScoreTable.markdown(f"Stroke shapes of {stem} ({ink})", notes, score, target.score)
+        (out / f"{stem}_shape.md").write_text(table, encoding="utf-8")
+        record = dict(program=stem, font=program.font, char=program.char, ink=ink, iou=overlap.iou,
+                      precision=overlap.precision, recall=overlap.recall, reference=self.scorer.reference.name,
+                      missing_rule=self.scorer.missing.value, **score.to_record(), target=target.score.to_record())
+        (out / f"{stem}_shape.json").write_text(json.dumps(record, ensure_ascii=False) + "\n", encoding="utf-8")
+        return score
 
     def replay_trace(self, plan: ProgramPlan) -> tuple[PlannedRows, InkTrace]:
         """The planned rows and the ink trace of the ideal replay (the planned leans when any row leans)."""
@@ -254,7 +323,7 @@ class ProgramRun:
         return process
 
     def variant(self, stem: str, program: GlyphProgram, glyph: Glyph, measures: ProgramMeasures,
-                strokes: tuple[StrokeDiagnostics, ...], process: ProgramProcess,
+                strokes: tuple[StrokeDiagnostics, ...], process: ProgramProcess, shape: GlyphShapeScore,
                 ink_mask: np.ndarray) -> VariantMeasures:
         """The measures of one variant (`VariantTable`)."""
         placement = self.compiler.placement(program)
@@ -266,7 +335,8 @@ class ProgramRun:
                                char=program.char, iou=measures.iou, precision=measures.precision,
                                recall=measures.recall, replay_iou=measures.replay_iou, rows=measures.rows,
                                missing_px=measures.missing_px, excess_px=measures.excess_px,
-                               strokes=VariantTable.strokes(strokes, feet, process))
+                               shape_score=measures.shape_score,
+                               strokes=VariantTable.strokes(strokes, feet, process, shape))
 
     def write_variants(self, title: str, variants: list[VariantMeasures], out: Path) -> None:
         """`variants.md` and `variants.json` in `out`, the variants grouped by glyph in order of appearance."""
@@ -292,7 +362,8 @@ class ProgramRun:
 
     @staticmethod
     def summarise(stem: str, program: GlyphProgram, ink: str, overlap: GlyphOverlap,
-                  strokes: tuple[StrokeDiagnostics, ...], rows: int, replay_iou: float) -> ProgramMeasures:
+                  strokes: tuple[StrokeDiagnostics, ...], rows: int, replay_iou: float,
+                  shape: GlyphShapeScore) -> ProgramMeasures:
         lines = np.array([d.lines.sum() for d in strokes], dtype=float)
         error = np.array([d.abs_width_error_mm for d in strokes])
         counted = lines > 0
@@ -304,7 +375,8 @@ class ProgramRun:
             head_overlap=float(np.mean([d.head_overlap for d in strokes])),
             tail_overlap=float(np.mean([d.tail_overlap for d in strokes])),
             missing_px=int(sum(d.missing_px for d in strokes)), excess_px=int(sum(d.excess_px for d in strokes)),
-            rows=rows, keypoints=sum(len(s.keypoints) for s in program.strokes), replay_iou=replay_iou)
+            rows=rows, keypoints=sum(len(s.keypoints) for s in program.strokes), replay_iou=replay_iou,
+            shape_score=shape.score, shape_parts=shape.parts, shape_missing=shape.missing)
 
 
 def arm_lag_of(args: argparse.Namespace) -> ArmLagSettings | None:
@@ -392,7 +464,7 @@ def replay_mode(run: ProgramRun, programs: list[tuple[str, GlyphProgram]], name:
         plan = run.compiler.compile(program)
         mask = run.replay_mask(plan)
         replay_iou = glyph_overlap(mask, run.diagnostics.masks(glyph, run.compiler.placement(program))[0]).iou
-        m, strokes = run.measure(stem, program, glyph, plan, mask, "replay", replay_iou, out)
+        m, strokes, shape = run.measure(stem, program, glyph, plan, mask, "replay", replay_iou, out)
         print(json.dumps(asdict(m), ensure_ascii=False))
         if process or variants:
             planned, trace = run.replay_trace(plan)
@@ -400,7 +472,7 @@ def replay_mode(run: ProgramRun, programs: list[tuple[str, GlyphProgram]], name:
             notes = [f"ink traced from the replay's tips: {differing} of {mask.size} px differ from the replay's mask"]
             diagnosed = run.process(stem, program, glyph, plan, planned, trace, mask, "replay", notes, out)
             if variants:
-                labelled.append(run.variant(stem, program, glyph, m, strokes, diagnosed, mask))
+                labelled.append(run.variant(stem, program, glyph, m, strokes, diagnosed, shape, mask))
     if variants:
         run.write_variants(f"Variants, replay{'' if name is None else ' ' + name}", labelled, out)
 
@@ -433,7 +505,8 @@ def arm_mode(run: ProgramRun, programs: list[tuple[str, GlyphProgram]], name: st
                                   source=TargetSource(kind="svg", path=f"glyph:{glyph.font}:{glyph.char}",
                                                       episode_index=-1, trimmed_rows=0))
         episode, metrics = rig.runner.run(sequence, index, plan.yaw, plan.lean, plan.azimuth)
-        m, strokes = run.measure(stem, program, glyph, plan, episode.arrays["paper_mask"], "arm", replay_iou, out)
+        m, strokes, shape = run.measure(stem, program, glyph, plan, episode.arrays["paper_mask"], "arm", replay_iou,
+                                        out)
         episode.arrays["press_depth_planned"] = plan.depth
         episode.arrays["yaw_planned"] = run.replay.yaws(plan)
         episode.arrays["stroke_index"] = plan.stroke_index
@@ -446,7 +519,8 @@ def arm_mode(run: ProgramRun, programs: list[tuple[str, GlyphProgram]], name: st
             planned, trace, notes = run.episode_trace(stored)
             diagnosed = run.process(stem, program, glyph, plan, planned, trace, stored.paper_mask, "arm", notes, out)
             if variants:
-                labelled.append(run.variant(stem, program, glyph, m, strokes, diagnosed, stored.paper_mask))
+                labelled.append(run.variant(stem, program, glyph, m, strokes, diagnosed, shape,
+                                            stored.paper_mask))
         output.add(episode)
         with open(out / "episodes.jsonl", "a", encoding="utf-8") as log:
             log.write(json.dumps(dict(program=stem, metrics=asdict(metrics)), ensure_ascii=False) + "\n")
@@ -498,8 +572,12 @@ def process_mode(run: ProgramRun, episodes: list[Path]) -> None:
             planned, trace, rebuild = run.episode_trace(episode)
             stem = f"{program.font}_{program.char}_{group}"
             run.process(stem, program, glyph, plan, planned, trace, episode.paper_mask, "arm", notes + rebuild, out)
-            print(json.dumps(dict(file=str(path), episode=group, char=program.char, notes=notes + rebuild),
-                             ensure_ascii=False))
+            placement = run.compiler.placement(program)
+            overlap = glyph_overlap(episode.paper_mask, run.diagnostics.masks(glyph, placement)[0])
+            shape = run.shape(stem, program, glyph, placement, episode.paper_mask, overlap, "arm", out)
+            print(json.dumps(dict(file=str(path), episode=group, char=program.char, notes=notes + rebuild,
+                                  iou=overlap.iou, shape_score=shape.score, shape_parts=shape.parts,
+                                  shape_missing=shape.missing), ensure_ascii=False))
 
 
 def compose_mode(run: ProgramRun, programs: list[tuple[str, GlyphProgram]], choice_path: Path, name: str) -> None:

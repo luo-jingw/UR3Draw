@@ -1108,6 +1108,12 @@ without changing the replay (Measurements → Touch-down hold).
   (radius 0.04 em: 2.4 mm at 6 cm, 6.0 mm at 15 cm). End points are either the original median ends or the extended
   median ends (`StrokeEnds.median`). The tail width error is the ink width minus the own-outline width across the
   median at stations within 0.01 em of the tail end, with the share of inked stations.
+- Stroke-shape score (`draw_metrics/stroke_shape_score.py`, `docs/stroke_shapes.md` → Shape score): per measured
+  end, 折 corner and hook of each stroke's ink (`own_stroke_ink`, the parts listed by the stroke's own outline) the
+  two-sided tail probability of each feature under a split normal with the BCSS median and quartiles of its category,
+  1 at the median and 0.5 at a quartile; part, stroke and glyph scores are means, a part the ink lacks scores 0. It
+  sits beside IoU: the BCSS samples score 0.48 on average, the Make Me a Hanzi outlines 0.52, and the ink of the
+  agent rounds 0.46–0.54.
 - `report_planning.py ends` rebuilds each episode's plan from its `motion` attribute (the technique and its settings
   where recorded; a `motion` without `technique` is `none`) and reports every end measure at both end-point sets
   (`original`, `extended`), per end class (`exposed` / `hidden` heads, `tapered` / `returning` tails, from
@@ -1311,13 +1317,16 @@ tilted handle. The builder's plan exports to a program that compiles back to its
 program of few keypoints per stroke; technique macros write 逆锋入笔 / 藏锋, 顿笔, 回锋 and 折笔 as keypoints. A run's
 process, what the arm and the bristles did at each keypoint, is measured from the ink model rebuilt row by row; several
 variants of a glyph's program run side by side with per-stroke measures, and a program composes from a chosen variant
-per stroke.
+per stroke. Beside IoU, every run scores the shapes of the ink's stroke ends, 折 corners and hooks against the
+brush-written BCSS statistics (stroke-shape score).
 
 Files: `ur3_draw/brush_planning/` `stroke_program.py` (schema, JSON), `program_frame.py` (glyph frame against the
 painter frame), `program_rows.py` (rows and poses), `program_contact.py` (contact strokes), `program_compiler.py`,
 `program_export.py`, `technique_macros.py`, `program_compose.py`; `draw_metrics/` `program_overlay.py`,
 `ink_trace.py` (the ink model's state per row), `program_episode.py` (a stored program episode), `program_process.py`
-(process measures), `process_table.py`, `hook_feet.py`, `variant_table.py`; `scripts/program_glyphs.py`.
+(process measures), `process_table.py`, `hook_feet.py`, `variant_table.py`, `glyph_stroke_shapes.py`,
+`stroke_shape_score.py`, `bcss_shape_reference.py`, `shape_score_table.py` (the stroke-shape score);
+`scripts/program_glyphs.py`.
 
 Frame and units. Positions are millimetres in the glyph frame: origin at the em box's top-left corner, x to the right
 and y down in the top-down view (the view of `arrays/paper_mask`, `cam_high` and the overlays), x_mm = em x · size,
@@ -1512,7 +1521,7 @@ to its lift-off are its variant's (`compose` checks them).
   row's planned lean and azimuth to `InkModel.update(tip, yaw, lean, azimuth)`, otherwise the vertical handle as
   before); `replay/<stem>_overlay.png`, `_ink.png` (the paper mask) and
   `_diagnostics.json` (glyph measures and `GlyphDiagnostics.measure_paths` per glyph stroke, excess ink attributed to
-  the compiled paths), one line in `measures.jsonl`;
+  the compiled paths), `_shape.md` and `_shape.json` (the stroke-shape score, below), one line in `measures.jsonl`;
 - `arm --programs --name`: one episode per program on the brush rig, in
   `data/generated/ur3/brush_program/<NAME>.canonical.h5` (never overwritten; `arrays/press_depth_planned`,
   `arrays/yaw_planned`, `arrays/stroke_index`, attributes `char`, `font`, `placement`, `program` (its JSON text) and
@@ -1533,12 +1542,36 @@ to its lift-off are its variant's (`compose` checks them).
   `process_<file name>/<font>_<char>_ep_<k>_process.*`; the episode's program must compile to its commanded rows (row
   count, targets, planned depths and stroke indices bit for bit), rows whose stored planned yaw or lean differ from
   today's compile are counted in the notes and the stored ones are used, and the file's brush record must be
-  `--brush`;
+  `--brush`; beside them `<font>_<char>_ep_<k>_shape.{md,json}`, and the stdout line per episode carries the glyph IoU
+  and shape score;
 - `compose --programs --choice JSON --name NAME`: `programs/<font>_<char>_<NAME>.json` (never overwritten) from the
   variants and the choice file, `{"<glyph stroke from 1>": "<variant label>", …}`; one line per program stroke in
   `compose.jsonl`: its variant and whether its rows from its first keypoint to its lift-off equal its variant's.
 Without `--process` and `--variants` the outputs are those of before these options (`invocations.jsonl` lines list the
 new options).
+
+Stroke-shape score (`replay`, `arm`, `process`; definition, reference and calibration in `docs/stroke_shapes.md` →
+Shape score). Per program, every glyph stroke is measured on its own outline and on the ink (`GlyphStrokeShapes`: the
+outline's median, body width and limb segmentation; the ink attributed with `own_stroke_ink`) and scored against
+`BCSS_REFERENCE`; the outline lists each stroke's parts, a part the ink lacks scores 0, and the outline is also scored
+on its own parts. The outline's shapes and score are measured once per glyph and placement in an invocation. Outputs,
+added to those above:
+- `<stem>_shape.md` (`ShapeScoreTable`): the glyph IoU, precision and recall, the glyph score and its part counts,
+  and per scored feature of each stroke its value and score with the outline's in parentheses, the BCSS median
+  [interquartile range] and the signed distance z; the unscored parts with their reasons (no category: heads of 撇,
+  点, 提, 捺 and tails of 捺, 提; direction outside the category's range; a limb out of range);
+- `<stem>_shape.json`: `iou`, `precision`, `recall`, `reference`, `missing_rule` and the `GlyphShapeScore` record
+  (`score`, `parts`, `missing`, `unscored`, `strokes` with their parts and features), and `target`, the outline's own
+  record;
+- `measures.jsonl`, the stdout line of `replay` / `arm` and the `measures` of `_diagnostics.json`: `shape_score`,
+  `shape_parts` and `shape_missing` after the earlier fields;
+- `variants.md`: a last column "Shape" in the glyph table (the glyph score) and in the stroke table (the stroke score,
+  "–" for a stroke without a counted part); `variants.json`: `shape_score` per variant and `shape` per stroke.
+Every other output is byte-equal to master's (`8c7d178`): `replay --variants` of the 28 round-3 variant programs and
+`process` of `var2_r3` gave 158 byte-equal files, 31 equal once the new fields are removed (28 `_diagnostics.json`,
+`measures.jsonl`, `variants.json`, `variants.md`) and 68 new `_shape.*` files
+(`runs/brush/shape_score/identity/`, `scripts/compare_identity.py`). The score adds about 20 ms per program to
+`replay` (28 programs: 10.3 s against 9.7 s); `process` of six episodes takes 2.4 s with it.
 
 ### Interfaces
 
@@ -1847,14 +1880,18 @@ class HookFeet:
 
 # draw_metrics/variant_table.py
 VariantStroke(stroke, head, tail, foot, missing_px, excess_px, abs_width_error_mm, pressed_rows, tip_lag_max_mm,
-              tip_cross_max_mm, contact_miss_max_mm, depth_error_max_mm)
-VariantMeasures(label, program, font, char, iou, precision, recall, replay_iou, rows, missing_px, excess_px, strokes)
+              tip_cross_max_mm, contact_miss_max_mm, depth_error_max_mm, shape)  # shape: stroke score, NaN: none
+VariantMeasures(label, program, font, char, iou, precision, recall, replay_iou, rows, missing_px, excess_px,
+                shape_score, strokes)
 class VariantTable:
     @staticmethod
-    def strokes(diagnostics: tuple[StrokeDiagnostics, ...], feet: np.ndarray,
-                process: ProgramProcess) -> tuple[VariantStroke, ...]: ...
+    def strokes(diagnostics: tuple[StrokeDiagnostics, ...], feet: np.ndarray, process: ProgramProcess,
+                shape: GlyphShapeScore) -> tuple[VariantStroke, ...]: ...
     @staticmethod
     def markdown(title: str, glyphs: list[list[VariantMeasures]]) -> str: ...
+
+# draw_metrics/glyph_stroke_shapes.py, stroke_shape_score.py, bcss_shape_reference.py, shape_score_table.py:
+# docs/stroke_shapes.md -> Shape score -> Interface
 
 # draw_metrics/hook_tips.py
 HookTipSettings(bend_angle, bend_window, offset_factor)  # rad, m, in [0, 1]

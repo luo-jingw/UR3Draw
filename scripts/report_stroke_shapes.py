@@ -29,6 +29,12 @@ Sections:
     label of `scipy.ndimage.label` of the background) are reported apart.
   - Medians and interquartile ranges per category, printed next to the reference values of
     `docs/brush_reference_evidence.md` (`REFERENCE`).
+  - `--scores J`: the stroke-shape score (`draw_metrics/stroke_shape_score.py`) of the samples themselves. Samples:
+    the ends of the six end categories, the measured hooks and the kept corners. Plain: every part scored against
+    `BCSS_REFERENCE`; leave-one-out: the parts of each image against the reference refitted without that image
+    (`ShapeReference.fitted`). Per image the mean part score; per category and feature the mean scores; and the
+    largest difference between `BCSS_REFERENCE` and the reference fitted on all samples. J holds numbers and image
+    file names only.
 - `glyphs --chars F --cache-dir C [--fonts ...] [--sizes ...] [--dirs D1 ...] [--workers N] --out-dir D`: glyph
   outlines (the targets) and ideal-tracking brush ink.
   - Targets: every character of F in every listed source at every em box side in `--sizes` (m), placed as
@@ -42,16 +48,21 @@ Sections:
     The mask label of an obs dir is its technique ("none", "ends", "ends(non-default)"), followed by "/dragged" for
     the dragged model and by "+path" (`ContactPathSettings.default()`) or "+path(arc_threshold_deg=X)" for a
     contact path.
-  - Per stroke: the median placed on the raster, w = 2 x `StrokeEndAnalyzer(StrokeEndSettings.default())` body
-    half-width (of the outline) x px per em, and the `LimbSegmenter` segmentation under the stroke's cnchar type
-    (`StrokeTypeTable`; None for an untyped character). Target and ink of a stroke share median, w and segmentation.
-    Masks are cropped to the em box with `CROP_MARGIN_EM` around it.
+  - Per stroke (`GlyphStrokeShapes`, `draw_metrics/glyph_stroke_shapes.py`): the median placed on the raster, w = 2 x
+    `StrokeEndAnalyzer(StrokeEndSettings.default())` body half-width (of the outline) x px per em, and the
+    `LimbSegmenter` segmentation under the stroke's cnchar type (`StrokeTypeTable`; None for an untyped character).
+    Target and ink of a stroke share median, w and segmentation. Masks are cropped to the em box with 0.15 em around
+    it.
   - Categories: ends by end and limb kind ("head 横", "tail 竖", ...), 折 corners by limb kinds ("横→竖(折)"), hooks by
     limb kinds ("竖→钩(左上)"). Strokes whose segmentation has a limb out of its direction range are counted apart
     and left out of the category tables.
   - Writes `D/glyphs.json` (counts, skip reasons, medians and interquartile ranges per source, mask, box and
     category, and the four sources pooled) and `D/records.csv.gz` (one row per measured or skipped part; corners and
     hooks carry their limb boundary index, so an ink part joins its target's part of the same stroke).
+  - `--scores J`: the stroke-shape score against `BCSS_REFERENCE` of every target glyph (its own measured parts; the
+    ink of the obs dirs is not scored): per source and box the distribution of the glyph scores, and per category and
+    feature the mean scores and the median measured value, the four sources pooled as "main four". Without it nothing
+    is scored and the other outputs are those of before the option.
 - `overlays --chars S --fonts ... --size M --dirs D1 ... --cache-dir C --out-dir D`: inspection sheets of the measured
   ends, corners and hooks of the given characters, for the target and for the ink of every obs dir of that font and
   box: mask in grey, median blue, tip red, widest chord green, taper end orange; corners: outer edge lines magenta,
@@ -81,10 +92,13 @@ from PIL import Image, ImageDraw, ImageFont
 from scipy import ndimage
 from skimage.morphology import skeletonize
 
+from draw_metrics.bcss_shape_reference import BCSS_REFERENCE
 from draw_metrics.brush_episode_measures import BrushEpisodeMeasures
 from draw_metrics.glyph_overlap import glyph_overlap
-from draw_metrics.stroke_end_overlap import own_stroke_ink
+from draw_metrics.glyph_stroke_shapes import GlyphStrokeShapes
 from draw_metrics.stroke_shape import CornerShape, EndShape, HookShape, StrokeShape, stroke_shape
+from draw_metrics.stroke_shape_score import (GlyphShapeScore, MissingParts, PartSample, PartScore, ShapeReference,
+                                             StrokeShapeScorer)
 from glyph_sources.glyph import Glyph
 from glyph_sources.limb_segmentation import LimbSegmenter
 from glyph_sources.source_set import GlyphSourceSet
@@ -94,7 +108,7 @@ from ur3_draw.brush_planning.contact_path import ContactPathSettings
 from ur3_draw.brush_planning.glyph_placement import GlyphPlacement
 from ur3_draw.brush_planning.glyph_planner import GlyphPlanner
 from ur3_draw.brush_planning.plan_replay import PlanInkReplay
-from ur3_draw.brush_planning.stroke_ends import StrokeEndAnalyzer, StrokeEndSettings
+from ur3_draw.brush_planning.stroke_ends import StrokeEndSettings
 from ur3_draw.brush_planning.stroke_technique import TechniqueSettings
 from ur3_draw.brush_planning.target_builder import MotionSettings
 from ur3_draw.config.brush_config import DRAGGED_KEY, BrushConfig
@@ -108,7 +122,6 @@ CNCHAR: Path = GLYPH_ROOT / "cnchar"
 MAIN_FONTS: tuple[str, ...] = ("makemeahanzi", "ma_shan_zheng", "lxgw_wenkai", "noto_serif_sc")
 MAIN_POOL: str = "main four"
 TARGET: str = "target"
-CROP_MARGIN_EM: float = 0.15
 TASK_CHARS: int = 25  # characters per worker task
 END_VALUES: tuple[str, ...] = ("widest", "taper", "tip_extension", "median_trim", "overhang_above",
                                "overhang_below", "overhang_left", "overhang_right", "width")
@@ -630,7 +643,130 @@ class Gallery:
         Gallery.sheet(tiles, out_dir / "bcss_corners.png")
 
 
-def bcss(images: Path, corner_exclude: str, out: Path | None, gallery: Path | None) -> None:
+class ShapeScoreSummary:
+    """Aggregates of stroke-shape scores (`--scores` of `bcss` and `glyphs`)."""
+
+    @staticmethod
+    def distribution(values: list[float]) -> dict[str, float | int | None]:
+        q = Quartiles.of(values)
+        v = [x for x in values if np.isfinite(x)]
+        return dict(**q, mean=float(np.mean(v)) if v else None)
+
+    @staticmethod
+    def categories(parts: list[PartScore], reference: ShapeReference) -> dict:
+        """Per reference category: counted parts, missing parts, the part score distribution and per feature the
+        scored parts, the mean score and the median measured value."""
+        out: dict = {}
+        for category in (*reference.ends, *reference.corners, *reference.hooks):
+            mine = [p for p in parts if p.category == category.name]
+            features = {}
+            for f in category.features:
+                scored = [x for p in mine for x in p.features if x.feature == f.feature]
+                features[f.feature] = dict(n=len(scored), reference_median=f.median,
+                                           mean_score=float(np.mean([x.score for x in scored])) if scored else None,
+                                           median_value=float(np.median([x.value for x in scored])) if scored
+                                           else None)
+            out[category.name] = dict(parts=len(mine), missing=sum(p.status != "scored" for p in mine),
+                                      score=ShapeScoreSummary.distribution([p.score for p in mine]),
+                                      features=features)
+        return out
+
+    @staticmethod
+    def print_categories(title: str, columns: list[tuple[str, dict]]) -> None:
+        """One row per category and feature, one column of mean score (median value) per entry of `columns`."""
+        print(f"\n{title}\n")
+        print("| category | feature | BCSS median | " + " | ".join(name for name, _ in columns) + " |")
+        print("|---|---|---|" + "---|" * len(columns))
+        first = columns[0][1]
+        for category, entry in first.items():
+            cells = []
+            for _, c in columns:
+                d = c[category]["score"]
+                cells.append(f"n {c[category]['parts']}: {d['mean']:.2f}" if d["n"] else "—")
+            print(f"| {category} | part | — | " + " | ".join(cells) + " |")
+            for feature, f in entry["features"].items():
+                cells = []
+                for _, c in columns:
+                    g = c[category]["features"][feature]
+                    cells.append(f"{g['mean_score']:.2f} ({g['median_value']:.2f})" if g["n"] else "—")
+                print(f"| {category} | {feature} | {f['reference_median']:.2f} | " + " | ".join(cells) + " |")
+
+
+class BcssScores:
+    """The stroke-shape score of the BCSS samples (`bcss --scores`)."""
+
+    @staticmethod
+    def samples(ends: list[BcssEnd], corners: list[BcssCorner]) -> list[tuple[str, str, PartSample]]:
+        """(image, part name, sample) of every end of the six end categories, measured hook and kept corner."""
+        out = [(e.image, f"end {e.end_id}", PartSample(category=e.category, shape=e.end)) for e in ends
+               if e.category in END_CATEGORIES and e.end is not None]
+        out += [(e.image, f"hook {e.end_id}", PartSample(category="hook", shape=e.hook)) for e in ends
+                if e.category == "hook" and e.hook is not None]
+        out += [(c.image, f"corner {c.hole}", PartSample(category="横折 corner", shape=c.corner)) for c in corners
+                if c.corner is not None and not c.excluded]
+        return out
+
+    @staticmethod
+    def reference_difference(samples: list[tuple[str, str, PartSample]]) -> dict:
+        """The largest |fitted - BCSS_REFERENCE| of the medians and quartiles, and the features whose counts
+        differ."""
+        fitted = BCSS_REFERENCE.fitted([s for _, _, s in samples], "BCSS refitted")
+        largest, counts = 0.0, []
+        for a, b in zip((*fitted.ends, *fitted.corners, *fitted.hooks),
+                        (*BCSS_REFERENCE.ends, *BCSS_REFERENCE.corners, *BCSS_REFERENCE.hooks)):
+            for fa, fb in zip(a.features, b.features):
+                largest = max(largest, abs(fa.median - fb.median), abs(fa.low - fb.low), abs(fa.high - fb.high))
+                if fa.n != fb.n:
+                    counts.append(f"{a.name} {fa.feature}: {fa.n} against {fb.n}")
+        return dict(max_abs_difference=largest, count_differences=counts)
+
+    @staticmethod
+    def compute(ends: list[BcssEnd], corners: list[BcssCorner]) -> dict:
+        samples = BcssScores.samples(ends, corners)
+        plain = StrokeShapeScorer(BCSS_REFERENCE, MissingParts.ZERO)
+        images = sorted({image for image, _, _ in samples})
+        plain_parts: list[PartScore] = []
+        loo_parts: list[PartScore] = []
+        rows = []
+        for image in images:
+            mine = [(name, s) for i, name, s in samples if i == image]
+            others = [s for i, _, s in samples if i != image]
+            loo = StrokeShapeScorer(BCSS_REFERENCE.fitted(others, f"BCSS without {image}"), MissingParts.ZERO)
+            a = [plain.part(name, BCSS_REFERENCE.category(s.category), s.shape) for name, s in mine]
+            b = [loo.part(name, loo.reference.category(s.category), s.shape) for name, s in mine]
+            a = [p for p in a if np.isfinite(p.score)]
+            b = [p for p in b if np.isfinite(p.score)]
+            plain_parts += a
+            loo_parts += b
+            rows.append(dict(image=image, parts=len(a), plain=float(np.mean([p.score for p in a])) if a else None,
+                             leave_one_out=float(np.mean([p.score for p in b])) if b else None))
+        return dict(
+            reference=BcssScores.reference_difference(samples), parts=len(plain_parts),
+            image_scores=dict(plain=ShapeScoreSummary.distribution([r["plain"] for r in rows
+                                                                    if r["plain"] is not None]),
+                              leave_one_out=ShapeScoreSummary.distribution([r["leave_one_out"] for r in rows
+                                                                            if r["leave_one_out"] is not None])),
+            parts_score=dict(plain=ShapeScoreSummary.distribution([p.score for p in plain_parts]),
+                             leave_one_out=ShapeScoreSummary.distribution([p.score for p in loo_parts])),
+            categories=dict(plain=ShapeScoreSummary.categories(plain_parts, BCSS_REFERENCE),
+                            leave_one_out=ShapeScoreSummary.categories(loo_parts, BCSS_REFERENCE)),
+            per_image=rows)
+
+    @staticmethod
+    def print_scores(scores: dict) -> None:
+        r = scores["reference"]
+        print(f"\nShape score of the BCSS samples: {scores['parts']} parts; BCSS_REFERENCE against the reference "
+              f"fitted on these samples: max |difference| {r['max_abs_difference']:.2e}, count differences "
+              f"{r['count_differences'] or 'none'}")
+        for label in ("plain", "leave_one_out"):
+            i, p = scores["image_scores"][label], scores["parts_score"][label]
+            print(f"| {label} | images {i['n']}: {Quartiles.text(i)}, mean {i['mean']:.3f} | parts {p['n']}: "
+                  f"{Quartiles.text(p)}, mean {p['mean']:.3f} |")
+        ShapeScoreSummary.print_categories("BCSS part scores per category: mean score (median value)",
+                                           [(k, v) for k, v in scores["categories"].items()])
+
+
+def bcss(images: Path, corner_exclude: str, out: Path | None, gallery: Path | None, scores: Path | None) -> None:
     t0 = time.perf_counter()
     excluded = {s for s in corner_exclude.split(",") if s}
     measurer = BcssMeasurer()
@@ -657,6 +793,13 @@ def bcss(images: Path, corner_exclude: str, out: Path | None, gallery: Path | No
                       reference=[asdict(r) for r in REFERENCE])
         out.write_text(json.dumps(record, ensure_ascii=False, indent=2) + "\n")
         print(out)
+    if scores is not None:
+        result = BcssScores.compute(ends, corners)
+        BcssScores.print_scores(result)
+        scores.parent.mkdir(parents=True, exist_ok=True)
+        scores.write_text(json.dumps(dict(images=len(paths), corner_exclude=sorted(excluded), **result),
+                                     ensure_ascii=False, indent=1) + "\n")
+        print(scores)
 
 
 @dataclass(frozen=True)
@@ -799,12 +942,22 @@ class MeasuredStroke:
 
 
 @dataclass(frozen=True)
+class GlyphScoreRecord:
+    source: str
+    mask: str
+    size: float
+    char: str
+    score: GlyphShapeScore
+
+
+@dataclass(frozen=True)
 class JobResult:
     glyphs: list[GlyphRecord]
     ends: list[EndRecord]
     corners: list[CornerRecord]
     hooks: list[HookRecord]
     skips: list[SkipRecord]
+    scores: list[GlyphScoreRecord]  # target glyphs with `--scores`; empty otherwise
 
 
 class GlyphShapeMeasurer:
@@ -813,8 +966,6 @@ class GlyphShapeMeasurer:
     def __init__(self, fonts: tuple[str, ...], cache_dir: Path | None) -> None:
         self.sources = GlyphSourceSet(GLYPH_ROOT, list(fonts), cache_dir)
         self.types = StrokeTypeTable(CNCHAR / "stroke-order-jian.json", CNCHAR / "stroke-table.json")
-        self.segmenter = LimbSegmenter()
-        self.analyzer = StrokeEndAnalyzer(StrokeEndSettings.default())
         self.cells: dict[BrushConfig, tuple[Workcell, BrushEpisodeMeasures, BrushInk, PlanInkReplay]] = {}
         self.planners: dict[ReplaySettings, GlyphPlanner] = {}
 
@@ -863,39 +1014,13 @@ class GlyphShapeMeasurer:
     def strokes(self, glyph: Glyph, placement: GlyphPlacement, measures: BrushEpisodeMeasures, label: str,
                 size: float, glyph_mask: np.ndarray, stroke_masks: list[np.ndarray],
                 ink: np.ndarray | None) -> list[MeasuredStroke]:
-        raster = measures.raster
-        origin = measures.frame.origin_world[None, :2]
-        scale = raster.world_to_px(np.ones(2)) - raster.world_to_px(np.zeros(2))
-        if abs(scale[0] - scale[1]) > 1e-9 * scale[0]:
-            raise ValueError(f"raster scale {scale} differs between rows and columns")
-        px_per_em = float(scale[0]) * size
-        corners = raster.world_to_px(placement.to_painter(np.array([[-CROP_MARGIN_EM, -CROP_MARGIN_EM],
-                                                                     [1 + CROP_MARGIN_EM, 1 + CROP_MARGIN_EM]]))
-                                     + origin)
-        r0, c0 = np.maximum(0, np.floor(corners.min(axis=0)).astype(int))
-        r1, c1 = np.minimum(glyph_mask.shape, np.ceil(corners.max(axis=0)).astype(int))
-        offset = np.array([r0, c0], dtype=float)
-        union = glyph_mask[r0:r1, c0:c1]
-        types = self.types.types(glyph.char, len(glyph.strokes))
+        shapes = GlyphStrokeShapes(measures.raster, measures.frame.origin_world[:2], self.types)
         out = []
-        for k, stroke in enumerate(glyph.strokes):
-            own = stroke_masks[k][r0:r1, c0:c1]
-            mask = own if ink is None else own_stroke_ink(ink[r0:r1, c0:c1], union, own)
-            median_rc = raster.world_to_px(placement.to_painter(stroke.median) + origin) - offset[None, :]
-            segmentation = None
-            code, name, in_range = "", "", True
-            length = float(np.sum(np.linalg.norm(np.diff(stroke.median, axis=0), axis=1)))
-            if types is not None and length > 0.0:
-                segmentation = self.segmenter.segment(stroke.median, types[k])
-                code, name, in_range = types[k].code, segmentation.name, segmentation.all_in_range()
-            ref = StrokeRef(source=glyph.font, mask=label, size=size, char=glyph.char, stroke=k, code=code, name=name,
-                            in_range=in_range)
-            w = 2.0 * self.analyzer.analyze(stroke).body_half_width * px_per_em
-            if length <= 0.0 or w <= 0.0:
-                out.append(MeasuredStroke(ref=ref, mask=mask, median_rc=median_rc, shape=None))
-                continue
-            out.append(MeasuredStroke(ref=ref, mask=mask, median_rc=median_rc,
-                                      shape=stroke_shape(mask, median_rc, w, segmentation, px_per_em)))
+        for m in shapes.measure(shapes.inputs(glyph, placement), glyph_mask, stroke_masks, ink):
+            s = m.inputs
+            ref = StrokeRef(source=glyph.font, mask=label, size=size, char=glyph.char, stroke=s.stroke, code=s.code,
+                            name=s.name, in_range=s.in_range)
+            out.append(MeasuredStroke(ref=ref, mask=m.mask, median_rc=s.median_rc, shape=m.shape))
         return out
 
     @staticmethod
@@ -917,10 +1042,11 @@ class GlyphShapeMeasurer:
         return ends, corners, hooks, skips
 
 
-def shape_task(job: ShapeJob, fonts: tuple[str, ...], cache_dir: Path | None) -> JobResult:
+def shape_task(job: ShapeJob, fonts: tuple[str, ...], cache_dir: Path | None, scores: bool) -> JobResult:
     measurer = GlyphShapeMeasurer(fonts, cache_dir)
+    scorer = StrokeShapeScorer(BCSS_REFERENCE, MissingParts.ZERO)
     stored = {e.char: e for e in job.stored}
-    result = JobResult(glyphs=[], ends=[], corners=[], hooks=[], skips=[])
+    result = JobResult(glyphs=[], ends=[], corners=[], hooks=[], skips=[], scores=[])
     for char in job.chars:
         glyph, strokes = measurer.glyph(job.font, char, job.size, job.replay, stored.get(char))
         result.glyphs.append(glyph)
@@ -929,7 +1055,54 @@ def shape_task(job: ShapeJob, fonts: tuple[str, ...], cache_dir: Path | None) ->
         result.corners.extend(corners)
         result.hooks.extend(hooks)
         result.skips.extend(skips)
+        if scores and job.replay is None and glyph.measured:
+            score = scorer.glyph(tuple(scorer.stroke(m.ref.stroke, m.shape, None, m.ref.in_range) for m in strokes))
+            result.scores.append(GlyphScoreRecord(source=job.font, mask=TARGET, size=job.size, char=char,
+                                                  score=score))
     return result
+
+
+class GlyphScores:
+    """The stroke-shape scores of the target glyphs (`glyphs --scores`)."""
+
+    @staticmethod
+    def compute(records: list[GlyphScoreRecord], fonts: tuple[str, ...]) -> dict:
+        sizes = sorted({r.size for r in records})
+        groups = [(f, z) for z in sizes for f in fonts]
+        if set(MAIN_FONTS) <= set(fonts):
+            groups += [(MAIN_POOL, z) for z in sizes]
+        out = []
+        for font, size in groups:
+            mine = [r for r in records if r.size == size and (r.source == font if font != MAIN_POOL
+                                                              else r.source in MAIN_FONTS)]
+            parts = [p for r in mine for s in r.score.strokes for p in s.parts]
+            unscored: dict[str, int] = {}
+            for r in mine:
+                for s in r.score.strokes:
+                    for u in s.unscored:
+                        key = f"{u.label}: {u.reason}"
+                        unscored[key] = unscored.get(key, 0) + 1
+            out.append(dict(source=font, size=size, glyphs=len(mine),
+                            glyph_score=ShapeScoreSummary.distribution([r.score.score for r in mine]),
+                            parts=len(parts), unscored=sum(unscored.values()),
+                            unscored_reasons=dict(sorted(unscored.items(), key=lambda kv: -kv[1])),
+                            categories=ShapeScoreSummary.categories(parts, BCSS_REFERENCE),
+                            per_glyph={r.char: r.score.score for r in mine}))
+        return dict(reference=BCSS_REFERENCE.name, missing=MissingParts.ZERO.value, groups=out)
+
+    @staticmethod
+    def print_scores(scores: dict) -> None:
+        print("\nShape scores of the target glyphs against BCSS: glyphs, glyph score median [IQR] / mean, counted / "
+              "unscored parts\n")
+        print("| source | box | glyphs | glyph score | mean | parts | unscored |\n|---|---|---|---|---|---|---|")
+        for g in scores["groups"]:
+            d = g["glyph_score"]
+            print(f"| {g['source']} | {100 * g['size']:.0f} cm | {g['glyphs']} | {Quartiles.text(d)} | "
+                  f"{d['mean']:.3f} | {g['parts']} | {g['unscored']} |")
+        for size in sorted({g["size"] for g in scores["groups"]}):
+            columns = [(g["source"], g["categories"]) for g in scores["groups"] if g["size"] == size]
+            ShapeScoreSummary.print_categories(f"Target part scores at {100 * size:.0f} cm: mean score (median value)",
+                                               columns)
 
 
 class ShapeTables:
@@ -1135,17 +1308,18 @@ class ShapeJobs:
 
 
 def glyphs(chars_file: Path, fonts: tuple[str, ...], sizes: tuple[float, ...], dirs: list[Path],
-           cache_dir: Path | None, workers: int, out_dir: Path, bcss_json: Path | None) -> None:
+           cache_dir: Path | None, workers: int, out_dir: Path, bcss_json: Path | None, scores: Path | None) -> None:
     chars = "".join(chars_file.read_text().split())
     jobs = ShapeJobs.build(chars, fonts, sizes, dirs)
     all_fonts = tuple(sorted({j.font for j in jobs}))
     t0 = time.perf_counter()
     with ProcessPoolExecutor(max_workers=workers, mp_context=multiprocessing.get_context("spawn")) as pool:
-        parts = list(pool.map(shape_task, jobs, [all_fonts] * len(jobs), [cache_dir] * len(jobs)))
+        parts = list(pool.map(shape_task, jobs, [all_fonts] * len(jobs), [cache_dir] * len(jobs),
+                              [scores is not None] * len(jobs)))
     wall = time.perf_counter() - t0
     result = JobResult(glyphs=[g for p in parts for g in p.glyphs], ends=[e for p in parts for e in p.ends],
                        corners=[c for p in parts for c in p.corners], hooks=[h for p in parts for h in p.hooks],
-                       skips=[s for p in parts for s in p.skips])
+                       skips=[s for p in parts for s in p.skips], scores=[x for p in parts for x in p.scores])
     tables = ShapeTables.build(result)
     print(f"{len(jobs)} tasks, {workers} workers, {wall:.1f} s wall; {len(result.glyphs)} glyph masks, "
           f"{len(result.ends)} ends, {len(result.corners)} corners, {len(result.hooks)} hooks, "
@@ -1158,6 +1332,12 @@ def glyphs(chars_file: Path, fonts: tuple[str, ...], sizes: tuple[float, ...], d
     (out_dir / "glyphs.json").write_text(json.dumps(record, ensure_ascii=False, indent=2) + "\n")
     RecordFile.write(result, out_dir / "records.csv.gz")
     print(out_dir / "glyphs.json", out_dir / "records.csv.gz")
+    if scores is not None:
+        summary = GlyphScores.compute(result.scores, fonts)
+        GlyphScores.print_scores(summary)
+        scores.parent.mkdir(parents=True, exist_ok=True)
+        scores.write_text(json.dumps(dict(chars=chars, **summary), ensure_ascii=False, indent=1) + "\n")
+        print(scores)
 
 
 class OverlaySheets:
@@ -1362,6 +1542,7 @@ def main() -> None:
     p.add_argument("--corner-exclude", default="")
     p.add_argument("--out", type=Path)
     p.add_argument("--gallery", type=Path)
+    p.add_argument("--scores", type=Path, help="stroke-shape scores of the samples (plain and leave-one-out)")
     p = sub.add_parser("glyphs")
     p.add_argument("--chars", type=Path, required=True)
     p.add_argument("--fonts", nargs="+", default=list(MAIN_FONTS))
@@ -1371,6 +1552,7 @@ def main() -> None:
     p.add_argument("--workers", type=int, default=8)
     p.add_argument("--out-dir", type=Path, required=True)
     p.add_argument("--bcss", type=Path, help="bcss section output, printed beside the glyph tables")
+    p.add_argument("--scores", type=Path, help="stroke-shape scores of the target glyphs")
     p = sub.add_parser("overlays")
     p.add_argument("--chars", required=True)
     p.add_argument("--fonts", nargs="+", default=list(MAIN_FONTS))
@@ -1381,10 +1563,10 @@ def main() -> None:
     sub.add_parser("synthetic")
     args = parser.parse_args()
     if args.section == "bcss":
-        bcss(args.images, args.corner_exclude, args.out, args.gallery)
+        bcss(args.images, args.corner_exclude, args.out, args.gallery, args.scores)
     elif args.section == "glyphs":
         glyphs(args.chars, tuple(args.fonts), tuple(args.sizes), args.dirs, args.cache_dir, args.workers,
-               args.out_dir, args.bcss)
+               args.out_dir, args.bcss, args.scores)
     elif args.section == "overlays":
         overlays(args.chars, tuple(args.fonts), args.size, args.dirs, args.cache_dir, args.out_dir)
     elif args.section == "synthetic":
