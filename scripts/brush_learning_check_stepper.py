@@ -3,8 +3,9 @@
 For `--programs` random handle programs (`StrokeSampler`, seed `--seed`) the stepper runs the program; with
 `--orientation` each program also gets a random smooth orientation (`random_orientation`: twist and lean vector
 interpolated between random keys, lean up to `--max-lean-deg`) added to the program's per-step changes. The
-commanded poses after each step are fed to a `BrushInk` of the brush scene as tip positions with yaw = pen yaw + twist, the lean and its
-world azimuth, with the canvas placed on the paper so that the two rasters share their pixel grid. Printed per
+commanded poses after each step are fed to a `BrushInk` of the brush scene as tip positions with yaw = pen yaw +
+twist, the lean and its world azimuth, with the canvas placed on the paper so that the two rasters share their pixel
+grid. Printed per
 program: inked pixels of each and the number of differing pixels over the canvas. Writes `summary.json` to `--out`.
 
 Usage: .venv/bin/python scripts/brush_learning_check_stepper.py --out runs/brush_learning/check_stepper
