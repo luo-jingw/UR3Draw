@@ -19,7 +19,6 @@ Usage: .venv/bin/python scripts/brush_learning_train_policy.py bc-data --data ru
 import argparse
 import json
 import time
-import unicodedata
 from multiprocessing import get_context
 from pathlib import Path
 
@@ -37,6 +36,7 @@ from ur3_draw.brush_learning.pseudo_glyphs import PseudoGlyphs, PseudoGlyphSetti
 from ur3_draw.brush_learning.stroke_policy import StrokeActor, StrokeCritic
 from ur3_draw.brush_learning.stroke_task import StrokeTask
 from ur3_draw.brush_learning.task_pool import TaskPool, TaskPoolSettings
+from ur3_draw.brush_learning.training_chars import training_hanzi, training_other
 from ur3_draw.brush_learning.transition_shard import TransitionShard
 from ur3_draw.brush_learning.world_model import BrushWorldModel
 from ur3_draw.config.brush_config import BrushConfig
@@ -86,35 +86,18 @@ def bc(args: argparse.Namespace) -> None:
                 "train": str(args.train)}, args.out / "actor.pt")
 
 
-EXCLUDED_HANZI = "中国人文字书法学写画山水永我心天风大"  # evaluation and earlier rounds
-EXCLUDED_OTHER = "ABRSag&3ΩЖあク"  # evaluation
-OTHER_PREFIXES = ("LATIN CAPITAL LETTER", "LATIN SMALL LETTER", "DIGIT", "GREEK", "CYRILLIC", "HIRAGANA",
-                  "KATAKANA", "HANGUL SYLLABLE")
 EM_MM, ORIGIN_MM = 70.0, 15.0
 
 
 def training_glyphs(args: argparse.Namespace, builder: GlyphTaskBuilder) -> tuple[list[GlyphTask], list[GlyphTask]]:
-    """Make Me a Hanzi characters with 2-10 strokes and other-script characters of LXGW WenKai, drawn with a fixed
-    seed, without the evaluation characters."""
+    """Make Me a Hanzi and LXGW WenKai training characters (`training_chars.py`), drawn with seed 5."""
     rng = np.random.default_rng(5)
     catalog = FontCatalog(args.glyph_data)
     hanzi_source = MakeMeAHanziSource(catalog.path(catalog.template()))
-    pool = [c for c in hanzi_source.chars() if c not in EXCLUDED_HANZI
-            and 2 <= len(hanzi_source.glyph(c).strokes) <= 10]
-    hanzi = [builder.from_glyph(hanzi_source.glyph(c)) for c in rng.choice(pool, args.hanzi_train, replace=False)]
+    hanzi = [builder.from_glyph(hanzi_source.glyph(c)) for c in training_hanzi(hanzi_source, args.hanzi_train, rng)]
     reader = catalog.reader("lxgw_wenkai")
-    names = []
-    for c in reader.chars():
-        if c in EXCLUDED_OTHER or len(c) != 1:
-            continue
-        try:
-            name = unicodedata.name(c)
-        except ValueError:
-            continue
-        if name.startswith(OTHER_PREFIXES) and ("WITH" not in name or name.startswith("HANGUL")):
-            names.append(c)
     other = [builder.from_rings(f"lxgw_wenkai:{c}", reader.outline(c).rings)
-             for c in rng.choice(sorted(names), args.other_train, replace=False)]
+             for c in training_other(reader, args.other_train, rng)]
     return hanzi, [g for g in other if g.strokes]
 
 

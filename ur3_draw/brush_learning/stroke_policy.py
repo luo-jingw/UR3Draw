@@ -5,9 +5,9 @@ layer) and concatenates the code with the observation vector (`VECTOR_DIM`), fol
 value. The actor's output goes through tanh and is scaled to `ACTION_LIMIT` (dx, dy, dd mm per control step). With
 a base (`base`), the actor is a residual with a zero last layer at the start: `"centreline"` adds the output to the
 centreline follower's action (`base_follower.base_action`) and clips the sum to `ACTION_LIMIT`; `"plan"` adds it to
-the plan's next step (`plan_follower.plan_base_action`, observation of `plan_observation.py`) without clipping the
-sum, so that a zero residual replays the plan exactly. `vector_dim` is the observation vector's length
-(`VECTOR_DIM` or `PLAN_VECTOR_DIM`).
+the plan's next step (`plan_follower.plan_base_action`, observation of `plan_observation.py`), its output scaled to
+`PLAN_RESIDUAL_LIMIT` instead, without clipping the sum, so that a zero residual replays the plan exactly.
+`vector_dim` is the observation vector's length (`VECTOR_DIM` or `PLAN_VECTOR_DIM`).
 """
 
 from pathlib import Path
@@ -21,6 +21,7 @@ from ur3_draw.brush_learning.plan_follower import plan_base_action
 from ur3_draw.brush_learning.policy_observation import PATCH_PX, VECTOR_DIM
 
 ACTION_LIMIT: tuple[float, float, float] = (3.5, 3.5, 1.5)
+PLAN_RESIDUAL_LIMIT: tuple[float, float, float] = (1.5, 1.5, 0.75)  # mm per step, the plan base's correction
 CODE_DIM: int = 256
 
 
@@ -63,6 +64,7 @@ class StrokeActor(nn.Module):
         self.vector_dim = vector_dim
         self.head = _Head(3, vector_dim)
         self.register_buffer("limit", torch.tensor(ACTION_LIMIT))
+        self.register_buffer("plan_limit", torch.tensor(PLAN_RESIDUAL_LIMIT))
         if self.residual:
             last = self.head.mlp[-1]
             nn.init.zeros_(last.weight)
@@ -70,11 +72,12 @@ class StrokeActor(nn.Module):
 
     def forward(self, vector: torch.Tensor, patches: torch.Tensor) -> torch.Tensor:
         """(B, vector_dim), (B, 2, PATCH_PX, PATCH_PX) -> (B, 3) action mm."""
-        out = torch.tanh(self.head(vector, patches)) * self.limit
+        raw = torch.tanh(self.head(vector, patches))
+        if self.base == "plan":
+            return plan_base_action(vector) + raw * self.plan_limit
+        out = raw * self.limit
         if self.base == "none":
             return out
-        if self.base == "plan":
-            return plan_base_action(vector) + out
         return torch.maximum(torch.minimum(base_action(vector) + out, self.limit), -self.limit)
 
 
