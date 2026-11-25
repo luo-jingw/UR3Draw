@@ -23,7 +23,8 @@ Per keypoint i of a program stroke, at its row r:
   planned motion m is the unit chord from the latest row of the stroke before r whose planned tip lies more than
   `MOVE_EPS` from P[r] (or, for none, to the first such row after r); `tip_lag_mm` = -(E - P) . m (> 0: behind the
   plan), `tip_cross_mm` = (E - P) . left(m);
-- depth: planned and executed press depth after row r;
+- depth: planned and executed press depth after row r, and the executed depth when the brush leaves the keypoint,
+  after its last held row r + dwell (`depth_leave_mm`; the depth at r without dwell rows);
 - contact: the executed contact c (belly centre) after row r, against the keypoint position K. The contact direction
   m_c is, for a contact stroke, the unit direction from the latest earlier keypoint at another position to K (for the
   first, from K to the next keypoint at another position), for a handle stroke m. `contact_lag_mm` = -(c - K) . m_c,
@@ -34,8 +35,9 @@ Per keypoint i of a program stroke, at its row r:
   For a handle stroke K is the handle position, so the contact error includes the dragged lag. A keypoint whose row
   has no planned depth (a lift-off or air keypoint) plans no contact: its contact lag, cross, miss and late are NaN;
 - bristles: `bristle_deg` the angle of the deflection u from the trailing direction -m_c, positive when the bristle tip
-  points to the left of m_c (0: trailing, 90: tip on the left, 180: tip leading); `press_level` p; `radius_mm` the
-  belly radius; `reach_mm` the distance from the belly centre to the bristle tip;
+  points to the left of m_c (0: trailing, 90: tip on the left, 180: tip leading); `press_level` p, and `press_leave`
+  p after the last held row; `radius_mm` the belly radius; `reach_mm` the distance from the belly centre to the bristle
+  tip;
 - pose: planned and executed twist, lean and azimuth (deg) at row r.
 Per stroke (`StrokeProcess`): the pressed rows (planned depth > 0) among its rows, the mean executed-to-planned tip
 distance over its traced pressed rows, the largest tip lag, |cross-track error|, contact miss and |depth error| over
@@ -93,6 +95,7 @@ class KeypointProcess:
     position_mm: np.ndarray  # (2,) the keypoint position
     depth_planned_mm: float
     depth_mm: float
+    depth_leave_mm: float  # executed depth after the keypoint's last held row
     tip_lag_mm: float
     tip_cross_mm: float
     contact_mm: np.ndarray  # (2,), NaN without a contact
@@ -102,6 +105,7 @@ class KeypointProcess:
     contact_late_rows: float  # NaN without a contact path in the window
     bristle_deg: float
     press_level: float
+    press_leave: float  # press level after the keypoint's last held row
     radius_mm: float
     reach_mm: float
     tip_error_mm: np.ndarray  # (2,) executed - planned tip
@@ -118,12 +122,14 @@ class KeypointProcess:
         return dict(keypoint=self.keypoint, row=self.row, rows_from_previous=self.rows_from_previous,
                     dwell=self.dwell, position_mm=vs(self.position_mm, 3),
                     depth_planned_mm=v(self.depth_planned_mm, 3), depth_mm=v(self.depth_mm, 3),
+                    depth_leave_mm=v(self.depth_leave_mm, 3),
                     tip_lag_mm=v(self.tip_lag_mm, 3), tip_cross_mm=v(self.tip_cross_mm, 3),
                     tip_error_mm=vs(self.tip_error_mm, 3), contact_mm=vs(self.contact_mm, 3),
                     contact_lag_mm=v(self.contact_lag_mm, 3), contact_cross_mm=v(self.contact_cross_mm, 3),
                     contact_miss_mm=v(self.contact_miss_mm, 3), contact_late_rows=v(self.contact_late_rows, 1),
                     bristle_deg=v(self.bristle_deg, 1), bristle_dir=vs(self.bristle_dir, 4),
-                    press_level=v(self.press_level, 3), radius_mm=v(self.radius_mm, 3),
+                    press_level=v(self.press_level, 3), press_leave=v(self.press_leave, 3),
+                    radius_mm=v(self.radius_mm, 3),
                     reach_mm=v(self.reach_mm, 3), twist_planned_deg=v(self.twist_planned_deg, 2),
                     twist_deg=v(self.twist_deg, 2), lean_planned_deg=v(self.lean_planned_deg, 2),
                     lean_deg=v(self.lean_deg, 2), azimuth_planned_deg=v(self.azimuth_planned_deg, 1),
@@ -208,15 +214,18 @@ class ProcessMeter:
                 if planned.depth[r] <= 0.0:
                     miss, late = float("nan"), float("nan")
                 u = bristle[r]
+                leave = min(r + k.dwell, rows - 1)
                 left, left_c = ProcessMeter.left(m), ProcessMeter.left(mc)
                 out.append(KeypointProcess(
                     keypoint=i, row=r, rows_from_previous=None if i == 0 else r - int(compiled.keypoint_rows[i - 1]),
                     dwell=k.dwell, position_mm=positions[i], depth_planned_mm=MM * float(planned.depth[r]),
-                    depth_mm=MM * float(trace.depth[r]), tip_lag_mm=-float(e @ m), tip_cross_mm=float(e @ left),
+                    depth_mm=MM * float(trace.depth[r]), depth_leave_mm=MM * float(trace.depth[leave]),
+                    tip_lag_mm=-float(e @ m), tip_cross_mm=float(e @ left),
                     contact_mm=c, contact_lag_mm=-float(ce @ mc), contact_cross_mm=float(ce @ left_c),
                     contact_miss_mm=miss, contact_late_rows=late,
                     bristle_deg=float(np.degrees(np.arctan2(u @ left_c, -(u @ mc)))),
-                    press_level=float(trace.press_level[r]), radius_mm=MM * float(trace.radius[r]),
+                    press_level=float(trace.press_level[r]), press_leave=float(trace.press_level[leave]),
+                    radius_mm=MM * float(trace.radius[r]),
                     reach_mm=MM * float(trace.reach[r]), tip_error_mm=e, bristle_dir=u,
                     twist_planned_deg=float(np.degrees(planned.twist[r])), twist_deg=float(np.degrees(trace.twist[r])),
                     lean_planned_deg=float(np.degrees(planned.lean[r])), lean_deg=float(np.degrees(trace.lean[r])),
