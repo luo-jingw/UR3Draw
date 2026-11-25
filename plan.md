@@ -203,7 +203,7 @@ Held-out step and k-step occupancy IoU, whole-episode ink IoU, state errors, by 
 
 ## Phase 4
 
-Phase Status: active
+Phase Status: completed
 
 Round: 3
 
