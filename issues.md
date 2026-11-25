@@ -2213,5 +2213,59 @@ training on glyph strokes (`--glyphs`, `residual_r2`) should raise the recall.
 ## Next Experiment
 
 Done for the glyph pool (`residual_r2`): hanzi IoU 0.768 (recall 0.815), other scripts 0.820, invented 0.778; its
-continued best 0.789 / 0.821 / 0.787, still below the planner on hanzi (0.869); the remaining loss is mostly at the Kai stroke ends. Next: longer training, a
+continued best 0.789 / 0.821 / 0.787, still below the planner on hanzi (0.869); over the planner's plan the
+residual policy reaches 0.889 and per-glyph optimisation 0.920 (`docs/brush_learning.md` → Over the glyph planner); the remaining loss is mostly at the Kai stroke ends. Next: longer training, a
 reward that charges uncovered target (OPT-043), stroke-end views in the observation.
+
+# ISSUE-068
+
+Status: open
+
+Area: plans on the arm (`docs/brush_learning.md` → Over the glyph planner)
+
+## Observation
+
+Optimised plans that reach IoU 0.920 / 0.926 / 0.907 under ideal tracking give 0.841 / 0.783 / 0.783 on the arm
+(5 glyphs per set, actions anchored at the tip); the planner drops from 0.869 / 0.865 / 0.835 to 0.832 / 0.749 / 0.748.
+Steps judged on the arm are mostly rejected (2-glyph prototype: 中 0.832 → 0.848).
+
+## Impact
+
+The gains of the world model do not reach the arm.
+
+## Evidence
+
+`runs/brush_learning/plan/eval_v1/plan_eval.json`; the arm-judged prototype in this session.
+
+## Hypotheses
+
+The world model is fitted on ideal-tracking transitions; its gradients ignore the arm's lag (tracking error 0.6–1.3 mm
+mean on these glyphs).
+
+## Next Experiment
+
+A world model of the arm (OPT-044): transitions of the arm stepper, the commanded action in and the simulated tip and
+bristle state out, then optimisation judged on the arm.
+
+# ISSUE-069
+
+Status: open
+
+Area: training glyph pool (`ur3_draw/brush_learning/training_chars.py`)
+
+## Observation
+
+`training_other` draws from LXGW WenKai characters of Latin, Greek, Cyrillic, kana and Hangul; Hangul syllables are
+11,266 of them, so the 400 drawn are mostly Korean.
+
+## Impact
+
+Latin, Greek and Cyrillic letters are rare in training; the other-script evaluation set is mostly Latin.
+
+## Evidence
+
+The character counts of LXGW WenKai by Unicode name.
+
+## Next Experiment
+
+Draw per script with fixed shares.

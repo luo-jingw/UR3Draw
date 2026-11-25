@@ -8,8 +8,8 @@ the plan's rows plus the offsets (depth clipped as in the stepper). One iteratio
    rows, their ink is not evaluated (their offsets cannot bring the tip within `air_mm` - limit of the paper);
 2. return R = sum of the new ink weighted +1 on the glyph target and -overdraw outside, divided by the target area;
    loss -R + `regularisation` * mean((o / limit)^2); one Adam step on z with learning rate eta;
-3. the candidate rows replayed in the stepper (`PlanReplayController`); the step is kept when the stepper IoU beats the
-   best so far (eta *= `lr_up`, at most the initial `lr`), otherwise z and the Adam state are restored and eta *=
+3. the candidate rows replayed in the judge (`PlanReplayController`; the brush stepper, or another stroke stepper such
+   as the arm, `judge`); the step is kept when the judge's IoU beats the best so far (eta *= `lr_up`, at most the initial `lr`), otherwise z and the Adam state are restored and eta *=
    `lr_down`.
 Stops after `iterations` or when eta falls below `min_lr`. The whole-glyph imagination alone drifts from the stepper
 after about ten steps (`docs/brush_learning.md`), hence the check.
@@ -27,6 +27,7 @@ from ur3_draw.brush_learning.plan_rollout import PlanReplayController, PlanRollo
 from ur3_draw.brush_learning.planned_glyph import PlannedGlyph
 from ur3_draw.brush_learning.policy_observation import pooled
 from ur3_draw.brush_learning.policy_rollout import InkScore
+from ur3_draw.brush_learning.stroke_stepper import StrokeStepper
 from ur3_draw.brush_learning.world_model import BrushWorldModel, next_depth, soft_pressed, soft_validity
 
 
@@ -58,8 +59,9 @@ class OptimisedPlan:
 
 class PlanOptimiser:
     def __init__(self, model: BrushWorldModel, stepper: BrushStepper, settings: OptimiserSettings,
-                 device: torch.device) -> None:
+                 device: torch.device, judge: StrokeStepper | None = None) -> None:
         self.model = model
+        self.judge = PlanRollout(judge if judge is not None else stepper)
         for p in model.parameters():
             p.requires_grad_(False)
         self.stepper = stepper
@@ -75,7 +77,7 @@ class PlanOptimiser:
         return replace(planned, rows=corrected)
 
     def _score(self, planned: PlannedGlyph) -> InkScore:
-        return self.rollout.run(planned, PlanReplayController(self.stepper.max_depth_mm)).score
+        return self.judge.run(planned, PlanReplayController(self.stepper.max_depth_mm)).score
 
     def _imagined_return(self, rows: torch.Tensor, offsets: torch.Tensor, state0: torch.Tensor, air: np.ndarray,
                          target: torch.Tensor, weight: torch.Tensor, area: torch.Tensor) -> torch.Tensor:

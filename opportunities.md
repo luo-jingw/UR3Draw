@@ -1299,4 +1299,5 @@ Arm IoU against ideal-tracking IoU with and without lag-aware training; IoU and 
 
 ## Promotion Condition
 
-The learned policy is chosen as the brush controller for the arm.
+The learned policy is chosen as the brush controller for the arm, or the plan optimisation is to carry its gains to
+the arm (ISSUE-068).
