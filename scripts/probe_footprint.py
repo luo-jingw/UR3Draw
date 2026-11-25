@@ -76,6 +76,35 @@ Motion families (cases in `FAMILIES` order):
 Outputs under `--out`: `measurements.csv` (config, family, case, quantity, value), `summary.md` (the evidence table),
 `sweep.csv`, and per family `<family>_<config>.png` (ink grey, contact path red, handle path blue on top, 5 px/mm)
 and, with several configurations, `<family>_compare.png` (one row per configuration).
+
+`--lean` runs, instead of the motions above, the lean families on every configuration with a `dragged` section. Each
+case leans the handle's top by beta (deg) towards a view direction t over the whole motion
+(`FootprintModel.set_lean` before every update); the model's anchor A (`BrushFootprint.handle_xy`) is where the
+leaned axis meets the paper.
+- lean_static: touch-down at d 8 and 4 mm from the reset deflection u0 (view `init_angle_deg`), lifted after 0 s (one
+  footprint) or 0.3 s (d 8 mm), beta 0 / 5 / 10 / 15 / 20, the top leaning at psi 0 / 45 / 90 / 135 / 180 deg from
+  -u0 (psi 0: away from the tip, WM21's static press). Of the last footprint, in the frame of its deflection u: the
+  angle of u from -t, length along u and width across it, the tip's reach beyond the contact, the root (outline
+  behind the contact), the half-widths left and right of the line through the contact along u and their asymmetry,
+  the area centroid against the contact, the outline's extent on the lean side (+t) and the far side (-t) of the
+  contact, the widest chord's station from the tip (CCD-BSM 0.69-0.79), the tip half-angle (CCD-BSM 15-33 deg); WM21
+  Eq. 3 printed at h 8 and 14 mm for comparison.
+- lean_stroke: primed 横 (heading 0), 竖 (270) and 撇 (225) of 60 mm from a touch-down at d 8 and 4 mm with a 0.1 s
+  hold, rise in place; beta 0 / 10 / 20 along the heading (top forward), against it, and across it towards the
+  heading's normal nearer to the writer's lower right (view 315: 横 down the page, 竖 to the writer's right, 撇 the
+  lower right). Steady over 35-50 mm: W / d, the trail deviation delta, the band edges on the across side and the far
+  side from the anchor line. Per side of the steady footprint: whether its extreme across the heading is the bristle
+  tip (a corner, radius 0) or the belly (the outline's local radius, mm), and the contact-time rise (distance from
+  the edge inwards until the footprint's chord along the heading, the contact time of a steady drag at that offset,
+  reaches half its largest value). Per side of the ink: the head and tail corner lengths (travel from the ink's end
+  until the edge stays within 0.05 W of its steady offset) and the largest excess beyond the steady edge within 3 W
+  of each end; end blobs as `end_hold`.
+- lean_dot: 点 to the writer's lower right (view 315): primed, touch-down at 2 mm, 4 mm on while pressing to 8 mm
+  over 2 rows, 0.2 s hold, rise in place; beta 0 / 10 / 20 along, against and across (view 45): the ink's principal
+  axis, length and width along and across it, area, centroid.
+Outputs: `lean.csv` (as `measurements.csv`), `lean.md` (one table per family and configuration),
+`<family>_<config>.png` (ink grey, contact path red, anchor path blue, the last or steady footprint orange, its tip
+green; static and dots at 10 px/mm, strokes at 5 px/mm) and `<family>_compare.png`.
 """
 
 import argparse
@@ -141,6 +170,25 @@ TWIST_DEPTHS: tuple[float, ...] = (2.0, 8.0)  # mm
 TWIST_CORNER_ROWS: int = 4  # rows of the handle twist at a 90 deg corner
 FAMILIES: tuple[str, ...] = ("drag", "press", "release", "corner", "reversal", "end_hold", "return", "taper", "lift",
                              "dwell", "arc", "curve", "relift", "twist")
+LEAN_FAMILIES: tuple[str, ...] = ("lean_static", "lean_stroke", "lean_dot")
+LEAN_DEGS: tuple[float, ...] = (0.0, 5.0, 10.0, 15.0, 20.0)  # deg, static footprints
+LEAN_RELATIVE: tuple[float, ...] = (0.0, 45.0, 90.0, 135.0, 180.0)  # deg, lean azimuth from -u0 (0: away from the tip)
+LEAN_STATIC_DEPTHS: tuple[float, ...] = (8.0, 4.0)  # mm
+LEAN_STATIC_HOLDS: tuple[float, ...] = (0.0, 0.3)  # s, at 8 mm
+LEAN_STATIC_MARGIN: float = 15.0  # mm around the pressed handle rows of static cases and dots
+ACROSS_VIEW_DEG: float = 315.0  # view angle of the writer's lower right, the side of the across leans
+LEAN_STROKES: tuple[tuple[str, float], ...] = (("heng", 0.0), ("shu", 270.0), ("pie", 225.0))  # view headings
+LEAN_STROKE_DEPTHS: tuple[float, ...] = (8.0, 4.0)  # mm
+LEAN_RELATIONS: tuple[str, ...] = ("along", "against", "across")
+LEAN_STROKE_DEGS: tuple[float, ...] = (0.0, 10.0, 20.0)  # deg, strokes and dots
+LEAN_STROKE_LENGTH: float = 60.0  # mm
+LEAN_STROKE_MARGIN: float = 15.0  # mm
+LEAN_STEADY: tuple[float, float] = (35.0, 50.0)  # mm of handle travel, steady window of the strokes
+LEAN_EDGE_TOL: float = 0.05  # of W: an edge within this of its steady offset has reached it
+LEAN_END_SPAN: float = 3.0  # of W: stroke length at each end searched for ink beyond the steady edge
+LEAN_DOT_HEADING: float = 315.0  # view deg, the 点 moves to the writer's lower right
+LEAN_DOT_DEPTH: float = 8.0  # mm
+LEAN_DOT_HOLD: float = 0.2  # s
 
 
 # ------------------------------------------------------------------------------------------------------ geometry
@@ -164,6 +212,12 @@ def view_mm(world: np.ndarray) -> np.ndarray:
     """(..., 2) world m -> view mm."""
     w = np.asarray(world, dtype=float) * 1e3
     return np.stack([w[..., 1], -w[..., 0]], axis=-1)
+
+
+def world_azimuth(view_deg: float) -> float:
+    """World-xy azimuth (rad, from +x towards +y) of the view direction at `view_deg`."""
+    a = math.radians(view_deg)
+    return math.atan2(math.cos(a), -math.sin(a))
 
 
 def view_angle_deg(v: np.ndarray) -> float:
@@ -191,13 +245,18 @@ class Update:
     depth: float  # mm
     label: str
     yaw: float  # deg
+    lean: float  # deg, handle lean from vertical
+    lean_azimuth: float  # view deg, direction towards which the handle's top leans
 
 
 class RowPath:
-    """20 Hz handle rows of one motion; `updates` expands them into footprint updates as `BrushInk` does."""
+    """20 Hz handle rows of one motion; `updates` expands them into footprint updates as `BrushInk` does. The handle
+    leans by `lean` (deg) towards the view angle `lean_azimuth` (deg) over the whole motion (0: vertical)."""
 
-    def __init__(self) -> None:
+    def __init__(self, lean: float = 0.0, lean_azimuth: float = 0.0) -> None:
         self._rows: list[Row] = []
+        self.lean = lean
+        self.lean_azimuth = lean_azimuth
 
     def prime(self, heading_deg: float) -> "RowPath":
         """Drag PRIME_LENGTH along the heading at PRIME_AT (outside every box), then rise into the air."""
@@ -268,7 +327,7 @@ class RowPath:
         last: Row | None = None
         for row in self._rows:
             if last is None:
-                out.append(Update(row.xy, row.depth, row.label, row.yaw))
+                out.append(Update(row.xy, row.depth, row.label, row.yaw, self.lean, self.lean_azimuth))
             else:
                 pressed = last.depth > 0.0 and row.depth > 0.0
                 for k in range(1, INK_SUBSTEPS + 1):
@@ -278,7 +337,7 @@ class RowPath:
                     else:
                         depth = row.depth if k == INK_SUBSTEPS else 0.0
                     out.append(Update((1.0 - a) * last.xy + a * row.xy, depth, row.label,
-                                      (1.0 - a) * last.yaw + a * row.yaw))
+                                      (1.0 - a) * last.yaw + a * row.yaw, self.lean, self.lean_azimuth))
             last = row
         return out
 
@@ -289,10 +348,10 @@ class Box:
     hi: np.ndarray  # (2,) view mm
 
     @staticmethod
-    def around(paths: list[RowPath]) -> "Box":
+    def around(paths: list[RowPath], margin: float = MARGIN) -> "Box":
         pts = np.array([r.xy for p in paths for r in p.rows() if r.depth > 0.0 and r.label != "prime"])
-        lo = np.floor((pts.min(axis=0) - MARGIN) * PX_PER_MM) / PX_PER_MM
-        hi = np.ceil((pts.max(axis=0) + MARGIN) * PX_PER_MM) / PX_PER_MM
+        lo = np.floor((pts.min(axis=0) - margin) * PX_PER_MM) / PX_PER_MM
+        hi = np.ceil((pts.max(axis=0) + margin) * PX_PER_MM) / PX_PER_MM
         return Box(lo, hi)
 
     def raster(self) -> PaperRaster:
@@ -311,6 +370,7 @@ class ProbeRun:
     label: np.ndarray  # (N,) str
     pressed: np.ndarray  # (N,) bool
     centre: np.ndarray  # (N, 2) view mm, belly centre (NaN lifted)
+    anchor: np.ndarray  # (N, 2) view mm, handle axis at the paper plane (`BrushFootprint.handle_xy`, NaN lifted)
     tip: np.ndarray  # (N, 2) view mm
     u: np.ndarray  # (N, 2) view unit, bristle direction
     radius: np.ndarray  # (N,) mm, belly radius (0 lifted)
@@ -342,23 +402,27 @@ class Prober:
         updates = path.updates()
         n = len(updates)
         centre = np.full((n, 2), np.nan)
+        anchor = np.full((n, 2), np.nan)
         tip = np.full((n, 2), np.nan)
         u = np.full((n, 2), np.nan)
         radius = np.zeros(n)
         polygons: list[np.ndarray | None] = [None] * n
         for k, up in enumerate(updates):
             model.set_yaw(math.radians(up.yaw))
+            model.set_lean(math.radians(up.lean), world_azimuth(up.lean_azimuth))
             fp = model.advance(world_m(up.xy), up.depth * 1e-3)
             if fp is None:
                 continue
             raster.stamp(fp.polygon_xy)
             centre[k] = view_mm(fp.centre_xy)
+            anchor[k] = view_mm(fp.handle_xy)
             tip[k] = view_mm(fp.tip_xy)
             u[k] = view_mm(fp.bristle_dir) * 1e-3
             radius[k] = fp.radius * 1e3
             polygons[k] = view_mm(fp.polygon_xy)
         return ProbeRun(handle=np.array([up.xy for up in updates]), depth=np.array([up.depth for up in updates]),
-                        label=np.array([up.label for up in updates]), pressed=radius > 0.0, centre=centre, tip=tip,
+                        label=np.array([up.label for up in updates]), pressed=radius > 0.0, centre=centre,
+                        anchor=anchor, tip=tip,
                         u=u, radius=radius, polygons=polygons, mask=raster.mask() == INK, box=box)
 
 
@@ -1007,6 +1071,366 @@ class Sweep:
             corner90_angle_after_4mm_deg=g("v", "corner", "plain", "angle_after_4mm_deg"))
 
 
+# ------------------------------------------------------------------------------------------------------ lean
+
+class OutlineGeometry:
+    """Measures of one convex footprint outline (view mm, counter-clockwise)."""
+
+    @staticmethod
+    def chords(poly: np.ndarray, along: np.ndarray, across: np.ndarray, offsets: np.ndarray) -> np.ndarray:
+        """(M,) length along `along` of the outline's section by each line {p . across = offset}, 0 outside."""
+        a = poly @ along
+        b = poly @ across
+        a2, b2 = np.roll(a, -1), np.roll(b, -1)
+        out = np.zeros(len(offsets))
+        for k, v in enumerate(offsets):
+            cross = (b - v) * (b2 - v) <= 0.0
+            cross &= b != b2
+            if not cross.any():
+                continue
+            w = (v - b[cross]) / (b2[cross] - b[cross])
+            hits = a[cross] + w * (a2[cross] - a[cross])
+            out[k] = float(hits.max() - hits.min())
+        return out
+
+    @staticmethod
+    def side(poly: np.ndarray, normal: np.ndarray, tip: np.ndarray) -> tuple[float, float]:
+        """At the outline's extreme point along `normal`: 1 if it is the bristle tip (vertex 0 equal to `tip`), else 0,
+        and the outline's local radius there (mm): 0 at the tip corner, otherwise the circumradius of three
+        consecutive belly vertices centred on the extreme vertex, or ending at it when it is a tangent point next to
+        the tip."""
+        k = int(np.argmax(poly @ normal))
+        hull = float(np.linalg.norm(poly[0] - tip)) < 1e-9
+        if k == 0 and hull:
+            return 1.0, 0.0
+        m = len(poly)
+        if hull and k == 1:
+            k = 2
+        elif hull and k == m - 1:
+            k = m - 2
+        p, q, r = poly[(k - 1) % m], poly[k], poly[(k + 1) % m]
+        area2 = abs(float((q - p)[0] * (r - p)[1] - (q - p)[1] * (r - p)[0]))
+        if area2 == 0.0:
+            return 0.0, float("inf")
+        return 0.0, float(np.linalg.norm(q - p) * np.linalg.norm(r - q) * np.linalg.norm(r - p) / (2.0 * area2))
+
+    @staticmethod
+    def edge_rise(poly: np.ndarray, heading: np.ndarray, normal: np.ndarray) -> float:
+        """Distance (mm) from the outline's extreme along `normal` inwards to the first offset at which the chord along
+        `heading`, the contact time of a steady drag along `heading` at that offset, reaches half its largest value."""
+        b = poly @ normal
+        offsets = np.arange(b.max(), b.min(), -0.01)
+        ch = OutlineGeometry.chords(poly, heading, normal, offsets)
+        return float(b.max() - offsets[int(np.argmax(ch >= 0.5 * ch.max()))])
+
+    @staticmethod
+    def centroid(poly: np.ndarray) -> np.ndarray:
+        """(2,) area centroid of the polygon."""
+        x, y = poly[:, 0], poly[:, 1]
+        x2, y2 = np.roll(x, -1), np.roll(y, -1)
+        cr = x * y2 - x2 * y
+        area = 0.5 * float(cr.sum())
+        return np.array([float(((x + x2) * cr).sum()), float(((y + y2) * cr).sum())]) / (6.0 * area)
+
+    @staticmethod
+    def area(poly: np.ndarray) -> float:
+        x, y = poly[:, 0], poly[:, 1]
+        return 0.5 * abs(float((x * np.roll(y, -1) - np.roll(x, -1) * y).sum()))
+
+
+class LeanMotions:
+    """Leaned-handle cases of one dragged configuration (`--lean`): static footprints, probe strokes and dots.
+    Lean relations are view directions of the handle's top; values into `results` (family `lean_static`,
+    `lean_stroke`, `lean_dot`), runs kept per family for images."""
+
+    def __init__(self, name: str, config: BrushConfig, results: Results) -> None:
+        self.name = name
+        self._config = config
+        self._prober = Prober(config)
+        self._results = results
+        self.sheets: dict[str, list[tuple[str, ProbeRun]]] = {f: [] for f in LEAN_FAMILIES}
+
+    def _add(self, family: str, case: str, quantity: str, value: float) -> None:
+        self._results.add(self.name, family, case, quantity, value)
+
+    def _runs(self, family: str, cases: list[tuple[str, RowPath]], margin: float) -> list[ProbeRun]:
+        box = Box.around([p for _, p in cases], margin)
+        runs = [self._prober.run(p, box) for _, p in cases]
+        self.sheets[family].extend((c, r) for (c, _), r in zip(cases, runs))
+        return runs
+
+    def all(self) -> None:
+        self.static()
+        self.strokes()
+        self.dots()
+
+    def static(self) -> None:
+        """Touch-down at depth d from the reset deflection u0 (view `init_angle_deg`), the handle's top leaning at
+        psi from -u0 (psi 0: away from the tip, WM21's static press; 180: over the tip), lifted after 0 or 0.3 s."""
+        u0_deg = self._config.dragged.init_angle_deg
+        for d in LEAN_STATIC_DEPTHS:
+            for psi in LEAN_RELATIVE:
+                holds = LEAN_STATIC_HOLDS if d == 8.0 else (0.0,)
+                cases = [(f"d{d:g}_psi{psi:g}_hold{t:g}_b{b:g}",
+                          RowPath(b, u0_deg + 180.0 + psi).touch(np.zeros(2), d).hold(t).air(np.zeros(2)))
+                         for t in holds for b in LEAN_DEGS]
+                for (case, path), run in zip(cases, self._runs("lean_static", cases, LEAN_STATIC_MARGIN)):
+                    self.static_measure(case, run, path)
+
+    def static_measure(self, case: str, run: ProbeRun, path: RowPath) -> None:
+        k = int(np.nonzero(run.pressed)[0][-1])
+        poly, c, u, tip = run.polygons[k], run.centre[k], run.u[k], run.tip[k]
+        n = left_normal(u)
+        t = view_dir(path.lean_azimuth)
+        rel = poly - c
+        length = float(np.ptp(poly @ u))
+        width = float(np.ptp(poly @ n))
+        f = "lean_static"
+        self._add(f, case, "tip_from_away_deg", angle_between_deg(u, -t) if path.lean > 0.0 else 0.0)
+        self._add(f, case, "length_mm", length)
+        self._add(f, case, "width_mm", width)
+        self._add(f, case, "L_over_W", length / width)
+        self._add(f, case, "reach_mm", float(np.linalg.norm(tip - c)))
+        self._add(f, case, "root_mm", float((-rel @ u).max()))
+        left, right = float((rel @ n).max()), float((-rel @ n).max())
+        self._add(f, case, "half_left_mm", left)
+        self._add(f, case, "half_right_mm", right)
+        self._add(f, case, "asym_across", (left - right) / width)
+        g = OutlineGeometry.centroid(poly) - c
+        self._add(f, case, "centroid_along_mm", float(g @ u))
+        self._add(f, case, "centroid_across_mm", float(g @ n))
+        self._add(f, case, "lean_side_mm", float((rel @ t).max()))
+        self._add(f, case, "far_side_mm", float((-rel @ t).max()))
+        stations = np.arange((poly @ u).max(), (poly @ u).min(), -0.01)
+        ch = OutlineGeometry.chords(poly, n, u, stations)
+        self._add(f, case, "widest_from_tip", float((stations[0] - stations[int(np.argmax(ch))]) / length))
+        hull_tip = float(np.linalg.norm(poly[0] - tip)) < 1e-9
+        half = float("nan")
+        if hull_tip:
+            half = 0.5 * angle_between_deg(poly[1] - poly[0], poly[-1] - poly[0])
+        self._add(f, case, "tip_half_angle_deg", half)
+        self._add(f, case, "area_mm2", OutlineGeometry.area(poly))
+        self._add(f, case, "ink_L_mm", float(np.ptp(run.ink() @ u)) + PX_MM)
+        self._add(f, case, "ink_W_mm", float(np.ptp(run.ink() @ n)) + PX_MM)
+
+    @staticmethod
+    def across_dir(heading_deg: float) -> np.ndarray:
+        """The normal of the heading nearer to the writer's lower right (view `ACROSS_VIEW_DEG`)."""
+        n = left_normal(view_dir(heading_deg))
+        return n if float(n @ view_dir(ACROSS_VIEW_DEG)) >= 0.0 else -n
+
+    def relation_azimuth(self, heading_deg: float, relation: str) -> float:
+        """View angle of the lean for a relation to the stroke heading: along (top forward), against, across (towards
+        `across_dir`)."""
+        if relation == "along":
+            return heading_deg
+        if relation == "against":
+            return heading_deg + 180.0
+        return view_angle_deg(LeanMotions.across_dir(heading_deg))
+
+    def strokes(self) -> None:
+        """Primed straight strokes of `LEAN_STROKE_LENGTH` from the origin: touch-down at d, 0.1 s hold, travel, rise in
+        place; leans along, against and across the heading."""
+        for stroke, heading in LEAN_STROKES:
+            h = view_dir(heading)
+            for d in LEAN_STROKE_DEPTHS:
+                cases = []
+                for relation in LEAN_RELATIONS:
+                    for b in LEAN_STROKE_DEGS:
+                        if b == 0.0 and relation != LEAN_RELATIONS[0]:
+                            continue
+                        path = RowPath(b, self.relation_azimuth(heading, relation)).prime(heading).air(
+                            np.zeros(2)).touch(np.zeros(2), d).hold(0.1).move(LEAN_STROKE_LENGTH * h,
+                                                                             label="drag").depth_to(0.0)
+                        cases.append((f"{stroke}_d{d:g}_{relation if b > 0.0 else 'vertical'}_b{b:g}", path))
+                runs = self._runs("lean_stroke", cases, LEAN_STROKE_MARGIN)
+                for (case, path), run in zip(cases, runs):
+                    self.stroke_measure(case, run, path, heading, d)
+
+    def stroke_measure(self, case: str, run: ProbeRun, path: RowPath, heading: float, d: float) -> None:
+        f = "lean_stroke"
+        h = view_dir(heading)
+        nl = left_normal(h)
+        side_n = LeanMotions.across_dir(heading)  # the across side; positive offsets towards it
+        sign = float(side_n @ nl)
+        ink = run.ink()
+        prof = WidthProfile.of(ink, np.zeros(2), h)
+        w, lo, hi = prof.steady(*LEAN_STEADY)
+        near_edge, far_edge = (hi, lo) if sign > 0.0 else (-lo, -hi)
+        anchor_off = math.tan(math.radians(path.lean)) * d * float(view_dir(path.lean_azimuth) @ side_n)
+        self._add(f, case, "W_mm", w)
+        self._add(f, case, "W_over_d", w / d)
+        self._add(f, case, "edge_across_side_mm", near_edge - anchor_off)
+        self._add(f, case, "edge_far_side_mm", -far_edge + anchor_off)
+        sel = np.nonzero(run.pressed & (run.label == "drag") & ((run.handle @ h) >= LEAN_STEADY[0])
+                         & ((run.handle @ h) < LEAN_STEADY[1]))[0]
+        self._add(f, case, "delta_deg", float(np.median([signed_deg(-h, run.u[k]) for k in sel])))
+        k = steady_index(run, np.zeros(2), h, 0.5 * (LEAN_STEADY[0] + LEAN_STEADY[1]))
+        poly = run.polygons[k]
+        for tag, normal in (("across_side", side_n), ("far_side", -side_n)):
+            is_tip, radius = OutlineGeometry.side(poly, normal, run.tip[k])
+            self._add(f, case, f"{tag}_is_tip", is_tip)
+            self._add(f, case, f"{tag}_radius_mm", radius)
+            self._add(f, case, f"{tag}_rise_mm", OutlineGeometry.edge_rise(poly, h, normal))
+        main = prof.s > -LEAN_STROKE_LENGTH
+        s_head, s_tail = float(prof.s[main].min()), float(prof.s[main].max())
+        for tag, edge, steady in (("across_side", prof.t_hi if sign > 0.0 else -prof.t_lo, near_edge),
+                                  ("far_side", -prof.t_lo if sign > 0.0 else prof.t_hi, -far_edge)):
+            ok = main & (np.abs(edge - steady) <= LEAN_EDGE_TOL * w)
+            first = float(prof.s[ok].min()) if ok.any() else float("nan")
+            last = float(prof.s[ok].max()) if ok.any() else float("nan")
+            head = main & (prof.s <= s_head + LEAN_END_SPAN * w)
+            tail = main & (prof.s >= s_tail - LEAN_END_SPAN * w)
+            self._add(f, case, f"{tag}_head_corner_over_W", (first - s_head) / w)
+            self._add(f, case, f"{tag}_tail_corner_over_W", (s_tail - last) / w)
+            self._add(f, case, f"{tag}_head_over_W", float((edge[head] - steady).max()) / w)
+            self._add(f, case, f"{tag}_tail_over_W", float((edge[tail] - steady).max()) / w)
+        self._add(f, case, "head_blob_over_W", prof.widest(s_head, s_head + 1.5 * w) / w)
+        self._add(f, case, "tail_blob_over_W", prof.widest(s_tail - 1.5 * w, s_tail) / w)
+
+    def dots(self) -> None:
+        """点: primed along `LEAN_DOT_HEADING`, touch-down at 2 mm, 4 mm along the heading while pressing to d over
+        2 rows, `LEAN_DOT_HOLD` s held, rise in place; leans along, against and across the heading."""
+        h = view_dir(LEAN_DOT_HEADING)
+        d = LEAN_DOT_DEPTH
+        cases = []
+        for relation in LEAN_RELATIONS:
+            for b in LEAN_STROKE_DEGS:
+                if b == 0.0 and relation != LEAN_RELATIONS[0]:
+                    continue
+                path = RowPath(b, self.relation_azimuth(LEAN_DOT_HEADING, relation)).prime(LEAN_DOT_HEADING).air(
+                    np.zeros(2)).touch(np.zeros(2), 2.0).move(4.0 * h, d, rows=2, label="press").hold(
+                    LEAN_DOT_HOLD).depth_to(0.0)
+                cases.append((f"dot_d{d:g}_{relation if b > 0.0 else 'vertical'}_b{b:g}", path))
+        for (case, _), run in zip(cases, self._runs("lean_dot", cases, LEAN_STATIC_MARGIN)):
+            ink = run.ink()
+            g = ink.mean(axis=0)
+            _, _, vt = np.linalg.svd(ink - g, full_matrices=False)
+            axis = vt[0]
+            length = float(np.ptp(ink @ axis)) + PX_MM
+            width = float(np.ptp(ink @ left_normal(axis))) + PX_MM
+            f = "lean_dot"
+            self._add(f, case, "length_mm", length)
+            self._add(f, case, "width_mm", width)
+            self._add(f, case, "L_over_W", length / width)
+            self._add(f, case, "area_mm2", run.area_mm2())
+            self._add(f, case, "axis_view_deg", view_angle_deg(axis) % 180.0)
+            self._add(f, case, "centroid_along_mm", float(g @ h))
+            self._add(f, case, "centroid_across_mm", float(g @ LeanMotions.across_dir(LEAN_DOT_HEADING)))
+
+
+class LeanSheet:
+    """Tiles of the lean runs: ink grey, the contact path red, the anchor path blue, the last footprint (static,
+    dots) or the steady footprint (strokes) outlined in orange, the bristle tip green."""
+
+    @staticmethod
+    def tile(case: str, run: ProbeRun, scale: int) -> Image.Image:
+        img = Image.fromarray(np.where(run.mask, 70, 250).astype(np.uint8)).convert("RGB")
+        img = img.resize((img.width // scale, img.height // scale), Image.Resampling.BOX)
+        draw = ImageDraw.Draw(img)
+        box = run.box
+
+        def px(p: np.ndarray) -> list[tuple[float, float]]:
+            return [((q[0] - box.lo[0]) * PX_PER_MM / scale, (box.hi[1] - q[1]) * PX_PER_MM / scale) for q in p]
+
+        sel = run.pressed & (run.label != "prime")
+        for seg in Sheet._segments(sel):
+            if len(seg) > 1:
+                draw.line(px(run.centre[seg]), fill=(220, 40, 40), width=2)
+                draw.line(px(run.anchor[seg]), fill=(40, 90, 220), width=1)
+        idx = np.nonzero(sel)[0]
+        drag = np.nonzero(sel & (run.label == "drag"))[0]
+        k = int(drag[len(drag) // 2]) if len(drag) else int(idx[-1])
+        pts = px(run.polygons[k])
+        draw.line(pts + pts[:1], fill=(240, 140, 0), width=1)
+        (x, y), = px(run.tip[k:k + 1])
+        draw.ellipse((x - 2, y - 2, x + 2, y + 2), fill=(30, 160, 60))
+        draw.text((4, 4), case, fill=(0, 0, 0))
+        return img
+
+
+class LeanReport:
+    @staticmethod
+    def table(results: Results, name: str, family: str, quantities: tuple[str, ...]) -> str:
+        cases = list(dict.fromkeys(v.case for v in results.values() if v.config == name and v.family == family))
+        lines = [f"\n{family}: {name}\n", "| case | " + " | ".join(quantities) + " |",
+                 "|---|" + "---|" * len(quantities)]
+        for case in cases:
+            lines.append(f"| {case} | " + " | ".join(f"{results.get(name, family, case, q):.3f}" for q in quantities)
+                         + " |")
+        return "\n".join(lines) + "\n"
+
+    @staticmethod
+    def wm21(h: float) -> str:
+        """WM21 Eq. 3 at depth h (mm): tip, root and half-width at alpha 0 / 5 / 10 deg and their ratios to 0 deg."""
+        lt = [0.2055 * h + 0.0405 * a + 0.4814 for a in (0.0, 5.0, 10.0)]
+        lh = [0.0011 * h * h + 0.0048 * a + 0.2407 for a in (0.0, 5.0, 10.0)]
+        lr = [0.0575 * h + 0.0097 * a + 0.4134 for a in (0.0, 5.0, 10.0)]
+        rows = [f"\nWM21 Eq. 3 at h {h:g} mm (alpha 0 / 5 / 10 deg; units of L not stated):",
+                "tip Lt " + " / ".join(f"{v:.4f} ({v / lt[0]:.3f})" for v in lt),
+                "root Lh " + " / ".join(f"{v:.4f} ({v / lh[0]:.3f})" for v in lh),
+                "half-width Lr " + " / ".join(f"{v:.4f} ({v / lr[0]:.3f})" for v in lr),
+                "(Lt + Lh) / (2 Lr) " + " / ".join(f"{(a + b) / (2.0 * c):.3f}" for a, b, c in zip(lt, lh, lr))]
+        return "\n".join(rows) + "\n"
+
+
+LEAN_STATIC_QUANTITIES: tuple[str, ...] = (
+    "tip_from_away_deg", "length_mm", "width_mm", "L_over_W", "reach_mm", "root_mm", "half_left_mm", "half_right_mm",
+    "asym_across", "centroid_along_mm", "centroid_across_mm", "lean_side_mm", "far_side_mm", "widest_from_tip",
+    "tip_half_angle_deg", "area_mm2")
+LEAN_STROKE_QUANTITIES: tuple[str, ...] = (
+    "W_over_d", "delta_deg", "edge_across_side_mm", "edge_far_side_mm", "across_side_is_tip", "across_side_radius_mm",
+    "across_side_rise_mm", "far_side_is_tip", "far_side_radius_mm", "far_side_rise_mm",
+    "across_side_head_corner_over_W", "far_side_head_corner_over_W", "across_side_tail_corner_over_W",
+    "far_side_tail_corner_over_W", "across_side_head_over_W", "far_side_head_over_W", "across_side_tail_over_W",
+    "far_side_tail_over_W", "head_blob_over_W", "tail_blob_over_W")
+LEAN_DOT_QUANTITIES: tuple[str, ...] = (
+    "length_mm", "width_mm", "L_over_W", "area_mm2", "axis_view_deg", "centroid_along_mm", "centroid_across_mm")
+
+
+def lean_main(configs: dict[str, BrushConfig], out: Path) -> None:
+    """`--lean`: the lean families of every dragged configuration; `lean.csv`, `lean.md` and per family
+    `<family>_<config>.png` and `<family>_compare.png`."""
+    results = Results()
+    sheets: dict[str, dict[str, list[tuple[str, ProbeRun]]]] = {}
+    for name, config in configs.items():
+        if config.dragged is None:
+            print(f"{name}: kinematic model, no lean")
+            continue
+        t0 = time.perf_counter()
+        motions = LeanMotions(name, config, results)
+        motions.all()
+        sheets[name] = motions.sheets
+        print(f"{name}: lean families, {time.perf_counter() - t0:.1f} s")
+    Report.write_values(results, out / "lean.csv")
+    text = LeanReport.wm21(8.0) + LeanReport.wm21(14.0)
+    text += ("\nCCD-BSM pressed footprints (10 photos, tilt not given): length / width 1.4-1.7 (median 1.56), widest "
+             "at 0.69-0.79 of the length from the tip, tip half-angle 15-33 deg\n")
+    for name in sheets:
+        text += LeanReport.table(results, name, "lean_static", LEAN_STATIC_QUANTITIES)
+        text += LeanReport.table(results, name, "lean_stroke", LEAN_STROKE_QUANTITIES)
+        text += LeanReport.table(results, name, "lean_dot", LEAN_DOT_QUANTITIES)
+    (out / "lean.md").write_text(text)
+    for family, scale, columns in (("lean_static", 2, len(LEAN_DEGS)), ("lean_stroke", IMAGE_SCALE, 7),
+                                   ("lean_dot", 2, 7)):
+        grids = []
+        for name in sheets:
+            tiles = [LeanSheet.tile(case, run, scale) for case, run in sheets[name][family]]
+            rows = [tiles[i:i + columns] for i in range(0, len(tiles), columns)]
+            grid = Sheet.grid(rows, [f"{family}: {name}"] * len(rows))
+            grid.save(out / f"{family}_{name}.png")
+            grids.append(grid)
+        if len(grids) > 1:
+            width = max(g.width for g in grids)
+            sheet = Image.new("RGB", (width, sum(g.height for g in grids)), (255, 255, 255))
+            y = 0
+            for g in grids:
+                sheet.paste(g, (0, y))
+                y += g.height
+            sheet.save(out / f"{family}_compare.png")
+    print(text)
+
+
 # ------------------------------------------------------------------------------------------------------ images
 
 class Sheet:
@@ -1284,11 +1708,17 @@ def main() -> None:
     parser.add_argument("--brush", type=Path, nargs="+", required=True, help="brush JSON files")
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--sweep", action="store_true", help="k_lag x press_ratio x press_time on dragged configs")
+    parser.add_argument("--lean", action="store_true", help="the lean families instead of the canonical motions")
     args = parser.parse_args()
+    if args.lean and args.sweep:
+        parser.error("--lean runs the lean families only; --sweep belongs to the canonical motions")
     out = args.out.resolve()
     out.mkdir(parents=True, exist_ok=True)
-    results = Results()
     configs = {path.stem: BrushConfig.load(path) for path in args.brush}
+    if args.lean:
+        lean_main(configs, out)
+        return
+    results = Results()
     sheets: dict[str, dict[str, list[tuple[str, ProbeRun]]]] = {}
     for name, config in configs.items():
         t0 = time.perf_counter()

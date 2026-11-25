@@ -224,12 +224,14 @@ What a new contributor must read or know before making the first change.
 - Footprint models (`docs/ur3_brush.md` → Footprint model):
   - The brush JSON takes an optional `dragged` object; `ur3_draw/brush/footprint_factory.py`
     (`build_footprint_model`) is the only selector. `configs/brush.json` is kinematic, `configs/brush_dragged.json`
-    the dragged-contact model. The dragged model depends on `substep_dt`, 1/160 s in `BrushInk` (20 Hz, 8 sub-steps).
+    the dragged-contact model, `configs/brush_dragged_lean.json` the dragged-contact model with the leaned footprint.
+    The dragged model depends on `substep_dt`, 1/160 s in `BrushInk` (20 Hz, 8 sub-steps).
   - `scripts/probe_footprint.py` runs the canonical motions on the CPU: about 7 s per configuration (16 s wall for
-    two), about 8 s more for `--sweep`.
-  - The `dragged` object has 8 required and 5 optional keys (`tip_growth`, `tip_compression`, `k_release`,
-    `swing_growth`, `twist_gain`); records without the optional keys load with the behaviour of the model before they
-    existed, so episodes written up to `cbde9db` replay bit for bit. The Phase 4 dragged parameters are
+    two), about 8 s more for `--sweep`; `--lean` runs the lean families instead, about 3 s per configuration.
+  - The `dragged` object has 8 required and 6 optional keys (`tip_growth`, `tip_compression`, `k_release`,
+    `swing_growth`, `twist_gain`, and the nested object `lean_footprint`); records without the optional keys load with
+    the behaviour of the model before they existed, so episodes written up to `cbde9db` replay bit for bit. Records
+    carry `lean_footprint` only when it is set (`BrushConfig.record`). The Phase 4 dragged parameters are
     `git show cbde9db:configs/brush_dragged.json`.
   - Handle twist: `BrushPlan.yaw` (rad offset from `pen_yaw`, zeros from every current planner),
     `EpisodeRunner.run(sequence, index, yaw_offset, lean=None, lean_azimuth=None)` and

@@ -1,0 +1,38 @@
+{
+  "tip_offset": 0.05,
+  "handle_diameter": 0.012,
+  "tuft_length": 0.03,
+  "tuft_diameter": 0.01,
+  "k_radius": 0.5,
+  "k_tail": 0.6,
+  "turn_length": 0.004,
+  "tip_set_bias": 0.5,
+  "tip_set_angle_deg": 150.0,
+  "max_depth": 0.014,
+  "ink_rgb": [
+    0.09411764705882353,
+    0.08627450980392157,
+    0.0784313725490196
+  ],
+  "paper_px_per_m": 4000.0,
+  "dragged": {
+    "k_width": 0.5,
+    "lag_touch": 0.0015,
+    "k_lag": 0.6,
+    "k_tip": 0.9,
+    "press_ratio": 2.0,
+    "press_time": 0.9,
+    "release_length": 0.00175,
+    "init_angle_deg": 150.0,
+    "tip_growth": 1.0,
+    "tip_compression": 1.0,
+    "k_release": 1.58,
+    "swing_growth": 0.0,
+    "twist_gain": 1.0,
+    "lean_footprint": {
+      "tip_gain": 1.092,
+      "width_gain": 0.515,
+      "section": 1.0
+    }
+  }
+}
