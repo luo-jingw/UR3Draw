@@ -24,6 +24,7 @@ import torch
 
 from glyph_sources.font_catalog import FontCatalog
 from glyph_sources.hanzi_graphics import MakeMeAHanziSource
+from glyph_sources.registered_font import RegistrationError
 from glyph_sources.ring_raster import RingRasterizer
 from glyph_sources.source_set import GlyphSourceSet
 from ur3_draw.brush_learning.brush_stepper import BrushStepper
@@ -71,7 +72,8 @@ def plan_chunk(job: tuple[Path, Path, str, list[tuple[str, str]]]) -> list[Plann
             glyph = skeleton.glyph(f"{source}:{key}", mask)
             if glyph.strokes:
                 out.append(builder.build(glyph, name=f"{source}:{key}", target=mask))
-        except (ValueError, IndexError, KeyError) as error:  # a glyph the planner or the skeleton cannot handle
+        except (ValueError, IndexError, KeyError, RegistrationError) as error:  # a glyph the planner, the skeleton
+            # or the registration onto the font cannot handle
             print(f"skipped {source}:{key}: {error}", flush=True)
     return out
 
