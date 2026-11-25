@@ -1,9 +1,9 @@
 """Start states of imagined plan rollouts: snapshots of real plan rollouts (Dyna), on the GPU.
 
-A snapshot holds, before row t's step: the stepper's state vector, the pose, the previous action, the row index t,
-the glyph's index in the `PlanPool`, and the ink as a padded patch-resolution grid (`CanvasGrid`, uint8 = value *
-255). `PlanSnapshotObserver` takes snapshots at chosen rows of a rollout (`PlanRolloutObserver`). First in, first
-out, `capacity` entries.
+A snapshot holds, before row t's step: the stepper's state vector, the 6-axis pose, the previous 6-axis action, the
+row index t, the glyph's index in the `PlanPool`, and the ink as a padded patch-resolution grid (`CanvasGrid`, uint8 =
+value * 255). `PlanSnapshotObserver` takes snapshots at chosen rows of a rollout (`PlanRolloutObserver`). First in,
+first out, `capacity` entries.
 """
 
 import numpy as np
@@ -12,6 +12,7 @@ import torch
 from ur3_draw.brush_learning.brush_stepper import STATE_DIM
 from ur3_draw.brush_learning.imagined_canvas import CanvasGrid
 from ur3_draw.brush_learning.policy_observation import pooled
+from ur3_draw.brush_learning.pose6 import POSE6_DIM
 from ur3_draw.brush_learning.stroke_stepper import StrokeStepper
 
 
@@ -21,8 +22,8 @@ class PlanSnapshotBuffer:
         self.capacity = capacity
         self.grid = grid
         self.state = torch.zeros(capacity, STATE_DIM, device=dev)
-        self.pose = torch.zeros(capacity, 3, device=dev)
-        self.previous = torch.zeros(capacity, 3, device=dev)
+        self.pose = torch.zeros(capacity, POSE6_DIM, device=dev)
+        self.previous = torch.zeros(capacity, POSE6_DIM, device=dev)
         self.row = torch.zeros(capacity, dtype=torch.long, device=dev)
         self.glyph = torch.zeros(capacity, dtype=torch.long, device=dev)
         self.ink = torch.zeros(capacity, grid.side * grid.side, dtype=torch.uint8, device=dev)

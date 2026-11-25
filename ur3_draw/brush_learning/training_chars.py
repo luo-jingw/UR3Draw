@@ -1,7 +1,8 @@
 """Characters for training the stroke policies, without the evaluation characters.
 
-- `training_hanzi(source, count, rng)`: Make Me a Hanzi characters (Kai) with 2-10 strokes, not in `EXCLUDED_HANZI`
-  (the evaluation characters and the earlier rounds' 永我心天风大), `count` drawn without replacement;
+- `training_hanzi(source, count, rng, available)`: Make Me a Hanzi characters (the stroke template) with 2-10 strokes,
+  not in `EXCLUDED_HANZI` (the evaluation characters and the earlier rounds' 永我心天风大) and, when `available` is
+  given, in it (the characters of the font the glyphs are taken from), `count` drawn without replacement;
 - `training_other(reader, count, rng)`: LXGW WenKai characters whose Unicode name starts with one of
   `OTHER_PREFIXES` (Latin letters, digits, Greek, Cyrillic, kana, Hangul syllables; no letters "WITH" diacritics
   except Hangul), not in `EXCLUDED_OTHER`, sorted and drawn without replacement.
@@ -21,8 +22,10 @@ OTHER_PREFIXES: tuple[str, ...] = ("LATIN CAPITAL LETTER", "LATIN SMALL LETTER",
                                    "HIRAGANA", "KATAKANA", "HANGUL SYLLABLE")
 
 
-def training_hanzi(source: MakeMeAHanziSource, count: int, rng: np.random.Generator) -> list[str]:
-    pool = [c for c in source.chars() if c not in EXCLUDED_HANZI and 2 <= len(source.glyph(c).strokes) <= 10]
+def training_hanzi(source: MakeMeAHanziSource, count: int, rng: np.random.Generator,
+                   available: set[str] | None = None) -> list[str]:
+    pool = [c for c in source.chars() if c not in EXCLUDED_HANZI and (available is None or c in available)
+            and 2 <= len(source.glyph(c).strokes) <= 10]
     return [str(c) for c in rng.choice(pool, count, replace=False)]
 
 

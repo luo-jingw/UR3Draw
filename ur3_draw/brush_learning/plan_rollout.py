@@ -6,22 +6,29 @@ from row t + 1, the ink and glyph-target patches around the handle), ask the con
 commanded poses after each step are the corrected plan (`PlanRecord.commanded`). Scored against the glyph target.
 
 Controllers (`PlanController`): `PlanReplayController` moves to row t + 1 (the planner itself); `PlanActorController`
-is a `StrokeActor` with the plan base on the GPU (optionally with Gaussian action noise).
+is a `StrokeActor` with the plan base on the GPU (the per-step residual); `PlanFieldController` is the plan base plus
+a `VelocityFieldResidual` (the field residual) evaluated at the handle's position, the glyph encoded once per glyph;
+both optionally with Gaussian action noise (6-axis, `pose6.py`). `load_plan_controller(path, ...)` makes the
+controller of a policy saved by `scripts/brush_learning_plan_train.py` ({"policy": state dict, "residual": "step" |
+"field", "vector_dim": int}).
 """
 
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Protocol
 
 import numpy as np
 import torch
 
+from ur3_draw.brush_learning.plan_follower import plan_base_action
 from ur3_draw.brush_learning.plan_observation import plan_lookahead, plan_vector
-from ur3_draw.brush_learning.pose6 import POSE6_DIM, vertical
 from ur3_draw.brush_learning.planned_glyph import PlannedGlyph
+from ur3_draw.brush_learning.pose6 import POSE6_DIM
 from ur3_draw.brush_learning.policy_observation import crop, pooled, window_origin
 from ur3_draw.brush_learning.policy_rollout import InkScore, ink_score
 from ur3_draw.brush_learning.stroke_policy import StrokeActor
 from ur3_draw.brush_learning.stroke_stepper import StrokeStepper
+from ur3_draw.brush_learning.velocity_field import VelocityFieldResidual, em_grid, field_query, plan_headings
 
 
 @dataclass(frozen=True)
@@ -29,7 +36,7 @@ class PlanObservation:
     vector: np.ndarray  # (PLAN_VECTOR_DIM,)
     patches: np.ndarray  # (2, PATCH_PX, PATCH_PX)
     step: int
-    pose: np.ndarray  # (3,) the observed pose
+    pose: np.ndarray  # (6,) the observed pose
 
 
 class PlanController(Protocol):
@@ -65,8 +72,7 @@ class PlanRollout:
             pose = st.pose()
             origin = window_origin(pose[:2])
             patches = np.stack([crop(pooled(st.mask() > 0, st.px_per_mm), origin), crop(target_grid, origin)])
-            vector = plan_vector(st.state_vector(), previous[:3],
-                                 plan_lookahead(planned.rows, t, pose, st.max_depth_mm))
+            vector = plan_vector(st.state_vector(), previous, plan_lookahead(planned.rows, t, pose, st.max_depth_mm))
             action = np.asarray(controller.act(PlanObservation(vector, patches, t, pose), planned), dtype=float)
             st.step(action)
             previous = action
@@ -101,5 +107,53 @@ class PlanActorController:
         p = torch.as_tensor(observation.patches, device=self.device)[None]
         a = self.actor(v, p)[0].cpu().numpy().astype(float)
         if self.noise is not None and self.rng is not None:
-            a = a + self.rng.normal(0.0, 1.0, 3) * self.noise
-        return vertical(a)  # the actor moves position and depth only
+            a = a + self.rng.normal(0.0, 1.0, POSE6_DIM) * self.noise
+        return a
+
+
+class PlanFieldController:
+    def __init__(self, field: VelocityFieldResidual, device: torch.device, px_per_mm: float, origin_mm: float,
+                 em_mm: float, noise: np.ndarray | None = None, rng: np.random.Generator | None = None) -> None:
+        self.field = field
+        self.device = device
+        self.px_per_mm = px_per_mm
+        self.origin_mm = origin_mm
+        self.em_mm = em_mm
+        self.noise = noise
+        self.rng = rng
+        self._glyph: str | None = None
+        self._encoded: tuple[torch.Tensor, torch.Tensor] | None = None
+        self._headings: np.ndarray | None = None
+
+    @torch.no_grad()
+    def act(self, observation: PlanObservation, planned: PlannedGlyph) -> np.ndarray:
+        if self._glyph != planned.name or self._encoded is None or self._headings is None:
+            grid = em_grid(planned.target, self.px_per_mm, self.origin_mm, self.em_mm)
+            self._encoded = self.field.encode(torch.as_tensor(grid, device=self.device)[None])
+            self._headings = plan_headings(planned.rows)
+            self._glyph = planned.name
+        nxt = min(observation.step + 1, len(planned.rows) - 1)
+        v = torch.as_tensor(observation.vector, device=self.device)[None]
+        row = torch.as_tensor(planned.rows[nxt], dtype=torch.float32, device=self.device)[None]
+        heading = torch.as_tensor(self._headings[nxt], device=self.device)[None]
+        handle = torch.as_tensor(observation.pose[:2], dtype=torch.float32, device=self.device)[None]
+        query = field_query(handle, row, heading, self.origin_mm, self.em_mm)
+        a = (plan_base_action(v) + self.field.residual(*self._encoded, query))[0].cpu().numpy().astype(float)
+        if self.noise is not None and self.rng is not None:
+            a = a + self.rng.normal(0.0, 1.0, POSE6_DIM) * self.noise
+        return a
+
+
+def load_plan_controller(path: Path, device: torch.device, px_per_mm: float, origin_mm: float,
+                         em_mm: float) -> PlanController:
+    """The noise-free controller of a saved plan-residual policy (module docstring)."""
+    saved = torch.load(path, map_location=device)
+    if saved["residual"] == "step":
+        actor = StrokeActor(base="plan", vector_dim=int(saved["vector_dim"])).to(device)
+        actor.load_state_dict(saved["policy"])
+        return PlanActorController(actor.eval(), device)
+    if saved["residual"] == "field":
+        field = VelocityFieldResidual().to(device)
+        field.load_state_dict(saved["policy"])
+        return PlanFieldController(field.eval(), device, px_per_mm, origin_mm, em_mm)
+    raise ValueError(f"residual {saved['residual']!r}, expected 'step' or 'field'")
