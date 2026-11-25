@@ -327,6 +327,38 @@ Contact error 0.037 / 0.054 mm (horizon 1 / 8, mean), deflection error 0.43 / 0.
 lean bins are the largest lean of the window (or episode). The vertical episodes reach 0.961 against the 3-axis
 model's 0.966 on its vertical data; a 2,000-iteration fit gives 0.874.
 
+### Scheme B: the planner improved by agent rounds
+
+An agent session (a subagent of the working session) ran rounds of edits on the planner's stroke programs
+(`scripts/program_glyphs.py`, `docs/ur3_brush.md` → Stroke programs) with the leaned brush under ideal tracking, the
+procedure of `docs/ur3_brush.md` → Measurements → Agent rounds with tilt techniques with the ideal replay as the
+judged ink: round 0 is the planner's plan exported as a simplified program (0.1 mm; the dense export replays the
+planner exactly); each round the agent read the previous round's overlays, process tables and the replay's station
+profile and wrote variants (each one lever on listed strokes); every variant ran in the replay, and per stroke a
+variant replaced its parent when its missing + excess pixels were at least 5 px lower; the composed program is the
+round's result. Levers: station corrections (depth by the width error, position by the offset), hand edits of
+keypoints, 提 before 折, arc margins, holds, head presses, and the 6-axis ones: tilt macros (侧锋入笔, 侧点, 铺毫), 转笔
+twists at corners, air twists. Records: `runs/brush_learning/six_axis/agent/` (`summary.md`, `summary.json`,
+`agent_decisions/`, `rounds/`, `scripts/`).
+
+| Characters | Scheme A | Round 0 | Round 1 | Round 2 | Round 3 |
+|---|---|---|---|---|---|
+| 中国人 | 0.894 | 0.888 | 0.926 | 0.932 | 0.940 |
+| 12 hanzi (中国人 continued from their round 3) | 0.860 | 0.870 | 0.908 | 0.919 | 0.924 |
+
+- Round 3 of the 12, IoU per character: 中 0.924, 国 0.940, 人 0.961, 文 0.949, 字 0.917, 书 0.923, 法 0.906, 学
+  0.905, 写 0.908, 画 0.925, 山 0.891, 水 0.933; precision 0.956, recall 0.965; 4.2 % more rows than the export.
+  `scripts/brush_learning_schemes.py --program` (the stepper on the canvas) gives the same values.
+- The gain comes from positions, depths and holds: station corrections (round-1 median −52 px per stroke on the 12,
+  46 of 64 strokes better, spent after one or two applications; Ma Shan Zheng's thick parts were 1–2.5 mm narrow) and
+  hand edits of outline parts the planner does not write (国's hook −281 px, 山's spurs −393 then −594 px, 字's heel).
+- Orientation: 转笔 +8° through a corner or hook (−10 px median, kept on 9 strokes, 7 with the turn) and a few tilt
+  macros were kept; slow 侧锋入笔 (+12 to +19 px median), 铺毫 (+9 to +30 px), air twists (±1 px) and 转笔 against the
+  turn did not help. With the final programs' twist set to 0 the mean is 0.9220, with the lean set to 0 0.9229, both
+  0.9215, against 0.9235: orientation is worth 0.002 of the 0.064 over scheme A.
+- Scheme B optimises each glyph against its own target with the replay as the judge; it is a per-glyph result, not a
+  method for an unseen glyph.
+
 ## Reproduction
 
 ```bash
