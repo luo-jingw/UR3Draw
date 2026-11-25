@@ -12,7 +12,7 @@ import torch
 
 from ur3_draw.brush_learning.imagined_canvas import CanvasGrid
 from ur3_draw.brush_learning.planned_glyph import PlannedGlyph
-from ur3_draw.brush_learning.policy_observation import pooled
+from ur3_draw.brush_learning.patch_window import pooled
 from ur3_draw.brush_learning.pose6 import POSE6_DIM
 from ur3_draw.brush_learning.velocity_field import FIELD_GRID, em_grid, plan_headings
 
