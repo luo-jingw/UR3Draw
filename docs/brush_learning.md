@@ -30,13 +30,23 @@ users' jobs, 32 CPU threads).
 ## Brush stepper
 
 `BrushStepper(config, canvas_mm)`: canvas frame in mm (x right, y down, the top view), world x = canvas y / 1000,
-world y = canvas x / 1000, so the raster (rows along world +x) is the canvas image. Pose (x, y, depth mm), action
-(dx, dy, dd) per 20 Hz control step, depth clipped to [-5 mm, max_depth]. Each step runs the 8 sub-steps of
-`BrushInk` (`InkSubsteps`) with the dragged-contact model (`configs/brush_dragged.json`, vertical handle). State
-vector (7): pressed, contact - handle (mm), deflection, press level, depth.
+world y = canvas x / 1000, so the raster (rows along world +x) is the canvas image. Pose: 6 axes (`pose6.py`): x, y,
+depth (mm), twist (rad, about the handle axis, added to the pen yaw) and the lean vector (lean x, lean y) = β·t in
+the canvas frame, β the lean from vertical (at most 35°), t the unit direction the handle leans towards; the world
+lean vector is (lean y, lean x), so a world azimuth φ is the canvas direction (sin φ, cos φ). Action: the change of
+the 6 axes per 20 Hz control step; depth clipped to [-5 mm, max_depth], the lean vector scaled down to 35°. Each step
+runs the 8 sub-steps of `BrushInk` (`InkSubsteps`, twist and lean interpolated with the position) with the
+dragged-contact model; with a leaned brush config (`configs/brush_dragged_lean.json`) the footprint follows the lean.
+State vector (9): pressed, contact - handle (mm), deflection, press level, depth, lean vector.
 
 - Ink equals `BrushInk` of the brush scene for the same poses: 0 differing pixels over 50 random programs
-  (`scripts/brush_learning_check_stepper.py`, `runs/brush_learning/check_stepper/summary.json`).
+  (`scripts/brush_learning_check_stepper.py`), vertical with `configs/brush_dragged.json`
+  (`runs/brush_learning/check_stepper/summary.json`) and, with `--orientation`, under random smooth twist (±0.6 rad)
+  and lean (up to 25°) with `configs/brush_dragged_lean.json`
+  (`runs/brush_learning/six_axis/check_stepper/summary.json`, 190,514 inked pixels against 162,619 vertical).
+- With zero twist and lean the 6-axis stepper writes the 3-axis stepper's ink: the same inked pixel count on every
+  one of the 50 programs, and the planner replay gives the same IoU on Ma Shan Zheng 中国人 (0.8800, 0.8881, 0.9145)
+  as before.
 - Extracting `InkSubsteps` from `BrushInk` and the read-only additions (`DraggedFootprintModel.state()`,
   `BrushInk.bristle_state()`, `BrushInk.last_pose()`) change no output: `refine_glyphs.py prepare --chars 永我
   --arm-lag off` gives byte-identical `measures.jsonl` and overlays before and after.

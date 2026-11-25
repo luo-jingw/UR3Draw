@@ -1,7 +1,7 @@
 """Evaluate the planner and plan-residual policies on the three glyph sets, under ideal tracking and on the arm.
 
-Sets as `brush_learning_plan_check.py`: hanzi `--hanzi` from `--hanzi-font` (Make Me a Hanzi, or a registered font
-of `GlyphSourceSet` such as Ma Shan Zheng, the template's strokes registered onto its outline); LXGW WenKai `--other`
+Sets as `brush_learning_plan_check.py`: hanzi `--hanzi` from `--hanzi-font` (default Ma Shan Zheng, the template's
+strokes registered onto its outline by `GlyphSourceSet`; or Make Me a Hanzi, `makemeahanzi`); LXGW WenKai `--other`
 and `--pseudo` invented glyphs through the skeleton; an empty `--other` or `--pseudo 0` drops the set.
 
 Variants: `planner` (the plan replayed, `PlanReplayController`), one plan actor per `--actor NAME=PATH` (closed
@@ -85,7 +85,7 @@ def main() -> None:
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--glyph-data", type=Path, default=REPO / "data/glyph_sources")
     parser.add_argument("--hanzi", default="中国人文字书法学写画山水")
-    parser.add_argument("--hanzi-font", default="makemeahanzi",
+    parser.add_argument("--hanzi-font", default="ma_shan_zheng",
                         help="glyph source id (Kai: makemeahanzi, ma_shan_zheng)")
     parser.add_argument("--other", default="ABRSag&3ΩЖあク")
     parser.add_argument("--pseudo", type=int, default=8)

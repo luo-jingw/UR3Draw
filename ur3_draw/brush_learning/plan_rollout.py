@@ -16,6 +16,7 @@ import numpy as np
 import torch
 
 from ur3_draw.brush_learning.plan_observation import plan_lookahead, plan_vector
+from ur3_draw.brush_learning.pose6 import POSE6_DIM, vertical
 from ur3_draw.brush_learning.planned_glyph import PlannedGlyph
 from ur3_draw.brush_learning.policy_observation import crop, pooled, window_origin
 from ur3_draw.brush_learning.policy_rollout import InkScore, ink_score
@@ -43,7 +44,7 @@ class PlanRolloutObserver(Protocol):
 class PlanRecord:
     mask: np.ndarray
     score: InkScore
-    commanded: np.ndarray  # (T, 3) commanded poses, row 0 the start
+    commanded: np.ndarray  # (T, 6) commanded poses, row 0 the start
     steps: int
 
 
@@ -56,7 +57,7 @@ class PlanRollout:
         st = self.stepper
         target_grid = pooled(planned.target, st.px_per_mm)
         st.reset(planned.rows[0])
-        previous = np.zeros(3)
+        previous = np.zeros(POSE6_DIM)
         commanded = [st.commanded()]
         for t in range(len(planned.rows) - 1):
             if observer is not None:
@@ -64,7 +65,7 @@ class PlanRollout:
             pose = st.pose()
             origin = window_origin(pose[:2])
             patches = np.stack([crop(pooled(st.mask() > 0, st.px_per_mm), origin), crop(target_grid, origin)])
-            vector = plan_vector(st.state_vector(), previous,
+            vector = plan_vector(st.state_vector(), previous[:3],
                                  plan_lookahead(planned.rows, t, pose, st.max_depth_mm))
             action = np.asarray(controller.act(PlanObservation(vector, patches, t, pose), planned), dtype=float)
             st.step(action)
@@ -101,4 +102,4 @@ class PlanActorController:
         a = self.actor(v, p)[0].cpu().numpy().astype(float)
         if self.noise is not None and self.rng is not None:
             a = a + self.rng.normal(0.0, 1.0, 3) * self.noise
-        return a
+        return vertical(a)  # the actor moves position and depth only

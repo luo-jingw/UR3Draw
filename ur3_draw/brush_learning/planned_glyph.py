@@ -9,10 +9,13 @@ reverse and return 1.0, head factor 1.2, contact path). `build(glyph)`:
 2. the rows' tips (`PlanInkReplay.tips_world`: pressed rows at paper top - depth, air rows at their commanded
    height) mapped back to the em box through the placement (painter x = top-left x + size * em y, painter y =
    top-left y + size * em x) and on to the canvas (x = `origin_mm` + `em_mm` * em x, y likewise), the depth in mm
-   (paper top - tip z; negative in the air);
+   (paper top - tip z; negative in the air); the 6-axis rows (`pose6.py`) carry the plan's twist (`BrushPlan.yaw`)
+   and no lean;
 3. the glyph target: the given raster (`target`, e.g. the image a skeleton glyph came from) or the union of the
    strokes' outlines on the canvas raster (`GlyphTaskBuilder.from_glyph`).
-The plans have no yaw changes (the stepper's handle does not twist); `build` refuses a plan with one.
+`from_compiled(name, painter, depth, yaw, lean, azimuth, target)` makes the 6-axis rows of compiled stroke-program
+rows (`ProgramCompiler`: painter xy of the tip sites (m), depth (m), twist, lean and world azimuth (rad)) by the same
+map.
 """
 
 from dataclasses import dataclass, replace
@@ -43,7 +46,7 @@ class PlannerSettings:
 @dataclass(frozen=True)
 class PlannedGlyph:
     name: str
-    rows: np.ndarray  # (T, 3) canvas x, y mm and depth mm (negative in the air)
+    rows: np.ndarray  # (T, 6) 6-axis poses (`pose6.py`)
     stroke_index: np.ndarray  # (T,) the plan's stroke index, -1 in the air
     target: np.ndarray  # canvas raster, bool
 
@@ -65,16 +68,27 @@ class PlannedGlyphBuilder:
 
     def build(self, glyph: Glyph, name: str | None = None, target: np.ndarray | None = None) -> PlannedGlyph:
         plan = self.planner.plan(glyph, self.placement, None)
-        if np.any(plan.yaw != 0.0):
-            raise ValueError(f"{glyph.char}: the plan twists the handle; the stepper does not")
         world = self.replay.tips_world(plan)
         painter = self.cell.frame.to_painter(world)
-        top_left = self.placement.top_left_xy
-        em_y = (painter[:, 0] - top_left[0]) / self.placement.size
-        em_x = (painter[:, 1] - top_left[1]) / self.placement.size
-        rows = np.stack([self.origin_mm + self.em_mm * em_x, self.origin_mm + self.em_mm * em_y,
-                         (self.cell.paper_top - world[:, 2]) * MM_PER_M], axis=1)
+        xyd = self._canvas_xyd(painter[:, :2], self.cell.paper_top - world[:, 2])
+        rows = np.concatenate([xyd, np.asarray(plan.yaw, dtype=float)[:, None], np.zeros((len(xyd), 2))], axis=1)
         if target is None:
             target = self.tasks.from_glyph(glyph).target
         return PlannedGlyph(name=name or f"{glyph.font}:{glyph.char}", rows=rows,
                             stroke_index=np.asarray(plan.stroke_index), target=target)
+
+    def from_compiled(self, name: str, painter_xy: np.ndarray, depth: np.ndarray, yaw: np.ndarray, lean: np.ndarray,
+                      azimuth: np.ndarray, stroke_index: np.ndarray, target: np.ndarray) -> PlannedGlyph:
+        """6-axis rows of compiled program rows (painter xy m of the tip sites, depth m, twist, lean, world azimuth
+        rad); air rows (depth 0) are put at the paper top."""
+        xyd = self._canvas_xyd(np.asarray(painter_xy, dtype=float), np.asarray(depth, dtype=float))
+        lean_canvas = np.stack([lean * np.sin(azimuth), lean * np.cos(azimuth)], axis=1)
+        rows = np.concatenate([xyd, np.asarray(yaw, dtype=float)[:, None], lean_canvas], axis=1)
+        return PlannedGlyph(name=name, rows=rows, stroke_index=np.asarray(stroke_index), target=target)
+
+    def _canvas_xyd(self, painter_xy: np.ndarray, depth_m: np.ndarray) -> np.ndarray:
+        top_left = self.placement.top_left_xy
+        em_y = (painter_xy[:, 0] - top_left[0]) / self.placement.size
+        em_x = (painter_xy[:, 1] - top_left[1]) / self.placement.size
+        return np.stack([self.origin_mm + self.em_mm * em_x, self.origin_mm + self.em_mm * em_y,
+                         depth_m * MM_PER_M], axis=1)

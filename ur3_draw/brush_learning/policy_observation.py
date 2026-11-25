@@ -28,8 +28,10 @@ PATCH_MM: float = 40.0
 PATCH_PX_PER_MM: float = 2.0
 PATCH_PX: int = int(PATCH_MM * PATCH_PX_PER_MM)
 VECTOR_DIM: int = STATE_DIM + 3 + 2 * LOOKAHEAD + 2
-# divisor of each vector entry: state (pressed, contact x, y, deflection x, y, press, depth), previous action, reference
-VECTOR_SCALE: np.ndarray = np.concatenate([[1.0, POS_SCALE, POS_SCALE, 1.0, 1.0, 1.0, POS_SCALE], [3.0, 3.0, 1.0],
+# divisor of each vector entry: state (pressed, contact x, y, deflection x, y, press, depth, lean x, y), previous
+# action, reference
+VECTOR_SCALE: np.ndarray = np.concatenate([[1.0, POS_SCALE, POS_SCALE, 1.0, 1.0, 1.0, POS_SCALE, 1.0, 1.0],
+                                           [3.0, 3.0, 1.0],
                                            np.full(2 * LOOKAHEAD + 2, POS_SCALE)]).astype(np.float32)
 
 
