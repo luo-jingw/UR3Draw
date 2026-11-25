@@ -107,7 +107,8 @@ def bptt(args: argparse.Namespace) -> None:
     args.out.mkdir(parents=True, exist_ok=True)
     actor = StrokeActor(residual=args.residual).to(device)
     if args.actor is not None:
-        actor.load_state_dict(torch.load(args.actor, map_location=device)["actor"])
+        initial = torch.load(args.actor, map_location=device)["actor"]
+        actor.load_state_dict({k: v for k, v in initial.items() if k != "plan_limit"})
     critic = StrokeCritic().to(device)
     if args.critic is not None:
         critic.load_state_dict(torch.load(args.critic, map_location=device)["critic"])

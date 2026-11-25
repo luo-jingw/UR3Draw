@@ -64,7 +64,7 @@ class StrokeActor(nn.Module):
         self.vector_dim = vector_dim
         self.head = _Head(3, vector_dim)
         self.register_buffer("limit", torch.tensor(ACTION_LIMIT))
-        self.register_buffer("plan_limit", torch.tensor(PLAN_RESIDUAL_LIMIT))
+        self.register_buffer("plan_limit", torch.tensor(PLAN_RESIDUAL_LIMIT), persistent=False)
         if self.residual:
             last = self.head.mlp[-1]
             nn.init.zeros_(last.weight)
@@ -87,7 +87,8 @@ def load_actor(path: Path, device: torch.device) -> StrokeActor:
     saved = torch.load(path, map_location=device)
     actor = StrokeActor(residual=bool(saved.get("residual", False)), base=saved.get("base"),
                         vector_dim=int(saved.get("vector_dim", VECTOR_DIM))).to(device)
-    actor.load_state_dict(saved["actor"])
+    state = {k: v for k, v in saved["actor"].items() if k != "plan_limit"}  # a constant, saved by early plan actors
+    actor.load_state_dict(state)
     actor.eval()
     return actor
 
