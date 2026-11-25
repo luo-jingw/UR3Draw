@@ -1,7 +1,7 @@
 """Plan-residual policy improvement through the brush world model: imagined rollouts of H rows from snapshots of real
 plan rollouts, the H-step return differentiated through the world model and the policy (no critic,
 `docs/brush_learning.md` → What made BPTT stable), with Dyna snapshots refreshed by the current policy. The policy is
-the per-step residual (`StrokeActor` with the plan base) or the velocity-field residual (`VelocityFieldResidual`).
+the per-step residual (`StrokeActor`) or the velocity-field residual (`VelocityFieldResidual`).
 
 Imagined row from a snapshot (state, 6-axis pose, previous action, row t, glyph g, ink grid):
 1. observation: the plan vector (state, previous action, rows t + 1 ... t + `PLAN_LOOKAHEAD` of plan g clamped to its
@@ -70,8 +70,6 @@ class PlanBpttTrainer:
     def __init__(self, policy: StrokeActor | VelocityFieldResidual, model: BrushWorldModel, stepper: BrushStepper,
                  pool: PlanPool, val_glyphs: list[PlannedGlyph], settings: PlanBpttSettings, device: torch.device,
                  origin_mm: float, em_mm: float) -> None:
-        if isinstance(policy, StrokeActor) and policy.base != "plan":
-            raise ValueError("the plan trainer needs an actor with the plan base")
         self.policy = policy
         self.origin_mm = origin_mm
         self.em_mm = em_mm

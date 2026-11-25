@@ -4,7 +4,7 @@ inside; the window crops for the policy's patches and for the world model's ink,
 
 Grid: cell (i, j) covers canvas mm [j / f - PAD_MM, (j + 1) / f - PAD_MM) in x and the same in y with i, f = px per mm;
 its centre is the query point of the ink. A window of side n cells for a handle at (x, y) starts at cell
-floor((y, x) * f) + PAD_MM * f - n / 2, as `policy_observation.window_origin`.
+floor((y, x) * f) + PAD_MM * f - n / 2, as `patch_window.window_origin`.
 
 `ink_window(handle)` returns the flat cell indices of the `INK_WINDOW_PX` window and the query points relative to the
 handle; `write(ink, index, values)` replaces those cells (out of place, differentiable).
@@ -13,7 +13,7 @@ handle; `write(ink, index, values)` replaces those cells (out of place, differen
 import numpy as np
 import torch
 
-from ur3_draw.brush_learning.policy_observation import PATCH_PX, PATCH_PX_PER_MM
+from ur3_draw.brush_learning.patch_window import PATCH_PX, PATCH_PX_PER_MM
 from ur3_draw.brush_learning.world_model import WINDOW_MM
 
 PAD_MM: float = 28.0

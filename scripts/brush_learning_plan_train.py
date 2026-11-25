@@ -1,5 +1,5 @@
 """Train a plan-residual policy of scheme C by BPTT through the frozen 6-axis world model (`PlanBpttTrainer`) on a
-pool of planned glyphs: `--residual step` the per-step residual (`StrokeActor(base="plan")`), `--residual field` the
+pool of planned glyphs: `--residual step` the per-step residual (`StrokeActor`), `--residual field` the
 velocity-field residual (`VelocityFieldResidual`).
 
 Pool: `--hanzi` characters of `--hanzi-font` (default Ma Shan Zheng, registered by `GlyphSourceSet`; drawn from the
@@ -124,7 +124,7 @@ def main() -> None:
     pool_t = PlanPool(train, grid, stepper.px_per_mm, ORIGIN_MM, EM_MM, device)
     model = BrushWorldModel.load(args.world_model, device)
     policy: StrokeActor | VelocityFieldResidual = (
-        StrokeActor(base="plan", vector_dim=PLAN_VECTOR_DIM) if args.residual == "step" else VelocityFieldResidual())
+        StrokeActor(PLAN_VECTOR_DIM) if args.residual == "step" else VelocityFieldResidual())
     policy = policy.to(device)
     if args.init is not None:
         policy.load_state_dict(torch.load(args.init, map_location=device)["policy"])

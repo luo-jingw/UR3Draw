@@ -11,7 +11,7 @@ import torch
 
 from ur3_draw.brush_learning.brush_stepper import STATE_DIM
 from ur3_draw.brush_learning.imagined_canvas import CanvasGrid
-from ur3_draw.brush_learning.policy_observation import pooled
+from ur3_draw.brush_learning.patch_window import pooled
 from ur3_draw.brush_learning.pose6 import POSE6_DIM
 from ur3_draw.brush_learning.stroke_stepper import StrokeStepper
 

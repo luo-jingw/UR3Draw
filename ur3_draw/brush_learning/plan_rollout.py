@@ -6,7 +6,7 @@ from row t + 1, the ink and glyph-target patches around the handle), ask the con
 commanded poses after each step are the corrected plan (`PlanRecord.commanded`). Scored against the glyph target.
 
 Controllers (`PlanController`): `PlanReplayController` moves to row t + 1 (the planner itself); `PlanActorController`
-is a `StrokeActor` with the plan base on the GPU (the per-step residual); `PlanFieldController` is the plan base plus
+is a `StrokeActor` on the GPU (the per-step residual); `PlanFieldController` is the plan base plus
 a `VelocityFieldResidual` (the field residual) evaluated at the handle's position, the glyph encoded once per glyph;
 both optionally with Gaussian action noise (6-axis, `pose6.py`). `load_plan_controller(path, ...)` makes the
 controller of a policy saved by `scripts/brush_learning_plan_train.py` ({"policy": state dict, "residual": "step" |
@@ -24,8 +24,8 @@ from ur3_draw.brush_learning.plan_follower import plan_base_action
 from ur3_draw.brush_learning.plan_observation import plan_lookahead, plan_vector
 from ur3_draw.brush_learning.planned_glyph import PlannedGlyph
 from ur3_draw.brush_learning.pose6 import POSE6_DIM
-from ur3_draw.brush_learning.policy_observation import crop, pooled, window_origin
-from ur3_draw.brush_learning.policy_rollout import InkScore, ink_score
+from ur3_draw.brush_learning.patch_window import crop, pooled, window_origin
+from ur3_draw.brush_learning.ink_score import InkScore, ink_score
 from ur3_draw.brush_learning.stroke_policy import StrokeActor
 from ur3_draw.brush_learning.stroke_stepper import StrokeStepper
 from ur3_draw.brush_learning.velocity_field import VelocityFieldResidual, em_grid, field_query, plan_headings
@@ -94,8 +94,6 @@ class PlanReplayController:
 class PlanActorController:
     def __init__(self, actor: StrokeActor, device: torch.device, noise_mm: np.ndarray | None = None,
                  rng: np.random.Generator | None = None) -> None:
-        if actor.base != "plan":
-            raise ValueError("the plan controller needs an actor with the plan base")
         self.actor = actor
         self.device = device
         self.noise = noise_mm
@@ -149,8 +147,9 @@ def load_plan_controller(path: Path, device: torch.device, px_per_mm: float, ori
     """The noise-free controller of a saved plan-residual policy (module docstring)."""
     saved = torch.load(path, map_location=device)
     if saved["residual"] == "step":
-        actor = StrokeActor(base="plan", vector_dim=int(saved["vector_dim"])).to(device)
-        actor.load_state_dict(saved["policy"])
+        actor = StrokeActor(int(saved["vector_dim"])).to(device)
+        # "limit" is a constant buffer that actors saved before the plan-only `StrokeActor` carried
+        actor.load_state_dict({k: v for k, v in saved["policy"].items() if k != "limit"})
         return PlanActorController(actor.eval(), device)
     if saved["residual"] == "field":
         field = VelocityFieldResidual().to(device)

@@ -5,7 +5,7 @@ Vector (`PLAN_VECTOR_DIM`): the stepper's state vector (`STATE_DIM`), the previo
 plan rows t + 1 ... t + `PLAN_LOOKAHEAD` (clamped to the last row), each as (x - handle x, y - handle y mm, depth mm
 clipped to [-`MAX_HEIGHT_MM`, max depth] as the stepper clips it, twist - handle twist rad, lean x, lean y rad);
 divided by `PLAN_VECTOR_SCALE` (`ROW_SCALE` per row). Patches: ink and glyph target, `PATCH_PX` cells over `PATCH_MM`
-at `PATCH_PX_PER_MM` (`policy_observation.py`).
+at `PATCH_PX_PER_MM` (`patch_window.py`).
 """
 
 import numpy as np
