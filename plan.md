@@ -1,6 +1,6 @@
 # Plan
 
-Plan Status: approved
+Plan Status: completed
 
 # Problem
 
@@ -233,7 +233,7 @@ IoU per round per character, 3 characters first, then the 12.
 
 ## Phase 5
 
-Phase Status: active
+Phase Status: completed
 
 Round: 3
 
@@ -265,7 +265,7 @@ Validation IoU curves; held-out IoU of both residual forms; small runs first.
 
 ## Phase 6
 
-Phase Status: pending
+Phase Status: completed
 
 Round: 4
 
@@ -275,7 +275,8 @@ The three schemes compared on the same characters; documentation.
 
 ### Files
 
-`scripts/brush_learning_schemes.py`, `docs/brush_learning.md`, `issues.md`, `opportunities.md`.
+`scripts/brush_learning_schemes.py`, `docs/brush_learning.md`, `issues.md`, `opportunities.md`; the superseded 3-axis
+variants' modules and scripts removed (their record at commit `e27be42`).
 
 ### Structures
 

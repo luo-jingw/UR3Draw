@@ -1247,7 +1247,7 @@ The user chooses the target style (a calligraphy source with a usable licence).
 
 Status: proposed
 
-Area: stroke-policy reward (`ur3_draw/brush_learning/policy_bptt.py`, `snapshot_buffer.py`)
+Area: BPTT reward (`ur3_draw/brush_learning/plan_bptt.py`)
 
 ## Observation
 
@@ -1276,28 +1276,59 @@ The next stroke-policy plan.
 
 Status: proposed
 
-Area: stroke policy on the arm and with a leaned brush (`arm_stepper.py`, `brush_stepper.py`, `world_model.py`)
+Area: brush schemes on the arm (`arm_stepper.py`, `world_model.py`, `plan_bptt.py`)
 
 ## Observation
 
-The policy is trained under ideal tracking with a vertical handle; the arm lags about 1.45 rows and the brush's tilt
-techniques need a lean (`docs/ur3_brush.md` → Tilt techniques).
+The three 6-axis schemes are measured under ideal tracking; the arm lags about 1.45 rows, and the 3-axis variants
+all lost IoU on it (ISSUE-068). `ArmBrushStepper` takes the 6-axis pose (twist and lean through `ToolOrientation`).
 
 ## Opportunity
 
-Train with the arm's response (a command delay in the stepper, or transitions from arm episodes in the world model)
-and add lean and azimuth to the action, with the leaned footprint in the stepper and the world model.
+Train and judge with the arm's response: a command delay in the stepper, or transitions from arm episodes in the
+world model, for scheme C's residuals; scheme B's rounds judged on the arm.
 
 ## Expected Mechanism
 
-Hypothesis: the policy then compensates the lag it sees in its state, and leans become a learned technique rather
-than macros.
+Hypothesis: the residual then compensates the lag it sees in its state, as the closed-loop 3-axis policy did best on
+the arm.
 
 ## Required Evidence
 
-Arm IoU against ideal-tracking IoU with and without lag-aware training; IoU and stroke-end shapes with leans.
+Arm IoU against ideal-tracking IoU per scheme, with and without lag-aware training.
 
 ## Promotion Condition
 
-The learned policy is chosen as the brush controller for the arm, or the plan optimisation is to carry its gains to
-the arm (ISSUE-068).
+The arm comes back into scope for the brush schemes.
+
+# OPT-045
+
+Status: proposed
+
+Area: scheme C training (`ur3_draw/brush_learning/plan_bptt.py`, `scripts/brush_learning_plan_train.py`)
+
+## Observation
+
+Scheme B's agent rounds turn the planner's programs into programs 0.064 IoU better on the evaluation hanzi, by
+corrections a generic policy could learn (station corrections, 提 before 折, corner twists); scheme C learns its
+residual from the world model's gradient alone and gains 0.021 (ISSUE-070).
+
+## Opportunity
+
+Run B's rounds automatically (the station corrections and the corner levers need no agent) on the training pool, clone
+the corrected programs' actions into the residual (the residual that turns the plan into the corrected program), then
+continue with BPTT through the world model, the plan and the cloned residual both feeding the imagined rollouts.
+
+## Expected Mechanism
+
+Hypothesis: cloning starts the residual at the corrections that B's levers find, which the 16-row gradient does not
+reach from zero; BPTT then refines them for glyphs without corrected programs.
+
+## Required Evidence
+
+Validation and evaluation IoU of the cloned residual before and after BPTT against the residual trained from zero,
+and against B on the evaluation hanzi.
+
+## Promotion Condition
+
+The next scheme-C plan.

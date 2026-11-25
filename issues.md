@@ -2147,14 +2147,15 @@ the arm than in replay; the 侧点 rows held through the 回锋 are not checked 
 
 Status: open
 
-Area: stroke-policy training (`ur3_draw/brush_learning/policy_bptt.py`, `docs/brush_learning.md` → What made BPTT
-stable)
+Area: BPTT through the brush world model (`ur3_draw/brush_learning/plan_bptt.py`, `docs/brush_learning.md` → What
+made BPTT stable)
 
 ## Observation
 
-With the critic's value at the horizon in the actor's objective, BPTT through the brush world model collapses or
-degrades in five of five runs: twice to an actor that stops inking (IoU 0), once after reaching 0.728 (critic loss
-280), once to IoU 0 from a residual actor (actor loss 3.45, a value near −65 at the horizon), once from 0.40 to 0.22.
+With the critic's value at the horizon in the actor's objective, BPTT through the brush world model collapsed or
+degraded in five of five runs of the 3-axis centreline-residual policy (commit `e27be42`): twice to an actor that
+stops inking (IoU 0), once after reaching 0.728 (critic loss 280), once to IoU 0 from a residual actor (actor loss
+3.45, a value near −65 at the horizon), once from 0.40 to 0.22.
 Two runs with the same settings ended at 0.728 and 0. Without the critic term the residual actor improves steadily
 (0.436 → 0.607 over 3,000 iterations).
 
@@ -2184,48 +2185,16 @@ iterations, 0.567 at 6,000) while its imagined return falls too and imagined and
 A reward that charges the target left uncovered behind the progress (OPT-043), then the critic term again; a critic
 with the whole-canvas remaining target as input; a decaying actor learning rate for long runs.
 
-# ISSUE-067
-
-Status: open
-
-Area: stroke-policy results (`docs/brush_learning.md` → Results on glyphs)
-
-## Observation
-
-The residual policy trained on hindsight strokes writes font strokes thinner than the target: hanzi recall 0.707
-(precision 0.852), invented glyphs recall 0.676 against the follower's 0.849. The glyph planner reaches IoU 0.869 on
-the same 12 characters against the policy's 0.632; trained on the glyph pool, the policy reaches 0.768.
-
-## Impact
-
-On Chinese characters the learned policy does not yet replace the planner; on other scripts and invented glyphs it is
-the only controller besides the follower.
-
-## Evidence
-
-`runs/brush_learning/eval/glyphs_r1/` (`glyphs.json`, sheets), `runs/brush_learning/eval/planner_hanzi/`.
-
-## Hypotheses
-
-The hindsight strokes are narrower and more varied in width than font strokes, so the policy learned to stay inside;
-training on glyph strokes (`--glyphs`, `residual_r2`) should raise the recall.
-
-## Next Experiment
-
-Done for the glyph pool (`residual_r2`): hanzi IoU 0.768 (recall 0.815), other scripts 0.820, invented 0.778; its
-continued best 0.789 / 0.821 / 0.787, still below the planner on hanzi (0.869); over the planner's plan the
-residual policy reaches 0.889 and per-glyph optimisation 0.920 (`docs/brush_learning.md` → Over the glyph planner); the remaining loss is mostly at the Kai stroke ends. Next: longer training, a
-reward that charges uncovered target (OPT-043), stroke-end views in the observation.
-
 # ISSUE-068
 
 Status: open
 
-Area: plans on the arm (`docs/brush_learning.md` → Over the glyph planner)
+Area: plans on the arm (`docs/brush_learning.md` → Earlier 3-axis variants; `ur3_draw/brush_learning/arm_stepper.py`)
 
 ## Observation
 
-Optimised plans that reach IoU 0.920 / 0.926 / 0.907 under ideal tracking give 0.841 / 0.783 / 0.783 on the arm
+With the 3-axis variants, optimised plans that reach IoU 0.920 / 0.926 / 0.907 under ideal tracking give 0.841 /
+0.783 / 0.783 on the arm
 (5 glyphs per set, actions anchored at the tip); the planner drops from 0.869 / 0.865 / 0.835 to 0.832 / 0.749 / 0.748.
 Steps judged on the arm are mostly rejected (2-glyph prototype: 中 0.832 → 0.848).
 
@@ -2269,3 +2238,39 @@ The character counts of LXGW WenKai by Unicode name.
 ## Next Experiment
 
 Draw per script with fixed shares.
+
+# ISSUE-070
+
+Status: open
+
+Area: scheme C residuals (`ur3_draw/brush_learning/plan_bptt.py`, `stroke_policy.py`, `velocity_field.py`,
+`docs/brush_learning.md` → Scheme C, Comparison)
+
+## Observation
+
+On the 12 Ma Shan Zheng evaluation hanzi the per-step residual reaches IoU 0.881 and the velocity-field residual 0.869
+against the planner's 0.860, while scheme B's agent rounds reach 0.924 on the same glyphs. B's gain comes from
+station corrections along whole strokes (widths 1–2.5 mm short on the thick parts) and from edits that write outline
+parts the planner never visits (hooks, spurs, heels). The field's validation IoU stays at 0.845–0.847 from 250 to
+3,250 iterations.
+
+## Impact
+
+The generic, glyph-agnostic scheme recovers a third of the per-glyph scheme's gain over the planner.
+
+## Evidence
+
+`runs/brush_learning/six_axis/schemes_final/schemes.json`, `runs/brush_learning/six_axis/policy/{step,field}/train.log`,
+`runs/brush_learning/six_axis/agent/summary.md`.
+
+## Hypotheses
+
+- The residual is bounded to 1.5 mm and 0.75 mm per step around the plan's next row, and it is reset to the plan
+  every step, so it cannot visit outline parts the plan misses by more than that.
+- A 16-row horizon covers about 1 cm of a stroke; a stroke-long width shortfall is corrected one window at a time.
+- The field sees neither the ink nor the brush state, and its glyph condition is a 64 × 64 grid of the em box.
+
+## Next Experiment
+
+Distil B's corrected programs into the residual before BPTT (OPT-045); a larger position bound; a longer horizon; the
+field with the ink patch as a second condition.
