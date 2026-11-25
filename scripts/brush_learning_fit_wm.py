@@ -2,11 +2,13 @@
 
 Trains `BrushWorldModel` with the given decoder (`--decoder parametric|implicit`) on the shards of `--data` except the
 last `--held-out` ones, saves `model.pt` (state dict and settings) and `fit_log.jsonl` in `--out`, then evaluates on
-the held-out shards: k-step window errors (`window_errors.json`) and whole-episode open-loop ink of `--episodes`
-episodes (`episode_ink.json`, `episode_ink.png`: recorded ink black, predicted red, overlap dark red).
+the held-out shards: k-step window errors (`window_errors.json`, also per bin `LEAN_BINS_DEG` of the window's
+largest lean) and whole-episode open-loop ink of `--episodes` episodes (`episode_ink.json`, also per bin of the
+episode's largest lean; `episode_ink.png`: recorded ink black, predicted red, overlap dark red). The footprint
+geometry (`FootprintGeometry`) is that of `--brush`.
 
-Usage: .venv/bin/python scripts/brush_learning_fit_wm.py --data runs/brush_learning/data/v1 \
-    --out runs/brush_learning/wm/parametric_v1 --decoder parametric
+Usage: .venv/bin/python scripts/brush_learning_fit_wm.py --data runs/brush_learning/six_axis/data/v1 \
+    --out runs/brush_learning/six_axis/wm/parametric_v1 --decoder parametric
 """
 
 import argparse
@@ -19,6 +21,7 @@ import numpy as np
 import torch
 from PIL import Image
 
+from ur3_draw.brush_learning.footprint_occupancy import FootprintGeometry
 from ur3_draw.brush_learning.transition_shard import TransitionShard
 from ur3_draw.brush_learning.transition_tensors import TransitionTensors
 from ur3_draw.brush_learning.world_model import BrushWorldModel
@@ -27,6 +30,7 @@ from ur3_draw.brush_learning.world_model_fit import WorldModelFitSettings, World
 from ur3_draw.config.brush_config import BrushConfig
 
 REPO = Path(__file__).resolve().parents[1]
+LEAN_BINS_DEG = [0.0, 0.5, 10.0, 20.0, 40.0]
 
 
 def main() -> None:
@@ -34,7 +38,7 @@ def main() -> None:
     parser.add_argument("--data", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--decoder", choices=["parametric", "implicit"], required=True)
-    parser.add_argument("--brush", type=Path, default=REPO / "configs/brush_dragged.json")
+    parser.add_argument("--brush", type=Path, default=REPO / "configs/brush_dragged_lean.json")
     parser.add_argument("--held-out", type=int, default=2)
     parser.add_argument("--iterations", type=int, default=15000)
     parser.add_argument("--episodes", type=int, default=200)
@@ -44,23 +48,24 @@ def main() -> None:
     torch.manual_seed(0)
     shards = sorted(args.data.glob("shard_*.npz"))
     train_paths, test_paths = shards[:-args.held_out], shards[-args.held_out:]
-    max_depth_mm = BrushConfig.load(args.brush).max_depth * 1000.0
+    brush = BrushConfig.load(args.brush)
+    max_depth_mm = brush.max_depth * 1000.0
     t0 = time.time()
     train = TransitionTensors.load(train_paths, device)
     print(f"loaded {len(train.actions)} train steps in {time.time() - t0:.1f} s", flush=True)
     settings = WorldModelFitSettings(iterations=args.iterations)
-    model = BrushWorldModel(max_depth_mm, args.decoder).to(device)
+    model = BrushWorldModel(max_depth_mm, args.decoder, FootprintGeometry.of(brush)).to(device)
     log = WorldModelFitter(model, train, settings).fit()
     with open(args.out / "fit_log.jsonl", "w") as f:
         for row in log:
             f.write(json.dumps(row) + "\n")
-    torch.save({"state_dict": model.state_dict(), "decoder": args.decoder, "max_depth_mm": max_depth_mm,
-                "settings": asdict(settings), "train_shards": [p.name for p in train_paths]}, args.out / "model.pt")
+    torch.save({**model.checkpoint(), "settings": asdict(settings), "train_shards": [p.name for p in train_paths],
+                "brush": str(args.brush)}, args.out / "model.pt")
     del train
     model.eval()
     test = TransitionTensors.load(test_paths, device)
     evaluator = WorldModelEvaluator(model, settings.temperature_mm)
-    windows = evaluator.window_errors(test, settings.k, 1024, seed=1)
+    windows = evaluator.window_errors(test, settings.k, 1024, seed=1, lean_bins=LEAN_BINS_DEG)
     (args.out / "window_errors.json").write_text(json.dumps(windows, indent=1))
     for row in windows:
         print({k: round(v, 4) for k, v in row.items()})
@@ -68,7 +73,8 @@ def main() -> None:
     scores, tiles = [], []
     for e in episodes:
         score, pair = evaluator.episode_ink(e, device)
-        scores.append(asdict(score))
+        max_lean = float(np.degrees(np.hypot(e.poses[:, 4], e.poses[:, 5]).max()))
+        scores.append({**asdict(score), "max_lean_deg": max_lean})
         if len(tiles) < 24:
             truth, pred = pair
             img = np.full((*truth.shape, 3), 255, np.uint8)
@@ -81,6 +87,9 @@ def main() -> None:
                "iou_p10": float(np.percentile(ious, 10)),
                "precision_mean": float(np.mean([s["precision"] for s in scores])),
                "recall_mean": float(np.mean([s["recall"] for s in scores])),
+               "by_lean": {f"{lo:g}-{hi:g}": {"episodes": len(sel), "iou_mean": float(np.mean(sel)) if sel else 0.0}
+                           for lo, hi in zip(LEAN_BINS_DEG[:-1], LEAN_BINS_DEG[1:])
+                           for sel in [[s["iou"] for s in scores if lo <= s["max_lean_deg"] < hi]]},
                "gpu_max_mib": torch.cuda.max_memory_allocated() / 2**20, "rows": scores}
     (args.out / "episode_ink.json").write_text(json.dumps(summary, indent=1))
     sheet = Image.new("RGB", (160 * 6, 160 * 4), "white")

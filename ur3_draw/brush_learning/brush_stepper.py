@@ -14,7 +14,7 @@ handle (2), deflection (2), press level, depth (mm, the commanded depth after cl
 vector (2, rad). Lifted, the contact offset is (0, 0).
 
 `StepRecord` keeps the footprints of the step's sub-steps (`SubstepFootprint`: belly centre, belly radius, bristle tip
-and the outline polygon in canvas mm, None for a lifted sub-step).
+and the outline polygon in canvas mm, the sub-step's lean vector in the canvas frame; None for a lifted sub-step).
 
 `BrushStepper` owns the footprint model, the raster and the commanded pose; `mask()` is a read-only view of the raster
 (rows down the canvas, columns to the right, `paper_px_per_m` / 1000 px per mm).
@@ -44,6 +44,7 @@ class SubstepFootprint:
     radius_mm: float  # belly radius
     tip_mm: np.ndarray  # (2,) canvas mm, bristle tip
     polygon_mm: np.ndarray  # (K, 2) canvas mm, the stamped outline
+    lean: np.ndarray  # (2,) rad, the sub-step's lean vector, canvas frame
 
 
 @dataclass(frozen=True)
@@ -139,6 +140,7 @@ class BrushStepper:
             footprints.append(SubstepFootprint(centre_mm=CanvasFrame.to_canvas(footprint.centre_xy),
                                                radius_mm=footprint.radius * MM_PER_M,
                                                tip_mm=CanvasFrame.to_canvas(footprint.tip_xy),
-                                               polygon_mm=CanvasFrame.to_canvas(footprint.polygon_xy)))
+                                               polygon_mm=CanvasFrame.to_canvas(footprint.polygon_xy),
+                                               lean=np.array([float(sub.lean[1]), float(sub.lean[0])])))
         self._last = current
         return tuple(footprints)

@@ -110,10 +110,7 @@ def main() -> None:
         actors[name] = PlanActorController(load_actor(Path(path), device), device)
     optimiser = None
     if args.optimise:
-        saved = torch.load(args.world_model, map_location=device)
-        model = BrushWorldModel(saved["max_depth_mm"], saved["decoder"]).to(device)
-        model.load_state_dict(saved["state_dict"])
-        model.eval()
+        model = BrushWorldModel.load(args.world_model, device)
         optimiser = PlanOptimiser(model, ideal, OptimiserSettings(iterations=args.opt_iterations), device)
     args.out.mkdir(parents=True, exist_ok=True)
     rows: list[dict[str, object]] = []

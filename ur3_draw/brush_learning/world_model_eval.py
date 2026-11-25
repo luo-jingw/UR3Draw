@@ -3,8 +3,9 @@
 - `window_errors(k)`: open-loop rollouts over k-step windows from the recorded state with the recorded actions; per
   horizon step: contact-offset error (mm, mean and 95th percentile over pressed steps), deflection angle error
   (degrees), press-level error, and the occupancy IoU of the step's ink on the 4 px/mm grid of pixel centres over
-  the window (predicted occupancy > 0.5 against `footprint_occupancy.inside` of the recorded footprints), pooled
-  (sum of intersections / sum of unions) over steps with ink.
+  the window (predicted occupancy > 0.5 against the model geometry's `inside` of the recorded footprints), pooled
+  (sum of intersections / sum of unions) over steps with ink; with `lean_bins` (deg edges) also per bin of the
+  window's largest lean.
 - `episode_ink(episodes)`: whole episodes rolled out open-loop from the first recorded state; the predicted ink of
   every step is OR-ed into a canvas crop around the recorded ink and compared with the recorded final ink (IoU,
   precision, recall).
@@ -15,7 +16,6 @@ from dataclasses import dataclass
 import numpy as np
 import torch
 
-from ur3_draw.brush_learning.footprint_occupancy import inside
 from ur3_draw.brush_learning.transition_recorder import EpisodeTransitions
 from ur3_draw.brush_learning.transition_tensors import TransitionTensors
 from ur3_draw.brush_learning.world_model import WINDOW_MM, BrushWorldModel, hard_validity, next_depth
@@ -44,13 +44,19 @@ class WorldModelEvaluator:
         self.temperature_mm = temperature_mm
 
     @torch.no_grad()
-    def window_errors(self, data: TransitionTensors, k: int, windows: int, seed: int) -> list[dict[str, float]]:
+    def window_errors(self, data: TransitionTensors, k: int, windows: int, seed: int,
+                      lean_bins: list[float] | None = None) -> list[dict[str, float]]:
         g = torch.Generator(device=data.states.device).manual_seed(seed)
         starts = data.window_starts(k)
         pick = torch.randint(len(starts), (windows,), generator=g, device=starts.device)
         idx = TransitionTensors.windows(starts[pick], k)
         grid = window_grid(data.states.device)
         state = data.states[idx[:, 0]]
+        lean_deg = torch.rad2deg(torch.linalg.norm(data.next_states[idx][..., 7:9], dim=-1).amax(-1))  # (windows,)
+        edges = lean_bins or []
+        bins = [(lo, hi) for lo, hi in zip(edges[:-1], edges[1:])]
+        inter_bin = {b: 0.0 for b in bins}
+        union_bin = {b: 0.0 for b in bins}
         rows = []
         for j in range(k):
             i = idx[:, j]
@@ -60,13 +66,19 @@ class WorldModelEvaluator:
             for c0 in range(0, windows, 64):
                 c1 = min(windows, c0 + 64)
                 q = grid[None].expand(c1 - c0, -1, -1)
-                truth = inside(data.footprints[i[c0:c1]], data.valid[i[c0:c1]], q)
+                truth = self.model.geometry.inside(data.footprints[i[c0:c1]], data.valid[i[c0:c1]], q)
                 d1 = next_depth(state[c0:c1], action[c0:c1], self.model.max_depth_mm)
                 validity = hard_validity(state[c0:c1, 6], d1)
                 pred = self.model.decoder.occupancy(state[c0:c1], action[c0:c1], q, validity,
                                                     self.temperature_mm) > 0.5
                 inter += float((truth & pred).sum())
                 union += float((truth | pred).sum())
+                per_inter = (truth & pred).sum(-1).float()
+                per_union = (truth | pred).sum(-1).float()
+                for lo, hi in bins:
+                    sel = (lean_deg[c0:c1] >= lo) & (lean_deg[c0:c1] < hi)
+                    inter_bin[(lo, hi)] += float(per_inter[sel].sum())
+                    union_bin[(lo, hi)] += float(per_union[sel].sum())
             nxt = self.model.transition(state, action)
             pressed = target[:, 0] > 0.5
             err = torch.linalg.norm(nxt[pressed, 1:3] - target[pressed, 1:3], dim=-1)
@@ -76,7 +88,11 @@ class WorldModelEvaluator:
                          "contact_err_mm_p95": float(torch.quantile(err, 0.95)),
                          "deflection_err_deg_mean": float(ang.mean()),
                          "press_err_mean": float((nxt[:, 5] - target[:, 5]).abs().mean()),
-                         "occupancy_iou": inter / max(union, 1.0)})
+                         "occupancy_iou": inter / max(union, 1.0),
+                         **{f"occupancy_iou_lean_{lo:g}_{hi:g}": inter_bin[(lo, hi)] / max(union_bin[(lo, hi)], 1.0)
+                            for lo, hi in bins}})
+            for b in bins:
+                inter_bin[b] = union_bin[b] = 0.0
             state = nxt
         return rows
 

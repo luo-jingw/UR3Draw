@@ -5,9 +5,9 @@ footprints, at query points around the handle.
 
 Losses per step (`WorldModelFitSettings`): smooth-L1 of the contact offset (mm, pressed' steps), of the deflection
 and of the press level; binary cross-entropy of the occupancy at `queries` points (a third uniform in the ink window,
-two thirds near a random valid footprint), the labels from `footprint_occupancy.inside`; for the parametric decoder
-also smooth-L1 of the footprint parameters (mm) on valid sub-steps, for the first step of the window, where the input
-state is the recorded one.
+two thirds near a random valid footprint), the labels from the model's `FootprintGeometry.inside`; for the
+parametric decoder also smooth-L1 of the learned footprint parameters (centre, radius, tip, mm) on valid sub-steps,
+for the first step of the window, where the input state is the recorded one.
 """
 
 import time
@@ -16,10 +16,9 @@ from dataclasses import dataclass
 import torch
 from torch import nn
 
-from ur3_draw.brush_learning.footprint_occupancy import inside
 from ur3_draw.brush_learning.transition_tensors import TransitionTensors
-from ur3_draw.brush_learning.world_model import (WINDOW_MM, BrushWorldModel, ParametricInkDecoder, hard_validity,
-                                                  next_depth)
+from ur3_draw.brush_learning.world_model import (LEARNED_FOOTPRINT_DIM, WINDOW_MM, BrushWorldModel,
+                                                  ParametricInkDecoder, hard_validity, next_depth)
 
 
 @dataclass(frozen=True)
@@ -39,15 +38,15 @@ class QuerySampler:
         self.g = generator
 
     def sample(self, footprints: torch.Tensor, valid: torch.Tensor, count: int) -> torch.Tensor:
-        """(B, S, 5), (B, S) -> (B, count, 2) query points relative to the handle (mm)."""
-        b, s, _ = footprints.shape
+        """(B, S, FOOTPRINT_DIM), (B, S) -> (B, count, 2) query points relative to the handle (mm)."""
+        b, s, dim = footprints.shape
         dev = footprints.device
         n_uniform = count // 3
         uniform = (torch.rand(b, n_uniform, 2, generator=self.g, device=dev) * 2.0 - 1.0) * WINDOW_MM
         n_near = count - n_uniform
         weights = valid.float() + 1e-6
         pick = torch.multinomial(weights, n_near, replacement=True, generator=self.g)  # (B, n_near)
-        fp = torch.gather(footprints, 1, pick[..., None].expand(b, n_near, 5))
+        fp = torch.gather(footprints, 1, pick[..., None].expand(b, n_near, dim))
         use_tip = torch.rand(b, n_near, 1, generator=self.g, device=dev) < 0.3
         centre = torch.where(use_tip, fp[..., 3:5], fp[..., 0:2])
         spread = fp[..., 2:3] + 1.0
@@ -95,7 +94,7 @@ class WorldModelFitter:
             target = d.next_states[i]
             fp, valid = d.footprints[i], d.valid[i]
             q = self.queries.sample(fp, valid, s.queries)
-            labels = inside(fp, valid, q).float()
+            labels = self.model.geometry.inside(fp, valid, q).float()
             d1 = next_depth(state, action, self.model.max_depth_mm)
             validity = hard_validity(state[:, 6], d1)
             occ = dec.occupancy(state, action, q, validity, s.temperature_mm).clamp(1e-6, 1 - 1e-6)
@@ -109,10 +108,10 @@ class WorldModelFitter:
             l_press = nn.functional.smooth_l1_loss(nxt[:, 5], target[:, 5]) * 10.0
             l = l_occ + l_contact + l_defl + l_press
             if j == 0 and isinstance(dec, ParametricInkDecoder):
-                pred = dec.footprints(state, action)
+                pred = dec.footprints(state, action)[..., :LEARNED_FOOTPRINT_DIM]
                 vw = valid.float()[..., None]
-                l_par = (nn.functional.smooth_l1_loss(pred, fp, reduction="none") * vw).sum() \
-                    / (5.0 * vw.sum()).clamp_min(1.0)
+                l_par = (nn.functional.smooth_l1_loss(pred, fp[..., :LEARNED_FOOTPRINT_DIM], reduction="none")
+                         * vw).sum() / (LEARNED_FOOTPRINT_DIM * vw.sum()).clamp_min(1.0)
                 l = l + s.param_weight * l_par
                 total["params"] = total["params"] + l_par.detach()
             loss = loss + l / s.k

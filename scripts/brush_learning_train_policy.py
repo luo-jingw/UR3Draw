@@ -112,10 +112,7 @@ def bptt(args: argparse.Namespace) -> None:
     critic = StrokeCritic().to(device)
     if args.critic is not None:
         critic.load_state_dict(torch.load(args.critic, map_location=device)["critic"])
-    saved = torch.load(args.world_model, map_location=device)
-    model = BrushWorldModel(saved["max_depth_mm"], saved["decoder"]).to(device)
-    model.load_state_dict(saved["state_dict"])
-    model.eval()
+    model = BrushWorldModel.load(args.world_model, device)
     stepper = BrushStepper(BrushConfig.load(args.brush), CANVAS_MM)
     builder = GlyphTaskBuilder(CANVAS_MM, stepper.px_per_mm, EM_MM, ORIGIN_MM)
     hindsight = [StrokeTask.from_episode(e, program_start=False) for s in args.train_shards.split(",")

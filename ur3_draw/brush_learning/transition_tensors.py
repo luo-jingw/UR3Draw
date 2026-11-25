@@ -1,9 +1,10 @@
 """Recorded transitions on the GPU for world-model fitting and evaluation, with windows of k consecutive steps.
 
-`TransitionTensors.load(paths, device)` concatenates the shards' per-step arrays: `states` (N, 7) the state before
-each step, `next_states` (N, 7), `actions` (N, 3), `footprints` (N, INK_SUBSTEPS, 5) relative to the handle before
-the step, `valid` (N, INK_SUBSTEPS) bool, and `episode` (N,) and `step` (N,) indices. `window_starts(k)` lists the
-steps t whose episode has the steps t ... t + k - 1. `windows(starts, k)` returns (B, k) step indices.
+`TransitionTensors.load(paths, device)` concatenates the shards' per-step arrays: `states` (N, STATE_DIM) the state
+before each step, `next_states` (N, STATE_DIM), `actions` (N, 6), `footprints` (N, INK_SUBSTEPS, FOOTPRINT_DIM)
+relative to the handle before the step, `valid` (N, INK_SUBSTEPS) bool, and `episode` (N,) and `step` (N,) indices.
+`window_starts(k)` lists the steps t whose episode has the steps t ... t + k - 1. `windows(starts, k)` returns (B, k)
+step indices.
 """
 
 from dataclasses import dataclass
