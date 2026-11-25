@@ -23,6 +23,9 @@ users' jobs, 32 CPU threads).
 | Training | `policy_bc.py`, `policy_bptt.py`, `imagined_canvas.py`, `imagined_progress.py`, `snapshot_buffer.py`, `task_pool.py` | cloning; BPTT through the model with Dyna snapshots |
 | Tasks | `stroke_task.py`, `glyph_strokes.py`, `skeleton_strokes.py`, `pseudo_glyphs.py` | strokes and glyphs (Make Me a Hanzi, skeleton of any glyph image, invented glyphs) |
 | Rollouts | `policy_rollout.py`, `glyph_rollout.py`, `stroke_stepper.py`, `arm_stepper.py` | controllers in the stepper or on the UR3 arm |
+| Over the planner | `planned_glyph.py`, `skeleton_glyph.py`, `plan_observation.py`, `plan_follower.py`, `plan_rollout.py` | the glyph planner's plan in the canvas frame, any glyph through the skeleton, the plan base |
+| Plan training | `plan_pool.py`, `plan_snapshots.py`, `plan_bptt.py`, `training_chars.py` | the plan-residual policy |
+| Plan optimisation | `plan_optimiser.py` | per-glyph plan offsets through the world model, checked in a stepper |
 
 ## Brush stepper
 
@@ -192,6 +195,54 @@ times the follower's; with the tip anchor the error is small but strokes come ou
 follower gains with the commanded anchor and loses with the tip anchor, where the command leads the lagging tip by
 one step only. Training with the arm's response is OPT-044.
 
+## Over the glyph planner
+
+The glyph planner of `scripts/refine_glyphs.py prepare` (direction planner, contact path, stroke-end technique with
+reverse and return 1.0 and head factor 1.2, no arm-lag rows) plans each glyph; `PlannedGlyphBuilder` maps its rows
+back to the canvas frame (pressed rows at paper top minus depth, air rows at their commanded height, clipped to
+5 mm by the stepper). Its plans have no yaw changes. Replayed in the stepper they reproduce the planner's scene replay
+IoU on the 12 evaluation hanzi to four decimals (mean 0.8691; `runs/brush_learning/plan/check/plan_check.json`).
+
+Any glyph image: the skeleton strokes become a stroke-segmented glyph (`SkeletonGlyph`: the longest contour of each
+stroke's region as outline, the smoothed centreline as median), and the planner plans it. Extending the centrelines
+to the stroke ends, bounded by the stroke region and half its width, changes the planner's IoU by at most 0.001 (an
+unbounded extension along the glyph mask ran into neighbouring strokes: precision 0.45); it is not kept. On the
+invented glyphs 14.9 % of the target is missed, 21.5 % of it within 4 mm of a skeleton end, 35.3 % within 4 mm of a
+junction.
+
+Plan-residual policy (`StrokeActor(base="plan")`): observation the state, the previous action, the next 8 plan rows
+relative to the handle and the ink and glyph-target patches; action the plan's next row plus a correction of at most
+(1.5, 1.5, 0.75) mm, zero at the start. Trained by BPTT over 16 imagined rows (no critic) on 600 hanzi, 400
+other-script characters and 400 invented glyphs, the last 8 of each held out (`scripts/brush_learning_plan_train.py`,
+4,000 iterations, 27 min). Validation IoU 0.8395 → 0.849 (learning rate 5e-5); 2e-4 reaches 0.848 sooner and stays
+there (`runs/brush_learning/plan/policy_{p1,p2_lr2e-4}.log`). The other-script pool is mostly Hangul (LXGW WenKai has
+11,266 Hangul syllables against 868 Latin, 354 Greek and 156 Cyrillic characters).
+
+Per-glyph plan optimisation (`PlanOptimiser`): every row's offset (at most 2, 2, 1 mm) is optimised by the gradient
+of the imagined whole-glyph return, one Adam step per iteration, each step kept only if the stepper replay improves.
+Without that check the imagination is exploited: on 中 the stepper IoU went 0.889 → 0.921 after 10 steps and back to
+0.898 after 40 while the imagined return kept rising.
+
+The three evaluation sets (`scripts/brush_learning_plan_eval.py --optimise --arm`, `runs/brush_learning/plan/eval_v1/`),
+mean IoU (precision / recall); ideal tracking on all glyphs, the arm (actions anchored at the tip, a plan replayed
+open loop, the policy closed loop) on the first 5 of each set:
+
+| Variant | Hanzi ideal | Other ideal | Invented ideal | Hanzi arm | Other arm | Invented arm |
+|---|---|---|---|---|---|---|
+| Planner | 0.869 (0.951 / 0.910) | 0.865 (0.989 / 0.874) | 0.835 (0.970 / 0.857) | 0.832 | 0.749 | 0.748 |
+| Plan-residual policy (`policy_p1`) | 0.889 (0.961 / 0.922) | 0.879 (0.988 / 0.889) | 0.842 (0.975 / 0.861) | 0.855 | 0.793 | 0.770 |
+| Optimised from the planner | 0.920 (0.987 / 0.932) | 0.926 (0.989 / 0.936) | 0.907 (0.983 / 0.922) | 0.841 | 0.783 | 0.783 |
+| Optimised from the policy's plan | 0.919 (0.983 / 0.934) | 0.925 (0.990 / 0.934) | 0.895 (0.986 / 0.906) | 0.850 | 0.784 | 0.776 |
+
+- Optimisation takes 30.5 s per glyph on average (at most 123 s), 40 iterations at most.
+- Under ideal tracking the per-glyph optimisation adds 5–7 points over the planner on every set; the generic policy
+  adds 1–2.
+- On the arm every variant loses: the plans are optimised for ideal tracking, and the world model knows no arm
+  lag. The closed-loop policy gains most there over the planner (2.3–4.4 points), the open-loop optimised plans
+  less. Judging the optimiser's steps on the arm instead (`PlanOptimiser(judge=ArmBrushStepper)`, a 2-glyph
+  prototype: 中 0.832 → 0.848, 人 0.873 → 0.894) accepts few steps, since the ideal-tracking gradient points
+  elsewhere; an arm replay takes 0.3–0.6 s.
+
 ## Reproduction
 
 ```bash
@@ -218,6 +269,11 @@ A="--actor r1=$R/policy/residual_r1/best_actor.pt --actor r2=$R/policy/residual_
     --reward-clip 5 --glyphs --collect-tasks 8 --initial-tasks 40
 .venv/bin/python scripts/brush_learning_eval_glyphs.py --out $R/eval/glyphs_r2_cont \
     --actor r2=$R/policy/residual_r2/best_actor.pt --actor r2_cont_best=$R/policy/residual_r2_cont/best_actor.pt
+.venv/bin/python scripts/brush_learning_plan_check.py --out $R/plan/check \
+    --planner-measures $R/eval/planner_hanzi/measures.jsonl
+.venv/bin/python scripts/brush_learning_plan_train.py --world-model $R/wm/parametric_v1/model.pt --out $R/plan/policy_p1
+MUJOCO_GL=egl .venv/bin/python scripts/brush_learning_plan_eval.py --world-model $R/wm/parametric_v1/model.pt \
+    --out $R/plan/eval_v1 --actor p1=$R/plan/policy_p1/best_actor.pt --optimise --arm --arm-per-set 5
 for anchor in commanded actual; do
   MUJOCO_GL=egl .venv/bin/python scripts/brush_learning_eval_arm.py --anchor $anchor \
       --out $R/eval/arm_r2_anchor_$anchor --actor r2=$R/policy/residual_r2/best_actor.pt

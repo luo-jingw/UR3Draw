@@ -19,6 +19,7 @@ import numpy as np
 class StrokeStepper(Protocol):
     px_per_mm: float
     canvas_mm: float
+    max_depth_mm: float
 
     def reset(self, pose_mm: np.ndarray) -> np.ndarray: ...
 
