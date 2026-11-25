@@ -1,6 +1,6 @@
 # Plan
 
-Plan Status: approved
+Plan Status: completed
 
 # Problem
 
@@ -110,7 +110,7 @@ program that compiles and runs.
 
 ## Phase 2
 
-Phase Status: active
+Phase Status: completed
 
 Round: 2
 
@@ -141,7 +141,7 @@ Arm IoU, head / tail / foot discs, replay IoU and rows per round against 0.930; 
 
 ## Phase 3
 
-Phase Status: pending
+Phase Status: completed
 
 Round: 3
 

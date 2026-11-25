@@ -1183,3 +1183,32 @@ against the agent's.
 
 Stroke programs become the default brush path, or more characters are to be written.
 
+# OPT-041
+
+Status: proposed
+
+Area: brush program diagnostics and refinement (`draw_metrics/glyph_diagnostics.py`, `scripts/program_glyphs.py`)
+
+## Observation
+
+In the variant rounds the agent read a 3 mm profile and text crops because the standard 5 stations average away local
+offsets; it chose variants per stroke by missing + excess px with a 5 px threshold (the noise floor from neighbouring
+strokes). The best arc margin depends on the corner.
+
+## Opportunity
+
+A 3 mm profile in the standard diagnostics; an automatic per-stroke variant choice with that threshold; arc margins
+chosen per corner by a small variant sweep.
+
+## Expected Mechanism
+
+Hypothesis: the agent's per-round effort drops to the strokes the automatic choice cannot settle.
+
+## Required Evidence
+
+A round with the automatic choice and swept margins against the agent's round.
+
+## Promotion Condition
+
+More characters are refined, or the rounds run unattended.
+

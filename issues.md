@@ -1760,11 +1760,10 @@ bends).
 
 ## Next Experiment
 
-Stroke programs written by the agent and judged by the arm reach arm IoU 0.930 over 永我心天风大 (0.846 at round 0,
-0.912 for the record-based agent): turning points at the hook feet (held one row, lifted in place to about 3.3 mm,
-then turned) write the feet, foot disc 0.81 against 0.19–0.20 for the records (`docs/ur3_brush.md` → Agent rounds
-with stroke programs). Still wrong after three rounds: the hook bases of 我 5 and 风 2 (tail 0.70, feet 0.76–0.80), the
-永 3 横撇 corner (missing and excess alternate), and 永 4's head (0.67).
+With process diagnostics and variant trials three more agent rounds reach arm IoU 0.951 (0.930 before, 0.912 with
+records; `docs/ur3_brush.md` → Agent rounds with process diagnostics and variants). Largest per-stroke errors left:
+风 2 (373 px, above the corner and around the foot), 我 5 (251, hook tail disc 0.69), 永 2 (233), 永 3 (214, shoulder
+above the corner), 我 3 (196, foot disc 0.74), 心 2 (174, the heel); 永 4's head underfilled (head disc 0.62).
 
 ## Resolution
 
@@ -2049,13 +2048,18 @@ Heads, corners and exits keep errors that the programs' positions do not explain
 
 ## Hypotheses
 
-A depth feedforward (leading depth keypoints by about 1.5 rows) removes the ramp lag; whether a loose contact keeps
-growing its press while the handle swings around it behind the plan is a model assumption (swing_growth covers pure
-swings only) to check against the references.
+The arm is a delay common to all axes (1.45 rows in xy, 1.35 rows in depth in every episode; residual after the delay
+0.36 mm RMS in xy, 0.16 mm in depth): the "ramp lag" read at keypoint rows is that delay, and leading only the depth
+puts depth changes about 2.8 mm early along the path (9 strokes: +91 px median, 天 0.960 → 0.914), so a depth
+feedforward does not help. Corner arcs swung at the lag plus a margin (`arc_margin_mm`) keep the handle outside the lag
+circle: 0.6 mm is best at 永 3 (−107 px, press level after the turn 0.39 → 0.28), 1.0 mm too much, no effect on most
+corners. 逆锋 back-moves of 3 rows help 横 heads and hurt 撇 heads. The model gives the air approach direction no effect
+on the bristles; only a twist in the air turns them, bounded by the wrist (about 7° per row) and by joint speed.
 
 ## Next Experiment
 
-Depth lead in the programs; corner arcs that keep the handle outside the lag circle; back-moves of at least 2–3 rows.
+A per-corner arc margin; the touch-down depth as a lever (landing is 0.5 mm, so the bristle direction at touch-down
+hardly matters); whether a loose contact's press growth during a swing behind the plan holds in real brushes.
 
 ## Resolution
 
