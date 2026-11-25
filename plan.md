@@ -1,6 +1,6 @@
 # Plan
 
-Plan Status: approved
+Plan Status: completed
 
 # Problem
 
@@ -156,7 +156,7 @@ Planner IoU, precision, recall on the other-script and invented sets; overlay sh
 
 ## Phase 3
 
-Phase Status: active
+Phase Status: completed
 
 Round: 3
 
@@ -187,7 +187,7 @@ Glyph IoU, precision, recall of planner and policy on the three sets; training c
 
 ## Phase 4
 
-Phase Status: pending
+Phase Status: completed
 
 Round: 4
 
@@ -220,7 +220,7 @@ Glyph IoU of the optimised plans on the three sets against the planner and the p
 
 ## Phase 5
 
-Phase Status: pending
+Phase Status: completed
 
 Round: 5
 
@@ -251,7 +251,7 @@ Arm IoU against stepper IoU for each.
 
 ## Phase 6
 
-Phase Status: pending
+Phase Status: completed
 
 Round: 6
 
