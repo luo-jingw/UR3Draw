@@ -4108,19 +4108,22 @@ contact distance is signed against the compiled contact path):
   missing / excess pixels by −2 / +6: the late lift does not limit the hook base.
 - 永 3's 横撇 corner (kp 9–11). The corner is pressed 0.29 mm short (4.61 of 4.90 mm), the lift in place ends 0.53 mm
   deep (3.73 / 3.20) and settles within 5 of the 8 arc rows. During the arc the handle lags 0.5–1.05 mm along the arc
-  and the press level grows from 0.04 to 0.32, then to 0.39 with the press to 4.3 mm right after the turn (kp 11: ρ
-  3.21 mm, 1.38 times the belly at that depth; the reach 5.30 mm on the next row): the corner's excess (321 px; width
-  error +0.51 mm at the station whose probe lines hold the corner) is a blob grown in the arc and in the press after
-  it. At half the speed through the corner (variant slow3: steps 0.5 mm, the lift 0.25 mm per row) the tip lag at the
+  and the press level grows from 0.04 to 0.32, then to 0.39 with the press to 4.3 mm right after the turn. At kp 11's
+  row the contact is still at the corner (1.92 mm behind kp 11, which lies 1.93 mm from it), pressed with ρ 3.21 mm
+  (1.38 times the belly at that depth), and the bristles trail the 撇 pointing up (u −28°) with a reach of 4.6 mm, 5.3
+  mm on the next row: the tip reaches over the 横's upper edge at the corner, where the excess lies
+  (`r3/crops/yong3_corner_yong4_head.png`). The corner's excess (321 px; width error +0.51 mm at the station whose probe
+  lines hold the corner) is the belly grown in the arc and the press after it, with the tip it carries. At half the speed through the corner (variant slow3: steps 0.5 mm, the lift 0.25 mm per row) the tip lag at the
   corner falls from 1.34–2.51 to 0.76–0.93 mm and the lift ends 0.35 mm deep instead of 0.53, but the 20-row arc grows
   the press level to 0.50 and the excess to 348 px.
 - 永 4's head (逆锋 with a press in place, kp 1–5). The 0.92 mm back-move at 0.6 mm is one row, which the arm does not
   finish (the contact stops 0.65 mm short of its end); the bristles swing round by about 180° in the 6 arc rows at its
   end (u −2° from trailing the back-move at kp 2, 3° from trailing the return at kp 3). The press in place reaches 2.84
   of 3.43 mm at kp 4 (3.23 after its 2 dwell rows) with the press level at 0.26–0.30, a belly 1.25–1.3 times the
-  dragged one (ρ 1.85–2.08 mm), and the stroke leaves 0.65 mm shallow at kp 5 (3.95 / 4.60 mm). The contact stays
-  within 0.27 mm of kp 3–4, while the head station is 1.6 mm too wide and 0.94 mm off to the left: the belly grown in
-  the press in place, not the contact position, widens the head.
+  dragged one (ρ 1.85–2.08 mm), while the tip trails up-left at a reach of 2.0–3.6 mm into the excess above the head;
+  the stroke leaves 0.65 mm shallow at kp 5 (3.95 / 4.60 mm). The contact stays within 0.27 mm of kp 3–4, while the
+  head station is 1.6 mm too wide and 0.94 mm off to the left: the belly grown in the press in place and its trailing
+  tip, not the contact position, widen the head.
 
 Variant trial, 永 on the arm (`variants/arm_var1_yong/variants.md`): r3 is the round-3 program; slow3 and dwell2 are
 built by `make_variants.py`. Glyph measures, and stroke 2 (横折钩) and 3 (横撇), the strokes that differ (strokes 1, 4
