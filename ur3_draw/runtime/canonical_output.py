@@ -6,8 +6,9 @@ space `ur3_bimanual_joint_position` of dimension 14, and `UR3BackendConfig` as `
 robot and the generation record:
 - pen: robot `ur3_ag105145_pen`, generation `{}` (the pen is `backend_config.pen`);
 - brush: robot `ur3_ag105145_brush`, generation `{"tool": "brush", "brush": <brush record>}`. The brush record
-  (`UR3CanonicalOutput.brush_record`) holds the `BrushConfig` fields, with the optional `dragged` key only when
-  `BrushConfig.dragged` is set, so a kinematic brush is recorded as before the dragged model existed;
+  (`UR3CanonicalOutput.brush_record`, `BrushConfig.record`) holds the `BrushConfig` fields, with the optional
+  `dragged` key only when `BrushConfig.dragged` is set and its `lean_footprint` key only when that is set, so a
+  kinematic brush is recorded as before the dragged model existed and a dragged brush as before the leaned footprint;
 - pencil: robot `ur3_ag105145_pencil`, generation `{"tool": "pencil", "pencil": <PencilConfig fields>}`.
 Episodes are stored as `ep_<svg_index>`. `close` completes the file and returns the result of
 `validate_file(require_painter=True)`.
@@ -21,7 +22,7 @@ from pathlib import Path
 
 from burger.data.canonical import CanonicalWriter, DatasetInfo, Episode, validate_file
 
-from ur3_draw.config.brush_config import DRAGGED_KEY, BrushConfig
+from ur3_draw.config.brush_config import BrushConfig
 from ur3_draw.config.canvas_config import CanvasConfig
 from ur3_draw.config.pen_config import PenConfig
 from ur3_draw.config.pencil_config import PencilConfig
@@ -82,11 +83,9 @@ class UR3CanonicalOutput:
 
     @staticmethod
     def brush_record(brush: BrushConfig) -> dict[str, object]:
-        """The recorded form of a brush: `asdict(brush)` without `dragged` when it is None (as `BrushConfig.save`)."""
-        record = asdict(brush)
-        if brush.dragged is None:
-            del record[DRAGGED_KEY]
-        return record
+        """The recorded form of a brush, `BrushConfig.record`: the fields without `dragged` when it is None and
+        without `dragged.lean_footprint` when that is None (as `BrushConfig.save`)."""
+        return brush.record()
 
     def add(self, episode: Episode) -> None:
         self._writer.add_episode(episode, index=int(episode.meta["svg_index"]))

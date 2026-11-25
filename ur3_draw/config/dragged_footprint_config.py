@@ -60,14 +60,22 @@ existed, so records written before the field load and replay unchanged:
   (`DraggedFootprintModel.set_yaw`). Rotating a running brush by 30 deg about its axis rotated the footprint by the
   same angle with its shape kept (LO06, one robot trial); GUO25 sets the tip angle through the handle's self-rotation
   (model assumption); writers twist the handle to keep 中锋 and to gather the tip (CS25, WM21: practice).
+- `lean_footprint` (default None, a nested object, `LeanFootprintConfig`): the leaned footprint, whose tip reach,
+  belly radius and belly outline respond to the handle's lean (`ur3_draw/config/lean_footprint_config.py`). None keeps
+  the upright outline at every lean. `record` writes the key only when it is set, so a record without it round-trips
+  unchanged.
 """
 
 import math
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 
+from ur3_draw.config.lean_footprint_config import LeanFootprintConfig
+
+LEAN_FOOTPRINT_KEY: str = "lean_footprint"  # optional nested object
 REQUIRED_KEYS: frozenset[str] = frozenset({
     "k_width", "lag_touch", "k_lag", "k_tip", "press_ratio", "press_time", "release_length", "init_angle_deg"})
-OPTIONAL_KEYS: frozenset[str] = frozenset({"tip_growth", "tip_compression", "k_release", "swing_growth", "twist_gain"})
+OPTIONAL_KEYS: frozenset[str] = frozenset({"tip_growth", "tip_compression", "k_release", "swing_growth", "twist_gain",
+                                           LEAN_FOOTPRINT_KEY})
 
 
 @dataclass(frozen=True)
@@ -85,6 +93,7 @@ class DraggedFootprintConfig:
     k_release: float = 0.0  # release length per press depth
     swing_growth: float = 1.0  # press growth rate of a handle step across the trail line, [0, 1]
     twist_gain: float = 1.0  # contact rotation about the handle axis per handle yaw change
+    lean_footprint: LeanFootprintConfig | None = None  # None: the upright outline at every lean
 
     def __post_init__(self) -> None:
         if self.k_width <= 0.0 or self.lag_touch <= 0.0 or self.press_time <= 0.0 or self.release_length <= 0.0:
@@ -104,11 +113,27 @@ class DraggedFootprintConfig:
         """Release length (m) at press depth `depth` (m): release_length + k_release depth."""
         return self.release_length + self.k_release * depth
 
+    def record(self) -> dict[str, object]:
+        """The recorded form (the `dragged` object of a brush JSON): the fields, without `lean_footprint` when it is
+        None."""
+        record = asdict(self)
+        if self.lean_footprint is None:
+            del record[LEAN_FOOTPRINT_KEY]
+        return record
+
     @staticmethod
-    def from_record(record: dict[str, float]) -> "DraggedFootprintConfig":
-        """From the `dragged` object of a brush JSON: every key of `REQUIRED_KEYS` and any of `OPTIONAL_KEYS`."""
+    def from_record(record: dict[str, object]) -> "DraggedFootprintConfig":
+        """From the `dragged` object of a brush JSON: every key of `REQUIRED_KEYS` and any of `OPTIONAL_KEYS`
+        (`lean_footprint` an object of `LeanFootprintConfig.from_record`)."""
         keys = set(record)
         if not REQUIRED_KEYS <= keys or not keys <= REQUIRED_KEYS | OPTIONAL_KEYS:
             raise ValueError(f"dragged keys {sorted(record)}, expected {sorted(REQUIRED_KEYS)} and optionally "
                              f"{sorted(OPTIONAL_KEYS)}")
-        return DraggedFootprintConfig(**{key: float(value) for key, value in record.items()})
+        lean: LeanFootprintConfig | None = None
+        if LEAN_FOOTPRINT_KEY in record:
+            nested = record[LEAN_FOOTPRINT_KEY]
+            if not isinstance(nested, dict):
+                raise ValueError(f"{LEAN_FOOTPRINT_KEY} {nested!r}, expected an object")
+            lean = LeanFootprintConfig.from_record(nested)
+        values = {key: float(value) for key, value in record.items() if key != LEAN_FOOTPRINT_KEY}
+        return DraggedFootprintConfig(**values, lean_footprint=lean)

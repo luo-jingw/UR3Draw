@@ -4,9 +4,10 @@ stands on a loose contact, keeps its deflection across lifts and turns with the 
 
 World xy in metres; press depth d = paper top - tip-site z, clipped to `max_depth`; h is the tip site's xy (`advance`).
 Parameters: `DraggedFootprintConfig` (k_width, lag_touch, k_lag, k_tip, press_ratio, press_time, release_length,
-init_angle_deg; tip_growth, tip_compression, k_release, swing_growth, twist_gain); `substep_dt` is the time of one
-`advance` call (one ink sub-step: 1 / (20 Hz x 8) s in `BrushInk`); `ferrule_length` is the distance from the tip site
-back along the brush axis to the ferrule, where the hair leaves the handle (`BrushConfig.tuft_length`, 0.03 m).
+init_angle_deg; tip_growth, tip_compression, k_release, swing_growth, twist_gain, lean_footprint); `substep_dt` is the
+time of one `advance` call (one ink sub-step: 1 / (20 Hz x 8) s in `BrushInk`); `ferrule_length` is the distance from
+the tip site back along the brush axis to the ferrule, where the hair leaves the handle (`BrushConfig.tuft_length`,
+0.03 m).
 
 Lean (`set_lean(beta, phi)`, the handle's top leaning by beta from vertical towards t = (cos phi, sin phi)): the tip
 site lies on the brush axis at depth d below the paper, so the axis meets the paper plane at the anchor
@@ -24,7 +25,7 @@ State owned by `DraggedFootprintModel`:
   tip; kept across lifts;
 - press level p in [0, 1]: growth of the belly while the handle stands on a loose contact; 0 while lifted;
 - the last pressed anchor A (None while lifted), the handle yaw (None until the first `set_yaw` after `reset`) and
-  the lean (beta, t), vertical after `reset`.
+  the lean (beta, t), vertical after `reset`, with the leaned footprint's belly section of that lean.
 
 Per `advance(h, depth)`, with lag r = lag_touch + k_lag * d and the anchor A and ferrule F of the lean (above; both h
 for a vertical handle):
@@ -52,6 +53,17 @@ for a vertical handle):
 In steady drag along m the contact trails A by r, so the bristles leave the ferrule at an angle
 atan2(o_perp, r + o_par) from -m, o = A - F (the evidence's steady trail deviation).
 
+Leaned footprint (`DraggedFootprintConfig.lean_footprint` set, `LeanFootprintConfig`, and beta > 0): step 5 with the
+tilt in the deflection plane beta_u = beta (-u . t) (beta when the top leans away from the tip):
+- the reach R and the belly radius rho of step 5 are multiplied by 1 + tip_gain beta_u and 1 + width_gain beta_u;
+- the belly is the oblique section of the contact cone leaned by section * beta towards t (`lean_section.py`), scaled by
+  rho and placed with its axis point on c: an ellipse with semi-axes rho * along (along t) and rho * across, centred
+  at c + rho * offset * t;
+- the outline is the convex hull of that ellipse and the tip c + R u (`SectionOutline.polygon`), or the ellipse alone
+  when the tip lies inside it. `BrushFootprint.radius` is rho.
+The contact, the deflection, the press level and the anchor evolve as without it. With beta = 0, or without
+`lean_footprint`, step 5 runs unchanged, bit for bit.
+
 Twist (`set_yaw(yaw)`, the handle's absolute yaw about world z, rad): the first call after `reset` sets the
 reference; each later call with a change delta = yaw - previous yaw (wrapped to [-pi, pi]) rotates
 - while pressed: the contact about the last anchor (the handle axis at the paper plane), and u with it, by
@@ -77,6 +89,7 @@ import numpy as np
 
 from ur3_draw.brush.footprint_model import ARC_VERTICES
 from ur3_draw.brush.footprint_protocol import BrushFootprint, FootprintModel
+from ur3_draw.brush.lean_section import SectionOutline, SectionShape
 from ur3_draw.config.dragged_footprint_config import DraggedFootprintConfig
 
 MIN_NORM: float = 1e-12  # m, handle-to-contact distance below which the deflection is kept
@@ -104,6 +117,7 @@ class DraggedFootprintModel(FootprintModel):
         self._yaw: float | None = None
         self._lean = 0.0
         self._lean_dir = np.array([1.0, 0.0])
+        self._section: SectionShape | None = None  # leaned footprint's belly section, None: upright outline
 
     def reset(self) -> None:
         """Lifted brush, deflection at `init_angle_deg`, press level 0, no yaw reference, vertical handle."""
@@ -114,14 +128,24 @@ class DraggedFootprintModel(FootprintModel):
         self._yaw = None
         self._lean = 0.0
         self._lean_dir = np.array([1.0, 0.0])
+        self._section = None
 
     def set_lean(self, lean: float, lean_azimuth: float) -> None:
         """Handle lean (rad from vertical, [0, pi / 2)) towards the world-xy azimuth `lean_azimuth` (rad) for the next
-        `advance` (module docstring)."""
+        `advance` (module docstring). With a leaned footprint the lean must keep tip_gain * lean and width_gain * lean
+        below 1 and section * lean + atan(k_width) below pi / 2."""
         if not (math.isfinite(lean) and math.isfinite(lean_azimuth)) or not 0.0 <= lean < 0.5 * math.pi:
             raise ValueError(f"lean {lean}, azimuth {lean_azimuth}: expected a finite lean in [0, pi / 2)")
+        leaned = self._config.lean_footprint
+        section: SectionShape | None = None
+        if leaned is not None and lean != 0.0:
+            if leaned.tip_gain * lean >= 1.0 or leaned.width_gain * lean >= 1.0:
+                raise ValueError(f"lean {lean}: tip_gain {leaned.tip_gain} or width_gain {leaned.width_gain} times "
+                                 f"the lean reaches 1")
+            section = SectionShape.of(leaned.section * float(lean), self._config.k_width)
         self._lean = float(lean)
         self._lean_dir = np.array([math.cos(lean_azimuth), math.sin(lean_azimuth)])
+        self._section = section
 
     def set_yaw(self, yaw: float) -> None:
         """Handle yaw about world z (rad, absolute); the change since the previous call twists the bristle state
@@ -221,6 +245,8 @@ class DraggedFootprintModel(FootprintModel):
         rho = c.k_width * d * (1.0 + grown)
         folded = 1.0 - min(1.0, float(np.linalg.norm(centre - handle)) / lag)
         reach = c.k_tip * d * (1.0 + c.tip_growth * grown) * (1.0 - c.tip_compression * folded)
+        if self._section is not None:
+            return self._leaned_footprint(handle, centre, rho, reach)
         tip = centre + reach * self._dir
         phi = float(np.arctan2(self._dir[1], self._dir[0]))
         if reach > rho:
@@ -231,6 +257,17 @@ class DraggedFootprintModel(FootprintModel):
         else:
             angles = phi + np.linspace(0.0, 2.0 * np.pi, ARC_VERTICES, endpoint=False)
             polygon = centre + rho * np.stack([np.cos(angles), np.sin(angles)], axis=1)
+        return BrushFootprint(centre_xy=centre, radius=rho, tip_xy=tip, bristle_dir=self._dir.copy(),
+                              polygon_xy=polygon, handle_xy=handle)
+
+    def _leaned_footprint(self, handle: np.ndarray, centre: np.ndarray, rho: float, reach: float) -> BrushFootprint:
+        """Step 5 with the leaned footprint (module docstring): `rho`, `reach` (m) as of the upright step 5."""
+        leaned = self._config.lean_footprint
+        tilt = self._lean * -float(self._dir @ self._lean_dir)
+        rho = rho * (1.0 + leaned.width_gain * tilt)
+        reach = reach * (1.0 + leaned.tip_gain * tilt)
+        tip = centre + reach * self._dir
+        polygon = SectionOutline.polygon(centre, rho, self._lean_dir, self._section, tip, ARC_VERTICES)
         return BrushFootprint(centre_xy=centre, radius=rho, tip_xy=tip, bristle_dir=self._dir.copy(),
                               polygon_xy=polygon, handle_xy=handle)
 

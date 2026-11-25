@@ -18,8 +18,8 @@ Footprint parameters (`ur3_draw.brush.BrushFootprintModel`), press depth d in me
 `dragged` (optional key, a nested object, `DraggedFootprintConfig`) selects the dragged-contact footprint model and
 holds its parameters; without it the kinematic model above is used (`ur3_draw.brush.build_footprint_model`). The
 kinematic fields stay required either way: `max_depth` clips both models' depths, and the scene and the tuft visual
-use the geometry fields. `save` writes the key only when `dragged` is set, so a record without it round-trips
-unchanged.
+use the geometry fields. `record` (and `save`) writes the key only when `dragged` is set, so a record without it
+round-trips unchanged.
 """
 
 import json
@@ -74,8 +74,15 @@ class BrushConfig:
             max_depth=float(raw["max_depth"]), ink_rgb=(r, g, b), paper_px_per_m=float(raw["paper_px_per_m"]),
             dragged=dragged)
 
-    def save(self, path: Path) -> None:
+    def record(self) -> dict[str, object]:
+        """The recorded form (the brush JSON, the brush record of episode files): the fields, without `dragged` when
+        it is None, and `dragged` as `DraggedFootprintConfig.record`."""
         record = asdict(self)
         if self.dragged is None:
             del record[DRAGGED_KEY]
-        path.write_text(json.dumps(record, indent=2) + "\n")
+        else:
+            record[DRAGGED_KEY] = self.dragged.record()
+        return record
+
+    def save(self, path: Path) -> None:
+        path.write_text(json.dumps(self.record(), indent=2) + "\n")
