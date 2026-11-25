@@ -1522,7 +1522,8 @@ A stroke program is a glyph's plan written as keypoints that an agent edits dire
 positions with the press depth, the handle's twist and tilt, dwells and the speed. `ProgramCompiler` turns it into rows
 that run where a `BrushPlan` runs (`PlanInkReplay`, `EpisodeRunner.run`), with a lean and an azimuth per row for a
 tilted handle. The builder's plan exports to a program that compiles back to its rows bit for bit, and to a simplified
-program of few keypoints per stroke; technique macros write 逆锋入笔 / 藏锋, 顿笔, 回锋 and 折笔 as keypoints. A run's
+program of few keypoints per stroke; technique macros write 逆锋入笔 / 藏锋, 顿笔, 回锋 and 折笔 as keypoints, and tilt
+macros write 侧锋入笔 / 切锋, 侧点 and 捺 铺毫 with leans whose press follows a depth rule (section Tilt techniques). A run's
 process, what the arm and the bristles did at each keypoint, is measured from the ink model rebuilt row by row; several
 variants of a glyph's program run side by side with per-stroke measures, and a program composes from a chosen variant
 per stroke. Beside IoU, every run scores the shapes of the ink's stroke ends, 折 corners and hooks against the
@@ -1530,11 +1531,11 @@ brush-written BCSS statistics (stroke-shape score).
 
 Files: `ur3_draw/brush_planning/` `stroke_program.py` (schema, JSON), `program_frame.py` (glyph frame against the
 painter frame), `program_rows.py` (rows and poses), `program_contact.py` (contact strokes), `program_compiler.py`,
-`program_export.py`, `technique_macros.py`, `program_compose.py`; `draw_metrics/` `program_overlay.py`,
-`ink_trace.py` (the ink model's state per row), `program_episode.py` (a stored program episode), `program_process.py`
-(process measures), `process_table.py`, `hook_feet.py`, `variant_table.py`, `glyph_stroke_shapes.py`,
-`stroke_shape_score.py`, `bcss_shape_reference.py`, `shape_score_table.py` (the stroke-shape score);
-`scripts/program_glyphs.py`.
+`program_export.py`, `technique_macros.py`, `tilt_macros.py`, `lean_depth.py`, `program_compose.py`; `draw_metrics/`
+`program_overlay.py`, `ink_trace.py` (the ink model's state per row), `program_episode.py` (a stored program episode),
+`program_process.py` (process measures), `process_table.py`, `hook_feet.py`, `variant_table.py`,
+`glyph_stroke_shapes.py`, `stroke_shape_score.py`, `bcss_shape_reference.py`, `shape_score_table.py` (the stroke-shape
+score); `scripts/program_glyphs.py`.
 
 Frame and units. Positions are millimetres in the glyph frame: origin at the em box's top-left corner, x to the right
 and y down in the top-down view (the view of `arrays/paper_mask`, `cam_high` and the overlays), x_mm = em x · size,
@@ -1781,6 +1782,99 @@ Every other output is byte-equal to master's (`8c7d178`): `replay --variants` of
 (`runs/brush/shape_score/identity/`, `scripts/compare_identity.py`). The score adds about 20 ms per program to
 `replay` (28 programs: 10.3 s against 9.7 s); `process` of six episodes takes 2.4 s with it.
 
+### Tilt techniques
+
+Tilt macros (`TiltMacros`, `ur3_draw/brush_planning/tilt_macros.py`) write tilted-brush techniques into contact
+strokes as keypoints with leans; a depth rule (`LeanDepthRule`, `ur3_draw/brush_planning/lean_depth.py`) gives the
+press of a leaned keypoint so that the leaned footprint's band keeps the vertical handle's width (ISSUE-065). Nothing
+else calls them: programs, exports and episodes without them are unchanged (Measurements → Agent rounds with tilt
+techniques). They are meant for the dragged model with the leaned footprint (`configs/brush_dragged_lean.json`, section
+Leaned footprint).
+
+Geometry. Glyph frame (mm, x right, y down). A body is a stroke's keypoints written forward with the depths planned for
+the vertical handle; s is the arc length along its polyline, and the heading of a keypoint is the direction of the
+segment into it from the latest earlier keypoint at another position (the first: towards the next). The lean direction
+t of a program azimuth φ is the glyph vector (sin φ, cos φ). The handle's top leans towards t, so the bristle tip points
+away from it: across the motion the belly's round edge lies on the side of t and the tip's edge on the other side;
+along the motion the tip lengthens and the belly widens (section Leaned footprint). `TiltMacros.azimuth(m,
+relative_deg)` turns a motion direction m clockwise in the view by `relative_deg`: 0 leans the top forward along the
+motion, +90 to the right of the motion (the tip on its left), −90 to its left.
+
+| Macro | Parameters | Keypoints |
+|---|---|---|
+| `lean_span(body, span, rule, compensated, centre)` | `LeanSpan(start, full, end, stop, lean, azimuth)` (arc lengths, mm) | lean 0 up to start, rising linearly to `lean` at full, held to end, falling to 0 at stop; keypoints inserted at the four arc lengths inside segments (a boundary within 0.1 mm of a keypoint moves onto it; position and depth linear, dwell 0, the step of the segment); the keypoints of the span take its lean and azimuth, then `compensate` |
+| `side_entry(body, cut_xy, cut_mm, lean, azimuth, land_depth, head_depth, straighten_mm, step, rule, compensated, centre, press_mm)`, 侧锋入笔 / 切锋 → 中锋 | rounds: cut 1.5 mm at 45° (down-right), lean to the writer's lower right (azimuth 45°), land at 1 mm, step 0.5 mm | land leaned at L = A − `cut_mm` ĉ (A the body's first keypoint), cut along ĉ to A pressing to `head_depth` (A's depth when None), turn into the body at A (the compiler's corner arc above the arc threshold), straighten to vertical over `straighten_mm` of the body: the span (0, 0, `cut_mm`, `cut_mm` + `straighten_mm`). `press_mm` moves L, A and the straightening keypoints towards the lean side across the body's first heading, fully up to A and fading to 0 at the end of the straightening (a keypoint inserted there) |
+| `side_dot(body, lean, azimuth, straighten_mm, rule, compensated, centre)`, 侧点 | rounds: 6–10°, ±45° from the dot's direction or along it | the dot leaned from its landing to its deepest keypoint (its 顿, at s_p), straightened over `straighten_mm` after it: the span (0, 0, s_p, s_p + `straighten_mm`); a straightening longer than the dot holds the lean through its 回锋 and the lean returns in the air |
+| `spread_foot(body, ramp_mm, hold_mm, lean, azimuth, straighten_mm, rule, compensated, centre)`, 捺 铺毫 | rounds: 4–10° across the foot | the lean rises over `ramp_mm` before the foot (the deepest keypoint, at s_f), holds `hold_mm`, falls over `straighten_mm` through the 出锋 while the body lifts: the span (s_f − `ramp_mm`, s_f, s_f + `hold_mm`, s_f + `hold_mm` + `straighten_mm`) |
+| `compensate(body, rule, centre, indices)` | — | the depth rule on the leaned keypoints `indices` (None: all); with `centre` each also moves by minus the band shift along its heading's left normal |
+
+Positions and depths that the macros write are rounded to 1 µm, leans to 0.001°. A pressed keypoint of a span whose lean
+leads the anchor against its heading by more than half the lag is refused (`check_leans`, `LeanDepthRule.anchor_lead`
+= k_o tan β max(0, −t · m) / r(d)): the anchor runs ahead of the contact once that lead reaches the lag, and the tip
+flips (ISSUE-061). Rows between keypoints and lifted keypoints are not checked.
+
+Depth rule. In steady drag along m at depth d (Dragged-contact model; `max_depth` clips d) the contact trails the lean
+anchor A by the lag r(d) = lag_touch + k_lag d, c = A − r m, the press level is 0, the ferrule lies over
+F = A + t k_o tan β with k_o = L cos β − d (L the 30 mm tuft length), and the deflection is u = (c − F) / |c − F|. With the
+leaned footprint, β_u = β (−u · t) scales the belly radius ρ = k_width d (1 + width_gain β_u) and the tip reach
+R = k_tip d (1 + tip_gain β_u), and the belly is the oblique section (`SectionShape` of section β) centred at
+c + ρ offset t; without it the belly is the disc k_width d and R = k_tip d. The band is the footprint's extent across m,
+with n the unit normal of m:
+
+W(d, β) = max(e + h, (c + R u) · n) − min(e − h, (c + R u) · n), e = (c + ρ offset t) · n,
+h = ρ √((along (t · n))² + (across (t⊥ · n))²).
+
+At β = 0 it is the dragged swept width 2 k_width d. The rule takes the depth d′ with W(d′, β) = 2 k_width d by bisection
+on [0, `max_depth`] (W grows with d); a lean that narrows the band even at `max_depth` gives `max_depth`; at β = 0 the
+depth is unchanged. The band's centre lies (left − right) / 2 from the contact (`band_shift_mm`, positive to the left of
+m): towards the tip side for a lean across, towards the belly side for a lean to 45°. The rule holds for steady drag; at
+a touch-down, a press in place or a corner it gives the steady depth too.
+
+Checks (`runs/brush/tilt_rounds/check/`):
+- Against the model itself (`check_lean_depth.py`: `DraggedFootprintModel` dragged 160 mm along a heading at 0.25 mm per
+  update, the extent of its last footprint polygon across the heading), depths 2–8 mm, leans 0–20°, lean directions
+  along, ±45° and ±90°, both brush configurations: the closed form differs by at most 15.3 µm (the model's sampled polygon
+  lies up to 9.6 µm inside the ellipse at lean 0), and the model's width at the rule's depth is 0.998–1.000 of
+  2 k_width d. The band edges and the tip's side, in the cases compared (d 5 mm, 10°, across both ways and to 45°),
+  agree with the model's to 1 µm.
+- Width ratios W(d, β) / d with the leaned footprint: along 10 / 20°, d 8 mm: 1.111 / 1.277; across: 1.101 / 1.668; at
+  d 4 mm across 1.382 / 1.916 (the probe strokes of section Leaned footprint: 1.11 / 1.27, 1.10 / 1.66, 1.36 / 1.89).
+- Rule depths, leaned footprint, for planned depths 4 / 8 mm: along 10°: 3.60 / 7.20 mm; to 45° at 10 / 15 / 20°:
+  3.58 / 3.22 / 2.77 and 7.20 / 6.65 / 6.06 mm; across at 10 / 15 / 20°: 2.71 / 2.28 / 2.01 and 6.78 / 5.01 / 4.20 mm.
+  Without the leaned footprint only the tip's sweep widens the band: across at 15 / 20° and 8 mm, 6.97 / 6.42 mm.
+- Glyph replay at a constant lean (`replay_lean_rule.py`: the measurement of section Leaned footprint, LXGW WenKai
+  永我心天风大 at 7 cm, every pressed tip moved so that the anchor lies on the plan, lean towards azimuth 45°; the rule
+  applied per row with the row's heading). Mean IoU (vertical 0.913) and inked pixels against the vertical handle's:
+
+| β (°) | Leaned footprint | Leaned footprint, depth rule | Option off | Option off, depth rule |
+|---|---|---|---|---|
+| 5 | 0.914 (1.056) | 0.904 (1.005) | 0.911 (1.010) | 0.908 (0.999) |
+| 10 | 0.868 (1.177) | 0.886 (1.003) | 0.902 (1.036) | 0.896 (0.993) |
+| 15 | 0.796 (1.313) | 0.881 (1.010) | 0.893 (1.052) | 0.891 (0.996) |
+| 20 | 0.716 (1.474) | 0.875 (1.018) | 0.887 (1.065) | 0.887 (1.000) |
+
+  The rule keeps the ink area within 2 % of the vertical handle's at every lean and brings the leaned footprint's IoU
+  from 0.868 / 0.796 / 0.716 to 0.886 / 0.881 / 0.875 at 10 / 15 / 20°. What remains against the vertical 0.913 is the
+  shape of the leaned band (an edge pushed out by the tip, the other by the belly) and the transients after each
+  touch-down and turn. At 5° the planner's depths gave 5.6 % more ink and the higher IoU, which the rule takes back.
+
+Arm execution of lean changes (`lean_tracking.py`, every pressed row of the leaned arm episodes of the agent rounds
+below; the tip's residual after the arm's common delay of 1.45 rows, section Agent rounds with process diagnostics and
+variants):
+
+| Planned lean change (° per row) | Rows, round 1 / rounds 2–3 | Executed − planned lean, median, round 1 / rounds 2–3 (°) | Tip residual, median / 90th percentile (mm), round 1; rounds 2–3 | Across the motion, median / 90th percentile (mm), round 1; rounds 2–3 |
+|---|---|---|---|---|
+| 0, vertical rows | 4,993 / 8,165 | 0.00 / 0.00 | 0.26 / 0.58; 0.26 / 0.58 | 0.13 / 0.40; 0.12 / 0.40 |
+| up to 1, leaned rows | 674 / 2,164 | 0.00 / 0.00 | 0.26 / 0.72; 0.26 / 0.65 | 0.17 / 0.48; 0.15 / 0.43 |
+| 1–2 | 120 / 139 | +1.31 / +1.19 | 0.34 / 0.85; 0.33 / 0.54 | 0.22 / 0.64; 0.22 / 0.48 |
+| 2–3.5 | 125 / 93 | +1.92 / +1.84 | 0.58 / 1.09; 0.47 / 0.98 | 0.37 / 0.88; 0.27 / 0.72 |
+| above 3.5 | 13 / 0 | +3.04 | 0.72 / 1.19 | 0.66 / 0.75 |
+
+The arm follows a lean that changes by up to 1° per row as it follows the vertical handle; faster changes lag by about
+2° and double the tip's residual, most of it across the motion. A lean is therefore set in the air before the touch-down
+(the travel rows turn the pose to the stroke's first keypoint) and changed on the paper by at most about 1° per row,
+0.5° per mm at 2 mm per row.
+
 ### Interfaces
 
 ```python
@@ -1967,6 +2061,34 @@ class TechniqueMacros:  # static methods, glyph-frame mm
     def fold_arc(corner: ProgramKeypoint, into_xy: np.ndarray, out_xy: np.ndarray, radius_mm: float,
                  step_mm: float) -> list[ProgramKeypoint]: ...
     def arc_lengths(body) -> np.ndarray: ...  # (K,) mm along the body's path
+
+# ur3_draw/brush_planning/lean_depth.py
+SteadyFootprint(width_mm, left_mm, right_mm, tilt_rad, deviation_deg)  # across the heading, glyph mm; edges from the
+                                                                     # contact; deviation of u from -m, + tip left
+class LeanDepthRule:  # the dragged model's steady drag under a lean (section Tilt techniques)
+    def __init__(self, brush: BrushConfig) -> None: ...  # needs `brush.dragged`
+    @staticmethod
+    def lean_dir(azimuth_deg: float) -> np.ndarray: ...  # (2,) glyph-frame unit vector
+    def steady(self, depth_mm: float, lean_deg: float, azimuth_deg: float, heading_xy: np.ndarray) -> SteadyFootprint: ...
+    def depth_mm(self, depth_mm: float, lean_deg: float, azimuth_deg: float, heading_xy: np.ndarray) -> float: ...
+    def anchor_lead(self, depth_mm: float, lean_deg: float, azimuth_deg: float, heading_xy: np.ndarray) -> float: ...
+    def band_shift_mm(self, depth_mm: float, lean_deg: float, azimuth_deg: float, heading_xy: np.ndarray) -> float: ...
+
+# ur3_draw/brush_planning/tilt_macros.py
+LeanSpan(start_mm, full_mm, end_mm, stop_mm, lean_deg, azimuth_deg)  # .lean_at(s) -> deg, .boundaries()
+class TiltMacros:  # static methods, glyph-frame mm; `rule` a LeanDepthRule of the brush
+    def azimuth(direction_xy: np.ndarray, relative_deg: float) -> float: ...
+    def arc_lengths(body) -> np.ndarray: ...
+    def headings(body) -> np.ndarray: ...  # (K, 2) unit
+    def deepest(body) -> int: ...
+    def check_leans(body, indices, rule) -> None: ...  # ValueError: anchor lead above MAX_LEAD (0.5)
+    def compensate(body, rule, centre: bool, indices=None) -> list[ProgramKeypoint]: ...
+    def lean_span(body, span: LeanSpan, rule, compensated: bool, centre: bool) -> list[ProgramKeypoint]: ...
+    def side_entry(body, cut_xy, cut_mm, lean_deg, azimuth_deg, land_depth_mm, head_depth_mm, straighten_mm, step_mm,
+                   rule, compensated, centre, press_mm=0.0) -> list[ProgramKeypoint]: ...
+    def side_dot(body, lean_deg, azimuth_deg, straighten_mm, rule, compensated, centre) -> list[ProgramKeypoint]: ...
+    def spread_foot(body, ramp_mm, hold_mm, lean_deg, azimuth_deg, straighten_mm, rule, compensated,
+                    centre) -> list[ProgramKeypoint]: ...
 
 # ur3_draw/brush_planning/program_compose.py
 ProgramVariant(label: str, program: GlyphProgram)
@@ -4586,6 +4708,168 @@ Results:
 - Figures: `runs/brush/program_rounds2/figure/<char>_r0_r3.png` (per character the previous round 3 and this round 3,
   arm overlays with the keypoints) and `figure/rounds_r0_r3.png` (all six).
 
+#### Agent rounds with tilt techniques
+
+Measured on 2026-11-24. Three agent rounds of stroke programs for 永我心天风大 (`makemeahanzi`, 7 cm) with the tilt
+macros and the depth rule of section Tilt techniques, on the leaned-footprint brush `configs/brush_dragged_lean.json`,
+from the best programs of section Agent rounds with process diagnostics and variants (round 3, arm IoU 0.951). Scripts
+(gitignored) and raw output: `runs/brush/tilt_rounds/` (`scripts/`: `snapshot.sh`, `run_locked.sh`, `run_round.sh`,
+`run_variants.sh`, `compose_round.sh`, `apply_variants.py` (the previous phase's ops plus the tilt ops `side_entry`,
+`side_dot`, `spread_foot`, `lean_comp` and `restore`), `decide_r{1,2,3}.py`, `choose.py`, `choice_r{1,2,3}.py`,
+`round_measures.py`, `profile.py`, `text_crop.py`, `crop.py`, `lean_rates.py`, `lean_tracking.py`, `tables.py`,
+`technique_table.py`, `figure_rounds.py`, `figure_crops.py`, `compare_r0.py`, `compile_dump.py`, `compare_dumps.py`,
+`check_lean_depth.py`, `replay_lean_rule.py`; `rounds/` with `programs/` (`makemeahanzi_<char>_r<R>.json` the round
+results, `_r<R><label>.json` the variants), `arm_tilt_r{0,1,2,3}/`, `replay_r{0,1,2,3}/`, `arm_tilt_r{1,2,3}v/`,
+`replay_r{1,2,3}v/` (with `variants.md`, the `_shape.*` and `_process.*` files), `choice_r{1,2,3}/`,
+`measures_r{0,1,2,3}.json`, `profile_r{0,1,2,3}.json`, `tables.md`, `technique_table.md`, `technique_rows.json`,
+`crops/`; `agent_decisions/round{1,2,3}.json`; `check/`; `identity/`; `figure/`; `logs/`); arm episodes
+`data/generated/ur3/brush_program/` `tilt_r{0,1,2,3}.canonical.h5` (six episodes each, 117 MB), `tilt_r{1,2,3}v`
+(27, 24 and 23 episodes; 537, 483 and 444 MB) and `tilt_identity_var2r3` (six). Every arm invocation ran alone inside
+the shared GPU lock after 12,900 MiB were free, from a frozen copy of the code (`snapshot.sh`): 9.4–9.5 s for six
+episodes, 31.6–37.6 s for a variant run, 1.84–1.97 GB resident memory.
+
+Defaults unchanged (`identity/`): with the code of this phase, the 244 programs under `runs/brush/program*/` and
+`runs/brush/shape_score/` compile to the same arrays as with master `98a4ca9` (4,416 of 4,416: rows, targets, depth,
+stroke index, yaw, lean, azimuth, keypoint rows, paths and the re-saved JSON); `export` of 永风 (dense and simplified at
+0.1 mm) and `replay --process` of the six previous best programs write 54 files byte-equal to master's and
+`invocations.jsonl` equal up to the output directory; on the arm the six previous best programs with
+`configs/brush_dragged.json` (`tilt_identity_var2r3`) give every dataset of `var2_r3`, camera images included, and the
+same ink images.
+
+Round 0 is the previous best run with the leaned-footprint brush (`check/compare_r0_var2_r3.txt`): 我心天大, which have
+no lean, equal `var2_r3` in every dataset, camera images included; 永 and 风 differ only in `arrays/footprint_radius`
+and `arrays/paper_mask` (53 and 47 px), on the rows of the previous phase's corner leans (4–8°): arm IoU 永 0.9307 →
+0.9313, 风 0.9548 → 0.9569 (mean 0.9509 → 0.9513), 永's shape score 0.449 → 0.437.
+
+Procedure. Before each round the agent read, per character, the process overlay and table of the previous round's arm
+ink, the variant tables with the Shape column and the shape tables' feature rows (`<stem>_shape.md`), text views
+(`text_crop.py`) and, from round 2 on, the arm's lean tracking (`lean_tracking.py`). It wrote variants
+(`agent_decisions/round<R>.json`): "o" the previous round's result unchanged, and further variants that each add one
+tilt technique to "o" on the strokes it lists (横 / 竖 heads, 撇 heads, 点, 捺 feet, and the previous phase's corner
+leans); `apply_variants.py` writes them, and every lean the macros write passes the anchor-lead check. All variants of
+a round ran in one `arm --variants` invocation and in the ideal replay. Per glyph stroke the agent chose by the rule of
+`choose.py` and recorded the choice, its reason and the round's observations; `program_glyphs.py compose` built the
+round's program, which ran on the arm with `--process` and in the replay.
+
+Choice rule. For a stroke and a variant, cost = missing + excess px − 200 × the score of the part the lever acts on
+(侧锋入笔: the stroke's head; 侧点: its tail, the down-right end; 铺毫: none, 捺 parts have no BCSS category; other
+levers: none), the part score counted only when the part is scored in variant and parent; the variant replaces its
+parent when its cost is lower by at least 5 px (the stroke-to-stroke interaction noise of the previous phase). A part
+score 0.1 higher is worth 20 px, about 0.0015 of a glyph's IoU. A conflict is a variant whose pixels and part score
+move by at least 5 px and 0.05 in opposite directions; the rule then follows the cost, which in every conflict of these
+rounds was the pixels.
+
+Means over the six characters (shape score: the mean of the six glyph scores; 横 head part: the mean score of the
+seven scored 横 heads; 竖 head: 我 3; down-right part: the five scored 点 tails):
+
+| Round | Rows | Arm IoU | Precision | Recall | Mean \|width error\| mm | Head / tail disc | Foot disc | Missing / excess px | Replay IoU | Shape score | 横 head part | 横 head overhang above / below, median | 竖 head overhang left | down-right part |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 0 | 2,887 | 0.9513 | 0.973 | 0.977 | 0.163 | 0.865 / 0.922 | 0.82 | 1,465 / 1,695 | 0.9038 | 0.507 | 0.55 | −0.08 / 0.03 | 1.13 | 0.67 |
+| 1 | 2,872 | 0.9514 | 0.973 | 0.977 | 0.164 | 0.865 / 0.922 | 0.82 | 1,466 / 1,691 | 0.9041 | 0.509 | 0.55 | −0.08 / 0.03 | 1.18 | 0.67 |
+| 2 | 2,867 | 0.9516 | 0.973 | 0.977 | 0.166 | 0.865 / 0.922 | 0.82 | 1,449 / 1,692 | 0.9040 | 0.508 | 0.55 | −0.08 / 0.03 | 1.13 | 0.67 |
+| 3 | 2,867 | 0.9516 | 0.973 | 0.977 | 0.166 | 0.865 / 0.922 | 0.82 | 1,449 / 1,692 | 0.9040 | 0.508 | 0.55 | −0.08 / 0.03 | 1.13 | 0.67 |
+
+Per character, arm IoU (replay IoU) / shape score / rows:
+
+| Round | 永 | 我 | 心 | 天 | 风 | 大 |
+|---|---|---|---|---|---|---|
+| 0 | 0.9313 (0.888) / 0.437 / 541 | 0.9359 (0.888) / 0.509 / 753 | 0.9510 (0.899) / 0.579 / 366 | 0.9673 (0.929) / 0.555 / 429 | 0.9569 (0.907) / 0.337 / 485 | 0.9655 (0.912) / 0.625 / 313 |
+| 1 | 0.9313 (0.888) / 0.437 / 541 | 0.9356 (0.888) / 0.519 / 746 | 0.9510 (0.899) / 0.579 / 366 | 0.9680 (0.930) / 0.556 / 421 | 0.9569 (0.907) / 0.337 / 485 | 0.9655 (0.912) / 0.625 / 313 |
+| 2 | 0.9313 (0.888) / 0.437 / 541 | 0.9368 (0.887) / 0.514 / 741 | 0.9510 (0.899) / 0.579 / 366 | 0.9680 (0.930) / 0.556 / 421 | 0.9569 (0.907) / 0.337 / 485 | 0.9655 (0.912) / 0.625 / 313 |
+| 3 | 0.9313 (0.888) / 0.437 / 541 | 0.9368 (0.887) / 0.514 / 741 | 0.9510 (0.899) / 0.579 / 366 | 0.9680 (0.930) / 0.556 / 421 | 0.9569 (0.907) / 0.337 / 485 | 0.9655 (0.912) / 0.625 / 313 |
+
+Round 3 kept no variant, so its programs are round 2's; its episodes equal round 2's in every dataset, camera images
+included (`check/compare_r3_r2.txt`; the `program` attribute differs in its note). Strokes kept with a tilt technique, round 0 → round 3 on the arm (missing / excess px,
+head disc): 我 3 竖钩 (侧锋入笔 8° over 16 mm) 90 / 106 → 85 / 97, 0.92 → 0.94, head part score 0.37 → 0.47 (taper
+0.38 → 0.58, BCSS 0.70; overhang left 1.13 unchanged, BCSS 0.76); 我 6 撇 (侧锋入笔 6° over 12 mm) 82 / 44 → 77 / 44,
+0.79 → 0.83; 我 7 点 (侧点 6°, tip on the right, the lean held through the 回锋) 21 / 18 → 15 / 24, tail part score
+0.83 → 0.84; 天 3 撇 (侧锋入笔 10° over 2.5 mm) 46 / 47 → 42 / 43.
+
+Tracking: tip error 2.13–2.54 mm mean per episode (1.32–1.71 mm pressed), at most 7.08 mm, in the 98 episodes of the
+rounds; no unconverged IK step or contact; joint speed above the 2.5 rad/s limit in two round-1 variants (心 r1f 4
+rows, 我 r1b 1 row, at most 2.67 rad/s), both with 10° leans straightened within 3–4 mm; median tip lag 1.86–1.89 mm, |cross|
+0.17–0.18 mm and contact miss 0.14 mm at the keypoints of the round results.
+
+Techniques, controlled against "o" on the strokes each variant changed (`technique_table.md`; Δpx: missing + excess,
+variant − parent; features: the medians of the part's feature values before and after, W; BCSS medians: 横 head above
+−0.04, below 0.38, taper 0.67; 竖 head left 0.76; down-right widest 1.52, below 1.32, taper 0.26):
+
+| Technique | Round, variant, setting | Strokes | Δpx arm, median [min, max] | Δpx replay, median [min, max] | Δ head / tail disc | Δ part score | Features | Kept |
+|---|---|---|---|---|---|---|---|---|
+| 侧锋入笔, 横 heads (天 1, 天 2, 我 2, 大 1, 永 2, 永 3) | 1 b: 10°, straightened over 4 mm (5 °/row) | 6 | +114 [+98, +183] | +23 [+1, +70] | −0.17 / 0.00 | −0.02 | above −0.08 → −0.02, below 0.01 → 0.23, taper 0.88 → 0.41 | – |
+| | 2 b: 8° over 16 mm (5–6° over 10–12 on 永) | 6 | +57 [+37, +92] | +18 [+5, +77] | −0.16 / 0.00 | −0.08 | above −0.08 → 0.24, below 0.02 → 0.07, taper 0.88 → 0.51 | – |
+| | 3 b: as 2 b, press offset 0.5 mm | 6 | +145 [+108, +161] | +111 [+91, +164] | −0.25 / 0.00 | −0.04 | above −0.08 → 0.10, below 0.01 → 0.04, taper 0.88 → 0.53 | – |
+| | 3 h: as 2 b, press offset 1.0 mm | 6 | +250 [+202, +289] | +233 [+208, +287] | −0.41 / 0.00 | −0.07 | above −0.08 → 0.12, below 0.01 → 0.10, taper 0.88 → 0.50 | – |
+| 侧锋入笔, 竖 head (我 3) | 1 b: 10° over 4 mm | 1 | −2 | −3 | 0.00 / 0.00 | +0.07 | left 1.13 → 1.11, taper 0.38 → 0.54 | 我 3 |
+| | 2 b: 8° over 16 mm | 1 | −14 | +2 | +0.01 / 0.00 | +0.07 | left 1.18 → 1.02, widest 1.38 → 1.33, taper 0.54 → 0.59 | 我 3 |
+| | 3 b / h: press offset 0.3 / 0.6 mm to the right | 1 | +42 / +91 | +48 / +112 | −0.05, −0.08 / 0.00 | −0.03 / +0.05 | left 1.13 → 1.49 / 0.75 | – |
+| 侧锋入笔, 撇 heads (天 3, 大 2, 风 1, 风 3, 我 6, 永 4) | 1 b: 10° over 2.5 mm (永 4: 1.7 mm) | 6 | +20 [−8, +63] | −11 [−17, −4] | −0.06 / 0.00 | – | – | 天 3 |
+| | 2 b: 6° over 12 mm (永 4: 4° over 6 mm) | 6 | +4 [−5, +23] | −19 [−26, +6] | +0.01 / 0.00 | – | – | 我 6 |
+| | 3 e: 4° over 8 mm (永 4: 3° over 6 mm) | 4 | +6 [+4, +9] | −18 [−27, −5] | −0.01 / 0.00 | – | – | – |
+| 侧点 (永 1, 我 7, 心 1, 心 3, 心 4, 风 4) | 1 c: 10°, tip on the dot's left | 6 | +41 [+26, +83] | +20 [−1, +48] | −0.09 / −0.01 | −0.06 | widest 1.52 → 1.40, below 1.27 → 1.37 | – |
+| | 1 f: 10°, tip on the right | 6 | +29 [+9, +52] | +41 [+34, +58] | −0.05 / 0.00 | +0.01 | widest 1.52 → 1.53, below 1.27 → 1.35 | – |
+| | 2 c: 6°, tip on the right, straightened on the lift | 6 | +9 [0, +36] | +16 [+5, +25] | −0.02 / 0.00 | 0.00 | widest 1.52 → 1.59 | – |
+| | 2 f: 6°, tip on the right, held through the 回锋 | 6 | +16 [−2, +35] | +20 [+16, +45] | −0.03 / −0.01 | +0.01 | widest 1.52 → 1.59 | 我 7 |
+| | 3 c: 6° along the dot, held | 5 | +4 [+1, +71] | +3 [−1, +65] | −0.06 / −0.01 | −0.02 | widest 1.49 → 1.58, below 1.36 → 1.47 | – |
+| 捺 铺毫 (永 5, 天 4, 大 3) | 1 d / g: 10°, ramp 6, hold 2, straighten 8 mm, tip on the lower / upper edge | 3 / 3 | +202 [+174, +275] / +184 [+171, +290] | +46 / +67 | 0.00 / −0.20, −0.11 | – | – | – |
+| | 2 d: 6°, ramp 12, straighten 12 mm, tip on the lower edge | 3 | +51 [+37, +65] | +12 [0, +17] | 0.00 / +0.01 | – | – | – |
+| | 3 d: 4°, ramp 8, straighten 8 mm | 3 | +11 [+9, +16] | −16 [−29, −16] | 0.00 / 0.00 | – | – | – |
+| Corner leans of the previous phase (永 2, 永 3, 风 2) | 1 e: depth rule on them | 3 | +10 [+5, +14] | +1 [−29, +6] | 0.00 / 0.00 | – | – | – |
+| | 2 e: removed | 3 | +26 [+25, +37] | +14 [+1, +31] | 0.00 / 0.00 | – | – | – |
+
+What the techniques do on the arm:
+- Lean rate. In round 1 the leans changed by 3–5° per row (a 10° lean straightened over 4 mm at 2 mm per row); the arm
+  lagged the lean by up to 4.6° and the tip ran 0.9–1.4 mm across the motion (大 1, 天 4), and every technique lost far
+  more on the arm than in the replay (横 heads +114 against +23 px, 铺毫 +202 against +46). With at most 1° per row
+  (rounds 2–3) the arm losses fell to +57, +51 and +11 px for the same kinds of edit (section Tilt techniques, arm
+  execution of lean changes).
+- 侧锋入笔 on 横 heads. The touch-down turns the tip away from the lean (Leaned footprint), so with the top to the lower
+  right the tip's spur points up-left and the band over the straightening runs up to 0.5 mm high: the head's top edge
+  sticks out (overhang above 0.24 W in round 2 against BCSS −0.04) while the press below appears only with the fast
+  form (0.23 W, BCSS 0.38) and the head end turns blunt (taper 0.88 → 0.41–0.53 W). Moving the landing 0.5 mm towards
+  the lean (the press offset) puts 天 1's spur on the top line, and its head becomes the closest to BCSS of the phase
+  (overhang above 0.00, below 0.08, taper 0.59; head score 0.53 → 0.79) at +150 px, because the Make Me a Hanzi heads
+  have no press below (0.02–0.14 W). Over the six heads the press offset brings the median overhang above from 0.24 to
+  0.10 W. No 横 head variant paid for itself under the rule.
+- 侧锋入笔 on the 竖 head (我 3, kept): the slow form lowers the overhang to the left 1.18 → 1.02 W (BCSS 0.76) and
+  lengthens the taper with fewer pixels; moved 0.6 mm to the right it reaches 0.75 W at +91 px.
+- 侧锋入笔 on 撇 heads gains in the replay at every setting (−11 to −19 px median) and on the arm only on 天 3 and 我 6;
+  at 3–4° the arm loss is +4..+9 px.
+- 侧点. A dot is pressed and lifted within 8–17 mm, so a lean on it either changes fast at its 顿 and lift or holds
+  through its 回锋. The tip on the dot's right is the better side (round 1: +29 against +41 px); at 6°, or along the
+  dot, the median cost falls to +4..+16 px, and 我 7 gains (−1 px, tail score +0.02). The down-right tails widen
+  (widest 1.52 → 1.59 W, BCSS 1.52).
+- 捺 铺毫 spreads the foot beyond the outline (round 1, tip on the lower edge: excess along the 捺's upper edge and
+  missing on its lower edge, where the arm's tip ran 0.65–0.8 mm across the motion during the lean ramp); at 4° the
+  replay gains 16 px and the arm loses 11. The 捺 tail has no BCSS
+  category, so nothing measures the spread foot's shape.
+- The depth rule applied to the previous phase's corner leans (4–8°, at 2–4° per row) costs 5–14 px: a corner is no
+  steady drag, and the shallower corner thins; removing the leans costs 25–37 px, so they stay.
+
+Examples of the agent's reasons (`agent_decisions/round<R>.json`):
+- 天 1, round 3, kept o: "press offset 0.5 mm: head score 0.53 -> 0.79 (overhang above -0.00, below 0.08, taper 0.59)
+  for +150 px (cost +97: conflict, pixels followed); 1.0 mm +223 px"
+- 我 3, round 2, chose b: "slow 侧锋 竖 head (8 deg over 16 mm, from round 0's form): -14 px against round 1's fast form,
+  head score 0.44 -> 0.51 (overhang left 1.18 -> 1.02, BCSS 0.76; widest 1.38 -> 1.33)"
+- 我 7, round 2, chose f: "侧点 6 deg, lean held through the 回锋: -1 px and tail score 0.82 -> 0.84 (cost -5); excess
+  19 -> 24, missing 21 -> 15"
+- 永 3, round 1, kept o: "侧锋 head +108 px for a head score 0.55 -> 0.69 (cost +81: conflict, pixels followed: the
+  score gain comes from the overhang above 0.28, a blunt head with a spur, not the BCSS press below)"
+- Round 2 observation: "slow lean ramps (<= 1 deg per row) cut the arm losses of every technique: 横 heads +37..+92 px
+  (round 1: +98..+183), 铺毫 +37..+65 (+171..+290), 侧点 -2..+36 (+9..+83)"
+
+Results:
+- Three rounds keep the arm IoU at 0.951 (0.9513 → 0.9516) and the shape score at 0.51 (0.507 → 0.508): four strokes
+  take a tilt technique (我 3, 我 6, 我 7, 天 3), and the rule turned every other variant down for its pixels.
+- Against a Make Me a Hanzi outline, a tilt technique pays only where the outline's shape is the technique's: the 竖
+  head and two 撇 heads. The brush-written 横 head (spur on the top line, press below) is what the press offset writes,
+  and the outline has none of it; the score rewards it (天 1 head 0.53 → 0.79), IoU does not (ISSUE-064).
+- The arm sets the scale of a lean's cost: under ideal tracking the 撇 heads and the 4° 铺毫 gain (−11 to −19 px), on the
+  arm they lose; lean changes faster than 1° per row lag and double the tip's residual.
+- Figures: `runs/brush/tilt_rounds/figure/<char>_r0_r3.png` and `figure/rounds_r0_r3.png` (round 0 and round 3 arm
+  overlays with the keypoints), `figure/technique_crops.png` (close views of 天 1, 我 3, 天 3, 永 1, 我 7 and 天 4
+  written with and without each technique, with their missing + excess px).
+
 ## Reproduction
 
 From the repository root (worktree: add `PYTHONPATH=<worktree>`). The commands run with the scripts' current
@@ -5193,4 +5477,55 @@ T=runs/brush/tilt/scripts
 .venv/bin/python $T/compare_canonical.py $G/master_off_lean10.canonical.h5 $G/off_lean10.canonical.h5
 .venv/bin/python $T/compare_canonical.py $G/master_off_lean0.canonical.h5 $G/on_lean0.canonical.h5
 .venv/bin/python scripts/brush_episode_video.py $G/on_lean10.canonical.h5 ep_0 "永 lean 10" $F/arm/on_lean10.mp4
+```
+
+Tilt techniques and the agent rounds with them (`T=$R/runs/brush/tilt_rounds`, `C` and `R` as above; scripts in
+`$T/scripts/`, run with `PYTHONPATH=$R` from `$T` unless stated; `CODE` a frozen copy of the code made by `snapshot.sh`,
+`MASTER` a `git archive 98a4ca9` copy, both with `data` and `third_party` linked; `run_round.sh`, `run_variants.sh` and
+`run_locked.sh` run each arm invocation inside the GPU lock):
+
+```bash
+cd $T
+# the depth rule against the model, and under a constant lean in the replay (code root as PYTHONPATH)
+PYTHONPATH=$R $R/.venv/bin/python scripts/check_lean_depth.py
+(cd $R && for b in brush_dragged_lean brush_dragged; do PYTHONPATH=$R .venv/bin/python $T/scripts/replay_lean_rule.py \
+    configs/$b.json $T/check/replay_lean_rule_$b.md; done)
+# defaults unchanged: compile, export and replay against master, the previous best on the arm
+D="../program ../program_rounds ../program_tools ../program_rounds2 ../shape_score"
+PYTHONPATH=$MASTER $R/.venv/bin/python scripts/compile_dump.py identity/dump_master $D
+PYTHONPATH=$R $R/.venv/bin/python scripts/compile_dump.py identity/dump_branch $D
+$R/.venv/bin/python scripts/compare_dumps.py identity/dump_master identity/dump_branch
+P=$R/runs/brush/program_rounds2/rounds/programs; PROGS=$(echo $P/makemeahanzi_{永,我,心,天,风,大}_r3.json)
+for x in master:$MASTER branch:$R; do (cd ${x#*:} && PYTHONPATH=${x#*:} $R/.venv/bin/python scripts/program_glyphs.py \
+    export --chars 永风 --fonts makemeahanzi --size 0.07 --planner direction --contact-path --tolerance-mm 0.1 \
+    --brush configs/brush_dragged.json --out-dir $T/identity/${x%%:*} --cache-dir $R/$C && \
+    PYTHONPATH=${x#*:} $R/.venv/bin/python scripts/program_glyphs.py replay --process --brush configs/brush_dragged_lean.json \
+    --out-dir $T/identity/${x%%:*} --cache-dir $R/$C --programs $PROGS); done
+diff -rq identity/master identity/branch
+bash scripts/run_locked.sh $CODE $T/logs/arm_identity.log scripts/program_glyphs.py arm --brush configs/brush_dragged.json \
+    --name tilt_identity_var2r3 --out-dir $T/identity/arm --cache-dir $R/$C --programs $PROGS
+$R/.venv/bin/python scripts/compare_r0.py $R/data/generated/ur3/brush_program/tilt_identity_var2r3.canonical.h5 \
+    $R/data/generated/ur3/brush_program/var2_r3.canonical.h5
+# round 0: the previous best with the leaned-footprint brush
+mkdir -p rounds/programs; for c in 永 我 心 天 风 大; do cp $P/makemeahanzi_${c}_r3.json rounds/programs/makemeahanzi_${c}_r0.json; done
+CODE=<copy> bash scripts/run_round.sh 0                # arm --process, replay, measures_r0.json, profile_r0.json
+$R/.venv/bin/python scripts/compare_r0.py $R/data/generated/ur3/brush_program/tilt_r0.canonical.h5 \
+    $R/data/generated/ur3/brush_program/var2_r3.canonical.h5
+for r in 1 2 3; do
+  # the agent reads the round's process overlays and tables, variants.md, the _shape.md rows, text_crop.py views and
+  # (from round 2) lean_tracking.py, then:
+  $R/.venv/bin/python scripts/decide_r$r.py && PYTHONPATH=$R $R/.venv/bin/python scripts/apply_variants.py $r
+  PYTHONPATH=$R $R/.venv/bin/python scripts/lean_rates.py rounds/programs/*_r$r?.json
+  CODE=<copy> bash scripts/run_variants.sh $r $PWD/rounds/programs/makemeahanzi_*_r$r?.json
+  $R/.venv/bin/python scripts/choose.py $r               # the agent's choice: choice_r$r.py
+  $R/.venv/bin/python scripts/choice_r$r.py && CODE=<copy> bash scripts/compose_round.sh $r
+  CODE=<copy> bash scripts/run_round.sh $r
+done
+$R/.venv/bin/python scripts/lean_tracking.py $R/data/generated/ur3/brush_program/tilt_r1v.canonical.h5
+$R/.venv/bin/python scripts/lean_tracking.py $R/data/generated/ur3/brush_program/tilt_r{2,3}v.canonical.h5
+$R/.venv/bin/python scripts/compare_r0.py $R/data/generated/ur3/brush_program/tilt_r{3,2}.canonical.h5
+$R/.venv/bin/python scripts/tables.py && $R/.venv/bin/python scripts/technique_table.py
+$R/.venv/bin/python scripts/figure_rounds.py
+# crops (crop.py ROUND CHAR X0 Y0 X1 Y1 --sub DIR --label LABEL --px-per-mm 24) for figure_crops.py's rows, then:
+$R/.venv/bin/python scripts/figure_crops.py
 ```
