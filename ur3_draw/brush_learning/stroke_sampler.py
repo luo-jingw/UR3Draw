@@ -1,7 +1,7 @@
 """Random handle programs for hindsight targets: one brush stroke per program, written by moving the commanded handle
 pose (canvas mm, `brush_stepper.py`); the ink a program leaves becomes the target of the policy.
 
-A program is the start pose (x, y, depth) and one action (dx, dy, dd) per control step. Construction
+A program is the 6-axis start pose (`pose6.py`) and one 6-axis action per control step. Construction
 (`StrokeSamplerSettings`, all lengths in mm, speeds in mm per control step):
 1. start in the air at a random point of the central square, height `start_height`;
 2. entry: optionally a reverse move (藏锋-like, against the first heading) while descending, then the descent to the
@@ -11,12 +11,17 @@ A program is the start pose (x, y, depth) and one action (dx, dy, dd) per contro
    with a dwell in place that presses deeper);
 4. exit: either a flick (the depth ramps to 0 while moving on) or a return (a stop and a short move back), then the
    lift to `start_height` and two steps in the air.
-Programs whose handle leaves the margin square are drawn again.
+Programs whose handle leaves the margin square are drawn again. Then, with probability `orientation_probability`
+(drawn only when it is above 0, so that vertical programs keep the generator's sequence), the program gets a smooth
+orientation: twist and lean vector linear between keys every 5-20 rows, the twist uniform in +-`max_twist`, the lean
+uniform in [0, `max_lean_deg`] towards a uniform direction; otherwise twist and lean stay 0.
 """
 
 from dataclasses import dataclass
 
 import numpy as np
+
+from ur3_draw.brush_learning.pose6 import TWIST, vertical
 
 
 @dataclass(frozen=True)
@@ -33,15 +38,18 @@ class StrokeSamplerSettings:
     turn_probability: float = 0.35
     entry_reverse_probability: float = 0.35
     flick_probability: float = 0.5
+    orientation_probability: float = 0.0
+    max_twist: float = 0.6  # rad
+    max_lean_deg: float = 25.0
 
 
 @dataclass(frozen=True)
 class HandleProgram:
-    start: np.ndarray  # (3,) x, y, depth mm
-    actions: np.ndarray  # (T, 3) dx, dy, dd mm per step
+    start: np.ndarray  # (6,) pose (`pose6.py`)
+    actions: np.ndarray  # (T, 6) pose change per step
 
     def poses(self) -> np.ndarray:
-        """(T + 1, 3) commanded poses before clipping."""
+        """(T + 1, 6) commanded poses before clipping."""
         return np.vstack([self.start[None, :], self.start[None, :] + np.cumsum(self.actions, axis=0)])
 
 
@@ -55,8 +63,27 @@ class StrokeSampler:
             lo = self.settings.margin_mm
             hi = self.settings.canvas_mm - self.settings.margin_mm
             if np.all(poses[:, :2] >= lo) and np.all(poses[:, :2] <= hi):
-                return HandleProgram(start=poses[0].copy(), actions=np.diff(poses, axis=0))
+                start = vertical(poses[0])
+                actions = vertical(np.diff(poses, axis=0))
+                if self.settings.orientation_probability > 0.0 and rng.random() < self.settings.orientation_probability:
+                    orientation = self.orientation(rng, len(poses))
+                    start[TWIST:] = orientation[0]
+                    actions[:, TWIST:] = np.diff(orientation, axis=0)
+                return HandleProgram(start=start, actions=actions)
         raise RuntimeError("no program inside the margin square after 1000 draws")
+
+    def orientation(self, rng: np.random.Generator, count: int) -> np.ndarray:
+        """(count, 3) twist and canvas lean vector of the rows (module docstring)."""
+        s = self.settings
+        keys = [0]
+        while keys[-1] < count - 1:
+            keys.append(min(count - 1, keys[-1] + int(rng.integers(5, 21))))
+        twist = rng.uniform(-s.max_twist, s.max_twist, len(keys))
+        lean = rng.uniform(0.0, np.radians(s.max_lean_deg), len(keys))
+        direction = rng.uniform(-np.pi, np.pi, len(keys))
+        values = np.stack([twist, lean * np.cos(direction), lean * np.sin(direction)], axis=1)
+        rows = np.arange(count)
+        return np.stack([np.interp(rows, keys, values[:, j]) for j in range(3)], axis=1)
 
     def _poses(self, rng: np.random.Generator) -> np.ndarray:
         s = self.settings

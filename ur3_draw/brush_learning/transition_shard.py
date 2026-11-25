@@ -1,7 +1,7 @@
 """On-disk shard of recorded episodes (`EpisodeTransitions`): one `.npz` with the per-step arrays concatenated over
 episodes and offsets that cut them apart again.
 
-Arrays: `states` (sum(T + 1), STATE_DIM), `actions` (sum T, 3), `poses` (sum(T + 1), 3), `footprints` (sum T,
+Arrays: `states` (sum(T + 1), STATE_DIM), `actions` (sum T, 6), `poses` (sum(T + 1), 6), `footprints` (sum T,
 INK_SUBSTEPS, FOOTPRINT_DIM) float32, `valid` (sum T, INK_SUBSTEPS) bool, `contact_path` (sum M, 2) float32,
 `mask_box` (E, 4), the masks bit-packed row by row (`mask_bits`, `mask_offset`), and the offsets `step_offset` (E + 1,)
 into the per-step arrays, `path_offset` (E + 1,) into the contact paths. Episode e has steps

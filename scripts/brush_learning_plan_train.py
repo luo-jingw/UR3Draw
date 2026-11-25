@@ -113,10 +113,7 @@ def main() -> None:
     stepper = BrushStepper(brush, CANVAS_MM)
     grid = CanvasGrid(CANVAS_MM, device)
     pool_t = PlanPool(train, grid, stepper.px_per_mm, device)
-    saved = torch.load(args.world_model, map_location=device)
-    model = BrushWorldModel(saved["max_depth_mm"], saved["decoder"]).to(device)
-    model.load_state_dict(saved["state_dict"])
-    model.eval()
+    model = BrushWorldModel.load(args.world_model, device)
     actor = StrokeActor(base="plan", vector_dim=PLAN_VECTOR_DIM).to(device)
     if args.actor is not None:
         initial = torch.load(args.actor, map_location=device)["actor"]
