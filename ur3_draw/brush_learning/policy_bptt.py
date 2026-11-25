@@ -4,8 +4,8 @@ bootstrapping beyond H, and a Dyna loop that refreshes the snapshots with the cu
 
 Imagined step from a snapshot (state, handle pose, previous action, progress, ink and target grids):
 1. observation: the vector (`vector_of` in torch: state, previous action, the reference lookahead relative to the
-   handle, the remaining length and the target width, divided by `VECTOR_SCALE`) and the patches cropped from the ink (detached) and
-   target grids (`CanvasGrid.patches`);
+   handle, the remaining length and the target width, divided by `VECTOR_SCALE`) and the patches cropped from the
+   ink (detached) and target grids (`CanvasGrid.patches`);
 2. action a = actor(observation);
 3. ink: the world model's occupancy of the step at the cells of the ink window around the handle, with the
    footprints' validity softened (`soft_validity`, `pressed_temperature_mm`); new = 1 - (1 - old)(1 - occupancy);

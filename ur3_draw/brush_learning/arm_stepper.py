@@ -3,7 +3,9 @@ stroke controllers closed-loop on the arm.
 
 Canvas placement: the square canvas (canvas mm, `canvas_frame.py`) is centred on the paper with its corner on a
 paper-raster pixel corner, so the canvas raster is a crop of the scene's paper raster. Each control step: the
-commanded pose (canvas mm) moves by the action (depth clipped as in `BrushStepper`), its tip point (paper top minus
+commanded pose (canvas mm) becomes the anchor plus the action (depth clipped as in `BrushStepper`), the anchor being
+the previous commanded pose (`anchor="commanded"`) or the simulated tip (`anchor="actual"`, the meaning an action has
+under ideal tracking, where the two coincide); its tip point (paper top minus
 the depth) is solved by `PenIK` for the vertical tool at the pen yaw, warm-started, and `UR3DrawingEnv.step` runs the
 arm and the brush ink. `reset(pose)` solves the pose from seeds and resets the environment there.
 
@@ -23,7 +25,10 @@ from ur3_draw.runtime.drawing_rig import DrawingRig, Workcell
 
 
 class ArmBrushStepper:
-    def __init__(self, rig: DrawingRig, cell: Workcell, canvas_mm: float) -> None:
+    def __init__(self, rig: DrawingRig, cell: Workcell, canvas_mm: float, anchor: str) -> None:
+        if anchor not in ("commanded", "actual"):
+            raise ValueError(f"anchor {anchor!r}, expected 'commanded' or 'actual'")
+        self.anchor = anchor
         if not isinstance(rig.ink, BrushInk):
             raise ValueError("the arm stepper needs the brush scene")
         self.rig = rig
@@ -64,7 +69,14 @@ class ArmBrushStepper:
         return self.state_vector()
 
     def step(self, action_mm: np.ndarray) -> None:
-        self._cmd = self._clipped(self._cmd + np.asarray(action_mm, dtype=float))
+        base = self._cmd if self.anchor == "commanded" else self.pose()
+        self._command(base + np.asarray(action_mm, dtype=float))
+
+    def goto(self, pose_mm: np.ndarray) -> None:
+        self._command(np.asarray(pose_mm, dtype=float))
+
+    def _command(self, pose_mm: np.ndarray) -> None:
+        self._cmd = self._clipped(pose_mm)
         result = self.rig.ik.solve(self._world(self._cmd), self._quat, self._warm)
         self._warm = result.q
         self.rig.env.step(result.q)

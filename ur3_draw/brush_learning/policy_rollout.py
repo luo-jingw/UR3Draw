@@ -95,8 +95,10 @@ class StrokeRollout:
         tracker = ProgressTracker(task.reference)
         width = stroke_width_mm(task, st.px_per_mm)
         if keep_ink:  # lift where the brush is, then move in the air to the start
-            st.step(np.array([0.0, 0.0, -st.commanded()[2] - 2.0]))
-            st.step(task.start - st.commanded())
+            lifted = st.commanded()
+            lifted[2] = -2.0
+            st.goto(lifted)
+            st.goto(task.start)
         else:
             st.reset(task.start)
         controller.reset(task)

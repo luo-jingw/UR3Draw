@@ -5,8 +5,8 @@ progress s, the ink and the target as padded patch-resolution grids (`CanvasGrid
 reward weight of each cell (float16: +1 on the stroke's target, 0 on the rest of the glyph's target, -overdraw
 outside the glyph, from the pooled fractions: T_stroke - overdraw * (1 - T_glyph)), the stroke target's area (patch
 cells, sum of values), the stroke's target width (`stroke_width_mm`) and the task's reference padded to
-`MAX_REFERENCE` points with its arc lengths. `SnapshotObserver` takes a snapshot at chosen steps of a rollout (`RolloutObserver`). The buffer is
-first-in first-out with `capacity` entries.
+`MAX_REFERENCE` points with its arc lengths. `SnapshotObserver` takes a snapshot at chosen steps of a rollout
+(`RolloutObserver`). The buffer is first-in first-out with `capacity` entries.
 """
 
 import numpy as np

@@ -51,7 +51,8 @@ layout matches the real rig. The literature context is the `vla-drawing-writing`
   - The RTX 5090 has compute capability 12.0 (sm_120). CUDA builds of torch need CUDA 12.8 or later (torch 2.7 or
     later); `.venv-maniskill` uses torch 2.7.0+cu128 instead of BURGER's 2.6.0+cu124 (`docs/burger_reproduction.md`).
   - `.venv` core dependencies carry no torch. The optional group `segment` (`uv sync --extra segment`: torch 2.15.0
-    +cu132, torchvision 0.29.2, sam2 1.1.0) is needed only for subject masks of sketch targets; the SAM 2.1
+    +cu132, torchvision 0.29.2, sam2 1.1.0) is needed for subject masks of sketch targets and for the brush
+    stroke policy (`scripts/brush_learning_*.py`, `docs/brush_learning.md`, torch only); the SAM 2.1
     hiera-large checkpoint (857 MB) is downloaded from the public Hugging Face repository
     `facebook/sam2.1-hiera-large` without a token into `~/.cache/huggingface/hub/`.
   - SAPIEN stores its PhysX GPU library in `~/.sapien/physx/`, shared by every SAPIEN environment of this account.

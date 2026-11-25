@@ -84,7 +84,8 @@ class SkeletonStrokes:
                 path = [start, nb]
                 seen_edges.add(edge)
                 while path[-1] not in nodes:
-                    nxt = [q for q in neighbours(path[-1]) if q != path[-2] and frozenset((path[-1], q)) not in seen_edges]
+                    nxt = [q for q in neighbours(path[-1])
+                           if q != path[-2] and frozenset((path[-1], q)) not in seen_edges]
                     if not nxt:
                         break
                     seen_edges.add(frozenset((path[-1], nxt[0])))

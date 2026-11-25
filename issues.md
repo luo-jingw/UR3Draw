@@ -2142,3 +2142,72 @@ the arm than in replay; the 侧点 rows held through the 回锋 are not checked 
 
 ## Resolution
 
+
+# ISSUE-066
+
+Status: open
+
+Area: stroke-policy training (`ur3_draw/brush_learning/policy_bptt.py`, `docs/brush_learning.md` → What made BPTT
+stable)
+
+## Observation
+
+With the critic's value at the horizon in the actor's objective, BPTT through the brush world model collapses or
+degrades in five of five runs: twice to an actor that stops inking (IoU 0), once after reaching 0.728 (critic loss
+280), once to IoU 0 from a residual actor (actor loss 3.45, a value near −65 at the horizon), once from 0.40 to 0.22.
+Two runs with the same settings ended at 0.728 and 0. Without the critic term the residual actor improves steadily
+(0.436 → 0.607 over 3,000 iterations).
+
+## Impact
+
+The actor optimises 16 imagined steps only; effects of a stroke beyond 16 steps (0.8 s, about 25 mm at 30 mm/s)
+reach it only through later snapshots, not through a value.
+
+## Evidence
+
+`runs/brush_learning/policy/discarded/` (logs of every run), `runs/brush_learning/eval/diagnose_*.json` (imagined
+against real returns: correlation 0.95 / 0.995, so the world model is not the cause).
+
+## Hypotheses
+
+- The critic sees a 40 mm patch while the remaining return depends on the whole remaining stroke, so its values
+  are poor and its gradient misleads the actor.
+- The reward gives 0 for not inking and less for a poor stroke, so lower values of pressed states pull the actor
+  towards lifting.
+
+## Next Experiment
+
+A reward that charges the target left uncovered behind the progress (OPT-043), then the critic term again; a critic
+with the whole-canvas remaining target as input.
+
+# ISSUE-067
+
+Status: open
+
+Area: stroke-policy results (`docs/brush_learning.md` → Results on glyphs)
+
+## Observation
+
+The residual policy trained on hindsight strokes writes font strokes thinner than the target: hanzi recall 0.707
+(precision 0.852), invented glyphs recall 0.676 against the follower's 0.849. The glyph planner reaches IoU 0.869 on
+the same 12 characters against the policy's 0.632; trained on the glyph pool, the policy reaches 0.768.
+
+## Impact
+
+On Chinese characters the learned policy does not yet replace the planner; on other scripts and invented glyphs it is
+the only controller besides the follower.
+
+## Evidence
+
+`runs/brush_learning/eval/glyphs_r1/` (`glyphs.json`, sheets), `runs/brush_learning/eval/planner_hanzi/`.
+
+## Hypotheses
+
+The hindsight strokes are narrower and more varied in width than font strokes, so the policy learned to stay inside;
+training on glyph strokes (`--glyphs`, `residual_r2`) should raise the recall.
+
+## Next Experiment
+
+Done for the glyph pool (`residual_r2`): hanzi IoU 0.768 (recall 0.815), other scripts 0.820, invented 0.778, still
+below the planner on hanzi (0.869); the remaining loss is mostly at the Kai stroke ends. Next: longer training, a
+reward that charges uncovered target (OPT-043), stroke-end views in the observation.

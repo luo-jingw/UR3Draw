@@ -4,7 +4,8 @@ model.
 - `bc-data --data DIR --shards a,b,... --out FILE`: replays every episode of the listed shards in the brush stepper
   from its program start and saves the observations with the program's actions (`BehaviourCloningData`).
 - `bc --train FILE --test FILE --out DIR`: fits a `StrokeActor`; saves `actor.pt` and `bc_log.jsonl`.
-- `bptt [--actor FILE] [--residual] --world-model FILE --data DIR --train-shards a,b,... --val-shard N --out DIR [--glyphs]`:
+- `bptt [--actor FILE] [--residual] --world-model FILE --data DIR --train-shards a,b,... --val-shard N --out DIR
+  [--glyphs]`:
   improves the actor through the frozen world model (`BpttTrainer`); tasks are the hindsight strokes of the shards
   with the default start and, with `--glyphs`, glyphs (`TaskPool`: Make Me a Hanzi characters, other scripts of
   LXGW WenKai, invented glyphs; the evaluation characters excluded); validation: 16 hindsight strokes of the
@@ -74,7 +75,8 @@ def bc(args: argparse.Namespace) -> None:
     args.out.mkdir(parents=True, exist_ok=True)
     actor = StrokeActor().to(device)
     settings = BehaviourCloningSettings(iterations=args.iterations)
-    trainer = BehaviourCloningTrainer(actor, BehaviourCloningData.load(args.train), BehaviourCloningData.load(args.test),
+    trainer = BehaviourCloningTrainer(actor, BehaviourCloningData.load(args.train),
+                                      BehaviourCloningData.load(args.test),
                                       settings, device)
     log = trainer.fit()
     with open(args.out / "bc_log.jsonl", "w") as f:
@@ -164,7 +166,8 @@ def bptt(args: argparse.Namespace) -> None:
                 "world_model": str(args.world_model), "init": str(args.actor), "pool_weights": weights},
                args.out / "actor.pt")
     torch.save({"critic": critic.state_dict()}, args.out / "critic.pt")
-    torch.save({"actor": trainer.best_actor, "residual": args.residual, "val_iou": trainer.best_iou, "world_model": str(args.world_model),
+    torch.save({"actor": trainer.best_actor, "residual": args.residual, "val_iou": trainer.best_iou,
+                "world_model": str(args.world_model),
                 "init": str(args.actor), "pool_weights": weights}, args.out / "best_actor.pt")
 
 

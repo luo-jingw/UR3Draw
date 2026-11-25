@@ -54,6 +54,8 @@ def main() -> None:
     parser.add_argument("--pseudo", type=int, default=3)
     parser.add_argument("--brush", type=Path, default=REPO / "configs/brush_dragged.json")
     parser.add_argument("--command-delay", type=int, default=0)
+    parser.add_argument("--anchor", choices=["commanded", "actual"], default="actual",
+                        help="the pose an action moves from on the arm (ArmBrushStepper)")
     parser.add_argument("--actor", action="append", default=[])
     args = parser.parse_args()
     device = torch.device("cuda")
@@ -61,7 +63,7 @@ def main() -> None:
     ideal = BrushStepper(brush, CANVAS_MM)
     cell = Workcell(REPO, brush)
     rig = DrawingRig.build(cell, 1, cell.backend_config(CAMERA, CAMERA, args.command_delay), "brush")
-    arm = ArmBrushStepper(rig, cell, CANVAS_MM)
+    arm = ArmBrushStepper(rig, cell, CANVAS_MM, args.anchor)
     builder = GlyphTaskBuilder(CANVAS_MM, ideal.px_per_mm, EM_MM, ORIGIN_MM)
     catalog = FontCatalog(args.glyph_data)
     hanzi = MakeMeAHanziSource(catalog.path(catalog.template()))
