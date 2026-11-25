@@ -43,8 +43,8 @@ State vector (9): pressed, contact - handle (mm), deflection, press level, depth
 - Ink equals `BrushInk` of the brush scene for the same poses: 0 differing pixels over 50 random programs
   (`scripts/brush_learning_check_stepper.py`), vertical with `configs/brush_dragged.json`
   (`runs/brush_learning/check_stepper/summary.json`) and, with `--orientation`, under random smooth twist (±0.6 rad)
-  and lean (up to 25°) with `configs/brush_dragged_lean.json`
-  (`runs/brush_learning/six_axis/check_stepper/summary.json`, 190,514 inked pixels against 162,619 vertical).
+  and lean (up to 25°, `StrokeSamplerSettings` with orientation probability 1) with `configs/brush_dragged_lean.json`
+  (`runs/brush_learning/six_axis/check_stepper/summary.json`; section Six-axis transitions and world model).
 - With zero twist and lean the 6-axis stepper writes the 3-axis stepper's ink: the same inked pixel count on every
   one of the 50 programs, and the planner replay gives the same IoU on Ma Shan Zheng 中国人 (0.8800, 0.8881, 0.9145)
   as before.
@@ -296,6 +296,37 @@ summed over each set:
   opposite sign gives 0.60–0.69 too, and dropping the per-row turns above 30° (the reversals) 0.72–0.76.
 - Scheme A's reference is the vertical planner; schemes B and C start from its rows.
 
+### Six-axis transitions and world model
+
+Data (`scripts/brush_learning_collect.py`, `configs/brush_dragged_lean.json`): the strokes of section Hindsight strokes;
+70 % of the programs also get a smooth twist (±0.6 rad) and lean (0–25° towards a random direction) linear between
+keys every 5–20 rows (`StrokeSamplerSettings.orientation_probability`); the recorder keeps the 6-axis actions and the
+sub-step lean vector of every footprint. 24,000 episodes, 1,045,855 steps in 43 s on 12 processes (24,105 steps/s);
+88 % of the states pressed; 270 MB (`runs/brush_learning/six_axis/data/v1/`). The 6-axis stepper still writes
+`BrushInk`'s ink under these orientations: 0 differing pixels over 50 programs
+(`runs/brush_learning/six_axis/check_stepper/`, 207,407 inked pixels).
+
+Model (`world_model.py`): state 9 (the lean vector added), action 6; the commanded lean after the step is carried like
+the depth (l' = l + dl, scaled to 35°), not learned. The parametric decoder predicts the belly centre, radius and tip
+per sub-step as before; the sub-steps' lean vectors are linear from l to l' as in `InkSubsteps`, and the footprint is
+rendered with the brush's geometry (`FootprintGeometry`, `footprint_occupancy.py`): the belly is the section of the
+contact cone (`lean_section.py`), an ellipse, and the affine map that takes it to a circle keeps the hull with the
+tip, so the uneven-capsule distance applies in the mapped frame. On the stamped outlines of 20 leaned programs
+(200 points around each footprint) the geometry's inside test agrees on 99.96 % of the points (the disc of the
+vertical model: 97.8 %); the decoder's sub-step leans equal the recorded ones (5.6e-17 rad).
+
+Fit as before (15,000 iterations, 7.5 min; `runs/brush_learning/six_axis/wm/parametric_v1/`). Held-out shards 22, 23:
+
+| Measure | All | Lean below 0.5° | 0.5–10° | 10–20° | 20–35° |
+|---|---|---|---|---|---|
+| Step ink IoU, horizon 1 | 0.973 | 0.980 | 0.971 | 0.974 | 0.965 |
+| Step ink IoU, horizon 8 | 0.947 | 0.953 | 0.953 | 0.941 | 0.944 |
+| Whole episodes open-loop, ink IoU mean | 0.954 (200) | 0.961 (67) | 0.946 (5) | 0.949 (39) | 0.951 (89) |
+
+Contact error 0.037 / 0.054 mm (horizon 1 / 8, mean), deflection error 0.43 / 0.73°; episode IoU p10 0.920. The
+lean bins are the largest lean of the window (or episode). The vertical episodes reach 0.961 against the 3-axis
+model's 0.966 on its vertical data; a 2,000-iteration fit gives 0.874.
+
 ## Reproduction
 
 ```bash
@@ -333,6 +364,9 @@ for anchor in commanded actual; do
 done
 .venv/bin/python scripts/brush_learning_check_stepper.py --orientation --brush configs/brush_dragged_lean.json \
     --out $R/six_axis/check_stepper
+.venv/bin/python scripts/brush_learning_collect.py --out $R/six_axis/data/v1 --shards 24 --jobs 12
+.venv/bin/python scripts/brush_learning_fit_wm.py --data $R/six_axis/data/v1 --out $R/six_axis/wm/parametric_v1 \
+    --decoder parametric
 .venv/bin/python scripts/brush_learning_schemes.py --out $R/six_axis/schemes_a --tile 160 \
     --rule along5=lean:5 --rule along10=lean:10 --rule rel45_10=lean:10,rel:45 \
     --rule fixed45_5=lean:5,mode:fixed,azimuth:45 --rule fixed45_10=lean:10,mode:fixed,azimuth:45 \

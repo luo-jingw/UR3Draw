@@ -172,9 +172,9 @@ IoU, precision, recall, overlays of A (vertical, rules) on 3 characters, then th
 
 ## Phase 3
 
-Phase Status: active
+Phase Status: completed
 
-Round: 3
+Round: 2
 
 ### Goal
 
@@ -203,9 +203,9 @@ Held-out step and k-step occupancy IoU, whole-episode ink IoU, state errors, by 
 
 ## Phase 4
 
-Phase Status: pending
+Phase Status: active
 
-Round: 4
+Round: 3
 
 ### Goal
 
@@ -235,7 +235,7 @@ IoU per round per character, 3 characters first, then the 12.
 
 Phase Status: pending
 
-Round: 5
+Round: 3
 
 ### Goal
 
@@ -267,7 +267,7 @@ Validation IoU curves; held-out IoU of both residual forms; small runs first.
 
 Phase Status: pending
 
-Round: 6
+Round: 4
 
 ### Goal
 
