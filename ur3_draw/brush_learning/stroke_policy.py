@@ -1,8 +1,9 @@
 """Per-step plan-residual actor (torch, scheme C): the correction of the plan's next step from the plan observation.
 
-`StrokeActor(vector_dim)` encodes the two patches (ink, target; `patch_window.py`) with a small CNN (4 strided
+`StrokeActor(vector_dim, width)` encodes the two patches (ink, target; `patch_window.py`) with a small CNN (4 strided
 convolutions to 5 x 5, then a linear layer), concatenates the code with the plan observation vector
-(`plan_observation.py`, `vector_dim` entries) and maps it with an MLP to a 6-axis output (`pose6.py`). The output goes
+(`plan_observation.py`, `vector_dim` entries) and maps it with an MLP (`width` units, two hidden layers) to a 6-axis
+output (`pose6.py`). The output goes
 through tanh, is scaled to `PLAN_RESIDUAL_LIMIT` and is added to the plan's next step
 (`plan_follower.plan_base_action`) without clipping the sum; the last layer starts at zero, so a new actor replays the
 plan exactly.
@@ -46,10 +47,11 @@ class _Head(nn.Module):
 
 
 class StrokeActor(nn.Module):
-    def __init__(self, vector_dim: int) -> None:
+    def __init__(self, vector_dim: int, width: int = 256) -> None:
         super().__init__()
         self.vector_dim = vector_dim
-        self.head = _Head(len(PLAN_RESIDUAL_LIMIT), vector_dim)
+        self.width = width
+        self.head = _Head(len(PLAN_RESIDUAL_LIMIT), vector_dim, width)
         self.register_buffer("plan_limit", torch.tensor(PLAN_RESIDUAL_LIMIT), persistent=False)
         last = self.head.mlp[-1]
         nn.init.zeros_(last.weight)

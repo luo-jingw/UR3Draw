@@ -30,7 +30,11 @@ a larger policy and more training. Measured: evaluation IoU per set; the per-gly
 
 - RL environment: the brush stepper batched over CPU workers with the plan, the residual's observation and the
   reward (`ur3_draw/brush_learning/stepper_pool.py`).
-- RL training: PPO on the residual policy with a value network (`ur3_draw/brush_learning/plan_ppo.py`).
+- RL training: PPO on the residual policy with a value network (`ur3_draw/brush_learning/plan_ppo.py`); evolution
+  strategies on per-glyph row offsets in parallel stepper replays (`ur3_draw/brush_learning/replay_farm.py`,
+  `scripts/brush_learning_ceiling.py`) as the per-glyph optimum and as the teacher.
+- Distillation: the per-step residual cloned from teacher rows with DAgger (`ur3_draw/brush_learning/plan_distill.py`,
+  `scripts/brush_learning_plan_distill.py`); the training pool cached (`ur3_draw/brush_learning/training_pool.py`).
 - Residual policies: larger networks and bounds (`stroke_policy.py`, `velocity_field.py`, `plan_observation.py`).
 - World-model gradient: BPTT through the world model (`plan_bptt.py`), the model refitted on on-policy data
   (`world_model_fit.py`, scripts).
@@ -87,7 +91,7 @@ As in Structure → State Ownership.
 
 ## Phase 1
 
-Phase Status: active
+Phase Status: completed
 
 Round: 1
 
@@ -117,18 +121,19 @@ Throughput (steps/s); a zero residual equals the planner; IoU on 2–3 glyphs pe
 
 ## Phase 2
 
-Phase Status: pending
+Phase Status: active
 
 Round: 2
 
 ### Goal
 
-The per-glyph ceiling of the policy class: PPO overfitted on single glyphs with larger bounds; the loss by part
-(heads, tails, corners, widths).
+The per-glyph ceiling of plan corrections: evolution strategies on smooth 6-axis row offsets judged in the true
+stepper (PPO did not improve the deterministic residual on the glyphs it was fitted on, Phase 1).
 
 ### Files
 
-`scripts/brush_learning_plan_rl.py` options; results under `runs/brush_learning/six_axis/rl/ceiling/`.
+`ur3_draw/brush_learning/replay_farm.py`, `scripts/brush_learning_ceiling.py`; results under
+`runs/brush_learning/six_axis/rl/ceiling/`.
 
 ### Structures
 
@@ -154,11 +159,12 @@ Round: 3
 
 ### Goal
 
-Scale: a larger residual policy (parameters, bounds, context) trained by BPTT and PPO on the full pool, long runs.
+Scale: evolution-strategies teachers on the training pool, distilled into a larger per-step residual with DAgger,
+small runs first, then the full pool and long runs.
 
 ### Files
 
-`ur3_draw/brush_learning/{stroke_policy,plan_observation,plan_bptt,plan_ppo}.py`, scripts.
+`ur3_draw/brush_learning/{stroke_policy,plan_distill,training_pool}.py`, `scripts/brush_learning_plan_distill.py`.
 
 ### Structures
 

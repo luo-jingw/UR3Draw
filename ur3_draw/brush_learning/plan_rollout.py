@@ -10,7 +10,7 @@ is a `StrokeActor` on the GPU (the per-step residual); `PlanFieldController` is 
 a `VelocityFieldResidual` (the field residual) evaluated at the handle's position, the glyph encoded once per glyph;
 both optionally with Gaussian action noise (6-axis, `pose6.py`). `load_plan_controller(path, ...)` makes the
 controller of a policy saved by `scripts/brush_learning_plan_train.py` ({"policy": state dict, "residual": "step" |
-"field", "vector_dim": int}).
+"field", "vector_dim": int, "width": int, absent for 256}).
 """
 
 from dataclasses import dataclass
@@ -147,7 +147,7 @@ def load_plan_controller(path: Path, device: torch.device, px_per_mm: float, ori
     """The noise-free controller of a saved plan-residual policy (module docstring)."""
     saved = torch.load(path, map_location=device)
     if saved["residual"] == "step":
-        actor = StrokeActor(int(saved["vector_dim"])).to(device)
+        actor = StrokeActor(int(saved["vector_dim"]), int(saved.get("width", 256))).to(device)
         # "limit" is a constant buffer that actors saved before the plan-only `StrokeActor` carried
         actor.load_state_dict({k: v for k, v in saved["policy"].items() if k != "limit"})
         return PlanActorController(actor.eval(), device)
