@@ -49,6 +49,7 @@ def main() -> None:
     parser.add_argument("--iterations", type=int, default=15000)
     parser.add_argument("--episodes", type=int, default=200)
     parser.add_argument("--width", type=int, default=256, help="hidden units of the transition and decoder MLPs")
+    parser.add_argument("--k", type=int, default=8, help="steps per fitting window")
     parser.add_argument("--jacobians", type=Path, default=None)
     parser.add_argument("--value-weight", type=float, default=0.0)
     parser.add_argument("--sobolev-weight", type=float, default=0.0)
@@ -65,7 +66,7 @@ def main() -> None:
     t0 = time.time()
     train = TransitionTensors.load(train_paths, device)
     print(f"loaded {len(train.actions)} train steps in {time.time() - t0:.1f} s", flush=True)
-    settings = WorldModelFitSettings(iterations=args.iterations, value_weight=args.value_weight,
+    settings = WorldModelFitSettings(k=args.k, iterations=args.iterations, value_weight=args.value_weight,
                                      sobolev_weight=args.sobolev_weight)
     model = BrushWorldModel(max_depth_mm, args.decoder, FootprintGeometry.of(brush), args.width).to(device)
     jacobians = None if args.jacobians is None else JacobianSet.load(args.jacobians, device)
