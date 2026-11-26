@@ -271,7 +271,7 @@ IoU against wall time per glyph, gradient optimisation against ES; teacher IoU p
 
 ## Phase 6
 
-Phase Status: active
+Phase Status: completed
 
 Round: 6
 
@@ -292,6 +292,15 @@ action; 45 outputs: next contact, deflection, press and the 8 sub-step footprint
 set to a recorded state. `JacobianSet`: these for sampled training transitions. Fit losses: exact values
 (`value_weight`) and random vector-Jacobian products (`sobolev_weight`).
 
+### Result
+
+Held-out (shards `shard_zz_*` of data v2), width 512, 30,000 iterations: the footprint Jacobian's mean cosine 0.872
+-> 0.991 and median relative error 0.515 -> 0.038 with the Jacobian loss (weight 1), episode ink IoU 0.964 -> 0.957;
+weight 0.3 on data v3 (v2 and 417 new teacher episodes): cosine 0.990, relative error 0.050, episode IoU 0.961. The
+exact value loss lowers the ink IoU (6,000-iteration runs: 0.940 -> 0.909); 16-step windows give no gain. The world
+model's footprints stay 0.1–0.2 mm off (ISSUE-071); the exact differentiable stepper costs about 2.8 times the world
+model per BPTT step, so Phase 7 takes its gradients from the exact stepper.
+
 ### Affected Modules
 
 Brush-learning package.
@@ -306,7 +315,7 @@ Held-out value errors and the cosine of world-model against exact gradients, wit
 
 ## Phase 7
 
-Phase Status: pending
+Phase Status: active
 
 Round: 7
 
@@ -317,11 +326,16 @@ SuperMimic with RL at scale: a larger residual with a high-resolution patch, tra
 
 ### Files
 
-`ur3_draw/brush_learning/{stroke_policy,plan_observation,plan_hybrid,plan_bptt,plan_ppo}.py`, scripts.
+`ur3_draw/brush_learning/{gpu_plan_observation,gpu_plan_rollout,fovea_policy,plan_scale_trainer}.py`,
+`DiffBrushStepper.load_ink`, `scripts/brush_learning_{plan_scale,check_gpu_rollout}.py`.
 
 ### Structures
 
-Defined at the start of the phase.
+`GpuPlanObserver`: the plan observation in torch (vector, 40 mm context patches at 2 px/mm, 16 mm fovea at the canvas
+4 px/mm) from exact or soft ink. `GpuPlanRollout`: a batch of glyphs written in lockstep in the GPU stepper, with
+DAgger samples and BPTT snapshots. `FoveaActor`: context and fovea encoders, MLP width 512. `PlanScaleTrainer`: GPU
+ring buffer of teacher-labelled observations (teacher replays, then DAgger rollouts), BC loss, BPTT windows of 16
+steps from snapshots through `DiffBrushStepper`.
 
 ### Affected Modules
 

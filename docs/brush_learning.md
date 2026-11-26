@@ -89,6 +89,25 @@ episode):
 Contact error 0.037 / 0.054 mm (horizon 1 / 8, mean), deflection error 0.43 / 0.73°; episode IoU p10 0.920. The 3-axis
 model reached 0.966 on its vertical data; a 2,000-iteration 6-axis fit gives 0.874.
 
+Exact one-step Jacobians (`step_jacobian.py`): the differentiable stepper set to a recorded state
+(`GpuBrushStepper.load_state`; recorded next states and footprints reproduced to 1e-6 mm, the pressing sub-steps
+exactly) gives the next contact offset, deflection, press level and the 8 sub-step footprints with their Jacobians
+with respect to the state (contact, deflection, press, depth, lean) and the action, by autograd (4,096 transitions in
+0.9 s). Against central differences the median relative error of J v is 5e-9; 3 % of the transitions cross a
+touch-down or lift. The fit can add a random vector-Jacobian loss (`sobolev_weight`) on a `JacobianSet` of training
+transitions (`scripts/brush_learning_step_jacobians.py`, 262,144 transitions in 73 s). Held-out, scaled by typical
+magnitudes (`INPUT_SCALE`, `OUTPUT_SCALE`), width 512, 30,000 iterations
+(`runs/brush_learning/six_axis/wm/`):
+
+| Model | Footprint Jacobian cosine (mean) | Median relative error | Next-state cosine | Episode ink IoU |
+|---|---|---|---|---|
+| `parametric_v2_w512` (data v2) | 0.872 | 0.515 | 0.971 | 0.964 |
+| `parametric_v3_sob`, Jacobian weight 1 | 0.991 | 0.038 | 0.981 | 0.957 |
+| `parametric_v4_sob03`, weight 0.3, data v3 | 0.990 | 0.050 | 0.979 | 0.961 |
+
+Data v3 adds 417 teacher episodes (312,604 steps) to v2 with the same held-out shards. A loss on the exact footprint
+values lowers the ink IoU (0.940 -> 0.909 at 6,000 iterations) and 16-step windows give no gain (0.955).
+
 ## Glyphs and the planner
 
 The glyph planner of `scripts/refine_glyphs.py prepare` (direction planner, contact path, stroke-end technique with

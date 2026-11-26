@@ -2274,3 +2274,39 @@ The generic, glyph-agnostic scheme recovers a third of the per-glyph scheme's ga
 
 Distil B's corrected programs into the residual before BPTT (OPT-045); a larger position bound; a longer horizon; the
 field with the ink patch as a second condition.
+
+# ISSUE-071
+
+Status: open
+
+Area: brush world model (`ur3_draw/brush_learning/world_model.py`, `world_model_fit.py`, `docs/brush_learning.md` →
+Transitions and world model)
+
+## Observation
+
+The parametric world model's footprints (belly centre, radius, tip) differ from the exact stepper's by 0.10, 0.20 and
+0.17 mm on average at recorded held-out states (width 512, 30,000 iterations); whole-episode open-loop ink IoU 0.96.
+With the exact Jacobian loss the model's gradients agree with the exact ones (footprint cosine 0.99), but an exact
+value loss on the footprints lowers the ink IoU.
+
+## Impact
+
+Imagined rollouts are too coarse for corrections of a pixel (0.25 mm) or less, the scale at which glyph IoU moves from
+0.95 to 0.99.
+
+## Evidence
+
+`runs/brush_learning/six_axis/wm/{parametric_v2_w512,parametric_v3_sob,parametric_v4_sob03,sob_small}/`
+(`episode_ink.json`, `window_errors.json`, `jacobian_errors.json`).
+
+## Hypotheses
+
+- The footprint parameters are not identified by the occupancy loss: belly and tip trade off for the same ink, so the
+  occupancy fit and the parameter fit pull apart.
+- The MLP cannot represent the tension switch and touch-down kinks at 0.02 mm precision from (state, action).
+
+## Next Experiment
+
+Predict per sub-step contact and press level and form the footprints with the stepper's footprint formula; longer
+training with the Jacobian loss; residual on an analytic step.
+
