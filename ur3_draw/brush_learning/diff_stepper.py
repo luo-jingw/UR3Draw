@@ -7,8 +7,8 @@ inks a pixel with probability p = sigmoid(-sdf / tau), sdf the signed distance o
 `ARC_VERTICES` arc segments), over a window around the footprint (its bounding box grown by `WINDOW_SIGMAS` tau and one
 pixel). The ink of a pixel is 1 - prod (1 - p) over the footprints, kept as the sum of log(1 - p) (`log_free`), so that
 the graph stores per footprint only its window. As tau goes to 0 the soft ink becomes the hard raster's. The windows
-are added by `SoftStamp`, whose backward recomputes the windows' SDF from the footprint parameters, so that the graph
-keeps per footprint its 7 parameters and window corners rather than the window's intermediates.
+are added by `SoftStamp` (`SoftWindow`), whose backward recomputes the windows' SDF from the footprint parameters, so
+that the graph keeps per footprint its 7 parameters and window corners rather than the window's intermediates.
 
 Safe maths for the gradients: vector norms are sqrt(x^2 + y^2 + `SAFE_NORM`^2) and the lean direction is the lean
 vector over that norm (the exact stepper uses hypot and atan2, whose gradients are undefined at 0); the forward values
@@ -26,6 +26,8 @@ change moves a sub-step across the switch; the exact stepper keeps the switch (`
 `load_ink(raster)` sets the soft ink to a raster (B, H, W) bool (inked pixels 1 - `LOADED_FREE`), for windows that
 start from a snapshot (`GpuBrushStepper.load_state`).
 """
+
+from dataclasses import dataclass
 
 import torch
 
@@ -50,6 +52,7 @@ class DiffBrushStepper(GpuBrushStepper):
         leaned = self.c.lean_footprint
         self.geometry = FootprintGeometry(k_width=float(self.c.k_width),
                                           section=0.0 if leaned is None else float(leaned.section))
+        self.window = SoftWindow(shape=self.shape, px_per_mm=self.px_per_mm, tau_mm=tau_mm, geometry=self.geometry)
         rows, cols = self.shape
         self.log_free = torch.zeros(batch * rows * cols, dtype=torch.float64, device=device)
 
@@ -106,28 +109,7 @@ class DiffBrushStepper(GpuBrushStepper):
                                    torch.clamp(torch.ceil(hi[:, 0] * px), max=cols - 1).long()], dim=1)
             nr = int((corners[:, 3] - corners[:, 1]).max().item()) + 1
             nc = int((corners[:, 4] - corners[:, 2]).max().item()) + 1
-        self.log_free = SoftStamp.apply(self.log_free, fp, corners, self, nr, nc)
-
-    def window_log_free(self, fp: torch.Tensor, corners: torch.Tensor, nr: int,
-                        nc: int) -> tuple[torch.Tensor, torch.Tensor]:
-        """log(1 - p) over the (nr, nc) windows of N footprints `fp` (N, 1, 7) at `corners` (N, 5: batch index, row 0,
-        column 0, last row, last column; pixels beyond the last row or column give 0), and the flat raster indices."""
-        rows, cols = self.shape
-        px = self.px_per_mm
-        idx, r0, c0, r1, c1 = corners.unbind(1)
-        rr = r0[:, None] + torch.arange(nr, device=self.device)[None, :]  # (N, R)
-        cc = c0[:, None] + torch.arange(nc, device=self.device)[None, :]  # (N, C)
-        ok = (rr[:, :, None] <= r1[:, None, None]) & (cc[:, None, :] <= c1[:, None, None])
-        qx = ((cc.to(torch.float64) + 0.5) / px)[:, None, :].expand(-1, nr, -1)
-        qy = ((rr.to(torch.float64) + 0.5) / px)[:, :, None].expand(-1, -1, nc)
-        queries = torch.stack([qx, qy], dim=-1).reshape(len(idx), nr * nc, 2)
-        sdf = self.geometry.sdf(fp, queries)[..., 0]  # (N, Q)
-        p = torch.sigmoid(-sdf / self.tau_mm)
-        vals = torch.log1p(-torch.clamp(p, max=1.0 - 1e-12)) * ok.reshape(len(idx), -1)
-        # padded window pixels (value 0) may lie beyond the canvas edge; their indices are clamped into it
-        r_in, c_in = torch.clamp(rr, max=rows - 1), torch.clamp(cc, max=cols - 1)
-        flat = ((idx[:, None, None] * rows + r_in[:, :, None]) * cols + c_in[:, None, :]).reshape(-1)
-        return vals.reshape(-1), flat
+        self.log_free = SoftStamp.apply(self.log_free, fp, corners, self.window, nr, nc)
 
     def load_ink(self, raster: torch.Tensor) -> None:
         free = torch.where(raster.reshape(-1), LOADED_FREE, 1.0).to(torch.float64)
@@ -153,17 +135,50 @@ class DiffBrushStepper(GpuBrushStepper):
             self.step(rows[:, t + 1] - self.pose6, active)
 
 
+@dataclass(frozen=True)
+class SoftWindow:
+    """The soft raster of footprint windows: canvas `shape` (rows, cols), `px_per_mm`, `tau_mm` and the footprint
+    geometry. It holds no tensors, so that the autograd graph referencing it (`SoftStamp`) keeps no stepper state."""
+    shape: tuple[int, int]
+    px_per_mm: float
+    tau_mm: float
+    geometry: FootprintGeometry
+
+    def log_free(self, fp: torch.Tensor, corners: torch.Tensor, nr: int,
+                 nc: int) -> tuple[torch.Tensor, torch.Tensor]:
+        """log(1 - p) over the (nr, nc) windows of N footprints `fp` (N, 1, 7) at `corners` (N, 5: batch index, row
+        0, column 0, last row, last column; pixels beyond the last row or column give 0), and the flat raster
+        indices."""
+        rows, cols = self.shape
+        px = self.px_per_mm
+        dev = fp.device
+        idx, r0, c0, r1, c1 = corners.unbind(1)
+        rr = r0[:, None] + torch.arange(nr, device=dev)[None, :]  # (N, R)
+        cc = c0[:, None] + torch.arange(nc, device=dev)[None, :]  # (N, C)
+        ok = (rr[:, :, None] <= r1[:, None, None]) & (cc[:, None, :] <= c1[:, None, None])
+        qx = ((cc.to(torch.float64) + 0.5) / px)[:, None, :].expand(-1, nr, -1)
+        qy = ((rr.to(torch.float64) + 0.5) / px)[:, :, None].expand(-1, -1, nc)
+        queries = torch.stack([qx, qy], dim=-1).reshape(len(idx), nr * nc, 2)
+        sdf = self.geometry.sdf(fp, queries)[..., 0]  # (N, Q)
+        p = torch.sigmoid(-sdf / self.tau_mm)
+        vals = torch.log1p(-torch.clamp(p, max=1.0 - 1e-12)) * ok.reshape(len(idx), -1)
+        # padded window pixels (value 0) may lie beyond the canvas edge; their indices are clamped into it
+        r_in, c_in = torch.clamp(rr, max=rows - 1), torch.clamp(cc, max=cols - 1)
+        flat = ((idx[:, None, None] * rows + r_in[:, :, None]) * cols + c_in[:, None, :]).reshape(-1)
+        return vals.reshape(-1), flat
+
+
 class SoftStamp(torch.autograd.Function):
-    """`log_free` plus the windowed log(1 - p) of N footprints (`DiffBrushStepper.window_log_free`). The backward
-    recomputes the windows from the saved footprint parameters and corners and returns the gradient of the footprint
-    parameters; `log_free` passes its gradient through."""
+    """`log_free` plus the windowed log(1 - p) of N footprints (`SoftWindow.log_free`). The backward recomputes the
+    windows from the saved footprint parameters and corners and returns the gradient of the footprint parameters;
+    `log_free` passes its gradient through."""
 
     @staticmethod
     def forward(ctx: torch.autograd.function.FunctionCtx, log_free: torch.Tensor, fp: torch.Tensor,
-                corners: torch.Tensor, stepper: DiffBrushStepper, nr: int, nc: int) -> torch.Tensor:
-        vals, flat = stepper.window_log_free(fp, corners, nr, nc)
+                corners: torch.Tensor, window: SoftWindow, nr: int, nc: int) -> torch.Tensor:
+        vals, flat = window.log_free(fp, corners, nr, nc)
         ctx.save_for_backward(fp, corners)
-        ctx.stepper, ctx.nr, ctx.nc = stepper, nr, nc
+        ctx.window, ctx.nr, ctx.nc = window, nr, nc
         return log_free.index_add(0, flat, vals)
 
     @staticmethod
@@ -172,6 +187,6 @@ class SoftStamp(torch.autograd.Function):
         fp, corners = ctx.saved_tensors
         with torch.enable_grad():
             leaf = fp.detach().requires_grad_(True)
-            vals, flat = ctx.stepper.window_log_free(leaf, corners, ctx.nr, ctx.nc)
+            vals, flat = ctx.window.log_free(leaf, corners, ctx.nr, ctx.nc)
             (g_fp,) = torch.autograd.grad(vals, leaf, grad[flat])
         return grad, g_fp, None, None, None, None
