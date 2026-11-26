@@ -9,8 +9,9 @@ with `--init-rows DIR` from saved rows (`DIR/<glyph>.npy`, e.g. an earlier searc
 offsets are knots every `--knot-rows` rows, linear in between, in units of `--scale` (x, y, depth mm, twist rad, lean
 x, y rad). Each generation samples `--pairs` antithetic perturbations of std `--sigma`, replays all candidates in a
 `ReplayFarm` and moves the knots by Adam (`--lr`) along the antithetic estimate of the IoU gradient (ranks centred);
-the best candidate seen is kept. Writes `--out/ceiling.json` (per glyph: start IoU, best IoU, the curve) and
-`--out/rows/<glyph>.npy` (best rows).
+the best candidate seen is kept. With `--gpu` the same search runs on the GPU stepper for `--glyph-batch` glyphs at
+once (`GpuEvolution`, glyphs taken in order of length). Writes `--out/ceiling.json` (per glyph: start IoU, best IoU,
+the curve) and `--out/rows/<glyph>.npy` (best rows).
 
 Usage: .venv/bin/python scripts/brush_learning_ceiling.py --out runs/brush_learning/six_axis/rl/ceiling/planner \\
     --hanzi 中国人 --other AB --pseudo 2
@@ -29,6 +30,7 @@ from ur3_draw.brush_learning.eval_sets import evaluation_sets
 from ur3_draw.brush_learning.planned_glyph import PlannedGlyph, PlannedGlyphBuilder, PlannerSettings
 from ur3_draw.brush_learning.brush_stepper import BrushStepper
 from ur3_draw.brush_learning.plan_rollout import PlanRollout, load_plan_controller
+from ur3_draw.brush_learning.gpu_evolution import EvolutionSettings, GpuEvolution
 from ur3_draw.brush_learning.replay_farm import ReplayFarm
 from ur3_draw.brush_learning.training_pool import SOURCES, TrainingPool
 from ur3_draw.brush.footprint_factory import build_footprint_model
@@ -58,6 +60,29 @@ def interp(knots: np.ndarray, rows: int, every: int) -> np.ndarray:
     return np.stack([np.interp(t, at, knots[:, j]) for j in range(knots.shape[1])], axis=1)
 
 
+def search_gpu(args: argparse.Namespace, brush: BrushConfig, glyphs: list[PlannedGlyph], scale: np.ndarray) -> None:
+    settings = EvolutionSettings(generations=args.generations, pairs=args.pairs, sigma=args.sigma, lr=args.lr,
+                                 knot_rows=args.knot_rows, scale=tuple(float(v) for v in scale), seed=args.seed)
+    evo = GpuEvolution(brush, CANVAS_MM, settings, torch.device("cuda"))
+    order = sorted(range(len(glyphs)), key=lambda i: len(glyphs[i].rows))
+    result = {}
+    for c in range(0, len(order), args.glyph_batch):
+        chunk = [glyphs[i] for i in order[c:c + args.glyph_batch]]
+        start = time.time()
+        res = evo.run([g.rows for g in chunk], [g.target for g in chunk])
+        seconds = time.time() - start
+        for j, g in enumerate(chunk):
+            result[g.name] = {"start_iou": float(res.start_iou[j]), "best_iou": float(res.best_iou[j]),
+                              "curve": [float(x) for x in res.curves[:, j]], "rows": len(g.rows),
+                              "seconds": seconds / len(chunk), "batch_seconds": seconds}
+            np.save(args.out / "rows" / f"{g.name.replace(':', '_')}.npy", res.best_rows[j])
+            print(f"{g.name}: {res.start_iou[j]:.4f} -> {res.best_iou[j]:.4f}", flush=True)
+        print(f"batch of {len(chunk)} glyphs ({len(chunk[0].rows)}-{len(chunk[-1].rows)} rows) in {seconds:.0f} s",
+              flush=True)
+        (args.out / "ceiling.json").write_text(json.dumps({"args": {k: str(v) for k, v in vars(args).items()},
+                                                           "glyphs": result}, indent=1, ensure_ascii=False))
+
+
 def main() -> None:
     p = argparse.ArgumentParser()
     p.add_argument("--out", type=Path, required=True)
@@ -82,6 +107,8 @@ def main() -> None:
     p.add_argument("--scale", default="0.5,0.5,0.3,0.05,0.03,0.03")
     p.add_argument("--workers", type=int, default=28)
     p.add_argument("--seed", type=int, default=0)
+    p.add_argument("--gpu", action="store_true")
+    p.add_argument("--glyph-batch", type=int, default=32)
     args = p.parse_args()
     (args.out / "rows").mkdir(parents=True, exist_ok=True)
     brush = BrushConfig.load(args.brush)
@@ -108,6 +135,9 @@ def main() -> None:
         controller = load_plan_controller(args.init_policy, torch.device("cuda"), stepper.px_per_mm, ORIGIN_MM, EM_MM)
         glyphs = [replace(g, rows=PlanRollout(stepper).run(g, controller).commanded) for g in glyphs]
     scale = np.array([float(v) for v in args.scale.split(",")])
+    if args.gpu:
+        search_gpu(args, brush, glyphs, scale)
+        return
     farm = ReplayFarm(glyphs, args.brush, args.workers)
     rng = np.random.default_rng(args.seed)
     result = {}
