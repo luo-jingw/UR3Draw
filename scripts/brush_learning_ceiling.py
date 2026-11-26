@@ -4,7 +4,8 @@ For every glyph of the named evaluation sets (`--hanzi`, `--other`, `--pseudo`),
 pool (`TrainingPool`; `--pool-slice A:B` of each source's training glyphs, or of its last `--validation` glyphs with
 `--pool-validation`), from the planner's rows, or with `--program PATTERN` from a stroke program (`{font}`, `{char}`;
 scheme B's rounds) for the hanzi that have one, or with `--init-policy PATH` from the commanded poses of a plan-residual
-policy's rollout (`load_plan_controller`; the search then refines the policy's corrections, as expert iteration): the
+policy's rollout (`load_plan_controller`; the search then refines the policy's corrections, as expert iteration), or
+with `--init-rows DIR` from saved rows (`DIR/<glyph>.npy`, e.g. an earlier search's best): the
 offsets are knots every `--knot-rows` rows, linear in between, in units of `--scale` (x, y, depth mm, twist rad, lean
 x, y rad). Each generation samples `--pairs` antithetic perturbations of std `--sigma`, replays all candidates in a
 `ReplayFarm` and moves the knots by Adam (`--lr`) along the antithetic estimate of the IoU gradient (ranks centred);
@@ -68,6 +69,7 @@ def main() -> None:
     p.add_argument("--pseudo", type=int, default=2)
     p.add_argument("--program", default=None, help="PATTERN of scheme-B programs for the hanzi")
     p.add_argument("--init-policy", type=Path, default=None)
+    p.add_argument("--init-rows", type=Path, default=None)
     p.add_argument("--pool", type=Path, default=None)
     p.add_argument("--pool-slice", default="0:10")
     p.add_argument("--pool-validation", action="store_true")
@@ -99,6 +101,8 @@ def main() -> None:
             path = Path(args.program.format(font=font, char=char))
             starts.append(program_rows(builder, brush, path, g) if path.exists() else g)
         glyphs = starts
+    if args.init_rows is not None:
+        glyphs = [replace(g, rows=np.load(args.init_rows / f"{g.name.replace(':', '_')}.npy")) for g in glyphs]
     if args.init_policy is not None:
         stepper = BrushStepper(brush, CANVAS_MM)
         controller = load_plan_controller(args.init_policy, torch.device("cuda"), stepper.px_per_mm, ORIGIN_MM, EM_MM)

@@ -9,20 +9,28 @@ Plan Status: approved
 - Scheme C (the planner corrected by a residual policy trained through the 6-axis world model, `docs/brush_learning.md`
   → Scheme C) reaches IoU 0.881 / 0.883 / 0.845 on the Ma Shan Zheng hanzi, other-script and invented evaluation sets
   (the planner 0.860 / 0.865 / 0.835); scheme B's per-glyph agent rounds reach 0.924 on the hanzi (ISSUE-070).
-- The residual is trained by 16-row BPTT through the world model only, bounded to 1.5 mm and 0.75 mm per step, with a
-  0.6 M-parameter actor and 4,000 iterations.
+- PPO in the true stepper (batched CPU steppers) did not improve the deterministic residual on the glyphs it was
+  fitted on (three settings, up to 1.8 M steps): the corrections that matter (about 0.1–0.2 mm) are smaller than the
+  exploration noise.
+- Evolution strategies on smooth 6-axis row offsets, judged in the true stepper, reach IoU 0.952–0.978 on seven
+  evaluation glyphs (400 generations, 2–7 min per glyph on 28 processes); the remaining wrong pixels lie almost all
+  within one pixel of the target's boundary (fixing those would give 0.986–0.9997).
+- Distillation of ES teachers into the residual with DAgger (expert iteration, 120 new teacher glyphs per round):
+  validation IoU on the seven glyphs 0.887 → 0.8995 / 0.9024 / 0.9038 after three rounds.
+- The CPU steppers run about 10,000 steps/s on 28 processes; one expert-iteration round takes about 70 min.
 - IoU sensitivity: on the 12 evaluation hanzi (4 px/mm, em box 70 mm) a uniform one-pixel (0.25 mm) edge error gives
-  IoU 0.90–0.94; IoU 0.95 needs a mean edge error below about 0.12 mm.
+  IoU 0.90–0.94; IoU 0.99 needs the ink's edge within about a tenth of a pixel of the target's on average.
 
 ## Problem
 
-The learned correction is too small and too local to reach the per-glyph optimum, and its training sees the true
-brush only through snapshots.
+The learned correction generalises a small part of the per-glyph optimum; labels, model and policy are trained at a
+scale limited by the CPU stepper; whether the brush can reach 0.99 on a glyph at all is not measured.
 
 ## Goal
 
-Scheme C at IoU ≥ 0.95 on the evaluation sets, by RL in the true brush stepper combined with the world-model gradient,
-a larger policy and more training. Measured: evaluation IoU per set; the per-glyph ceiling of the same policy class.
+The per-glyph ceiling at sub-pixel precision measured; scheme C in the SuperMimic framework (world model and BPTT)
+with PPO, trained at scale on labels from iterated ES and RL, towards IoU 0.99 on the evaluation sets. Measured:
+evaluation IoU per set against training scale; the per-glyph ceiling.
 
 # Structure
 
@@ -35,6 +43,8 @@ a larger policy and more training. Measured: evaluation IoU per set; the per-gly
   `scripts/brush_learning_ceiling.py`) as the per-glyph optimum and as the teacher.
 - Distillation: the per-step residual cloned from teacher rows with DAgger (`ur3_draw/brush_learning/plan_distill.py`,
   `scripts/brush_learning_plan_distill.py`); the training pool cached (`ur3_draw/brush_learning/training_pool.py`).
+- GPU stepper: the brush stepper batched on the GPU (torch), writing the CPU stepper's ink
+  (`ur3_draw/brush_learning/gpu_stepper.py`).
 - Residual policies: larger networks and bounds (`stroke_policy.py`, `velocity_field.py`, `plan_observation.py`).
 - World-model gradient: BPTT through the world model (`plan_bptt.py`), the model refitted on on-policy data
   (`world_model_fit.py`, scripts).
@@ -127,8 +137,8 @@ Round: 2
 
 ### Goal
 
-The per-glyph ceiling of plan corrections: evolution strategies on smooth 6-axis row offsets judged in the true
-stepper (PPO did not improve the deterministic residual on the glyphs it was fitted on, Phase 1).
+The per-glyph ceiling of plan corrections towards IoU 0.99: evolution strategies on smooth 6-axis row offsets judged in
+the true stepper, then finer knots and longer searches; the wrong pixels by distance to the target's boundary.
 
 ### Files
 
@@ -159,12 +169,11 @@ Round: 3
 
 ### Goal
 
-Scale: evolution-strategies teachers on the training pool, distilled into a larger per-step residual with DAgger,
-small runs first, then the full pool and long runs.
+A GPU-batched brush stepper with the CPU stepper's ink, for ES, PPO and DAgger at scale.
 
 ### Files
 
-`ur3_draw/brush_learning/{stroke_policy,plan_distill,training_pool}.py`, `scripts/brush_learning_plan_distill.py`.
+`ur3_draw/brush_learning/gpu_stepper.py`, a check script.
 
 ### Structures
 
@@ -180,7 +189,7 @@ Phase 2.
 
 ### Observation
 
-Validation and evaluation IoU curves against training steps and parameter count.
+Differing pixels against the CPU stepper over random 6-axis programs and planned glyphs; steps per second.
 
 ## Phase 4
 
@@ -190,15 +199,15 @@ Round: 4
 
 ### Goal
 
-SuperMimic with RL: the world model refitted on on-policy data and the BPTT gradient combined with PPO.
+Labels at scale: ES and expert-iteration teachers for the whole training pool on the GPU stepper.
 
 ### Files
 
-`ur3_draw/brush_learning/{plan_bptt,plan_ppo,world_model_fit}.py`, scripts.
+`scripts/brush_learning_ceiling.py`, `ur3_draw/brush_learning/replay_farm.py` (GPU backend).
 
 ### Structures
 
-Defined at the start of the phase.
+None.
 
 ### Affected Modules
 
@@ -210,13 +219,44 @@ Phase 3.
 
 ### Observation
 
-Evaluation IoU of the combined training against PPO alone and BPTT alone at equal stepper steps.
+Teacher IoU per source; glyphs per hour.
 
 ## Phase 5
 
 Phase Status: pending
 
 Round: 5
+
+### Goal
+
+SuperMimic at scale: the world model refitted on teacher and on-policy data and enlarged; a larger residual trained on
+the labels (DAgger), through the world model (BPTT) and by PPO in the GPU stepper; long runs.
+
+### Files
+
+`ur3_draw/brush_learning/{plan_distill,plan_bptt,plan_ppo,stroke_policy,world_model_fit}.py`, scripts.
+
+### Structures
+
+Defined at the start of the phase.
+
+### Affected Modules
+
+Brush-learning package.
+
+### Dependencies
+
+Phase 4.
+
+### Observation
+
+Evaluation IoU per set against data, parameters and training steps; each term's contribution.
+
+## Phase 6
+
+Phase Status: pending
+
+Round: 6
 
 ### Goal
 
@@ -236,7 +276,7 @@ Documentation.
 
 ### Dependencies
 
-Phase 4.
+Phase 5.
 
 ### Observation
 
