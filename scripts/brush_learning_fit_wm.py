@@ -42,6 +42,7 @@ def main() -> None:
     parser.add_argument("--held-out", type=int, default=2)
     parser.add_argument("--iterations", type=int, default=15000)
     parser.add_argument("--episodes", type=int, default=200)
+    parser.add_argument("--width", type=int, default=256, help="hidden units of the transition and decoder MLPs")
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
     device = torch.device("cuda")
@@ -54,7 +55,7 @@ def main() -> None:
     train = TransitionTensors.load(train_paths, device)
     print(f"loaded {len(train.actions)} train steps in {time.time() - t0:.1f} s", flush=True)
     settings = WorldModelFitSettings(iterations=args.iterations)
-    model = BrushWorldModel(max_depth_mm, args.decoder, FootprintGeometry.of(brush)).to(device)
+    model = BrushWorldModel(max_depth_mm, args.decoder, FootprintGeometry.of(brush), args.width).to(device)
     log = WorldModelFitter(model, train, settings).fit()
     with open(args.out / "fit_log.jsonl", "w") as f:
         for row in log:

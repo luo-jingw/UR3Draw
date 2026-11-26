@@ -199,7 +199,7 @@ Differing pixels against the CPU stepper over random 6-axis programs and planned
 
 ## Phase 4
 
-Phase Status: active
+Phase Status: completed
 
 Round: 4
 
@@ -230,7 +230,7 @@ Soft against hard IoU on planner and ES rows; autograd against finite difference
 
 ## Phase 5
 
-Phase Status: pending
+Phase Status: active
 
 Round: 5
 

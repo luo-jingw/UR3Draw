@@ -5,13 +5,16 @@ pool (`TrainingPool`; `--pool-slice A:B` of each source's training glyphs, or of
 `--pool-validation`), from the planner's rows, or with `--program PATTERN` from a stroke program (`{font}`, `{char}`;
 scheme B's rounds) for the hanzi that have one, or with `--init-policy PATH` from the commanded poses of a plan-residual
 policy's rollout (`load_plan_controller`; the search then refines the policy's corrections, as expert iteration), or
-with `--init-rows DIR` from saved rows (`DIR/<glyph>.npy`, e.g. an earlier search's best): the
+with `--init-rows DIR` from saved rows (`DIR/<glyph>.npy`, e.g. an earlier search's best; glyphs without are left
+out): the
 offsets are knots every `--knot-rows` rows, linear in between, in units of `--scale` (x, y, depth mm, twist rad, lean
 x, y rad). Each generation samples `--pairs` antithetic perturbations of std `--sigma`, replays all candidates in a
 `ReplayFarm` and moves the knots by Adam (`--lr`) along the antithetic estimate of the IoU gradient (ranks centred);
 the best candidate seen is kept. With `--gpu` the same search runs on the GPU stepper for `--glyph-batch` glyphs at
-once (`GpuEvolution`, glyphs taken in order of length). Writes `--out/ceiling.json` (per glyph: start IoU, best IoU,
-the curve) and `--out/rows/<glyph>.npy` (best rows).
+once (`GpuEvolution`, glyphs taken in order of length); with `--gradient` the offsets follow the gradient of the soft
+IoU through the differentiable stepper instead (`GlyphOptimiser`: `--generations` iterations of Adam with `--lr`, soft
+raster `--tau`, tension switch relaxed by `--relax`), judged in the exact GPU stepper. Writes `--out/ceiling.json`
+(per glyph: start IoU, best IoU, the curve) and `--out/rows/<glyph>.npy` (best rows).
 
 Usage: .venv/bin/python scripts/brush_learning_ceiling.py --out runs/brush_learning/six_axis/rl/ceiling/planner \\
     --hanzi 中国人 --other AB --pseudo 2
@@ -30,7 +33,8 @@ from ur3_draw.brush_learning.eval_sets import evaluation_sets
 from ur3_draw.brush_learning.planned_glyph import PlannedGlyph, PlannedGlyphBuilder, PlannerSettings
 from ur3_draw.brush_learning.brush_stepper import BrushStepper
 from ur3_draw.brush_learning.plan_rollout import PlanRollout, load_plan_controller
-from ur3_draw.brush_learning.gpu_evolution import EvolutionSettings, GpuEvolution
+from ur3_draw.brush_learning.glyph_optimiser import GlyphOptimiser, GradientSettings
+from ur3_draw.brush_learning.gpu_evolution import EvolutionResult, EvolutionSettings, GpuEvolution
 from ur3_draw.brush_learning.replay_farm import ReplayFarm
 from ur3_draw.brush_learning.training_pool import SOURCES, TrainingPool
 from ur3_draw.brush.footprint_factory import build_footprint_model
@@ -64,12 +68,20 @@ def search_gpu(args: argparse.Namespace, brush: BrushConfig, glyphs: list[Planne
     settings = EvolutionSettings(generations=args.generations, pairs=args.pairs, sigma=args.sigma, lr=args.lr,
                                  knot_rows=args.knot_rows, scale=tuple(float(v) for v in scale), seed=args.seed)
     evo = GpuEvolution(brush, CANVAS_MM, settings, torch.device("cuda"))
+    grad = GlyphOptimiser(brush, CANVAS_MM, GradientSettings(iterations=args.generations, lr=args.lr, tau_mm=args.tau,
+                                                             relax_mm=args.relax, knot_rows=args.knot_rows,
+                                                             scale=settings.scale), torch.device("cuda"))
     order = sorted(range(len(glyphs)), key=lambda i: len(glyphs[i].rows))
     result = {}
     for c in range(0, len(order), args.glyph_batch):
         chunk = [glyphs[i] for i in order[c:c + args.glyph_batch]]
         start = time.time()
-        res = evo.run([g.rows for g in chunk], [g.target for g in chunk])
+        if args.gradient:
+            gr = grad.run([g.rows for g in chunk], [g.target for g in chunk])
+            res = EvolutionResult(start_iou=gr.start_iou, best_iou=gr.best_iou, best_rows=gr.best_rows,
+                                  curves=gr.exact_curve)
+        else:
+            res = evo.run([g.rows for g in chunk], [g.target for g in chunk])
         seconds = time.time() - start
         for j, g in enumerate(chunk):
             result[g.name] = {"start_iou": float(res.start_iou[j]), "best_iou": float(res.best_iou[j]),
@@ -109,6 +121,9 @@ def main() -> None:
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--gpu", action="store_true")
     p.add_argument("--glyph-batch", type=int, default=32)
+    p.add_argument("--gradient", action="store_true")
+    p.add_argument("--tau", type=float, default=0.05)
+    p.add_argument("--relax", type=float, default=0.02)
     args = p.parse_args()
     (args.out / "rows").mkdir(parents=True, exist_ok=True)
     brush = BrushConfig.load(args.brush)
@@ -129,7 +144,9 @@ def main() -> None:
             starts.append(program_rows(builder, brush, path, g) if path.exists() else g)
         glyphs = starts
     if args.init_rows is not None:
-        glyphs = [replace(g, rows=np.load(args.init_rows / f"{g.name.replace(':', '_')}.npy")) for g in glyphs]
+        named = [(g, args.init_rows / f"{g.name.replace(':', '_')}.npy") for g in glyphs]
+        glyphs = [replace(g, rows=np.load(f)) for g, f in named if f.exists()]  # glyphs without saved rows are left out
+        print(f"{len(glyphs)} of {len(named)} glyphs start from saved rows", flush=True)
     if args.init_policy is not None:
         stepper = BrushStepper(brush, CANVAS_MM)
         controller = load_plan_controller(args.init_policy, torch.device("cuda"), stepper.px_per_mm, ORIGIN_MM, EM_MM)

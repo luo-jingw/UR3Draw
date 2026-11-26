@@ -95,13 +95,13 @@ class GpuBrushStepper:
 
     # pose ---------------------------------------------------------------------------------------------------------
     def _clip(self, pose: torch.Tensor) -> torch.Tensor:
-        out = pose.clone()
-        out[:, 2] = torch.clamp(out[:, 2], -MAX_HEIGHT_MM, self.max_depth_mm)
-        lean = torch.hypot(out[:, 4], out[:, 5])
+        depth = torch.clamp(pose[:, 2], -MAX_HEIGHT_MM, self.max_depth_mm)
+        lean_vec = pose[:, 4:6]
+        lean = self._lean_magnitude(lean_vec)
         over = lean > MAX_LEAN
         factor = torch.where(over, MAX_LEAN / torch.where(over, lean, torch.ones_like(lean)), torch.ones_like(lean))
-        out[:, 4:6] = torch.where(over[:, None], out[:, 4:6] * factor[:, None], out[:, 4:6])
-        return out
+        lean_vec = torch.where(over[:, None], lean_vec * factor[:, None], lean_vec)
+        return torch.cat([pose[:, 0:2], depth[:, None], pose[:, 3:4], lean_vec], dim=1)
 
     def _substep_pose(self, pose: torch.Tensor) -> tuple[torch.Tensor, ...]:
         xy = torch.stack([pose[:, 1], pose[:, 0]], dim=-1) / MM_PER_M
@@ -110,16 +110,16 @@ class GpuBrushStepper:
 
     # API ----------------------------------------------------------------------------------------------------------
     def reset(self, poses: torch.Tensor) -> None:
-        b = self.batch
+        b, dev = self.batch, self.device
         self.raster.zero_()
         self.dir = self.init_dir.expand(b, 2).clone()
-        self.contact.zero_()
-        self.pressed.zero_()
-        self.press.zero_()
-        self.handle.zero_()
-        self.has_handle.zero_()
-        self.yaw.zero_()
-        self.has_yaw.zero_()
+        self.contact = torch.zeros(b, 2, dtype=torch.float64, device=dev)
+        self.pressed = torch.zeros(b, dtype=torch.bool, device=dev)
+        self.press = torch.zeros(b, dtype=torch.float64, device=dev)
+        self.handle = torch.zeros(b, 2, dtype=torch.float64, device=dev)
+        self.has_handle = torch.zeros(b, dtype=torch.bool, device=dev)
+        self.yaw = torch.zeros(b, dtype=torch.float64, device=dev)
+        self.has_yaw = torch.zeros(b, dtype=torch.bool, device=dev)
         self.pose6 = self._clip(poses.to(torch.float64))
         xy, depth, yaw, lean = self._substep_pose(self.pose6)
         everyone = torch.ones(b, dtype=torch.bool, device=self.device)
@@ -199,10 +199,7 @@ class GpuBrushStepper:
         self.yaw = torch.where(active, yaw, self.yaw)
         self.has_yaw = self.has_yaw | active
         # set_lean
-        lean = torch.hypot(lean_vec[:, 0], lean_vec[:, 1])
-        azimuth = torch.atan2(lean_vec[:, 1], lean_vec[:, 0])
-        lean_dir = torch.stack([torch.cos(azimuth), torch.sin(azimuth)], dim=-1)
-        leaned = lean != 0.0
+        lean, lean_dir, leaned = self._lean_polar(lean_vec)
         # advance
         lift = active & (depth <= 0.0)
         self.contact = torch.where(lift[:, None], torch.zeros_like(self.contact), self.contact)
@@ -223,24 +220,33 @@ class GpuBrushStepper:
         press = torch.where(touch, torch.clamp(self.press + self.press_step, max=1.0), self.press)
         # continuing
         offset = self.contact - anchor
-        dist = _norm(offset)
-        tension = cont & (dist > lag + TENSION_TOL)
+        dist = self._norm(offset)
         safe = torch.where(dist > 0.0, dist, torch.ones_like(dist))
         towed = anchor + (lag / safe)[:, None] * offset
         release = c.release_length + c.k_release * d
-        towed_press = torch.clamp(self.press - _norm(towed - self.contact) / release, min=0.0)
-        new_contact = torch.where(tension[:, None], towed, new_contact)
-        press = torch.where(tension, towed_press, press)
-        loose = cont & ~tension
+        towed_press = torch.clamp(self.press - self._norm(towed - self.contact) / release, min=0.0)
         weight = self._growth_weight(anchor)
-        press = torch.where(loose, torch.clamp(self.press + self.press_step * weight, max=1.0), press)
-        offset = torch.where(tension[:, None], towed - anchor, offset)
-        dist = torch.where(tension, lag, dist)
+        w = self._tension_weight(dist, lag)
+        if w is None:
+            tension = cont & (dist > lag + TENSION_TOL)
+            new_contact = torch.where(tension[:, None], towed, new_contact)
+            press = torch.where(tension, towed_press, press)
+            loose = cont & ~tension
+            press = torch.where(loose, torch.clamp(self.press + self.press_step * weight, max=1.0), press)
+            offset = torch.where(tension[:, None], towed - anchor, offset)
+            dist = torch.where(tension, lag, dist)
+        else:  # relaxed switch (`diff_stepper.py`): towed and loose updates blended by the tension weight
+            loose_press = torch.clamp(self.press + self.press_step * weight, max=1.0)
+            new_contact = torch.where(cont[:, None], w[:, None] * towed + (1.0 - w[:, None]) * self.contact,
+                                      new_contact)
+            press = torch.where(cont, w * towed_press + (1.0 - w) * loose_press, press)
+            offset = w[:, None] * (towed - anchor) + (1.0 - w[:, None]) * offset
+            dist = w * lag + (1.0 - w) * dist
         self.contact = new_contact
         self.press = press
         # deflection: trail from the ferrule when leaned, else from the offset
         trail = self.contact - ferrule
-        tnorm = _norm(trail)
+        tnorm = self._norm(trail)
         trail_ok = go & leaned & (tnorm > MIN_NORM)
         self.dir = torch.where(trail_ok[:, None],
                                trail / torch.where(tnorm > 0.0, tnorm, torch.ones_like(tnorm))[:, None], self.dir)
@@ -251,38 +257,67 @@ class GpuBrushStepper:
         self.has_handle = self.has_handle | go
         self.pressed = self.pressed | go
         if bool(go.any()):
-            polygon = self._footprint(anchor, d, lag, lean, lean_dir, leaned)
-            self._stamp(polygon, go)
+            self._ink(anchor, d, lag, lean, lean_dir, leaned, lean_vec, go)
+
+    # hooks: exact maths and the hard raster here, safe maths and a soft raster in `diff_stepper.py` -----------------
+    def _norm(self, v: torch.Tensor) -> torch.Tensor:
+        return _norm(v)
+
+    def _lean_magnitude(self, lean_vec: torch.Tensor) -> torch.Tensor:
+        return torch.hypot(lean_vec[:, 0], lean_vec[:, 1])
+
+    def _tension_weight(self, dist: torch.Tensor, lag: torch.Tensor) -> torch.Tensor | None:
+        """None: the exact switch between towing and a loose contact at lag + `TENSION_TOL`."""
+        return None
+
+    def _lean_polar(self, lean_vec: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        """Lean (B,), its world direction (B, 2) as `set_lean` forms it (cos, sin of the azimuth) and lean != 0."""
+        lean = torch.hypot(lean_vec[:, 0], lean_vec[:, 1])
+        azimuth = torch.atan2(lean_vec[:, 1], lean_vec[:, 0])
+        lean_dir = torch.stack([torch.cos(azimuth), torch.sin(azimuth)], dim=-1)
+        return lean, lean_dir, lean != 0.0
+
+    def _ink(self, handle: torch.Tensor, d: torch.Tensor, lag: torch.Tensor, lean: torch.Tensor,
+             lean_dir: torch.Tensor, leaned: torch.Tensor, lean_vec: torch.Tensor, go: torch.Tensor) -> None:
+        self._stamp(self._footprint(handle, d, lag, lean, lean_dir, leaned), go)
 
     def _growth_weight(self, anchor: torch.Tensor) -> torch.Tensor:
         sg = self.c.swing_growth
         if sg == 1.0:
             return torch.ones(self.batch, dtype=torch.float64, device=self.device)
         step = anchor - self.handle
-        length = _norm(step)
+        length = self._norm(step)
         along = torch.abs(step[:, 0] * self.dir[:, 0] + step[:, 1] * self.dir[:, 1]) / torch.where(
             length > 0.0, length, torch.ones_like(length))
         w = sg + (1.0 - sg) * along
         return torch.where(~self.has_handle | (length <= HELD_STEP), torch.ones_like(w), w)
 
-    def _footprint(self, handle: torch.Tensor, d: torch.Tensor, lag: torch.Tensor, lean: torch.Tensor,
-                   lean_dir: torch.Tensor, leaned: torch.Tensor) -> torch.Tensor:
-        """(B, ARC_VERTICES + 2, 2) world outlines."""
+    def _footprint_params(self, handle: torch.Tensor, d: torch.Tensor, lag: torch.Tensor, lean: torch.Tensor,
+                          lean_dir: torch.Tensor) -> tuple[torch.Tensor, ...]:
+        """Belly centre, upright radius and reach, leaned radius and tip (world m), as `DraggedFootprintModel` forms
+        them (step 5 and the leaned footprint)."""
         c = self.c
         centre = self.contact
         grown = (c.press_ratio - 1.0) * self.press
         rho = c.k_width * d * (1.0 + grown)
-        folded = 1.0 - torch.clamp(_norm(centre - handle) / lag, max=1.0)
+        folded = 1.0 - torch.clamp(self._norm(centre - handle) / lag, max=1.0)
         reach = c.k_tip * d * (1.0 + c.tip_growth * grown) * (1.0 - c.tip_compression * folded)
-        upright = self._upright_outline(centre, rho, reach)
         if self.lean_cfg is None:
-            return upright
+            return centre, rho, reach, rho, centre + reach[:, None] * self.dir
         lc = self.lean_cfg
         tilt = lean * -(self.dir[:, 0] * lean_dir[:, 0] + self.dir[:, 1] * lean_dir[:, 1])
         rho_l = rho * (1.0 + lc.width_gain * tilt)
         reach_l = reach * (1.0 + lc.tip_gain * tilt)
-        tip = centre + reach_l[:, None] * self.dir
-        leaned_outline = self._section_outline(centre, rho_l, lean_dir, lc.section * lean, tip)
+        return centre, rho, reach, rho_l, centre + reach_l[:, None] * self.dir
+
+    def _footprint(self, handle: torch.Tensor, d: torch.Tensor, lag: torch.Tensor, lean: torch.Tensor,
+                   lean_dir: torch.Tensor, leaned: torch.Tensor) -> torch.Tensor:
+        """(B, ARC_VERTICES + 2, 2) world outlines."""
+        centre, rho, reach, rho_l, tip = self._footprint_params(handle, d, lag, lean, lean_dir)
+        upright = self._upright_outline(centre, rho, reach)
+        if self.lean_cfg is None:
+            return upright
+        leaned_outline = self._section_outline(centre, rho_l, lean_dir, self.lean_cfg.section * lean, tip)
         return torch.where(leaned[:, None, None], leaned_outline, upright)
 
     def _pad(self, arc: torch.Tensor) -> torch.Tensor:
