@@ -22,7 +22,9 @@ sigmoid((|c - A| - lag) / relax) instead of switching at the lag, so that the pr
 change moves a sub-step across the switch; the exact stepper keeps the switch (`relax_mm` 0).
 
 `soft_ink()` (B, H, W) in [0, 1]; `soft_iou(targets)` (B,) = sum(ink * t) / sum(ink + t - ink * t);
-`replay(rows, lengths)` replays plan rows as `GpuBrushStepper.replay_iou` does, leaving the soft ink.
+`replay(rows, lengths)` replays plan rows as `GpuBrushStepper.replay_iou` does, leaving the soft ink;
+`load_ink(raster)` sets the soft ink to a raster (B, H, W) bool (inked pixels 1 - `LOADED_FREE`), for windows that
+start from a snapshot (`GpuBrushStepper.load_state`).
 """
 
 import torch
@@ -36,6 +38,7 @@ SAFE_NORM: float = 1e-12  # m
 SAFE_LEAN: float = 1e-9  # rad
 WINDOW_SIGMAS: float = 6.0
 BELLY_REACH: float = 1.8  # bound of the belly section's extent beyond the contact, per radius (along + offset)
+LOADED_FREE: float = 1e-6  # 1 - ink of a loaded inked pixel
 
 
 class DiffBrushStepper(GpuBrushStepper):
@@ -125,6 +128,10 @@ class DiffBrushStepper(GpuBrushStepper):
         r_in, c_in = torch.clamp(rr, max=rows - 1), torch.clamp(cc, max=cols - 1)
         flat = ((idx[:, None, None] * rows + r_in[:, :, None]) * cols + c_in[:, None, :]).reshape(-1)
         return vals.reshape(-1), flat
+
+    def load_ink(self, raster: torch.Tensor) -> None:
+        free = torch.where(raster.reshape(-1), LOADED_FREE, 1.0).to(torch.float64)
+        self.log_free = torch.log(free)
 
     def soft_ink(self) -> torch.Tensor:
         rows, cols = self.shape

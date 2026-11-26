@@ -1,14 +1,15 @@
 """Writing a batch of planned glyphs with a plan-residual policy in the GPU stepper (`GpuBrushStepper`, exact), all
 glyphs in lockstep: `PlanRollout` batched in torch.
 
-`GpuPlanRollout.run(policy, rows, lengths, targets, noise, generator, record_stride, snapshot_every)`: reset every
-brush at its plan's first row; for each step t, while t + 1 < the glyph's length, build the observation
-(`GpuPlanObserver`: vector, context and fovea patches from the exact raster), ask the policy (`GpuPlanPolicy`, no
-gradient) for the action, add Gaussian noise of std `noise` (6-axis) if given, and step. Returns `GpuPlanRecord`: the
-commanded poses (B, T, 6; padded with the last), the IoU of the final ink against the targets, with `record_stride`
-> 0 the observations of every `record_stride`-th step (`PlanSamples`: glyph index, step, vector, patches as uint8),
-and with `snapshot_every` > 0 the brush state at every `snapshot_every`-th step (`PlanSnapshots`: glyph, step, state
-vector, pose, raster), the starts of BPTT windows.
+`GpuPlanRollout.run(policy, rows, lengths, targets, noise, generator, record_stride, snapshot_every, follow)`: reset
+every brush at its plan's first row (or `follow`'s); for each step t, while t + 1 < the glyph's length, build the
+observation (`GpuPlanObserver`: vector, context and fovea patches from the exact raster), ask the policy
+(`GpuPlanPolicy`, no gradient) for the action, add Gaussian noise of std `noise` (6-axis) if given, and step. With
+`follow` (B, T, 6) the brushes move to its row t + 1 instead (a teacher's replay; the policy is not asked).
+Returns `GpuPlanRecord`: the commanded poses (B, T, 6; padded with the last), the IoU of the final ink against the
+targets, with `record_stride` > 0 the observations of every `record_stride`-th step (`PlanSamples`: glyph index, step,
+vector, patches as uint8), and with `snapshot_every` > 0 the brush state at every `snapshot_every`-th step
+(`PlanSnapshots`: glyph, step, state vector, pose, previous action, raster), the starts of BPTT windows.
 
 `ContextPolicy(actor)` runs a `StrokeActor` (context patches only) under the `GpuPlanPolicy` call.
 """
@@ -52,6 +53,7 @@ class PlanSnapshots:
     step: torch.Tensor  # (N,) long
     state: torch.Tensor  # (N, STATE_DIM) float64
     pose: torch.Tensor  # (N, 6) float64
+    previous: torch.Tensor  # (N, 6) float64
     raster: torch.Tensor  # (N, H, W) bool
 
 
@@ -77,18 +79,20 @@ class GpuPlanRollout:
     @torch.no_grad()
     def run(self, policy: GpuPlanPolicy, rows: torch.Tensor, lengths: torch.Tensor, targets: torch.Tensor,
             noise: torch.Tensor | None = None, generator: torch.Generator | None = None, record_stride: int = 0,
-            snapshot_every: int = 0) -> GpuPlanRecord:
+            snapshot_every: int = 0, follow: torch.Tensor | None = None) -> GpuPlanRecord:
         b, t_max = rows.shape[0], rows.shape[1]
         dev = self.device
         st = GpuBrushStepper(self.brush, self.canvas_mm, b, dev)
         obs = GpuPlanObserver(st.shape[0], st.px_per_mm, st.max_depth_mm, dev)
         obs.set_targets(targets)
         rows = rows.to(torch.float64)
-        st.reset(rows[:, 0])
+        follow = None if follow is None else follow.to(torch.float64)
+        st.reset(rows[:, 0] if follow is None else follow[:, 0])
         previous = torch.zeros(b, POSE6_DIM, dtype=torch.float64, device=dev)
         commanded = [st.pose()]
         rec: dict[str, list[torch.Tensor]] = {k: [] for k in ("glyph", "step", "vector", "context", "fovea")}
-        snap: dict[str, list[torch.Tensor]] = {k: [] for k in ("glyph", "step", "state", "pose", "raster")}
+        snap: dict[str, list[torch.Tensor]] = {k: [] for k in ("glyph", "step", "state", "pose", "previous",
+                                                                 "raster")}
         everyone = torch.arange(b, device=dev)
         for t in range(t_max - 1):
             active = (t + 1) < lengths
@@ -102,10 +106,14 @@ class GpuPlanRollout:
                 snap["step"].append(torch.full((int(active.sum()),), t, device=dev))
                 snap["state"].append(state[active])
                 snap["pose"].append(pose[active])
+                snap["previous"].append(previous[active])
                 snap["raster"].append(st.mask()[active])
             vector = obs.vector(state, previous, rows, lengths, t, pose)
             context, fovea = obs.patches(st.mask().to(torch.float32), pose)
-            action = policy(vector, context, fovea).to(torch.float64)
+            if follow is None:
+                action = policy(vector, context, fovea).to(torch.float64)
+            else:
+                action = follow[:, t + 1] - pose
             if noise is not None:
                 action = action + torch.randn(b, POSE6_DIM, generator=generator, device=dev,
                                               dtype=torch.float64) * noise

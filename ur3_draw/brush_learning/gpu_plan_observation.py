@@ -68,11 +68,13 @@ class GpuPlanObserver:
                                                                                   self.fovea_px)], dim=1)
         return context, fovea
 
-    def vector(self, state: torch.Tensor, previous: torch.Tensor, rows: torch.Tensor, lengths: torch.Tensor, t: int,
-               pose: torch.Tensor) -> torch.Tensor:
-        """(B, STATE_DIM), (B, 6), (B, T, 6) padded rows, (B,) lengths, step t, (B, 6) pose -> (B, PLAN_VECTOR_DIM)."""
-        idx = torch.minimum(torch.arange(t + 1, t + 1 + PLAN_LOOKAHEAD, device=rows.device)[None, :],
-                            (lengths - 1)[:, None])  # (B, L)
+    def vector(self, state: torch.Tensor, previous: torch.Tensor, rows: torch.Tensor, lengths: torch.Tensor,
+               t: int | torch.Tensor, pose: torch.Tensor) -> torch.Tensor:
+        """(B, STATE_DIM), (B, 6), (B, T, 6) padded rows, (B,) lengths, step t (or (B,) steps), (B, 6) pose ->
+        (B, PLAN_VECTOR_DIM)."""
+        steps = torch.as_tensor(t, device=rows.device).reshape(-1, 1)  # (B, 1) or (1, 1)
+        ahead_t = steps + 1 + torch.arange(PLAN_LOOKAHEAD, device=rows.device)[None, :]
+        idx = torch.minimum(ahead_t, (lengths - 1)[:, None]).expand(len(rows), -1)  # (B, L)
         ahead = torch.gather(rows, 1, idx[:, :, None].expand(-1, -1, rows.shape[2])).to(pose.dtype)
         rel = torch.cat([ahead[..., 0:2] - pose[:, None, 0:2],
                          ahead[..., 2:3].clamp(-MAX_HEIGHT_MM, self.max_depth_mm),
