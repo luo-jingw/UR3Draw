@@ -6,8 +6,10 @@ ink equals the CPU stepper's (`scripts/brush_learning_check_gpu_stepper.py` meas
 `reset(poses)`: every brush lifted, its raster cleared, the commanded pose set to the clipped 6-axis pose and run as
 one sub-step. `step(actions, active)`: the brushes in `active` (all by default) move their commanded pose by the
 action (clipped) and run `INK_SUBSTEPS` sub-steps; the others keep their state and ink. `mask()` (B, H, W) bool,
-`pose()` (B, 6), `state_vector()` (B, `STATE_DIM`) as the CPU stepper's. `replay_iou(rows, lengths, targets)`
-replays plan rows (as `replay_farm.replay_iou`) and scores the ink against the targets.
+`pose()` (B, 6), `state_vector()` (B, `STATE_DIM`) as the CPU stepper's. `load_state(states, poses)` sets the
+brushes to the state a step leaves (the inverse of `state_vector` with the commanded pose; raster cleared).
+`replay_iou(rows, lengths, targets)` replays plan rows (as `replay_farm.replay_iou`) and scores the ink against the
+targets.
 
 Footprint outlines have `ARC_VERTICES` + 2 vertices; an outline without the tip (the tip inside the belly) has
 `ARC_VERTICES` and is padded with its last vertex, which adds zero-length edges only.
@@ -167,6 +169,34 @@ class GpuBrushStepper:
         out[:, 7:9] = self.pose6[:, 4:6]
         return out
 
+    def load_state(self, states: torch.Tensor, poses: torch.Tensor) -> None:
+        """Brushes at the end of a step: `states` (B, `STATE_DIM`, `state_vector` layout) and commanded `poses` (B, 6;
+        its depth and lean replaced by the state's). The handle is the anchor of the pose, the deflection, contact and
+        press level the state's; the raster is cleared."""
+        dev = self.device
+        st = states.to(torch.float64)
+        pose = torch.cat([poses[:, 0:2].to(torch.float64), st[:, 6:7], poses[:, 3:4].to(torch.float64), st[:, 7:9]],
+                         dim=1)
+        self.raster.zero_()
+        self.pose6 = self._clip(pose)
+        xy, depth, yaw, lean_vec = self._substep_pose(self.pose6)
+        self.last_xy, self.last_depth, self.last_yaw, self.last_lean = xy, depth, yaw, lean_vec
+        pressed = st[:, 0] > 0.5
+        lean, lean_dir, leaned = self._lean_polar(lean_vec)
+        d = torch.clamp(depth, max=self.max_depth)
+        anchor = torch.where(leaned[:, None], xy + (d * torch.tan(lean))[:, None] * lean_dir, xy)
+        zero2 = torch.zeros(self.batch, 2, dtype=torch.float64, device=dev)
+        contact_mm = st[:, 1:3] + self.pose6[:, 0:2]
+        self.contact = torch.where(pressed[:, None], torch.stack([contact_mm[:, 1], contact_mm[:, 0]], -1) / MM_PER_M,
+                                   zero2)
+        self.dir = torch.stack([st[:, 4], st[:, 3]], dim=-1)
+        self.press = torch.where(pressed, st[:, 5], torch.zeros_like(st[:, 5]))
+        self.pressed = pressed
+        self.handle = torch.where(pressed[:, None], anchor, zero2)
+        self.has_handle = pressed.clone()
+        self.yaw = yaw.clone()
+        self.has_yaw = torch.ones(self.batch, dtype=torch.bool, device=dev)
+
     def replay_iou(self, rows: torch.Tensor, lengths: torch.Tensor, targets: torch.Tensor) -> torch.Tensor:
         """(B, T, 6) rows (padded), (B,) lengths, (B, H, W) bool targets -> (B,) IoU of each replay."""
         rows = rows.to(torch.float64)
@@ -187,7 +217,7 @@ class GpuBrushStepper:
         c = self.c
         # set_yaw
         delta = _ieee_remainder(yaw - self.yaw)
-        turn = active & self.has_yaw & (delta != 0.0)
+        turn = active & self.has_yaw & self._turning(delta)
         planted = self.pressed & self.has_handle
         free = turn & ~planted
         self.dir = torch.where(free[:, None], _rotate(self.dir, delta), self.dir)
@@ -265,6 +295,10 @@ class GpuBrushStepper:
 
     def _lean_magnitude(self, lean_vec: torch.Tensor) -> torch.Tensor:
         return torch.hypot(lean_vec[:, 0], lean_vec[:, 1])
+
+    def _turning(self, delta: torch.Tensor) -> torch.Tensor:
+        """Brushes whose yaw changes by `delta` turn (`set_yaw`): delta != 0."""
+        return delta != 0.0
 
     def _tension_weight(self, dist: torch.Tensor, lag: torch.Tensor) -> torch.Tensor | None:
         """None: the exact switch between towing and a loose contact at lag + `TENSION_TOL`."""

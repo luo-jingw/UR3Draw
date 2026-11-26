@@ -230,7 +230,7 @@ Soft against hard IoU on planner and ES rows; autograd against finite difference
 
 ## Phase 5
 
-Phase Status: active
+Phase Status: completed
 
 Round: 5
 
@@ -241,11 +241,21 @@ teachers for the training pool.
 
 ### Files
 
-`ur3_draw/brush_learning/glyph_optimiser.py`, a script.
+`ur3_draw/brush_learning/glyph_optimiser.py`, `scripts/brush_learning_ceiling.py` (`--gradient`, `--resume`).
 
 ### Structures
 
-Defined at the start of the phase.
+`GlyphOptimiser` (knot offsets, Adam on the soft IoU, exact checks); `SoftStamp` (soft-raster windows recomputed in
+backward); the differentiable stepper always takes the leaned and turning branches, so that lean and twist have
+gradients at lean 0 and constant twist.
+
+### Result
+
+Seven evaluation glyphs from the planner, 60 iterations: 0.875 -> 0.945 (relaxed switch 0.02 mm). Gradient
+refinement of 128 expert-iteration teachers (batch 32, 60 iterations): hanzi 0.924 -> 0.949, pseudo 0.921 -> 0.952,
+other 0.877 -> 0.911, about 43 glyphs per hour. CPU ES 100 generations from the planner (26 workers): hanzi 0.854 ->
+0.932, other 0.850 -> 0.937 on 268 glyphs, about 32 glyphs per hour. Both teacher runs continue in the background
+(`runs/brush_learning/six_axis/rl/teacher_grad`, `teacher_es_h`) and feed Phase 7.
 
 ### Affected Modules
 
@@ -261,7 +271,7 @@ IoU against wall time per glyph, gradient optimisation against ES; teacher IoU p
 
 ## Phase 6
 
-Phase Status: pending
+Phase Status: active
 
 Round: 6
 
@@ -272,11 +282,15 @@ and state (gradient matching), longer windows, teacher and on-policy data.
 
 ### Files
 
-`ur3_draw/brush_learning/{world_model_fit,world_model_eval}.py`, `scripts/brush_learning_fit_wm.py`.
+`ur3_draw/brush_learning/{step_jacobian,jacobian_set,world_model_fit,world_model_eval}.py`,
+`GpuBrushStepper.load_state`, `scripts/brush_learning_{fit_wm,step_jacobians,check_step_jacobian}.py`.
 
 ### Structures
 
-Defined at the start of the phase.
+`StepJacobian`: exact one-step values and Jacobians (14 inputs: state contact, deflection, press, depth, lean and the
+action; 45 outputs: next contact, deflection, press and the 8 sub-step footprints) from the differentiable stepper
+set to a recorded state. `JacobianSet`: these for sampled training transitions. Fit losses: exact values
+(`value_weight`) and random vector-Jacobian products (`sobolev_weight`).
 
 ### Affected Modules
 

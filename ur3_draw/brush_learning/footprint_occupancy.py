@@ -71,7 +71,7 @@ class FootprintGeometry:
         e_l = torch.where((beta > LEAN_EPS)[..., None], lean / beta[..., None], upright)
         n_l = torch.stack([-e_l[..., 1], e_l[..., 0]], dim=-1)
         along, across, offset = self.shape(beta)
-        centre = c + (rho * offset)[..., None] * e_l
+        centre = c + (rho * offset / beta)[..., None] * lean  # offset * e_l, smooth through lean 0
 
         def mapped(p: torch.Tensor) -> torch.Tensor:
             rel = p - centre

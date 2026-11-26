@@ -12,7 +12,10 @@ keeps per footprint its 7 parameters and window corners rather than the window's
 
 Safe maths for the gradients: vector norms are sqrt(x^2 + y^2 + `SAFE_NORM`^2) and the lean direction is the lean
 vector over that norm (the exact stepper uses hypot and atan2, whose gradients are undefined at 0); the forward values
-differ from the exact stepper's by less than 1e-12 m and 1e-9 rad.
+differ from the exact stepper's by less than 1e-12 m and 1e-9 rad. Every brush takes the leaned branch (anchor,
+ferrule trail, leaned footprint), also at lean 0, where its values equal the upright branch's: the leaned formulas are
+smooth through lean 0 and give the derivative with respect to the lean there, which the upright branch lacks. For
+the same reason every brush turns by its yaw change, also by 0 (the identity rotation).
 
 Relaxed switch (`relax_mm` > 0): the towing and loose updates of a pressed contact are blended by the weight
 sigmoid((|c - A| - lag) / relax) instead of switching at the lag, so that the press level does not jump when a path
@@ -61,13 +64,15 @@ class DiffBrushStepper(GpuBrushStepper):
             return None
         return torch.sigmoid((dist - lag - TENSION_TOL) / self.relax_m)
 
+    def _turning(self, delta: torch.Tensor) -> torch.Tensor:
+        return torch.ones_like(delta, dtype=torch.bool)
+
     def _lean_magnitude(self, lean_vec: torch.Tensor) -> torch.Tensor:
         return torch.sqrt(lean_vec[:, 0] ** 2 + lean_vec[:, 1] ** 2 + SAFE_LEAN * SAFE_LEAN)
 
     def _lean_polar(self, lean_vec: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-        raw = torch.hypot(lean_vec[:, 0].detach(), lean_vec[:, 1].detach())
         lean = torch.sqrt(lean_vec[:, 0] ** 2 + lean_vec[:, 1] ** 2 + SAFE_LEAN * SAFE_LEAN)
-        return lean, lean_vec / lean[:, None], raw != 0.0
+        return lean, lean_vec / lean[:, None], torch.ones_like(lean, dtype=torch.bool)
 
     def _ink(self, handle: torch.Tensor, d: torch.Tensor, lag: torch.Tensor, lean: torch.Tensor,
              lean_dir: torch.Tensor, leaned: torch.Tensor, lean_vec: torch.Tensor, go: torch.Tensor) -> None:
