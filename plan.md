@@ -9,28 +9,33 @@ Plan Status: approved
 - Scheme C (the planner corrected by a residual policy trained through the 6-axis world model, `docs/brush_learning.md`
   → Scheme C) reaches IoU 0.881 / 0.883 / 0.845 on the Ma Shan Zheng hanzi, other-script and invented evaluation sets
   (the planner 0.860 / 0.865 / 0.835); scheme B's per-glyph agent rounds reach 0.924 on the hanzi (ISSUE-070).
-- PPO in the true stepper (batched CPU steppers) did not improve the deterministic residual on the glyphs it was
-  fitted on (three settings, up to 1.8 M steps): the corrections that matter (about 0.1–0.2 mm) are smaller than the
-  exploration noise.
+- PPO in the true stepper did not improve the deterministic residual on the glyphs it was fitted on: the corrections
+  that matter (about 0.1–0.2 mm) are smaller than the exploration noise.
 - Evolution strategies on smooth 6-axis row offsets, judged in the true stepper, reach IoU 0.952–0.978 on seven
-  evaluation glyphs (400 generations, 2–7 min per glyph on 28 processes); the remaining wrong pixels lie almost all
-  within one pixel of the target's boundary (fixing those would give 0.986–0.9997).
-- Distillation of ES teachers into the residual with DAgger (expert iteration, 120 new teacher glyphs per round):
-  validation IoU on the seven glyphs 0.887 → 0.8995 / 0.9024 / 0.9038 after three rounds.
-- The CPU steppers run about 10,000 steps/s on 28 processes; one expert-iteration round takes about 70 min.
-- IoU sensitivity: on the 12 evaluation hanzi (4 px/mm, em box 70 mm) a uniform one-pixel (0.25 mm) edge error gives
-  IoU 0.90–0.94; IoU 0.99 needs the ink's edge within about a tenth of a pixel of the target's on average.
+  evaluation glyphs in 400 generations and 0.9835 / 0.9877 / 0.9912 on 中 / 人 / B with finer knots and about 1,500
+  generations; the remaining wrong pixels lie almost all within one pixel of the target's boundary.
+- Distilling ES teachers (518 glyphs, mostly 30-generation expert-iteration teachers at about 0.90) into the residual
+  stalls at IoU 0.870 on 24 validation glyphs (planner 0.828), whether with labels alone, labels and BPTT through the
+  world model, or a 1024-wide actor: the teachers are weak and the policy's patches (2 px/mm) are coarser than the
+  corrections.
+- The world model (learned, 6-axis) writes whole episodes at IoU 0.954 (v1) and 0.964 (v2: width 512, teacher
+  trajectories added); its error is larger than the corrections it is asked to give gradients for.
+- The GPU stepper (`gpu_stepper.py`) writes the CPU stepper's ink pixel for pixel; it is launch-bound (about 197,000
+  steps/s at a batch of 4,096).
 
 ## Problem
 
-The learned correction generalises a small part of the per-glyph optimum; labels, model and policy are trained at a
-scale limited by the CPU stepper; whether the brush can reach 0.99 on a glyph at all is not measured.
+Labels are too weak and too few, and the world model's gradients too inexact, for a learned residual to approach the
+per-glyph optimum.
 
 ## Goal
 
-The per-glyph ceiling at sub-pixel precision measured; scheme C in the SuperMimic framework (world model and BPTT)
-with PPO, trained at scale on labels from iterated ES and RL, towards IoU 0.99 on the evaluation sets. Measured:
-evaluation IoU per set against training scale; the per-glyph ceiling.
+Scheme C in the SuperMimic framework with RL, trained on strong labels and exact gradients, towards IoU 0.99 on the
+evaluation sets: a differentiable brush stepper (the analytic model with a soft raster); per-glyph gradient optimisation
+as the teacher at the scale of the training pool; a world model trained with extra supervision (the differentiable
+stepper's gradients, longer windows); a larger residual with high-resolution input trained on labels, exact or
+world-model BPTT and PPO. Measured: evaluation IoU per set; teacher IoU and cost per glyph; world-model value and
+gradient errors.
 
 # Structure
 
@@ -44,7 +49,8 @@ evaluation IoU per set against training scale; the per-glyph ceiling.
 - Distillation: the per-step residual cloned from teacher rows with DAgger (`ur3_draw/brush_learning/plan_distill.py`,
   `scripts/brush_learning_plan_distill.py`); the training pool cached (`ur3_draw/brush_learning/training_pool.py`).
 - GPU stepper: the brush stepper batched on the GPU (torch), writing the CPU stepper's ink
-  (`ur3_draw/brush_learning/gpu_stepper.py`).
+  (`ur3_draw/brush_learning/gpu_stepper.py`); its differentiable form with a soft raster
+  (`ur3_draw/brush_learning/diff_stepper.py`).
 - Residual policies: larger networks and bounds (`stroke_policy.py`, `velocity_field.py`, `plan_observation.py`).
 - World-model gradient: BPTT through the world model (`plan_bptt.py`), the model refitted on on-policy data
   (`world_model_fit.py`, scripts).
@@ -131,7 +137,7 @@ Throughput (steps/s); a zero residual equals the planner; IoU on 2–3 glyphs pe
 
 ## Phase 2
 
-Phase Status: active
+Phase Status: completed
 
 Round: 2
 
@@ -159,25 +165,25 @@ Phase 1.
 
 ### Observation
 
-Per-glyph IoU reached against 0.95; where the remaining pixels are.
+Per-glyph IoU reached against 0.99; where the remaining pixels are.
 
 ## Phase 3
 
-Phase Status: pending
+Phase Status: completed
 
 Round: 3
 
 ### Goal
 
-A GPU-batched brush stepper with the CPU stepper's ink, for ES, PPO and DAgger at scale.
+A GPU-batched brush stepper with the CPU stepper's ink.
 
 ### Files
 
-`ur3_draw/brush_learning/gpu_stepper.py`, a check script.
+`ur3_draw/brush_learning/gpu_stepper.py`, `scripts/brush_learning_check_gpu_stepper.py`.
 
 ### Structures
 
-Defined at the start of the phase.
+`GpuBrushStepper`.
 
 ### Affected Modules
 
@@ -193,21 +199,22 @@ Differing pixels against the CPU stepper over random 6-axis programs and planned
 
 ## Phase 4
 
-Phase Status: pending
+Phase Status: active
 
 Round: 4
 
 ### Goal
 
-Labels at scale: ES and expert-iteration teachers for the whole training pool on the GPU stepper.
+The differentiable brush stepper: the GPU stepper's dynamics with a soft raster (the footprint signed distance of
+`FootprintGeometry` through a sigmoid of temperature tau, accumulated in log space), numerically safe gradients.
 
 ### Files
 
-`scripts/brush_learning_ceiling.py`, `ur3_draw/brush_learning/replay_farm.py` (GPU backend).
+`ur3_draw/brush_learning/diff_stepper.py`, a check script.
 
 ### Structures
 
-None.
+Defined at the start of the phase.
 
 ### Affected Modules
 
@@ -219,7 +226,7 @@ Phase 3.
 
 ### Observation
 
-Teacher IoU per source; glyphs per hour.
+Soft against hard IoU on planner and ES rows; autograd against finite differences of the soft IoU.
 
 ## Phase 5
 
@@ -229,12 +236,12 @@ Round: 5
 
 ### Goal
 
-SuperMimic at scale: the world model refitted on teacher and on-policy data and enlarged; a larger residual trained on
-the labels (DAgger), through the world model (BPTT) and by PPO in the GPU stepper; long runs.
+Per-glyph gradient optimisation through the differentiable stepper (checked in the hard stepper) against ES, then
+teachers for the training pool.
 
 ### Files
 
-`ur3_draw/brush_learning/{plan_distill,plan_bptt,plan_ppo,stroke_policy,world_model_fit}.py`, scripts.
+`ur3_draw/brush_learning/glyph_optimiser.py`, a script.
 
 ### Structures
 
@@ -250,13 +257,75 @@ Phase 4.
 
 ### Observation
 
-Evaluation IoU per set against data, parameters and training steps; each term's contribution.
+IoU against wall time per glyph, gradient optimisation against ES; teacher IoU per source and glyphs per hour.
 
 ## Phase 6
 
 Phase Status: pending
 
 Round: 6
+
+### Goal
+
+The world model trained with extra supervision: the differentiable stepper's action gradients of the step's soft ink
+and state (gradient matching), longer windows, teacher and on-policy data.
+
+### Files
+
+`ur3_draw/brush_learning/{world_model_fit,world_model_eval}.py`, `scripts/brush_learning_fit_wm.py`.
+
+### Structures
+
+Defined at the start of the phase.
+
+### Affected Modules
+
+Brush-learning package.
+
+### Dependencies
+
+Phase 4.
+
+### Observation
+
+Held-out value errors and the cosine of world-model against exact gradients, with and without the extra supervision.
+
+## Phase 7
+
+Phase Status: pending
+
+Round: 7
+
+### Goal
+
+SuperMimic with RL at scale: a larger residual with a high-resolution patch, trained on the teachers' labels
+(DAgger), BPTT through the differentiable stepper or the world model, and PPO; long runs.
+
+### Files
+
+`ur3_draw/brush_learning/{stroke_policy,plan_observation,plan_hybrid,plan_bptt,plan_ppo}.py`, scripts.
+
+### Structures
+
+Defined at the start of the phase.
+
+### Affected Modules
+
+Brush-learning package.
+
+### Dependencies
+
+Phases 5 and 6.
+
+### Observation
+
+Evaluation IoU per set against labels, gradient source, parameters and training steps.
+
+## Phase 8
+
+Phase Status: pending
+
+Round: 8
 
 ### Goal
 
@@ -276,7 +345,7 @@ Documentation.
 
 ### Dependencies
 
-Phase 5.
+Phase 7.
 
 ### Observation
 
