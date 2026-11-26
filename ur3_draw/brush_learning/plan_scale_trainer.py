@@ -8,7 +8,7 @@ same length. Label of step t of glyph g: (teacher row t + 1 - plan row t + 1) / 
 - `collect(follow_teacher)`: `collect_glyphs` random training glyphs written in the GPU stepper
   (`GpuPlanRollout`), by the teachers' rows or by the actor; every `record_stride`-th step's observation goes into a
   ring buffer of `buffer` samples with its label; the actor's rollouts keep brush snapshots every `snapshot_every`
-  steps (BPTT starts).
+  steps (BPTT starts), at most `snapshot_keep` of them drawn at random.
 - BC: mean squared error of the actor's residual against the label on `bc_batch` buffer samples.
 - BPTT (`bptt_every` > 0): `bptt_windows` snapshots of the latest actor rollouts, set into a `DiffBrushStepper`
   (`load_state`, `load_ink`; soft raster `tau_mm`, tension switch relaxed by `relax_mm`), the actor run `bptt_k` steps
@@ -44,6 +44,7 @@ class ScaleSettings:
     collect_glyphs: int = 64
     record_stride: int = 4
     snapshot_every: int = 16
+    snapshot_keep: int = 1024
     bptt_every: int = 0
     bptt_windows: int = 64
     bptt_k: int = 16
@@ -151,9 +152,15 @@ class PlanScaleTrainer:
         g_ids = glyphs[sm.glyph]
         self.buffer.add(sm.vector, sm.context, sm.fovea, self._labels(g_ids, sm.step))
         if rec.snapshots is not None:
-            self.snapshots = rec.snapshots
-            self.snapshot_glyphs = glyphs[rec.snapshots.glyph]
-        return float(rec.iou.mean())
+            sn = rec.snapshots
+            keep = torch.randperm(len(sn.glyph), generator=self.g, device=self.device)[:s.snapshot_keep]
+            self.snapshots = PlanSnapshots(glyph=sn.glyph[keep], step=sn.step[keep], state=sn.state[keep],
+                                           pose=sn.pose[keep], previous=sn.previous[keep], raster=sn.raster[keep])
+            self.snapshot_glyphs = glyphs[self.snapshots.glyph]
+        iou = float(rec.iou.mean())
+        del rec, sm
+        torch.cuda.empty_cache()
+        return iou
 
     def bc_loss(self) -> torch.Tensor:
         v, c, f, y = self.buffer.sample(self.s.bc_batch, self.g)
