@@ -13,8 +13,9 @@ x, y rad). Each generation samples `--pairs` antithetic perturbations of std `--
 the best candidate seen is kept. With `--gpu` the same search runs on the GPU stepper for `--glyph-batch` glyphs at
 once (`GpuEvolution`, glyphs taken in order of length); with `--gradient` the offsets follow the gradient of the soft
 IoU through the differentiable stepper instead (`GlyphOptimiser`: `--generations` iterations of Adam with `--lr`, soft
-raster `--tau`, tension switch relaxed by `--relax`), judged in the exact GPU stepper. Writes `--out/ceiling.json`
-(per glyph: start IoU, best IoU, the curve) and `--out/rows/<glyph>.npy` (best rows).
+raster `--tau`, tension switch relaxed by `--relax`), judged in the exact GPU stepper; with `--resume` the glyphs
+already in `--out/ceiling.json` are kept and not searched again. Writes `--out/ceiling.json` (per glyph: start IoU,
+best IoU, the curve) and `--out/rows/<glyph>.npy` (best rows).
 
 Usage: .venv/bin/python scripts/brush_learning_ceiling.py --out runs/brush_learning/six_axis/rl/ceiling/planner \\
     --hanzi 中国人 --other AB --pseudo 2
@@ -71,8 +72,11 @@ def search_gpu(args: argparse.Namespace, brush: BrushConfig, glyphs: list[Planne
     grad = GlyphOptimiser(brush, CANVAS_MM, GradientSettings(iterations=args.generations, lr=args.lr, tau_mm=args.tau,
                                                              relax_mm=args.relax, knot_rows=args.knot_rows,
                                                              scale=settings.scale), torch.device("cuda"))
+    saved = args.out / "ceiling.json"
+    result = json.loads(saved.read_text())["glyphs"] if args.resume and saved.exists() else {}
+    glyphs = [g for g in glyphs if g.name not in result]
+    print(f"{len(result)} glyphs already done, {len(glyphs)} to search", flush=True)
     order = sorted(range(len(glyphs)), key=lambda i: len(glyphs[i].rows))
-    result = {}
     for c in range(0, len(order), args.glyph_batch):
         chunk = [glyphs[i] for i in order[c:c + args.glyph_batch]]
         start = time.time()
@@ -124,6 +128,7 @@ def main() -> None:
     p.add_argument("--gradient", action="store_true")
     p.add_argument("--tau", type=float, default=0.05)
     p.add_argument("--relax", type=float, default=0.02)
+    p.add_argument("--resume", action="store_true")
     args = p.parse_args()
     (args.out / "rows").mkdir(parents=True, exist_ok=True)
     brush = BrushConfig.load(args.brush)
