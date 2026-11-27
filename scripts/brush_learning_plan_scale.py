@@ -2,7 +2,8 @@
 differentiable stepper, all on the GPU.
 
 Glyphs: the training pool (`--pool`, `TrainingPool`); the last `--validation` of each source validate, the others
-train when one of the `--teacher` directories holds rows for them (`<glyph>.npy`). Every candidate's rows are replayed
+train when one of the `--teacher` directories holds rows for them (`<glyph>.npy`) and `--exclude` (a JSON file with a
+`glyphs` list, e.g. the held-out evaluation's output) does not name them. Every candidate's rows are replayed
 in the exact GPU stepper and the best one per glyph is its teacher, if it beats the plan. The buffer starts with the
 teachers' replays (all training glyphs, `--initial-batch` at a time); then every `--collect-every` iterations the
 actor writes `--collect-glyphs` random training glyphs (DAgger), and with `--bptt-every` > 0 BPTT windows start from
@@ -59,6 +60,7 @@ def main() -> None:
     p.add_argument("--brush", type=Path, default=REPO / "configs/brush_dragged_lean.json")
     p.add_argument("--validation", type=int, default=8)
     p.add_argument("--max-train", type=int, default=0, help="0: every glyph with a teacher")
+    p.add_argument("--exclude", type=Path, default=None, help="JSON file whose 'glyphs' are never trained on")
     p.add_argument("--width", type=int, default=512)
     p.add_argument("--init", type=Path, default=None)
     p.add_argument("--initial-batch", type=int, default=256, help="glyphs per teacher-replay rollout at the start")
@@ -76,7 +78,9 @@ def main() -> None:
     train_all = [g for s in SOURCES for g in pool[s][:-args.validation]]
     start = time.time()
     named = {g.name: g for g in train_all}
-    have = [g for g in train_all if any((d / f"{g.name.replace(':', '_')}.npy").exists() for d in args.teacher)]
+    excluded = set(json.loads(args.exclude.read_text())["glyphs"]) if args.exclude is not None else set()
+    have = [g for g in train_all if g.name not in excluded
+            and any((d / f"{g.name.replace(':', '_')}.npy").exists() for d in args.teacher)]
     if args.max_train > 0:
         have = have[:args.max_train]
     cands_g, cands_r, cands_src = [], [], []

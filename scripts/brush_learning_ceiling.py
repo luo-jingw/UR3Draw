@@ -2,21 +2,20 @@
 
 For every glyph of the named evaluation sets (`--hanzi`, `--other`, `--pseudo`), or with `--pool PATH` of the training
 pool (`TrainingPool`; `--pool-slice A:B` of each source's training glyphs, or of its last `--validation` glyphs with
-`--pool-validation`), from the planner's rows, or with `--program PATTERN` from a stroke program (`{font}`, `{char}`;
-scheme B's rounds) for the hanzi that have one, or with `--init-policy PATH` from the commanded poses of a plan-residual
-policy's rollout (`load_plan_controller`, or for a `FoveaActor` the GPU rollout, `GpuPlanRollout`; the search then
-refines the policy's corrections, as expert iteration), or
-with `--init-rows DIR` from saved rows (`DIR/<glyph>.npy`, e.g. an earlier search's best; glyphs without are left
-out): the
-offsets are knots every `--knot-rows` rows, linear in between, in units of `--scale` (x, y, depth mm, twist rad, lean
-x, y rad). Each generation samples `--pairs` antithetic perturbations of std `--sigma`, replays all candidates in a
-`ReplayFarm` and moves the knots by Adam (`--lr`) along the antithetic estimate of the IoU gradient (ranks centred);
-the best candidate seen is kept. With `--gpu` the same search runs on the GPU stepper for `--glyph-batch` glyphs at
-once (`GpuEvolution`, glyphs taken in order of length); with `--gradient` the offsets follow the gradient of the soft
-IoU through the differentiable stepper instead (`GlyphOptimiser`: `--generations` iterations of Adam with `--lr`, soft
-raster `--tau`, tension switch relaxed by `--relax`), judged in the exact GPU stepper; with `--resume` the glyphs
-already in `--out/ceiling.json` are kept and not searched again. Writes `--out/ceiling.json` (per glyph: start IoU,
-best IoU, the curve) and `--out/rows/<glyph>.npy` (best rows).
+`--pool-validation`; glyphs named in `--exclude`, a JSON file with a `glyphs` list, are left out), from the planner's
+rows, or with `--program PATTERN` from a stroke program (`{font}`, `{char}`; scheme B's rounds) for the hanzi that have
+one, or with `--init-policy PATH` from the commanded poses of a plan-residual policy's rollout (`load_plan_controller`,
+or for a `FoveaActor` the GPU rollout, `GpuPlanRollout`; the search then refines the policy's corrections, as expert
+iteration), or with `--init-rows DIR` from saved rows (`DIR/<glyph>.npy`, e.g. an earlier search's best; glyphs without
+are left out): the offsets are knots every `--knot-rows` rows, linear in between, in units of `--scale` (x, y, depth mm,
+twist rad, lean x, y rad). Each generation samples `--pairs` antithetic perturbations of std `--sigma`, replays all
+candidates in a `ReplayFarm` and moves the knots by Adam (`--lr`) along the antithetic estimate of the IoU gradient
+(ranks centred); the best candidate seen is kept. With `--gpu` the same search runs on the GPU stepper for
+`--glyph-batch` glyphs at once (`GpuEvolution`, glyphs taken in order of length); with `--gradient` the offsets follow
+the gradient of the soft IoU through the differentiable stepper instead (`GlyphOptimiser`: `--generations` iterations of
+Adam with `--lr`, soft raster `--tau`, tension switch relaxed by `--relax`), judged in the exact GPU stepper; with
+`--resume` the glyphs already in `--out/ceiling.json` are kept and not searched again. Writes `--out/ceiling.json` (per
+glyph: start IoU, best IoU, the curve) and `--out/rows/<glyph>.npy` (best rows).
 
 Usage: .venv/bin/python scripts/brush_learning_ceiling.py --out runs/brush_learning/six_axis/rl/ceiling/planner \\
     --hanzi 中国人 --other AB --pseudo 2
@@ -136,6 +135,7 @@ def main() -> None:
     p.add_argument("--pool", type=Path, default=None)
     p.add_argument("--pool-slice", default="0:10")
     p.add_argument("--pool-validation", action="store_true")
+    p.add_argument("--exclude", type=Path, default=None, help="JSON file whose 'glyphs' are not searched")
     p.add_argument("--validation", type=int, default=8)
     p.add_argument("--generations", type=int, default=300)
     p.add_argument("--pairs", type=int, default=48)
@@ -160,6 +160,9 @@ def main() -> None:
         a, b = (int(x) for x in args.pool_slice.split(":"))
         glyphs = [g for s in SOURCES for g in (pool[s][-args.validation:] if args.pool_validation
                                                else pool[s][:-args.validation][a:b])]
+        if args.exclude is not None:
+            excluded = set(json.loads(args.exclude.read_text())["glyphs"])
+            glyphs = [g for g in glyphs if g.name not in excluded]
     else:
         sets = evaluation_sets(builder, args.glyph_data, args.hanzi_font, args.hanzi, args.other, args.pseudo)
         glyphs = [g for v in sets.values() for g in v]
