@@ -2,9 +2,10 @@
 its own outline from the brush state the earlier, already optimised strokes leave.
 
 Glyphs: the characters `--hanzi` of `--hanzi-font`, or with `--pool` the training hanzi of the pool (`--pool-slice`
-of those before the last `--validation`, less the names of `--exclude`); stroke outlines from the registered glyph
-(`GlyphSourceSet`, `stroke_targets`). Start rows: the planner's, a saved `FoveaActor`'s commanded poses
-(`--init-policy`), or saved rows (`--init-rows DIR/<glyph>.npy`). `--glyph-batch` glyphs at a time in order of length.
+of those before the last `--validation`, less the names of `--exclude`, only the names of `--include` if given);
+stroke outlines from the registered glyph (`GlyphSourceSet`, `stroke_targets`). Start rows: the planner's, a saved
+`FoveaActor`'s commanded poses (`--init-policy`), or saved rows (`--init-rows DIR/<glyph>.npy`). `--glyph-batch`
+glyphs at a time in order of length.
 Writes `--out/rows/<glyph>.npy` and `--out/stroke_teachers.json` (per glyph: the stroke areas, the per-stroke exact
 IoU of the start rows and of the best rows, the whole-glyph IoU of the start and the best rows, seconds), after every
 batch; `--resume` skips the glyphs already there.
@@ -48,6 +49,7 @@ def main() -> None:
     p.add_argument("--pool-slice", default="0:100000")
     p.add_argument("--validation", type=int, default=8)
     p.add_argument("--exclude", type=Path, default=None, help="JSON file whose 'glyphs' are left out")
+    p.add_argument("--include", type=Path, default=None, help="JSON file whose 'glyphs' are the only ones kept")
     p.add_argument("--init-policy", type=Path, default=None)
     p.add_argument("--init-rows", type=Path, default=None)
     p.add_argument("--glyph-batch", type=int, default=64)
@@ -70,6 +72,9 @@ def main() -> None:
         if args.exclude is not None:
             excluded = set(json.loads(args.exclude.read_text())["glyphs"])
             glyphs = [g for g in glyphs if g.name not in excluded]
+        if args.include is not None:
+            included = set(json.loads(args.include.read_text())["glyphs"])
+            glyphs = [g for g in glyphs if g.name in included]
     else:
         glyphs = [builder.build(sources.glyph(args.hanzi_font, c)) for c in args.hanzi]
     saved = args.out / "stroke_teachers.json"

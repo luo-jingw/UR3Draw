@@ -2349,6 +2349,13 @@ teachers' IoU slowly.
   (teacher's states 0.033 / 0.017); the 64 glyphs 0.887 -> 0.897; held-out 0.8928 -> 0.8975 (+0.0047 ± 0.0005, 153 of
   192 better; `heldout/ei_s1_dagger.json`); evaluation sets 0.902 / 0.913 / 0.888 -> 0.912 / 0.921 / 0.889.
 - Knots every 4 / 8 / 16 rows for the refinement of the same 64 student rows: 0.887 -> 0.931 / 0.922 / 0.914.
+- Noise of 0.2 `PLAN_RESIDUAL_LIMIT` on the executed teacher steps of the replays (`teacher_noise`, otherwise as
+  `ei_s1_dagger`, `ei_s1_dart`): held-out 0.8986, +0.0011 ± 0.0003 over `ei_s1_dagger` (116 of 192 better).
+- Per-stroke teachers as the hanzi labels (`stroke_teachers_h`: 527 training hanzi from the `ei_s1_dagger` rows, 120
+  iterations per stroke; per-stroke IoU 0.873 -> 0.938, whole-glyph 0.908 -> 0.950, none worse; 2.8 h for the 527 on
+  one GPU), otherwise as `ei_s1_dart` (`st_dart`): held-out hanzi per-stroke 0.8750 against 0.8761 (-0.0011 ± 0.0012,
+  29 of 64 better; pooled 0.8876 against 0.8874), whole-glyph 0.8980 against 0.8986 (-0.0006 ± 0.0004, 84 of 192
+  better; `heldout/st_dart.json`). The hanzi teacher set grew from 504 to 527 glyphs.
 
 ## Hypotheses
 
@@ -2356,11 +2363,10 @@ teachers' IoU slowly.
   and at its own states its errors feed back (the error in the air, where the ink does not matter, grows six-fold).
 - Too few on-policy samples: with the 400,000 buffer the DAgger rollouts (10 rounds of 64 glyphs) are about a quarter
   of the samples at the end of training.
-
-- Noise of 0.2 `PLAN_RESIDUAL_LIMIT` on the executed teacher steps of the replays (`teacher_noise`, otherwise as
-  `ei_s1_dagger`, `ei_s1_dart`): held-out 0.8986, +0.0011 ± 0.0003 over `ei_s1_dagger` (116 of 192 better).
+- Fitting capacity rather than label quality: teachers better by 0.065 per stroke leave the held-out student
+  unchanged.
 
 ## Next Experiment
 
-Per-stroke teachers for the hanzi (`brush_learning_stroke_teachers.py`) as the hanzi labels: the student's
-per-stroke and whole-glyph held-out IoU.
+The student's rows refined per stroke at inference (`brush_learning_stroke_teachers.py --init-policy`, 120 iterations)
+on the 64 held-out hanzi and the 12 evaluation hanzi: per-stroke and whole-glyph IoU and seconds per glyph.
