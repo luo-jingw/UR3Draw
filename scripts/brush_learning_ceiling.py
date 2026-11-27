@@ -4,7 +4,8 @@ For every glyph of the named evaluation sets (`--hanzi`, `--other`, `--pseudo`),
 pool (`TrainingPool`; `--pool-slice A:B` of each source's training glyphs, or of its last `--validation` glyphs with
 `--pool-validation`), from the planner's rows, or with `--program PATTERN` from a stroke program (`{font}`, `{char}`;
 scheme B's rounds) for the hanzi that have one, or with `--init-policy PATH` from the commanded poses of a plan-residual
-policy's rollout (`load_plan_controller`; the search then refines the policy's corrections, as expert iteration), or
+policy's rollout (`load_plan_controller`, or for a `FoveaActor` the GPU rollout, `GpuPlanRollout`; the search then
+refines the policy's corrections, as expert iteration), or
 with `--init-rows DIR` from saved rows (`DIR/<glyph>.npy`, e.g. an earlier search's best; glyphs without are left
 out): the
 offsets are knots every `--knot-rows` rows, linear in between, in units of `--scale` (x, y, depth mm, twist rad, lean
@@ -34,7 +35,10 @@ from ur3_draw.brush_learning.eval_sets import evaluation_sets
 from ur3_draw.brush_learning.planned_glyph import PlannedGlyph, PlannedGlyphBuilder, PlannerSettings
 from ur3_draw.brush_learning.brush_stepper import BrushStepper
 from ur3_draw.brush_learning.plan_rollout import PlanRollout, load_plan_controller
+from ur3_draw.brush_learning.plan_scale_trainer import GlyphTensors
+from ur3_draw.brush_learning.fovea_policy import FoveaActor
 from ur3_draw.brush_learning.glyph_optimiser import GlyphOptimiser, GradientSettings
+from ur3_draw.brush_learning.gpu_plan_rollout import GpuPlanRollout
 from ur3_draw.brush_learning.gpu_evolution import EvolutionResult, EvolutionSettings, GpuEvolution
 from ur3_draw.brush_learning.replay_farm import ReplayFarm
 from ur3_draw.brush_learning.training_pool import SOURCES, TrainingPool
@@ -63,6 +67,24 @@ def interp(knots: np.ndarray, rows: int, every: int) -> np.ndarray:
     at = np.arange(knots.shape[0]) * every
     t = np.arange(rows)
     return np.stack([np.interp(t, at, knots[:, j]) for j in range(knots.shape[1])], axis=1)
+
+
+def fovea_rows(path: Path, brush: BrushConfig, glyphs: list[PlannedGlyph], batch: int) -> list[np.ndarray]:
+    """Commanded poses of a saved `FoveaActor` writing each glyph in the GPU rollout, `batch` glyphs at a time."""
+    dev = torch.device("cuda")
+    saved = torch.load(path, map_location=dev)
+    actor = FoveaActor(saved["vector_dim"], saved["width"]).to(dev).eval()
+    actor.load_state_dict(saved["policy"])
+    roll = GpuPlanRollout(brush, CANVAS_MM, dev)
+    out: list[np.ndarray] = [np.zeros(0)] * len(glyphs)
+    order = sorted(range(len(glyphs)), key=lambda i: len(glyphs[i].rows))
+    for c in range(0, len(order), batch):
+        idx = order[c:c + batch]
+        gt = GlyphTensors.of([glyphs[i] for i in idx], dev)
+        rec = roll.run(actor, gt.rows, gt.lengths, gt.targets)
+        for j, i in enumerate(idx):
+            out[i] = rec.commanded[j, :len(glyphs[i].rows)].cpu().numpy()
+    return out
 
 
 def search_gpu(args: argparse.Namespace, brush: BrushConfig, glyphs: list[PlannedGlyph], scale: np.ndarray) -> None:
@@ -152,7 +174,10 @@ def main() -> None:
         named = [(g, args.init_rows / f"{g.name.replace(':', '_')}.npy") for g in glyphs]
         glyphs = [replace(g, rows=np.load(f)) for g, f in named if f.exists()]  # glyphs without saved rows are left out
         print(f"{len(glyphs)} of {len(named)} glyphs start from saved rows", flush=True)
-    if args.init_policy is not None:
+    if args.init_policy is not None and torch.load(args.init_policy, map_location="cpu")["residual"] == "fovea":
+        glyphs = [replace(g, rows=r) for g, r in zip(glyphs, fovea_rows(args.init_policy, brush, glyphs,
+                                                                         args.glyph_batch))]
+    elif args.init_policy is not None:
         stepper = BrushStepper(brush, CANVAS_MM)
         controller = load_plan_controller(args.init_policy, torch.device("cuda"), stepper.px_per_mm, ORIGIN_MM, EM_MM)
         glyphs = [replace(g, rows=PlanRollout(stepper).run(g, controller).commanded) for g in glyphs]

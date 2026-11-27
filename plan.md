@@ -322,12 +322,15 @@ Round: 7
 ### Goal
 
 SuperMimic with RL at scale: a larger residual with a high-resolution patch, trained on the teachers' labels
-(DAgger), BPTT through the differentiable stepper or the world model, and PPO; long runs.
+(DAgger), BPTT through the differentiable stepper or the world model, and PPO; long runs. Expert iteration in rounds:
+the student writes training glyphs (with or without a teacher), ES or the gradient optimiser refines its rows per glyph
+in the exact stepper, the refined rows join the teachers where they beat them, and the student is trained again.
 
 ### Files
 
 `ur3_draw/brush_learning/{gpu_plan_observation,gpu_plan_rollout,fovea_policy,plan_scale_trainer}.py`,
-`DiffBrushStepper.load_ink`, `scripts/brush_learning_{plan_scale,check_gpu_rollout}.py`.
+`DiffBrushStepper.load_ink`, `scripts/brush_learning_{plan_scale,check_gpu_rollout,heldout_eval}.py`,
+`scripts/brush_learning_ceiling.py` (`--init-policy` with a `FoveaActor`).
 
 ### Structures
 
@@ -335,7 +338,8 @@ SuperMimic with RL at scale: a larger residual with a high-resolution patch, tra
 4 px/mm) from exact or soft ink. `GpuPlanRollout`: a batch of glyphs written in lockstep in the GPU stepper, with
 DAgger samples and BPTT snapshots. `FoveaActor`: context and fovea encoders, MLP width 512. `PlanScaleTrainer`: GPU
 ring buffer of teacher-labelled observations (teacher replays, then DAgger rollouts), BC loss, BPTT windows of 16
-steps from snapshots through `DiffBrushStepper`.
+steps from snapshots through `DiffBrushStepper`. Held-out evaluation: up to 64 training-pool glyphs per source that no
+teacher covers, in the exact GPU rollout.
 
 ### Affected Modules
 
@@ -347,7 +351,8 @@ Phases 5 and 6.
 
 ### Observation
 
-Evaluation IoU per set against labels, gradient source, parameters and training steps.
+Validation and held-out IoU against labels, gradient source, parameters, training steps and expert-iteration rounds;
+the improver's IoU gain and seconds per glyph.
 
 ## Phase 8
 
