@@ -8,7 +8,9 @@ same length. Label of step t of glyph g: (teacher row t + 1 - plan row t + 1) / 
 - `collect(follow_teacher)`: `collect_glyphs` random training glyphs written in the GPU stepper
   (`GpuPlanRollout`), by the teachers' rows or by the actor; every `record_stride`-th step's observation goes into a
   ring buffer of `buffer` samples with its label; the actor's rollouts keep brush snapshots every `snapshot_every`
-  steps (BPTT starts), at most `snapshot_keep` of them drawn at random.
+  steps (BPTT starts), at most `snapshot_keep` of them drawn at random. Teacher replays execute each teacher step
+  with Gaussian noise of `teacher_noise` times `PLAN_RESIDUAL_LIMIT` per axis (the next step returns to the teacher's
+  row), so that their samples include perturbed previous poses and ink.
 - BC: mean squared error of the actor's residual against the label on `bc_batch` buffer samples.
 - BPTT (`bptt_every` > 0): `bptt_windows` snapshots of the latest actor rollouts, set into a `DiffBrushStepper`
   (`load_state`, `load_ink`; soft raster `tau_mm`, tension switch relaxed by `relax_mm`), the actor run `bptt_k` steps
@@ -53,6 +55,7 @@ class ScaleSettings:
     relax_mm: float = 0.02
     eval_every: int = 2000
     seed: int = 0
+    teacher_noise: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -146,7 +149,9 @@ class PlanScaleTrainer:
         rec = self.rollout.run(self._policy, tr.rows[glyphs, :t_max], tr.lengths[glyphs], tr.targets[glyphs],
                                record_stride=s.record_stride,
                                snapshot_every=0 if follow_teacher else s.snapshot_every,
-                               follow=self.teacher_rows[glyphs, :t_max] if follow_teacher else None)
+                               follow=self.teacher_rows[glyphs, :t_max] if follow_teacher else None,
+                               noise=self.limit * s.teacher_noise if follow_teacher and s.teacher_noise > 0 else None,
+                               generator=self.g)
         self.actor.train()
         sm = rec.samples
         g_ids = glyphs[sm.glyph]

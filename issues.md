@@ -2310,3 +2310,54 @@ Imagined rollouts are too coarse for corrections of a pixel (0.25 mm) or less, t
 Predict per sub-step contact and press level and form the footprints with the stepper's footprint formula; longer
 training with the Jacobian loss; residual on an analytic step.
 
+
+# ISSUE-072
+
+Status: open
+
+Area: fovea plan residual at scale (`ur3_draw/brush_learning/plan_scale_trainer.py`, `gpu_plan_rollout.py`,
+`scripts/brush_learning_plan_scale.py`)
+
+## Observation
+
+The student stays about 0.045 IoU below its teachers on the glyphs it is trained on. One expert-iteration round
+(gradient refinement of the student's rows, 60 iterations, knots every 4 rows, 512 glyphs: 0.900 -> 0.945) and a
+student trained on the merged teachers (1,160 glyphs, teachers 0.929–0.944 per source, buffer 400,000 of which the
+teacher replays fill 331,144) move the held-out IoU from 0.8882 to 0.8928 (+0.0046 ± 0.0006, 132 of 192 glyphs better;
+hanzi -0.0005, other +0.004, invented +0.010). On 64 of its training glyphs (teachers 0.935) the student writes 0.887.
+
+## Impact
+
+Better teachers raise the student by a tenth of their own gain, so expert-iteration rounds alone approach the
+teachers' IoU slowly.
+
+## Evidence
+
+- `runs/brush_learning/six_axis/rl/heldout/ei_s1.json`, `ei_s1/run.log`.
+- Squared error of the student's residual against the teacher label (label units, `PLAN_RESIDUAL_LIMIT`) on the 64
+  training glyphs, every step, at the teacher's states (the rollout follows the teacher's rows) and at its own:
+
+  | states | IoU | all steps | contact (plan depth > -0.5 mm) | air (depth <= -5 mm) |
+  |---|---|---|---|---|
+  | teacher's | 0.9355 | 0.019 | 0.030 | 0.008 |
+  | student's | 0.8868 | 0.050 | 0.057 | 0.051 |
+
+  The refinement itself (refined minus student rows) is 0.044 on contact steps, smaller than the student's error at
+  its own states.
+- Fine-tuning with on-policy rollouts dominating the buffer (256 glyphs every 400 iterations, same teachers,
+  `ei_s1_dagger`): error at the student's own states 0.057 -> 0.043 on contact steps and 0.051 -> 0.032 in the air
+  (teacher's states 0.033 / 0.017); the 64 glyphs 0.887 -> 0.897; held-out 0.8928 -> 0.8975 (+0.0047 ± 0.0005, 153 of
+  192 better; `heldout/ei_s1_dagger.json`); evaluation sets 0.902 / 0.913 / 0.888 -> 0.912 / 0.921 / 0.889.
+- Knots every 4 / 8 / 16 rows for the refinement of the same 64 student rows: 0.887 -> 0.931 / 0.922 / 0.914.
+
+## Hypotheses
+
+- Exposure bias: the observation carries the previous commanded pose, at the teacher's states the actor leans on it,
+  and at its own states its errors feed back (the error in the air, where the ink does not matter, grows six-fold).
+- Too few on-policy samples: with the 400,000 buffer the DAgger rollouts (10 rounds of 64 glyphs) are about a quarter
+  of the samples at the end of training.
+
+## Next Experiment
+
+Noise on the executed teacher steps during teacher replays (`ScaleSettings.teacher_noise`): the error at the student's
+own states and the held-out IoU.
