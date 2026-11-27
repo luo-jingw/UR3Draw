@@ -2357,7 +2357,10 @@ teachers' IoU slowly.
 - Too few on-policy samples: with the 400,000 buffer the DAgger rollouts (10 rounds of 64 glyphs) are about a quarter
   of the samples at the end of training.
 
+- Noise of 0.2 `PLAN_RESIDUAL_LIMIT` on the executed teacher steps of the replays (`teacher_noise`, otherwise as
+  `ei_s1_dagger`, `ei_s1_dart`): held-out 0.8986, +0.0011 ± 0.0003 over `ei_s1_dagger` (116 of 192 better).
+
 ## Next Experiment
 
-Noise on the executed teacher steps during teacher replays (`ScaleSettings.teacher_noise`): the error at the student's
-own states and the held-out IoU.
+Per-stroke teachers for the hanzi (`brush_learning_stroke_teachers.py`) as the hanzi labels: the student's
+per-stroke and whole-glyph held-out IoU.

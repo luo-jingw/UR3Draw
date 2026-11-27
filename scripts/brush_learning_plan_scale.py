@@ -4,7 +4,9 @@ differentiable stepper, all on the GPU.
 Glyphs: the training pool (`--pool`, `TrainingPool`); the last `--validation` of each source validate, the others
 train when one of the `--teacher` directories holds rows for them (`<glyph>.npy`) and `--exclude` (a JSON file with a
 `glyphs` list, e.g. the held-out evaluation's output) does not name them. Every candidate's rows are replayed
-in the exact GPU stepper and the best one per glyph is its teacher, if it beats the plan. The buffer starts with the
+in the exact GPU stepper and the best one per glyph is its teacher, if it beats the plan; a glyph with rows in a
+`--prefer` directory (the first one that has them) takes those instead, whatever their whole-glyph IoU (teachers of
+another objective, e.g. per-stroke teachers). The buffer starts with the
 teachers' replays (all training glyphs, `--initial-batch` at a time); then every `--collect-every` iterations the
 actor writes `--collect-glyphs` random training glyphs (DAgger), and with `--bptt-every` > 0 BPTT windows start from
 its snapshots. Validation every `--eval-every` iterations; the best actor is kept.
@@ -57,6 +59,7 @@ def main() -> None:
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--pool", type=Path, required=True)
     p.add_argument("--teacher", type=Path, nargs="+", required=True)
+    p.add_argument("--prefer", type=Path, nargs="*", default=[], help="teacher directories taken first where present")
     p.add_argument("--brush", type=Path, default=REPO / "configs/brush_dragged_lean.json")
     p.add_argument("--validation", type=int, default=8)
     p.add_argument("--max-train", type=int, default=0, help="0: every glyph with a teacher")
@@ -80,12 +83,19 @@ def main() -> None:
     named = {g.name: g for g in train_all}
     excluded = set(json.loads(args.exclude.read_text())["glyphs"]) if args.exclude is not None else set()
     have = [g for g in train_all if g.name not in excluded
-            and any((d / f"{g.name.replace(':', '_')}.npy").exists() for d in args.teacher)]
+            and any((d / f"{g.name.replace(':', '_')}.npy").exists() for d in args.teacher + args.prefer)]
     if args.max_train > 0:
         have = have[:args.max_train]
     cands_g, cands_r, cands_src = [], [], []
+    preferred: dict[str, str] = {}
     for g in have:
-        for d in args.teacher:
+        for d in args.prefer:
+            f = d / f"{g.name.replace(':', '_')}.npy"
+            if f.exists() and len(np.load(f)) == len(g.rows):
+                preferred[g.name] = str(d)
+                break
+    for g in have:
+        for d in ([Path(preferred[g.name])] if g.name in preferred else args.teacher):
             f = d / f"{g.name.replace(':', '_')}.npy"
             if f.exists():
                 r = np.load(f)
@@ -97,7 +107,7 @@ def main() -> None:
     plan_iou = dict(zip([g.name for g in have], replay_ious(brush, have, [g.rows for g in have], dev)))
     best: dict[str, tuple[float, np.ndarray, str]] = {}
     for g, r, src, iou in zip(cands_g, cands_r, cands_src, teacher_iou):
-        if iou > plan_iou[g.name] and (g.name not in best or iou > best[g.name][0]):
+        if g.name in preferred or (iou > plan_iou[g.name] and (g.name not in best or iou > best[g.name][0])):
             best[g.name] = (float(iou), r, src)
     train = [named[n] for n in [g.name for g in have] if n in best]
     teachers = {g.name: {"teacher_iou": best[g.name][0], "plan_iou": float(plan_iou[g.name]),
