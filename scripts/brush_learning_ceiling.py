@@ -177,6 +177,9 @@ def main() -> None:
         named = [(g, args.init_rows / f"{g.name.replace(':', '_')}.npy") for g in glyphs]
         glyphs = [replace(g, rows=np.load(f)) for g, f in named if f.exists()]  # glyphs without saved rows are left out
         print(f"{len(glyphs)} of {len(named)} glyphs start from saved rows", flush=True)
+    if args.resume and (args.out / "ceiling.json").exists():
+        done = json.loads((args.out / "ceiling.json").read_text())["glyphs"]
+        glyphs = [g for g in glyphs if g.name not in done]
     if args.init_policy is not None and torch.load(args.init_policy, map_location="cpu")["residual"] == "fovea":
         glyphs = [replace(g, rows=r) for g, r in zip(glyphs, fovea_rows(args.init_policy, brush, glyphs,
                                                                          args.glyph_batch))]
