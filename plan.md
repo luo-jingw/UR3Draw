@@ -22,20 +22,25 @@ Plan Status: approved
   trajectories added); its error is larger than the corrections it is asked to give gradients for.
 - The GPU stepper (`gpu_stepper.py`) writes the CPU stepper's ink pixel for pixel; it is launch-bound (about 197,000
   steps/s at a batch of 4,096).
+- Per-stroke IoU (each glyph stroke's own ink against its own outline, `stroke_score.py`) is lower than the whole-glyph
+  IoU wherever a stroke's ink spills onto a neighbouring stroke: the planner 0.841 / 0.785 / 0.756 (mean over strokes
+  of at least 100 px), the fovea student of Phase 7 0.893 / 0.809 / 0.788, whole-glyph ES on two other-script
+  glyphs 0.976 whole-glyph and 0.779 per stroke. Every teacher and training objective so far is the whole-glyph IoU.
 
 ## Problem
 
 Labels are too weak and too few, and the world model's gradients too inexact, for a learned residual to approach the
-per-glyph optimum.
+per-glyph optimum; teachers and objectives optimise the whole-glyph IoU, which does not judge each stroke.
 
 ## Goal
 
-Scheme C in the SuperMimic framework with RL, trained on strong labels and exact gradients, towards IoU 0.99 on the
-evaluation sets: a differentiable brush stepper (the analytic model with a soft raster); per-glyph gradient optimisation
+Scheme C in the SuperMimic framework with RL, trained on strong labels and exact gradients, towards per-stroke IoU
+0.99 on the evaluation sets (the strokes in writing order, each judged by its own ink against its own outline, the
+earlier strokes fixed at their optimised rows): a differentiable brush stepper (the analytic model with a soft raster); per-glyph gradient optimisation
 as the teacher at the scale of the training pool; a world model trained with extra supervision (the differentiable
 stepper's gradients, longer windows); a larger residual with high-resolution input trained on labels, exact or
-world-model BPTT and PPO. Measured: evaluation IoU per set; teacher IoU and cost per glyph; world-model value and
-gradient errors.
+world-model BPTT and PPO. Measured: per-stroke (mean and pooled) and whole-glyph IoU per set;
+teacher IoU and cost per glyph; world-model value and gradient errors.
 
 # Structure
 
@@ -325,12 +330,17 @@ SuperMimic with RL at scale: a larger residual with a high-resolution patch, tra
 (DAgger), BPTT through the differentiable stepper or the world model, and PPO; long runs. Expert iteration in rounds:
 the student writes training glyphs (with or without a teacher), ES or the gradient optimiser refines its rows per glyph
 in the exact stepper, the refined rows join the teachers where they beat them, and the student is trained again.
+Per-stroke objective: teachers optimised stroke by stroke in writing order (each stroke's rows against its own
+outline from the exact brush state the fixed earlier strokes leave), the pool with per-stroke outlines, the student's
+BPTT reward and evaluation per stroke.
 
 ### Files
 
 `ur3_draw/brush_learning/{gpu_plan_observation,gpu_plan_rollout,fovea_policy,plan_scale_trainer}.py`,
 `DiffBrushStepper.load_ink`, `scripts/brush_learning_{plan_scale,check_gpu_rollout,heldout_eval}.py`,
-`scripts/brush_learning_ceiling.py` (`--init-policy` with a `FoveaActor`).
+`scripts/brush_learning_ceiling.py` (`--init-policy` with a `FoveaActor`); per stroke:
+`GpuBrushStepper.snapshot` / `restore`, `ur3_draw/brush_learning/{stroke_segments,stroke_optimiser}.py`,
+`TrainingPool` stroke outlines, `scripts/brush_learning_stroke_teachers.py`.
 
 ### Structures
 
@@ -339,7 +349,11 @@ in the exact stepper, the refined rows join the teachers where they beat them, a
 DAgger samples and BPTT snapshots. `FoveaActor`: context and fovea encoders, MLP width 512. `PlanScaleTrainer`: GPU
 ring buffer of teacher-labelled observations (teacher replays, then DAgger rollouts), BC loss, BPTT windows of 16
 steps from snapshots through `DiffBrushStepper`. Held-out evaluation: up to 64 training-pool glyphs per source that no
-teacher covers, in the exact GPU rollout.
+teacher covers, in the exact GPU rollout. `BrushStepperState`: every dynamic field of the exact stepper, for an
+exact restart. `StrokeSegments`: the steps of each glyph stroke (the approach in the air, the pressed rows, the
+lift), as `stroke_score.py` attributes ink. `StrokeOptimiser`: per stroke in writing order, knot offsets on the
+stroke's rows, Adam on the soft IoU of the stroke's own ink against its outline from the restored prefix state,
+judged by the exact per-stroke IoU.
 
 ### Affected Modules
 
@@ -351,8 +365,9 @@ Phases 5 and 6.
 
 ### Observation
 
-Validation and held-out IoU against labels, gradient source, parameters, training steps and expert-iteration rounds;
-the improver's IoU gain and seconds per glyph.
+Validation and held-out IoU (per stroke and whole-glyph) against labels, gradient source, parameters, training steps
+and expert-iteration rounds; the improver's IoU gain and seconds per glyph; per-stroke against whole-glyph
+optimisation on the same glyphs.
 
 ## Phase 8
 

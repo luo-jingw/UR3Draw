@@ -9,13 +9,15 @@ action (clipped) and run `INK_SUBSTEPS` sub-steps; the others keep their state a
 `pose()` (B, 6), `state_vector()` (B, `STATE_DIM`) as the CPU stepper's. `load_state(states, poses)` sets the
 brushes to the state a step leaves (the inverse of `state_vector` with the commanded pose; raster cleared).
 `replay_iou(rows, lengths, targets)` replays plan rows (as `replay_farm.replay_iou`) and scores the ink against the
-targets.
+targets. `snapshot()` returns every dynamic field (`BrushStepperState`, the raster excluded) and `restore(state)` sets
+them, so that a run continues exactly from a recorded step; `load_ink(raster)` sets the raster.
 
 Footprint outlines have `ARC_VERTICES` + 2 vertices; an outline without the tip (the tip inside the belly) has
 `ARC_VERTICES` and is padded with its last vertex, which adds zero-length edges only.
 """
 
 import math
+from dataclasses import dataclass, fields
 
 import torch
 
@@ -55,6 +57,27 @@ def _linspace(start: torch.Tensor, stop: torch.Tensor, num: int, endpoint: bool)
     if endpoint:
         y[:, -1] = stop
     return y
+
+
+@dataclass(frozen=True)
+class BrushStepperState:
+    """Every dynamic field of `GpuBrushStepper` but the raster, (B, ...) each."""
+    pose6: torch.Tensor
+    dir: torch.Tensor
+    contact: torch.Tensor
+    pressed: torch.Tensor
+    press: torch.Tensor
+    handle: torch.Tensor
+    has_handle: torch.Tensor
+    yaw: torch.Tensor
+    has_yaw: torch.Tensor
+    last_xy: torch.Tensor
+    last_depth: torch.Tensor
+    last_yaw: torch.Tensor
+    last_lean: torch.Tensor
+
+    def select(self, index: torch.Tensor) -> "BrushStepperState":
+        return BrushStepperState(**{f.name: getattr(self, f.name)[index] for f in fields(self)})
 
 
 class GpuBrushStepper:
@@ -196,6 +219,18 @@ class GpuBrushStepper:
         self.has_handle = pressed.clone()
         self.yaw = yaw.clone()
         self.has_yaw = torch.ones(self.batch, dtype=torch.bool, device=dev)
+
+    def snapshot(self) -> BrushStepperState:
+        return BrushStepperState(**{f.name: getattr(self, f.name).detach().clone() for f in fields(BrushStepperState)})
+
+    def restore(self, state: BrushStepperState) -> None:
+        """Every dynamic field from `state` (batch `batch`); the ink is kept."""
+        for f in fields(BrushStepperState):
+            setattr(self, f.name, getattr(state, f.name).clone())
+
+    def load_ink(self, raster: torch.Tensor) -> None:
+        """The raster set to (B, H, W) bool."""
+        self.raster = raster.to(torch.uint8).contiguous() * 255
 
     def replay_iou(self, rows: torch.Tensor, lengths: torch.Tensor, targets: torch.Tensor) -> torch.Tensor:
         """(B, T, 6) rows (padded), (B,) lengths, (B, H, W) bool targets -> (B,) IoU of each replay."""
