@@ -340,7 +340,8 @@ BPTT reward and evaluation per stroke.
 `DiffBrushStepper.load_ink`, `scripts/brush_learning_{plan_scale,check_gpu_rollout,heldout_eval}.py`,
 `scripts/brush_learning_ceiling.py` (`--init-policy` with a `FoveaActor`); per stroke:
 `GpuBrushStepper.snapshot` / `restore`, `ur3_draw/brush_learning/{stroke_segments,stroke_optimiser}.py`,
-`TrainingPool` stroke outlines, `scripts/brush_learning_stroke_teachers.py`.
+`ur3_draw/brush_learning/stroke_iteration_graph.py`, `DiffBrushStepper.set_tau` / `set_window`, `TrainingPool`
+stroke outlines, `scripts/brush_learning_stroke_teachers.py` (`--other`, `--pseudo` for the evaluation sets).
 
 ### Structures
 
@@ -352,8 +353,10 @@ steps from snapshots through `DiffBrushStepper`. Held-out evaluation: up to 64 t
 teacher covers, in the exact GPU rollout. `BrushStepperState`: every dynamic field of the exact stepper, for an
 exact restart. `StrokeSegments`: the steps of each glyph stroke (the approach in the air, the pressed rows, the
 lift), as `stroke_score.py` attributes ink. `StrokeOptimiser`: per stroke in writing order, knot offsets on the
-stroke's rows, Adam on the soft IoU of the stroke's own ink against its outline from the restored prefix state,
-judged by the exact per-stroke IoU.
+stroke's rows, Adam on the soft IoU of the stroke's own ink against its outline from the restored prefix state, the
+soft-raster width annealed geometrically from 0.05 mm to 0.01 mm, judged by the exact per-stroke IoU.
+`StrokeIterationGraph`: one optimiser iteration (forward, backward, Adam step) captured as a CUDA graph, with fixed
+per-row footprint windows that widen and recapture when a footprint outgrows them.
 
 ### Affected Modules
 

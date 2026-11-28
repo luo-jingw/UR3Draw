@@ -2452,3 +2452,37 @@ Per-stroke IoU 0.99 is out of reach at `tau_mm` 0.05; the error is not where the
 
 240 iterations per stroke, tau 0.05 -> 0.01 mm, knots every 2 rows, from the `ei_s1_dart` rows on the 12 evaluation
 hanzi and the 64 held-out hanzi (`anneal_eval_h`, `anneal_heldout_h`), against `refine_eval_h` and `refine_heldout_h`.
+
+# ISSUE-074
+
+Status: open
+
+Area: per-stroke optimisation with CUDA graphs (`ur3_draw/brush_learning/stroke_iteration_graph.py`,
+`scripts/brush_learning_stroke_teachers.py`)
+
+## Observation
+
+Each `brush_learning_stroke_teachers.py` process with graph-captured iterations holds 12–17 GB of host memory (RSS),
+flat between rounds: 64 held-out hanzi with the training pool 17.0 GB, 12 evaluation hanzi 15.2 GB, 20 other-script
+and invented glyphs 12.0 GB (peak 14.9 GB).
+
+## Impact
+
+Three runs at once take 45 of the machine's 60 GB, leave about 4 GB available and put the other users' processes and
+the session at risk of the out-of-memory killer; at most two such runs fit beside the usual load.
+
+## Evidence
+
+- `/proc/<pid>/status` VmRSS and VmHWM of the runs `anneal_eval_h`, `anneal_heldout_h`, `anneal_eval_os`, 1 h 38 min
+  after the start, in round 4–5, sampled twice a few minutes apart (the same to 0.1%).
+- `free -g`: 55 of 60 GB used, 4 GB available; other users 14 GB.
+
+## Hypotheses
+
+- The instantiated graph of one iteration (about 629,000 kernel nodes, `OPT-046`) holds several GB of host-side node
+  parameters, and the allocator keeps the pages of earlier captures (one per round, more where windows widen).
+
+## Next Experiment
+
+RSS of a one-glyph run before the first capture, after it, and after each recapture; the same run without graphs
+(the `StrokeOptimiser` of `c6cdbc0`).
