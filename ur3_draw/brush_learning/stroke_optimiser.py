@@ -4,15 +4,16 @@ A batch of glyphs, each with rows (T, 6) to start from, its `StrokeSegments` and
 canvas (H, W bool). Segment s of every glyph is optimised in round s (glyphs with fewer segments are done): the exact
 stepper (`GpuBrushStepper`) stands at the segment's first step with every earlier segment written by its optimised
 rows, and its state (`BrushStepperState`) is the constant start. The rows t + 1 of the segment's steps t move by
-offsets at knots every `knot_rows` rows (linear in between, in units of `scale`); each iteration restores the start in
-a `DiffBrushStepper` (soft raster of width tau, tension switch relaxed by `relax_mm`), sets its ink to the stroke's ink
-from earlier segments of the same stroke (a stroke written in several runs; none otherwise), writes the segment and
-takes an Adam step (`lr`) on the soft IoU of that ink against the stroke's outline. Tau goes geometrically from
+offsets at knots every `knot_rows` rows (linear in between, in units of `scale`); each iteration, one CUDA graph replay
+(`StrokeIterationGraph`), restores the start in a `DiffBrushStepper` (soft raster of width tau, tension switch relaxed
+by `relax_mm`), sets its ink to the stroke's ink from earlier segments of the same stroke (a stroke written in several
+runs; none otherwise), writes the segment and takes an Adam step (`lr`) on the soft IoU of that ink against the
+stroke's outline. Tau goes geometrically from
 `tau_mm` at the first iteration to `tau_final_mm` at the last: the soft ink of many overlapping footprints reaches
 beyond the exact raster's by a margin that shrinks with tau, so a wide tau moves the rows and a narrow one fits the
-outline's edge. Every `check_every` iterations
-and at the end the offset rows run in the exact stepper from the same start; the best rows by the exact stroke IoU are
-kept, the start rows included. The exact stepper then writes the segment with its best rows and moves on.
+outline's edge. Every `check_every` iterations and at the end the offset rows run in the exact stepper from the same
+start; the best rows by the exact stroke IoU are kept, the start rows included. The exact stepper then writes the
+segment with its best rows and moves on.
 
 `run(rows, segments, outlines, targets)` returns per glyph the exact IoU per stroke of the start rows (each from the
 optimised earlier strokes) and of the best rows (for a stroke of several segments, those of its last segment, its
@@ -25,8 +26,8 @@ from dataclasses import dataclass
 import numpy as np
 import torch
 
-from ur3_draw.brush_learning.diff_stepper import DiffBrushStepper
 from ur3_draw.brush_learning.gpu_stepper import BrushStepperState, GpuBrushStepper
+from ur3_draw.brush_learning.stroke_iteration_graph import StrokeIterationGraph
 from ur3_draw.brush_learning.stroke_segments import StrokeSegments
 from ur3_draw.config.brush_config import BrushConfig
 
@@ -71,13 +72,6 @@ class StrokeOptimiser:
         frac = (it - 1) / max(s.iterations - 1, 1)
         return s.tau_mm * (s.tau_final_mm / s.tau_mm) ** frac
 
-    def _interp(self, knots: torch.Tensor, rows: int) -> torch.Tensor:
-        e = self.s.knot_rows
-        t = torch.arange(rows, device=self.device)
-        k0 = torch.clamp(t // e, max=knots.shape[1] - 2)
-        w = ((t - k0 * e).to(torch.float64) / e)[None, :, None]
-        return (1.0 - w) * knots[:, k0] + w * knots[:, k0 + 1]
-
     @staticmethod
     def _write(stepper: GpuBrushStepper, start: BrushStepperState, ink: torch.Tensor, cand: torch.Tensor,
                steps: torch.Tensor) -> None:
@@ -100,7 +94,6 @@ class StrokeOptimiser:
         stroke_ink = [torch.zeros_like(o) for o in outline_t]
         start_iou = [np.full(len(o), np.nan) for o in outlines]
         best_iou = [np.full(len(o), np.nan) for o in outlines]
-        scale = torch.as_tensor(s.scale, dtype=torch.float64, device=dev)
         exact = GpuBrushStepper(self.brush, self.canvas_mm, g_count, dev)
         exact.reset(cur[:, 0])
         began = time.time()
@@ -116,9 +109,8 @@ class StrokeOptimiser:
             outline = torch.stack([outline_t[g][k] for g, k in zip(act, stroke)])
             ink = torch.stack([stroke_ink[g][k] for g, k in zip(act, stroke)])
             start = exact.snapshot().select(idx)
-            knots = torch.zeros(len(act), (span - 1) // s.knot_rows + 2, 6, dtype=torch.float64, device=dev,
-                                requires_grad=True)
-            opt = torch.optim.Adam([knots], lr=s.lr)
+            graph = StrokeIterationGraph(self.brush, self.canvas_mm, start, ink, base, steps, outline, s.knot_rows,
+                                         s.scale, s.lr, max(s.tau_mm, s.tau_final_mm), s.relax_mm)
             hard = GpuBrushStepper(self.brush, self.canvas_mm, len(act), dev)
             with torch.no_grad():
                 self._write(hard, start, ink, base, steps)
@@ -126,22 +118,17 @@ class StrokeOptimiser:
             first_iou = best.clone()
             best_rows = base.clone()
             for it in range(1, s.iterations + 1):
-                soft = DiffBrushStepper(self.brush, self.canvas_mm, len(act), dev, self._tau(it), s.relax_mm)
-                cand = base + self._interp(knots, span) * scale
-                self._write(soft, start, ink, cand, steps)
-                f = soft.soft_iou(outline)
-                opt.zero_grad(set_to_none=True)
-                (-f.sum()).backward()
-                opt.step()
-                del soft, f
+                graph.iterate(self._tau(it))
                 if it % s.check_every == 0 or it == s.iterations:
+                    graph.fit_windows()
                     with torch.no_grad():
-                        cand = base + self._interp(knots, span) * scale
+                        cand = graph.rows()
                         self._write(hard, start, ink, cand, steps)
                         score = _iou(hard.mask(), outline)
                         better = score > best
                         best = torch.where(better, score, best)
                         best_rows = torch.where(better[:, None, None], cand, best_rows)
+            del graph
             with torch.no_grad():
                 self._write(hard, start, ink, best_rows, steps)
                 written = hard.mask()

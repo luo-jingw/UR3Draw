@@ -321,7 +321,7 @@ class GpuBrushStepper:
         self.handle = torch.where(go[:, None], anchor, self.handle)
         self.has_handle = self.has_handle | go
         self.pressed = self.pressed | go
-        if bool(go.any()):
+        if self._inks(go):
             self._ink(anchor, d, lag, lean, lean_dir, leaned, lean_vec, go)
 
     # hooks: exact maths and the hard raster here, safe maths and a soft raster in `diff_stepper.py` -----------------
@@ -345,6 +345,10 @@ class GpuBrushStepper:
         azimuth = torch.atan2(lean_vec[:, 1], lean_vec[:, 0])
         lean_dir = torch.stack([torch.cos(azimuth), torch.sin(azimuth)], dim=-1)
         return lean, lean_dir, lean != 0.0
+
+    def _inks(self, go: torch.Tensor) -> bool:
+        """Whether the sub-step stamps the footprints of the brushes `go`: when any is down (a host sync)."""
+        return bool(go.any())
 
     def _ink(self, handle: torch.Tensor, d: torch.Tensor, lag: torch.Tensor, lean: torch.Tensor,
              lean_dir: torch.Tensor, leaned: torch.Tensor, lean_vec: torch.Tensor, go: torch.Tensor) -> None:
