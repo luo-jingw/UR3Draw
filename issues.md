@@ -2239,42 +2239,6 @@ The character counts of LXGW WenKai by Unicode name.
 
 Draw per script with fixed shares.
 
-# ISSUE-070
-
-Status: open
-
-Area: scheme C residuals (`ur3_draw/brush_learning/plan_bptt.py`, `stroke_policy.py`, `velocity_field.py`,
-`docs/brush_learning.md` → Scheme C, Comparison)
-
-## Observation
-
-On the 12 Ma Shan Zheng evaluation hanzi the per-step residual reaches IoU 0.881 and the velocity-field residual 0.869
-against the planner's 0.860, while scheme B's agent rounds reach 0.924 on the same glyphs. B's gain comes from
-station corrections along whole strokes (widths 1–2.5 mm short on the thick parts) and from edits that write outline
-parts the planner never visits (hooks, spurs, heels). The field's validation IoU stays at 0.845–0.847 from 250 to
-3,250 iterations.
-
-## Impact
-
-The generic, glyph-agnostic scheme recovers a third of the per-glyph scheme's gain over the planner.
-
-## Evidence
-
-`runs/brush_learning/six_axis/schemes_final/schemes.json`, `runs/brush_learning/six_axis/policy/{step,field}/train.log`,
-`runs/brush_learning/six_axis/agent/summary.md`.
-
-## Hypotheses
-
-- The residual is bounded to 1.5 mm and 0.75 mm per step around the plan's next row, and it is reset to the plan
-  every step, so it cannot visit outline parts the plan misses by more than that.
-- A 16-row horizon covers about 1 cm of a stroke; a stroke-long width shortfall is corrected one window at a time.
-- The field sees neither the ink nor the brush state, and its glyph condition is a 64 × 64 grid of the em box.
-
-## Next Experiment
-
-Distil B's corrected programs into the residual before BPTT (OPT-045); a larger position bound; a longer horizon; the
-field with the ink patch as a second condition.
-
 # ISSUE-071
 
 Status: open
@@ -2373,85 +2337,9 @@ teachers' IoU slowly.
 
 ## Next Experiment
 
-Rows optimised further at inference instead of a better-fitted student (ISSUE-073).
-
-# ISSUE-073
-
-Status: open
-
-Area: per-stroke optimisation (`ur3_draw/brush_learning/stroke_optimiser.py`, `diff_stepper.py`)
-
-## Observation
-
-Rows optimised per stroke at the default soft-raster width (`tau_mm` 0.05) reach per-stroke IoU about 0.94 (12
-evaluation hanzi 0.9453 at 120 iterations per stroke); the remaining error lies mostly in a one-pixel band along the
-stroke outlines, left un-inked.
-
-## Impact
-
-Per-stroke IoU 0.99 is out of reach at `tau_mm` 0.05; the error is not where the strokes meet.
-
-## Evidence
-
-- 12 evaluation hanzi, rows of `refine_eval_h`, strokes of at least 100 px (`scratchpad` analysis
-  `stroke_loss_split.py`), as fractions of the outline area 204,741 px (0.25 mm per pixel):
-
-  | error | fraction | of which within 1 px of the outline edge |
-  |---|---|---|
-  | outline not inked by any stroke | 0.0348 | 0.0276 |
-  | outline inked only by another stroke | 0.0080 | |
-  | ink outside the glyph | 0.0097 | 0.0065 |
-  | ink in another stroke's outline | 0.0011 | |
-
-- The ink shifted by one pixel in any direction: pooled per-stroke IoU 0.947 -> 0.892–0.921, so the ink and outline
-  grids are aligned.
-- 中国人 from the planner's rows, 40 -> 120 iterations per stroke: per-stroke 0.929 -> 0.945; whole-glyph ES fine
-  search on 中 and 人: whole-glyph 0.986, per-stroke 0.948.
-- 中国人 from the `ei_s1_dart` rows, 400 iterations per stroke (`stroke_ceiling_k4`, `stroke_ceiling_k2`; 3 h each,
-  the two sharing the GPU). Edge: outline not inked within 1 px of its edge; outside: ink outside the glyph (fractions
-  of the outline area):
-
-  | knots every | per-stroke 人 / 中 / 国 | mean | whole-glyph | edge | outside |
-  |---|---|---|---|---|---|
-  | 4 rows | 0.9634 / 0.9536 / 0.9529 | 0.9566 | 0.9634 | 0.0273 | 0.0038 |
-  | 2 rows | 0.9684 / 0.9624 / 0.9624 | 0.9644 | 0.9708 | 0.0236 | 0.0017 |
-
-- Soft ink of the `stroke_ceiling_k2` rows (`DiffBrushStepper`, noisy-OR of the footprints) above 0.5 against the exact
-  raster (`scratchpad` analysis `soft_bias.py`): never below where the exact raster is inked; above it on 235 / 255 /
-  448 further pixels for 人 / 中 / 国 at `tau_mm` 0.05 (2.8 / 2.4 / 2.3 % of the exact ink), 97 / 79 / 156 at 0.02,
-  40 / 25 / 68 at 0.01.
-- The `stroke_ceiling_k2` rows optimised 120 more iterations per stroke, knots every 2 rows (`stroke_polish_t*`, 1.4 h
-  each, three sharing the GPU), rescored with `GpuStrokeScore`:
-
-  | `tau_mm` | per-stroke 人 / 中 / 国 | mean | pooled | whole-glyph | edge | outside |
-  |---|---|---|---|---|---|---|
-  | 0.05 | 0.9692 / 0.9634 / 0.9636 | 0.9654 | 0.9685 | 0.9724 | 0.0231 | 0.0013 |
-  | 0.02 | 0.9869 / 0.9835 / 0.9833 | 0.9846 | 0.9837 | 0.9868 | 0.0081 | 0.0031 |
-  | 0.01 | 0.9904 / 0.9849 / 0.9863 | 0.9872 | 0.9861 | 0.9894 | 0.0052 | 0.0035 |
-
-- Tau annealed geometrically within each stroke (`StrokeSettings.tau_final_mm`) from the `ei_s1_dart` rows, knots
-  every 2 rows (`stroke_anneal_120`, `stroke_t001_120`, `stroke_anneal_240`; three sharing the GPU), rescored with
-  `GpuStrokeScore`:
-
-  | iterations | `tau_mm` | per-stroke 人 / 中 / 国 | mean | pooled | whole-glyph | edge | outside | time |
-  |---|---|---|---|---|---|---|---|---|
-  | 120 | 0.01 | 0.9766 / 0.9626 / 0.9693 | 0.9695 | 0.9678 | 0.9740 | 0.0098 | 0.0081 | 1.0 h |
-  | 120 | 0.05 -> 0.01 | 0.9837 / 0.9717 / 0.9790 | 0.9782 | 0.9756 | 0.9811 | 0.0078 | 0.0060 | 1.0 h |
-  | 240 | 0.05 -> 0.01 | 0.9871 / 0.9802 / 0.9806 | 0.9827 | 0.9801 | 0.9852 | 0.0065 | 0.0055 | 1.9 h |
-
-## Hypotheses
-
-- Objective: the soft raster's noisy-OR of many overlapping footprints inks pixels just outside the exact footprint
-  union, so at `tau_mm` 0.05 the optimiser counts the outline's edge pixels as inked; at 0.01 the edge band falls from
-  0.023 to 0.005 of the outline and per-stroke IoU reaches 0.987 on 中国人.
-- Iterations: from the student's rows a wide tau first moves the rows and a narrow one then fits the edge (0.9782
-  annealed against 0.9695 at 0.01 throughout, 120 iterations each); the ink outside the glyph (0.0055 at 240
-  iterations against 0.0035 after 520) is what more iterations still remove.
-
-## Next Experiment
-
-240 iterations per stroke, tau 0.05 -> 0.01 mm, knots every 2 rows, from the `ei_s1_dart` rows on the 12 evaluation
-hanzi and the 64 held-out hanzi (`anneal_eval_h`, `anneal_heldout_h`), against `refine_eval_h` and `refine_heldout_h`.
+The student trained on the per-stroke optimised rows of the training pool (240 iterations, tau 0.05 -> 0.01 mm, about
+0.98 per stroke), with its own rollouts weighted up; measured by held-out per-stroke IoU and by the iterations the
+per-stroke optimiser then needs to reach 0.975 (scheme D takes 206 s per glyph from the current student).
 
 # ISSUE-074
 
@@ -2486,3 +2374,38 @@ the session at risk of the out-of-memory killer; at most two such runs fit besid
 
 RSS of a one-glyph run before the first capture, after it, and after each recapture; the same run without graphs
 (the `StrokeOptimiser` of `c6cdbc0`).
+
+# ISSUE-075
+
+Status: open
+
+Area: stroke outlines of skeleton glyphs (`ur3_draw/brush_learning/skeleton_glyph.py`, `stroke_score.py`
+`stroke_targets`)
+
+## Observation
+
+A skeleton glyph's stroke outline is the longest contour of the stroke's region, so it covers the counters the region
+encloses: on LXGW WenKai & the union of the stroke outlines is 13,544 px against the glyph's 11,525 (IoU 0.851); the
+invented glyphs 0, 2, 4 0.980 / 0.984 / 0.987; every other evaluation glyph at least 0.997. Skeleton glyphs also split
+into many strokes under 100 px (79 of 148 other-script strokes, 68 of 126 invented).
+
+## Impact
+
+Rows optimised per stroke fill the counter: & reaches 0.987 per stroke and 0.843 whole-glyph, below the student's
+0.937. The per-stroke score of skeleton glyphs averages only the strokes of at least 100 px.
+
+## Evidence
+
+- `runs/brush_learning/six_axis/rl/stroke_iou/eval/stroke_iou.json` (`lxgw_wenkai:&`, variants `A`, `ES:student`,
+  `ES:k2_anneal`); `runs/brush_learning/six_axis/schemes_stroke_opt/schemes_other.png` (the filled upper loop).
+- Union of `stroke_targets` against `PlannedGlyph.target` for the 32 evaluation glyphs (2026-11-28).
+
+## Hypotheses
+
+- Outlines from the stroke region minus the glyph's holes (the region intersected with the target) partition the
+  target; the short strokes are skeleton branches between junctions.
+
+## Next Experiment
+
+Stroke outlines intersected with the glyph target; the union against the target on the 20 skeleton glyphs and the
+per-stroke optimisation of & with them.

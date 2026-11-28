@@ -1301,38 +1301,6 @@ Arm IoU against ideal-tracking IoU per scheme, with and without lag-aware traini
 
 The arm comes back into scope for the brush schemes.
 
-# OPT-045
-
-Status: proposed
-
-Area: scheme C training (`ur3_draw/brush_learning/plan_bptt.py`, `scripts/brush_learning_plan_train.py`)
-
-## Observation
-
-Scheme B's agent rounds turn the planner's programs into programs 0.064 IoU better on the evaluation hanzi, by
-corrections a generic policy could learn (station corrections, 提 before 折, corner twists); scheme C learns its
-residual from the world model's gradient alone and gains 0.021 (ISSUE-070).
-
-## Opportunity
-
-Run B's rounds automatically (the station corrections and the corner levers need no agent) on the training pool, clone
-the corrected programs' actions into the residual (the residual that turns the plan into the corrected program), then
-continue with BPTT through the world model, the plan and the cloned residual both feeding the imagined rollouts.
-
-## Expected Mechanism
-
-Hypothesis: cloning starts the residual at the corrections that B's levers find, which the 16-row gradient does not
-reach from zero; BPTT then refines them for glyphs without corrected programs.
-
-## Required Evidence
-
-Validation and evaluation IoU of the cloned residual before and after BPTT against the residual trained from zero,
-and against B on the evaluation hanzi.
-
-## Promotion Condition
-
-The next scheme-C plan.
-
 # OPT-046
 
 Status: proposed

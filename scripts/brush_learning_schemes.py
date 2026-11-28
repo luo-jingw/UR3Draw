@@ -19,6 +19,9 @@ variant.
 Scheme C: per `--policy NAME=PATH` a plan-residual policy (`load_plan_controller`: the per-step or the velocity-field
 residual) over the vertical planner's rows, closed loop.
 
+Saved rows: per `--rows NAME=DIR` the rows `DIR/<glyph>.npy` (e.g. a student's rows refined per stroke by
+`scripts/brush_learning_stroke_teachers.py`), replayed; glyphs without a file are left out of that variant.
+
 Writes `--out/schemes.json` (per glyph and variant: IoU, precision, recall, inked pixels, mean lean of the pressed
 commanded poses, rows over the lead limit for scheme A; per set and variant the means) and one sheet per set
 (`schemes_<set>.png`, cells of `--tile` px, rows: variants, a blank cell where a variant has no program; target grey,
@@ -27,12 +30,14 @@ ink inside black, outside red).
 Usage: .venv/bin/python scripts/brush_learning_schemes.py --out runs/brush_learning/six_axis/schemes_a \
     --hanzi 中国人 --other "" --pseudo 0 --rule along10=lean:10 \
     --program B:r3=runs/brush_learning/six_axis/agent/rounds/programs/{font}_{char}_r3.json \
-    --policy C:step=runs/brush_learning/six_axis/policy/step/best_policy.pt
+    --policy C:step=runs/brush_learning/six_axis/policy/step/best_policy.pt \
+    --rows D:stroke_opt=runs/brush_learning/six_axis/rl/stroke_opt/k2_anneal/eval_rows
 """
 
 import argparse
 import json
 import math
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -112,6 +117,7 @@ def main() -> None:
     parser.add_argument("--rule", action="append", default=[], help="NAME=SPEC, scheme A orientation")
     parser.add_argument("--program", action="append", default=[], help="NAME=PATTERN, scheme B programs")
     parser.add_argument("--policy", action="append", default=[], help="NAME=PATH, scheme C policy")
+    parser.add_argument("--rows", action="append", default=[], help="NAME=DIR, saved rows DIR/<glyph>.npy")
     parser.add_argument("--tile", type=int, default=200, help="sheet cell size, px")
     args = parser.parse_args()
     brush = BrushConfig.load(args.brush)
@@ -128,16 +134,20 @@ def main() -> None:
     device = torch.device("cuda") if args.policy else torch.device("cpu")
     policies = {name: load_plan_controller(Path(path), device, stepper.px_per_mm, ORIGIN_MM, EM_MM)
                 for name, path in (spec.split("=", 1) for spec in args.policy)}
-    variants = list(rules) + list(programs) + list(policies)
+    saved = {name: Path(path) for name, path in (spec.split("=", 1) for spec in args.rows)}
+    variants = list(rules) + list(programs) + list(policies) + list(saved)
 
     def variant_run(variant: str, g: PlannedGlyph) -> tuple[PlannedGlyph, PlanController, int] | None:
-        """The plan, controller and scheme-A lead rows of a variant on glyph g; None without a program file."""
+        """The plan, controller and scheme-A lead rows of a variant on glyph g; None without a program or rows file."""
         if variant in rules:
             return rules[variant].apply(g), replay, rules[variant].lead_rows(g)
         if variant in programs:
             font, char = g.name.split(":", 1)
             path = Path(programs[variant].format(font=font, char=char))
             return (program_rows.planned(path, g), replay, 0) if path.exists() else None
+        if variant in saved:
+            path = saved[variant] / f"{g.name.replace(':', '_')}.npy"
+            return (replace(g, rows=np.load(path)), replay, 0) if path.exists() else None
         return g, policies[variant], 0
 
     args.out.mkdir(parents=True, exist_ok=True)
@@ -187,6 +197,7 @@ def main() -> None:
                                                        "rules": {k: vars(v.settings) for k, v in rules.items()},
                                                        "programs": programs,
                                                        "policies": dict(spec.split("=", 1) for spec in args.policy),
+                                                       "saved_rows": {k: str(v) for k, v in saved.items()},
                                                        "summary": summary, "rows": rows}, indent=1,
                                                       ensure_ascii=False))
 

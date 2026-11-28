@@ -1,20 +1,25 @@
-# Brush Learning: Three 6-Axis Brush Schemes
+# Brush Learning: 6-Axis Brush Schemes
 
 The simulated brush writes a glyph by moving a handle with a 6-axis pose (position x, y, press depth; twist about the
-handle axis; lean as a 2-D vector) under ideal tracking. Three schemes produce the motion:
+handle axis; lean as a 2-D vector) under ideal tracking. Four schemes produce the motion:
 
 - A. the algorithmic glyph planner, with its orientation by rule;
 - B. the planner's stroke programs improved by agent rounds;
-- C. the planner corrected by a residual policy trained through a learned world model of the brush in the manner of
-  SuperMimic (model fitted on short windows of simulator transitions, policy gradients by backpropagation through
-  imagined rollouts), the residual either per step or as a velocity field over the glyph's normalised square.
+- C. the planner corrected by a residual policy in the manner of SuperMimic: trained through a learned world model of
+  the brush (model fitted on short windows of simulator transitions, policy gradients by backpropagation through
+  imagined rollouts), the residual either per step or as a velocity field over the glyph's normalised square; or, at
+  scale, a fovea residual trained on per-glyph optimised rows (DAgger) with backpropagation through a differentiable
+  brush stepper;
+- D. the fovea residual's rows optimised stroke by stroke at inference, by gradient through the differentiable
+  stepper, each stroke against its own outline.
 
 Chinese targets are Ma Shan Zheng (a brush Kai font; the Make Me a Hanzi strokes registered onto its outline by
 `GlyphSourceSet`); other scripts are LXGW WenKai characters and invented glyphs, split into strokes by the skeleton.
 Code: `ur3_draw/brush_learning/`; scripts `scripts/brush_learning_*.py`; outputs `runs/brush_learning/six_axis/`
-(gitignored). Measured on 2026-11-25 on the host of `PROJECT.md` (RTX 5090, 32 CPU threads). The 3-axis predecessors
-(a vertical handle; a centreline-residual policy, a plan-residual policy, per-glyph plan optimisation) are summarised in
-section Earlier 3-axis variants; their code and full record are at commit `e27be42`.
+(gitignored). Schemes A–C with the world-model residuals measured on 2026-11-25, the GPU steppers, the fovea residual
+and scheme D from 2026-11-26 to 2026-11-28, on the host of `PROJECT.md` (RTX 5090, 32 CPU threads). The 3-axis
+predecessors (a vertical handle; a centreline-residual policy, a plan-residual policy, per-glyph plan optimisation) are
+summarised in section Earlier 3-axis variants; their code and full record are at commit `e27be42`.
 
 ## Pipeline
 
@@ -30,7 +35,11 @@ section Earlier 3-axis variants; their code and full record are at commit `e27be
 | Scheme A | `orientation_rules.py` | twist and lean of the planner's rows by rule |
 | Scheme C | `plan_observation.py`, `patch_window.py`, `plan_follower.py`, `stroke_policy.py`, `velocity_field.py`, `plan_rollout.py`, `ink_score.py` | the plan base, the per-step and the velocity-field residual, rollouts and scores |
 | Scheme C training | `plan_bptt.py`, `plan_pool.py`, `plan_snapshots.py`, `imagined_canvas.py` | BPTT through the world model with Dyna snapshots |
-| Comparison | `scripts/brush_learning_schemes.py` | A, B and C on the same glyphs |
+| GPU steppers | `gpu_stepper.py`, `diff_stepper.py`, `stroke_iteration_graph.py` | the brush stepper batched in torch with the CPU stepper's ink; its soft-raster form; one optimiser iteration as a CUDA graph |
+| Per-stroke score | `stroke_score.py`, `gpu_stroke_score.py`, `stroke_segments.py` | each glyph stroke's own ink against its own outline |
+| Per-glyph optimisation | `replay_farm.py`, `gpu_evolution.py`, `glyph_optimiser.py`, `stroke_optimiser.py` | ES and gradient search on smooth row offsets, per glyph or per stroke |
+| Scheme C at scale | `training_pool.py`, `gpu_plan_observation.py`, `gpu_plan_rollout.py`, `fovea_policy.py`, `plan_scale_trainer.py`, `stepper_pool.py`, `plan_ppo.py` | the fovea residual trained on optimised rows with DAgger and BPTT through the differentiable stepper; PPO |
+| Comparison | `scripts/brush_learning_schemes.py`, `scripts/brush_learning_stroke_iou.py` | A–D on the same glyphs; whole-glyph and per-stroke IoU |
 
 ## Brush stepper
 
@@ -52,6 +61,35 @@ State vector (9): pressed, contact - handle (mm), deflection, press level, depth
 - With zero twist and lean the 6-axis stepper writes the 3-axis stepper's ink: the same inked pixel count on every
   one of the 50 programs, and the planner replay gives the same IoU on Ma Shan Zheng 中国人 (0.8800, 0.8881, 0.9145).
 - Rate: about 2,800 steps/s per process.
+
+## GPU and differentiable steppers
+
+`GpuBrushStepper(config, canvas_mm, batch, device)` (`gpu_stepper.py`) runs the 6-axis stepper for a batch of
+brushes in float64 torch with the same formulas (sub-steps, dragged contact, leaned footprint, polygon stamping): 0
+differing pixels against `BrushStepper` over 50 random 6-axis programs and 14 glyph replays, state vectors within
+7e-15 (`scripts/brush_learning_check_gpu_stepper.py`); a batch of 4,096 replays runs at about 197,000 steps/s.
+`snapshot()` returns a `BrushStepperState` (every dynamic field) and `restore(state)` restarts a batch from it exactly.
+
+`DiffBrushStepper(config, canvas_mm, batch, device, tau_mm, relax_mm)` (`diff_stepper.py`) has the GPU stepper's
+dynamics and a soft raster: each footprint's signed distance through sigmoid(−sdf / τ), the footprints of a step
+combined as a noisy-OR in log space. `SoftStamp` keeps only the footprint parameters and window corners and recomputes
+each footprint window in backward (peak memory 1.60 → 0.28 GiB on four glyphs, 7 % slower). The stepper always takes
+the leaned and turning branches, so that lean and twist have gradients at lean 0 and at constant twist.
+
+- Tension switch: exact (`relax_mm` 0), the ink jumps under 30 nm perturbations; relaxed by 0.02 mm, autograd
+  agrees with central differences of the soft IoU at every step from 1e-2 to 1e-5 (the planner's 中, τ 0.05 mm, four
+  random smooth directions over the pressed rows: autograd 0.0060 / −0.0038 / 0.0057 / 0.0178, differences
+  0.0063–0.0068 / −0.0049 to −0.0038 / 0.0056–0.0069 / 0.0172–0.0179); with the exact switch the differences grow as
+  the step shrinks (1.25 at 1e-3, 61 at 1e-5 in the first direction, autograd −0.004).
+- Soft-raster width: the noisy-OR of many overlapping footprints inks pixels just outside the exact footprint union,
+  more the wider τ; `set_tau` narrows τ during an optimisation (section Scheme D).
+- Fixed windows: `set_window(px)` stamps every brush through square windows of that size (brushes in the air at a far
+  footprint) and records in `need_px` the largest window a footprint needed, so a step makes no host synchronisation.
+  `StrokeIterationGraph` (`stroke_iteration_graph.py`) captures one optimiser iteration (forward, backward, Adam step
+  with `capturable`) as a CUDA graph with per-row windows from the base rows plus 8 px, widened and captured again
+  when a footprint outgrows them: 1.65 times faster end to end on 20 iterations of three glyphs; with three runs
+  sharing the GPU, the first stroke of 12 hanzi in 555 s against 867 s and of 64 hanzi in 1,039 s against 1,365 s.
+  A replay launches about 629,000 kernels and runs GPU-bound.
 
 ## Transitions and world model
 
@@ -232,22 +270,133 @@ GPU (`runs/brush_learning/six_axis/policy/{step,field}/train.log`):
   −0.0014. The policies were trained with the orientation, so this is an upper bound of what the orientation alone
   gives, not a policy trained without it.
 
+## Per-stroke IoU
+
+`StrokeInk` (`stroke_score.py`) replays rows and stamps every footprint also into the raster of the glyph stroke being
+written (`StrokeSegments`, `stroke_segments.py`: each stroke's steps are its approach in the air, its pressed rows and
+its lift, by the planner's stroke index per row); each stroke's ink is scored against its own outline
+(`stroke_targets`). Per glyph: the mean IoU of the strokes of at least 100 px (`MIN_STROKE_PX`, 6.25 mm²), their
+minimum, and the pooled IoU (the strokes' intersections over their unions, all strokes); per set: means over glyphs.
+Ink that spills from one stroke onto a neighbouring stroke counts against it, which the whole-glyph IoU does not see:
+whole-glyph ES on two other-script glyphs reaches 0.976 whole-glyph and 0.779 per stroke. `GpuStrokeScore`
+(`gpu_stroke_score.py`) gives the same counts on the GPU stepper; `scripts/brush_learning_stroke_iou.py` scores the
+schemes (the planner, stroke programs, policies, saved rows) on the evaluation sets.
+
+- Hanzi outlines are the Make Me a Hanzi strokes registered onto the Ma Shan Zheng outline; every stroke has at least
+  100 px. Skeleton glyphs split into many short strokes: 79 of the 148 strokes of the other-script set and 68 of the
+  126 of the invented set are under 100 px (0.4 % and 0.8 % of the stroke area).
+- A skeleton stroke's outline is the longest contour of its region, so it covers the counters it encloses: on & the
+  union of the stroke outlines is 13,544 px against the glyph's 11,525 (IoU 0.851); invented glyphs 0, 2, 4: 0.980 /
+  0.984 / 0.987; every other evaluation glyph at least 0.997.
+
+## Per-glyph optimisation
+
+Smooth offsets on a glyph's rows: knots every k rows, linear in between, one offset per knot and axis in units of a
+per-axis scale.
+
+- Evolution strategies judged in the exact stepper (`replay_farm.py`, `gpu_evolution.py`,
+  `scripts/brush_learning_ceiling.py`): 0.952–0.978 whole-glyph IoU on seven evaluation glyphs in 400 generations;
+  0.9835 / 0.9877 / 0.9912 on 中 / 人 / B with finer knots and about 1,500 generations; the remaining wrong pixels lie
+  almost all within one pixel of the target's boundary. From the planner, 100 generations on 26 CPU workers: hanzi
+  0.854 → 0.932, other scripts 0.850 → 0.937 on 268 glyphs, about 32 glyphs per hour.
+- Gradient (`GlyphOptimiser`, `glyph_optimiser.py`): Adam on the soft IoU through the differentiable stepper (switch
+  relaxed 0.02 mm), judged by exact replays: seven evaluation glyphs from the planner 0.875 → 0.945 in 60 iterations.
+  Refining 128 expert-iteration teachers (batch 32, 60 iterations): hanzi 0.924 → 0.949, invented 0.921 → 0.952,
+  other scripts 0.877 → 0.911, about 43 glyphs per hour.
+- PPO on the per-step residual in the exact stepper (`stepper_pool.py`, `plan_ppo.py`,
+  `scripts/brush_learning_plan_rl.py`) did not improve the deterministic residual on the glyphs it was fitted on: the
+  corrections that matter (about 0.1–0.2 mm) are smaller than the exploration noise.
+
+## Scheme C at scale: the fovea residual
+
+- Observation (`GpuPlanObserver`, `gpu_plan_observation.py`): the vector of `plan_observation.py`, context patches of
+  the ink and the target over 40 mm at 2 px/mm, and a fovea of 16 mm at the canvas 4 px/mm, from exact or soft ink.
+  `FoveaActor` (`fovea_policy.py`): context and fovea encoders, MLP width 512, the residual bounds of scheme C.
+- Rollout (`GpuPlanRollout`, `gpu_plan_rollout.py`): a batch of glyphs written in lockstep in the GPU stepper; a zero
+  residual reproduces the plan replay's IoU and a saved `StrokeActor` the CPU rollout's (poses within 4e-6 mm); 64
+  pool glyphs take 58 ms per step.
+- Training (`PlanScaleTrainer`, `plan_scale_trainer.py`, `scripts/brush_learning_plan_scale.py`): a GPU ring buffer
+  of 400,000 observations labelled with the teacher's per-row offset from the plan, filled by teacher replays (noise of
+  0.2 `PLAN_RESIDUAL_LIMIT` on the executed teacher steps) and by the actor's own rollouts (256 glyphs every 400
+  iterations, DAgger); a behaviour-cloning loss and, every 10 iterations, 32 BPTT windows of 16 steps from the actor's
+  rollout snapshots through the differentiable stepper (weight 0.1); 10,000 iterations, learning rate 1e-4, 78 min.
+- Teachers: 1,160 training-pool glyphs (504 hanzi, 328 other-script, 328 invented), per glyph the best by exact replay
+  of ES, gradient and expert-iteration rows (teacher IoU 0.944 / 0.940 / 0.929, the planner 0.859 / 0.851 / 0.801).
+  Expert iteration: the student's rows refined by the gradient optimiser join the teachers where they beat them.
+- Held-out evaluation (`scripts/brush_learning_heldout_eval.py`): 64 training-pool glyphs per source that no teacher
+  covers, in the exact GPU rollout. The student `rl/ei_s1_dart`: whole-glyph 0.906 / 0.929 / 0.860 (the planner 0.862 /
+  0.851 / 0.793); per stroke on the 64 hanzi 0.876 (the planner 0.835).
+- The student stays below its teachers: on 64 of its training glyphs (teachers 0.935) it writes 0.887; per-stroke
+  teachers for the hanzi (527 glyphs, per stroke 0.873 → 0.938) leave the held-out student at 0.875 per stroke.
+
+## Scheme D: the student refined per stroke
+
+`StrokeOptimiser` (`stroke_optimiser.py`; `scripts/brush_learning_stroke_teachers.py`) optimises the student's rows
+stroke by stroke in writing order. For each stroke the earlier strokes stay at their optimised rows: the exact
+stepper state they leave (`snapshot` / `restore`) and their ink are the start. The stroke's steps get knot offsets
+(every 2 rows), Adam (learning rate 0.05) on the soft IoU of the stroke's own ink against its own outline, the soft
+raster's τ annealed geometrically from 0.05 to 0.01 mm over 240 iterations, the switch relaxed by 0.02 mm; every 5
+iterations the exact per-stroke IoU of the rows in the GPU stepper, the best rows kept. Each iteration is one CUDA
+graph replay (`StrokeIterationGraph`). A batch of glyphs advances one stroke per round.
+
+- τ: at 0.05 mm the soft ink above 0.5 covers 2.3–2.8 % more pixels than the exact raster (97–156 px at 0.02, 25–68
+  at 0.01 on 中国人), so a wide τ leaves a one-pixel band along the outline un-inked. From the `ei_s1_dart` rows of
+  中国人, knots every 2 rows (`runs/brush_learning/six_axis/rl/archive/stroke_*`; edge: outline not inked within 1 px
+  of its edge; outside: ink outside the glyph; fractions of the outline area):
+
+  | Iterations per stroke | τ (mm) | Per-stroke 人 / 中 / 国 | Mean | Whole-glyph | Edge | Outside |
+  |---|---|---|---|---|---|---|
+  | 400 | 0.05 | 0.9684 / 0.9624 / 0.9624 | 0.9644 | 0.9708 | 0.0236 | 0.0017 |
+  | 400 + 120 | 0.05, then 0.01 | 0.9904 / 0.9849 / 0.9863 | 0.9872 | 0.9894 | 0.0052 | 0.0035 |
+  | 120 | 0.01 | 0.9766 / 0.9626 / 0.9693 | 0.9695 | 0.9740 | 0.0098 | 0.0081 |
+  | 120 | 0.05 → 0.01 | 0.9837 / 0.9717 / 0.9790 | 0.9782 | 0.9811 | 0.0078 | 0.0060 |
+  | 240 | 0.05 → 0.01 | 0.9871 / 0.9802 / 0.9806 | 0.9827 | 0.9852 | 0.0065 | 0.0055 |
+
+  A wide τ first moves the rows and a narrow one then fits the edge; knots every 4 rows give 0.9566 at 400 iterations.
+- Results (`runs/brush_learning/six_axis/rl/stroke_opt/k2_anneal/`, 240 iterations, three runs sharing the GPU):
+  12 evaluation hanzi in one batch, 9,422 s; 64 held-out hanzi, 13,156 s (206 s per glyph); 20 other-script and
+  invented glyphs, 19,055 s (one invented glyph has 2,377 rows). Every stroke of the 12 evaluation hanzi reaches at
+  least 0.956 per stroke, 38 of 64 at least 0.98; held-out, 472 of 505 strokes reach 0.95 and 238 reach 0.98. On &
+  the strokes reach 0.987 and the whole glyph 0.843: the outlines cover the upper counter (section Per-stroke IoU),
+  which the optimiser fills.
+- Earlier setting (`stroke_opt/k4/`: knots every 4 rows, 120 iterations at τ 0.05): 12 evaluation hanzi 0.945 per
+  stroke, 64 held-out 0.939.
+
 ## Comparison
 
-The three schemes on the evaluation sets (`scripts/brush_learning_schemes.py`,
-`runs/brush_learning/six_axis/schemes_final/`: `schemes.json`; one sheet per set, `schemes_{hanzi,other,pseudo}.png`,
-rows: the variants, target grey, ink inside black, ink outside red). Mean IoU (precision / recall):
+The schemes on the evaluation sets (`scripts/brush_learning_schemes.py`; `runs/brush_learning/six_axis/schemes_final/`
+for A, B and the world-model residuals, `schemes_stroke_opt/` for A, B, C per step, the fovea residual and D, the
+shared variants equal to 3 decimals: `schemes.json`; one sheet per set, `schemes_{hanzi,other,pseudo}.png`, rows: the
+variants, target grey, ink inside black, ink outside red). Whole-glyph mean IoU (precision / recall):
 
 | Scheme | Hanzi | Other scripts | Invented |
 |---|---|---|---|
 | A: the planner (vertical) | 0.860 (0.933 / 0.916) | 0.865 (0.989 / 0.874) | 0.835 (0.970 / 0.857) |
 | B: agent rounds, round 3 | 0.924 (0.956 / 0.965) | — | — |
-| C: per-step residual | 0.881 (0.940 / 0.933) | 0.883 (0.981 / 0.897) | 0.845 (0.969 / 0.869) |
-| C: velocity-field residual | 0.869 (0.933 / 0.926) | 0.873 (0.985 / 0.885) | 0.843 (0.972 / 0.864) |
+| C: per-step residual (world model) | 0.881 (0.940 / 0.933) | 0.883 (0.981 / 0.897) | 0.845 (0.969 / 0.869) |
+| C: velocity-field residual (world model) | 0.869 (0.933 / 0.926) | 0.873 (0.985 / 0.885) | 0.843 (0.972 / 0.864) |
+| C: fovea residual (`ei_s1_dart`) | 0.909 (0.961 / 0.943) | 0.921 (0.977 / 0.941) | 0.890 (0.968 / 0.917) |
+| D: fovea residual refined per stroke | 0.984 (0.994 / 0.991) | 0.977 (0.986 / 0.991) | 0.972 (0.992 / 0.981) |
 
-- B is the highest on hanzi; it edits each evaluation glyph against its own target with the replay as the judge (three
-  rounds, about 50 s of replays per round for the 12 plus the agent's reading), so it is a per-glyph optimum, not a
-  method for an unseen glyph; it was run on hanzi only.
+Per-stroke IoU, mean over strokes of at least 100 px / pooled (`scripts/brush_learning_stroke_iou.py`,
+`runs/brush_learning/six_axis/rl/stroke_iou/{eval,heldout_hanzi}/`; the fovea residual on the held-out hanzi from
+`rl/heldout/st_dart.json`):
+
+| Scheme | Hanzi | Other scripts | Invented | 64 held-out hanzi |
+|---|---|---|---|---|
+| A: the planner | 0.841 / 0.853 | 0.785 / 0.829 | 0.756 / 0.794 | 0.835 / 0.846 |
+| B: agent rounds, round 3 | 0.898 / 0.909 | — | — | — |
+| C: fovea residual | 0.890 / 0.897 | 0.814 / 0.860 | 0.787 / 0.823 | 0.876 / 0.887 |
+| D, knots every 4 rows, 120 iterations, τ 0.05 | 0.945 / 0.948 | — | — | 0.939 / 0.944 |
+| D: 240 iterations, τ 0.05 → 0.01 | 0.982 / 0.982 | 0.980 / 0.981 | 0.964 / 0.967 | 0.976 / 0.978 |
+
+- D reaches about 0.98 per stroke on every set, held-out hanzi included; it is the student's rows optimised for each
+  glyph at inference (206 s per glyph in a batch of 64), so its cost grows with the glyphs written, unlike C's.
+- B is the highest of A–C on hanzi; it edits each evaluation glyph against its own target with the replay as the judge
+  (three rounds, about 50 s of replays per round for the 12 plus the agent's reading), so it is a per-glyph optimum,
+  not a method for an unseen glyph; it was run on hanzi only.
+- The fovea residual trained on optimised rows adds 0.049 / 0.056 / 0.055 whole-glyph IoU over the planner on the
+  evaluation sets and 0.045 / 0.077 / 0.067 on the held-out glyphs; the world-model residuals add at most 0.021.
 - C applies to any glyph without seeing it in training: the per-step residual adds 0.021 / 0.017 / 0.010 IoU over the
   planner, mostly through recall (more of the target covered: 0.916 → 0.933 on hanzi, 0.874 → 0.897 on other scripts)
   at the cost of a little precision on hanzi; the velocity field adds 0.009 / 0.008 / 0.008. The field sees neither
@@ -322,6 +471,42 @@ A=$R/six_axis/agent/rounds/chars_12/programs
 .venv/bin/python scripts/brush_learning_schemes.py --out $R/six_axis/schemes_final --tile 160 \
     --program "B:r3=$A/{font}_{char}_r3.json" \
     --policy C:step=$R/six_axis/policy/step/best_policy.pt --policy C:field=$R/six_axis/policy/field/best_policy.pt
+```
+
+The fovea residual and scheme D (`runs/brush_learning/six_axis/rl/`: the training pool `pool_v1.npz`, the held-out
+list `heldout/heldout_glyphs.json`, the teacher sets under `teachers/`, superseded runs under `archive/`):
+
+```bash
+S=runs/brush_learning/six_axis/rl
+.venv/bin/python scripts/brush_learning_plan_scale.py --out $S/ei_s1_dart --pool $S/pool_v1.npz \
+    --teacher $S/archive/scale_bc/teacher_rows $S/teachers/teacher_grad/rows $S/teachers/teacher_es_h/rows \
+    $S/teachers/teacher_ei_merged $S/teachers/ei_r1_snap512 --exclude $S/heldout/heldout_glyphs.json \
+    --init $S/archive/ei_s1/best_policy.pt --lr 1e-4 --iterations 10000 --collect-every 400 --collect-glyphs 256 \
+    --eval-every 1000 --bptt-every 10 --bptt-windows 32 --bptt-weight 0.1 --buffer 400000 --teacher-noise 0.2
+.venv/bin/python scripts/brush_learning_heldout_eval.py --out $S/heldout/st_dart.json --pool $S/pool_v1.npz \
+    --teacher $S/archive/scale_bc/teacher_rows \
+    --policy $S/ei_s1_dart/best_policy.pt $S/archive/st_dart/best_policy.pt --strokes
+.venv/bin/python scripts/brush_learning_fovea_rows.py --policy $S/ei_s1_dart/best_policy.pt \
+    --out $S/eval_rows/c2_dart/rows
+D="--init-policy $S/ei_s1_dart/best_policy.pt --knot-rows 2 --iterations 240 --tau 0.05 --tau-final 0.01"
+K=$S/stroke_opt/k2_anneal
+.venv/bin/python scripts/brush_learning_stroke_teachers.py --out $K/eval_hanzi $D --glyph-batch 12 \
+    --hanzi 中国人文字书法学写画山水
+.venv/bin/python scripts/brush_learning_stroke_teachers.py --out $K/eval_other $D --glyph-batch 20 \
+    --hanzi "" --other "ABRSag&3ΩЖあク" --pseudo 8
+.venv/bin/python scripts/brush_learning_stroke_teachers.py --out $K/heldout_hanzi $D --glyph-batch 64 \
+    --pool $S/pool_v1.npz --include $S/heldout/heldout_glyphs.json
+mkdir -p $K/eval_rows && (cd $K/eval_rows && ln -s ../eval_hanzi/rows/*.npy ../eval_other/rows/*.npy .)
+.venv/bin/python scripts/brush_learning_stroke_iou.py --out $S/stroke_iou/eval \
+    --variant "ES:student=$S/eval_rows/c2_dart/rows" --variant "ES:k4=$S/stroke_opt/k4/eval_hanzi/rows" \
+    --variant "ES:k2_anneal=$K/eval_rows"
+H=$(python3 -c "import json; print(''.join(g.split(':')[1] for g in json.load(open('$S/heldout/heldout_glyphs.json'))
+    ['glyphs'] if g.startswith('ma_shan_zheng')))")
+.venv/bin/python scripts/brush_learning_stroke_iou.py --out $S/stroke_iou/heldout_hanzi --hanzi "$H" --other "" \
+    --pseudo 0 --variant "ES:k4=$S/stroke_opt/k4/heldout_hanzi/rows" --variant "ES:k2_anneal=$K/heldout_hanzi/rows"
+.venv/bin/python scripts/brush_learning_schemes.py --out $R/six_axis/schemes_stroke_opt --tile 160 \
+    --program "B:r3=$A/{font}_{char}_r3.json" --policy C:step=$R/six_axis/policy/step/best_policy.pt \
+    --rows C:fovea=$S/eval_rows/c2_dart/rows --rows D:stroke_opt=$K/eval_rows
 ```
 
 Scheme B's rounds: `runs/brush_learning/six_axis/agent/summary.md` (export, round scripts, recorded decisions).

@@ -1,6 +1,6 @@
 # Plan
 
-Plan Status: approved
+Plan Status: completed
 
 # Problem
 
@@ -320,7 +320,7 @@ Held-out value errors and the cosine of world-model against exact gradients, wit
 
 ## Phase 7
 
-Phase Status: active
+Phase Status: completed
 
 Round: 7
 
@@ -358,6 +358,17 @@ soft-raster width annealed geometrically from 0.05 mm to 0.01 mm, judged by the 
 `StrokeIterationGraph`: one optimiser iteration (forward, backward, Adam step) captured as a CUDA graph, with fixed
 per-row footprint windows that widen and recapture when a footprint outgrows them.
 
+### Result
+
+The fovea residual `ei_s1_dart` (1,160 teachers, DAgger with teacher-replay noise, BPTT through the differentiable
+stepper): held-out whole-glyph 0.906 / 0.929 / 0.860 (planner 0.862 / 0.851 / 0.793), per stroke on 64 held-out hanzi
+0.876; it stays below its teachers (ISSUE-072), and per-stroke teachers leave it unchanged. Its rows optimised per
+stroke at inference (240 iterations, knots every 2 rows, tau 0.05 -> 0.01 mm, one CUDA graph per iteration) reach per
+stroke 0.982 / 0.980 / 0.964 on the evaluation sets and 0.976 on the 64 held-out hanzi (whole-glyph 0.984 / 0.977 /
+0.972, held-out 0.983), 206 s per glyph in a batch of 64 (`docs/brush_learning.md` → Scheme D). PPO did not help the
+small corrections. Per stroke 0.99 is reached on 2 of the 96 glyphs (S, 义), 0.98 on 33; about 0.98 is taken as the
+result.
+
 ### Affected Modules
 
 Brush-learning package.
@@ -374,7 +385,7 @@ optimisation on the same glyphs.
 
 ## Phase 8
 
-Phase Status: pending
+Phase Status: completed
 
 Round: 8
 
@@ -384,7 +395,8 @@ Evaluation of the best policies on the three sets with A and B; documentation.
 
 ### Files
 
-`scripts/brush_learning_schemes.py`, `docs/brush_learning.md`, `issues.md`, `opportunities.md`.
+`scripts/brush_learning_schemes.py` (`--rows` for saved rows), `scripts/brush_learning_fovea_rows.py`,
+`docs/brush_learning.md`, `issues.md`, `opportunities.md`.
 
 ### Structures
 
@@ -401,3 +413,9 @@ Phase 7.
 ### Observation
 
 One table and one sheet per set.
+
+### Result
+
+`docs/brush_learning.md` → Comparison: whole-glyph (`schemes_stroke_opt/`, sheets per set) and per-stroke
+(`rl/stroke_iou/`) tables of A, B, C (world-model and fovea residuals) and D on the three evaluation sets and the 64
+held-out hanzi; the shared variants reproduce `schemes_final` to 3 decimals.
