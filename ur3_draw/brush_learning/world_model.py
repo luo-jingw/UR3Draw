@@ -169,27 +169,29 @@ class ImplicitInkDecoder(nn.Module):
 
 
 class BrushWorldModel(nn.Module):
-    def __init__(self, max_depth_mm: float, decoder: str, geometry: FootprintGeometry) -> None:
+    def __init__(self, max_depth_mm: float, decoder: str, geometry: FootprintGeometry, width: int = 256) -> None:
         super().__init__()
         if decoder not in ("parametric", "implicit"):
             raise ValueError(f"decoder {decoder!r}, expected 'parametric' or 'implicit'")
         self.max_depth_mm = max_depth_mm
         self.decoder_kind = decoder
         self.geometry = geometry
-        self.transition = BrushTransition(max_depth_mm)
+        self.width = width
+        self.transition = BrushTransition(max_depth_mm, width)
         self.decoder: ParametricInkDecoder | ImplicitInkDecoder = (
-            ParametricInkDecoder(max_depth_mm, geometry) if decoder == "parametric"
-            else ImplicitInkDecoder(max_depth_mm))
+            ParametricInkDecoder(max_depth_mm, geometry, width) if decoder == "parametric"
+            else ImplicitInkDecoder(max_depth_mm, width))
 
     def checkpoint(self) -> dict[str, object]:
         """What `load` needs besides the training record: the state dict, decoder, max depth and geometry."""
         return {"state_dict": self.state_dict(), "decoder": self.decoder_kind, "max_depth_mm": self.max_depth_mm,
-                "geometry": {"k_width": self.geometry.k_width, "section": self.geometry.section}}
+                "geometry": {"k_width": self.geometry.k_width, "section": self.geometry.section}, "width": self.width}
 
     @staticmethod
     def load(path: Path, device: torch.device) -> "BrushWorldModel":
         """A saved model (`checkpoint` keys) in eval mode on `device`."""
         saved = torch.load(path, map_location=device)
-        model = BrushWorldModel(saved["max_depth_mm"], saved["decoder"], FootprintGeometry(**saved["geometry"]))
+        model = BrushWorldModel(saved["max_depth_mm"], saved["decoder"], FootprintGeometry(**saved["geometry"]),
+                                int(saved.get("width", 256)))
         model.load_state_dict(saved["state_dict"])
         return model.to(device).eval()

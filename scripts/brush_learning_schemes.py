@@ -19,6 +19,9 @@ variant.
 Scheme C: per `--policy NAME=PATH` a plan-residual policy (`load_plan_controller`: the per-step or the velocity-field
 residual) over the vertical planner's rows, closed loop.
 
+Saved rows: per `--rows NAME=DIR` the rows `DIR/<glyph>.npy` (e.g. a student's rows refined per stroke by
+`scripts/brush_learning_stroke_teachers.py`), replayed; glyphs without a file are left out of that variant.
+
 Writes `--out/schemes.json` (per glyph and variant: IoU, precision, recall, inked pixels, mean lean of the pressed
 commanded poses, rows over the lead limit for scheme A; per set and variant the means) and one sheet per set
 (`schemes_<set>.png`, cells of `--tile` px, rows: variants, a blank cell where a variant has no program; target grey,
@@ -27,29 +30,27 @@ ink inside black, outside red).
 Usage: .venv/bin/python scripts/brush_learning_schemes.py --out runs/brush_learning/six_axis/schemes_a \
     --hanzi 中国人 --other "" --pseudo 0 --rule along10=lean:10 \
     --program B:r3=runs/brush_learning/six_axis/agent/rounds/programs/{font}_{char}_r3.json \
-    --policy C:step=runs/brush_learning/six_axis/policy/step/best_policy.pt
+    --policy C:step=runs/brush_learning/six_axis/policy/step/best_policy.pt \
+    --rows D:stroke_opt=runs/brush_learning/six_axis/rl/stroke_opt/k2_anneal/eval_rows
 """
 
 import argparse
 import json
 import math
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
 import torch
 from PIL import Image, ImageDraw
 
-from glyph_sources.font_catalog import FontCatalog
-from glyph_sources.ring_raster import RingRasterizer
-from glyph_sources.source_set import GlyphSourceSet
 from ur3_draw.brush.footprint_factory import build_footprint_model
 from ur3_draw.brush_learning.brush_stepper import BrushStepper
+from ur3_draw.brush_learning.eval_sets import evaluation_sets
 from ur3_draw.brush_learning.orientation_rules import OrientationRules, OrientationSettings
 from ur3_draw.brush_learning.plan_rollout import PlanController, PlanReplayController, PlanRollout, load_plan_controller
 from ur3_draw.brush_learning.planned_glyph import PlannedGlyph, PlannedGlyphBuilder, PlannerSettings
 from ur3_draw.brush_learning.pose6 import DEPTH, LEAN_X, LEAN_Y
-from ur3_draw.brush_learning.pseudo_glyphs import PseudoGlyphs, PseudoGlyphSettings
-from ur3_draw.brush_learning.skeleton_glyph import SkeletonGlyph
 from ur3_draw.brush_planning.plan_replay import PlanInkReplay
 from ur3_draw.brush_planning.program_compiler import ProgramCompiler
 from ur3_draw.brush_planning.stroke_program import GlyphProgram
@@ -67,29 +68,6 @@ def tile(mask: np.ndarray, target: np.ndarray, size: int) -> Image.Image:
     img[mask & target] = (20, 20, 20)
     img[mask & ~target] = (225, 50, 50)
     return Image.fromarray(img).resize((size, size))
-
-
-def glyph_sets(args: argparse.Namespace, builder: PlannedGlyphBuilder, px: float) -> dict[str, list[PlannedGlyph]]:
-    catalog = FontCatalog(args.glyph_data)
-    sources = GlyphSourceSet(args.glyph_data, [args.hanzi_font], None)
-    reader = catalog.reader("lxgw_wenkai")
-    skeleton = SkeletonGlyph(EM_MM, ORIGIN_MM, px)
-    pseudo = PseudoGlyphs(PseudoGlyphSettings(), CANVAS_MM, px, EM_MM, ORIGIN_MM)
-    side = int(round(CANVAS_MM * px))
-    em_px, o = int(round(EM_MM * px)), int(round(ORIGIN_MM * px))
-
-    def from_mask(name: str, mask: np.ndarray) -> PlannedGlyph:
-        return builder.build(skeleton.glyph(name, mask), name=name, target=mask)
-
-    other = []
-    for c in args.other:
-        mask = np.zeros((side, side), dtype=bool)
-        mask[o:o + em_px, o:o + em_px] = RingRasterizer(em_px).mask(reader.outline(c).rings)
-        other.append(from_mask(f"lxgw_wenkai:{c}", mask))
-    rng = np.random.default_rng(11)
-    sets = {"hanzi": [builder.build(sources.glyph(args.hanzi_font, c)) for c in args.hanzi], "other": other,
-            "pseudo": [from_mask(f"pseudo:{i}", pseudo.mask(rng)) for i in range(args.pseudo)]}
-    return {k: v for k, v in sets.items() if v}
 
 
 class ProgramRows:
@@ -139,12 +117,13 @@ def main() -> None:
     parser.add_argument("--rule", action="append", default=[], help="NAME=SPEC, scheme A orientation")
     parser.add_argument("--program", action="append", default=[], help="NAME=PATTERN, scheme B programs")
     parser.add_argument("--policy", action="append", default=[], help="NAME=PATH, scheme C policy")
+    parser.add_argument("--rows", action="append", default=[], help="NAME=DIR, saved rows DIR/<glyph>.npy")
     parser.add_argument("--tile", type=int, default=200, help="sheet cell size, px")
     args = parser.parse_args()
     brush = BrushConfig.load(args.brush)
     stepper = BrushStepper(brush, CANVAS_MM)
     builder = PlannedGlyphBuilder(REPO, brush, PlannerSettings(), CANVAS_MM, EM_MM, ORIGIN_MM)
-    sets = glyph_sets(args, builder, stepper.px_per_mm)
+    sets = evaluation_sets(builder, args.glyph_data, args.hanzi_font, args.hanzi, args.other, args.pseudo)
     replay = PlanReplayController(stepper.max_depth_mm)
     rules = {"A:vertical": OrientationRules(brush, OrientationSettings())}
     for spec in args.rule:
@@ -155,16 +134,20 @@ def main() -> None:
     device = torch.device("cuda") if args.policy else torch.device("cpu")
     policies = {name: load_plan_controller(Path(path), device, stepper.px_per_mm, ORIGIN_MM, EM_MM)
                 for name, path in (spec.split("=", 1) for spec in args.policy)}
-    variants = list(rules) + list(programs) + list(policies)
+    saved = {name: Path(path) for name, path in (spec.split("=", 1) for spec in args.rows)}
+    variants = list(rules) + list(programs) + list(policies) + list(saved)
 
     def variant_run(variant: str, g: PlannedGlyph) -> tuple[PlannedGlyph, PlanController, int] | None:
-        """The plan, controller and scheme-A lead rows of a variant on glyph g; None without a program file."""
+        """The plan, controller and scheme-A lead rows of a variant on glyph g; None without a program or rows file."""
         if variant in rules:
             return rules[variant].apply(g), replay, rules[variant].lead_rows(g)
         if variant in programs:
             font, char = g.name.split(":", 1)
             path = Path(programs[variant].format(font=font, char=char))
             return (program_rows.planned(path, g), replay, 0) if path.exists() else None
+        if variant in saved:
+            path = saved[variant] / f"{g.name.replace(':', '_')}.npy"
+            return (replace(g, rows=np.load(path)), replay, 0) if path.exists() else None
         return g, policies[variant], 0
 
     args.out.mkdir(parents=True, exist_ok=True)
@@ -214,6 +197,7 @@ def main() -> None:
                                                        "rules": {k: vars(v.settings) for k, v in rules.items()},
                                                        "programs": programs,
                                                        "policies": dict(spec.split("=", 1) for spec in args.policy),
+                                                       "saved_rows": {k: str(v) for k, v in saved.items()},
                                                        "summary": summary, "rows": rows}, indent=1,
                                                       ensure_ascii=False))
 

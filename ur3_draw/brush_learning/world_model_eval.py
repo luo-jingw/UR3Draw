@@ -9,6 +9,11 @@
 - `episode_ink(episodes)`: whole episodes rolled out open-loop from the first recorded state; the predicted ink of
   every step is OR-ed into a canvas crop around the recorded ink and compared with the recorded final ink (IoU,
   precision, recall).
+- `jacobian_errors(states, actions, truth)`: the model's one-step Jacobian (`step_jacobian.world_model_outputs`)
+  against exact ones (`StepJacobian.jacobian`), both scaled by `INPUT_SCALE` / `OUTPUT_SCALE`: per transition the
+  cosine and the relative error (|J - J*| / |J*|, Frobenius) of the next-state block and of the footprint block
+  (pressing sub-steps), summarised by mean, median and 10th percentile, and the relative error per input pooled
+  over transitions.
 """
 
 from dataclasses import dataclass
@@ -16,11 +21,15 @@ from dataclasses import dataclass
 import numpy as np
 import torch
 
+from ur3_draw.brush_learning.step_jacobian import (INPUT_SCALE, NEXT_STATE_OUTPUTS, OUTPUT_SCALE, StepValues,
+                                                    batched_jacobian, world_model_outputs)
 from ur3_draw.brush_learning.transition_recorder import EpisodeTransitions
 from ur3_draw.brush_learning.transition_tensors import TransitionTensors
 from ur3_draw.brush_learning.world_model import WINDOW_MM, BrushWorldModel, hard_validity, next_depth
 
 GRID_PX_PER_MM: float = 4.0
+INPUT_NAMES: tuple[str, ...] = ("contact_x", "contact_y", "deflection_x", "deflection_y", "press", "depth", "lean_x",
+                                "lean_y", "a_dx", "a_dy", "a_dd", "a_twist", "a_lean_x", "a_lean_y")
 
 
 @dataclass(frozen=True)
@@ -128,3 +137,30 @@ class WorldModelEvaluator:
                                 precision=inter / max(float(pred.sum()), 1.0),
                                 recall=inter / max(float(truth.sum()), 1.0), steps=len(actions))
         return score, np.stack([truth, pred])
+
+    def jacobian_errors(self, states: torch.Tensor, actions: torch.Tensor, truth: StepValues) -> dict[str, float]:
+        dev = states.device
+        x = torch.cat([states[:, 1:9], actions], dim=1).float().requires_grad_(True)
+        jac = batched_jacobian(world_model_outputs(self.model, states, x), x).double()
+        ref = truth.jac.to(dev)
+        scale = (torch.tensor(INPUT_SCALE, dtype=torch.float64, device=dev)[None, None, :]
+                 / torch.tensor(OUTPUT_SCALE, dtype=torch.float64, device=dev)[None, :, None])
+        jac, ref = jac * scale, ref * scale
+        out: dict[str, float] = {"transitions": float(len(states))}
+        n = NEXT_STATE_OUTPUTS
+        pressed = truth.valid.any(-1).to(dev)
+        for name, rows, keep in (("next_state", slice(0, n), states[:, 0] > 0.5), ("footprint", slice(n, None),
+                                                                                      pressed)):
+            a, b = jac[keep, rows].flatten(1), ref[keep, rows].flatten(1)
+            cos = (a * b).sum(-1) / (torch.linalg.norm(a, dim=-1) * torch.linalg.norm(b, dim=-1)).clamp_min(1e-12)
+            rel = torch.linalg.norm(a - b, dim=-1) / torch.linalg.norm(b, dim=-1).clamp_min(1e-12)
+            out[f"{name}_count"] = float(keep.sum())
+            out[f"{name}_cos_mean"] = float(cos.mean())
+            out[f"{name}_cos_median"] = float(cos.median())
+            out[f"{name}_cos_p10"] = float(torch.quantile(cos, 0.1))
+            out[f"{name}_rel_median"] = float(rel.median())
+            col_err = torch.linalg.norm(jac[keep, rows] - ref[keep, rows], dim=(0, 1))
+            col_ref = torch.linalg.norm(ref[keep, rows], dim=(0, 1)).clamp_min(1e-12)
+            for i, input_name in enumerate(INPUT_NAMES):
+                out[f"{name}_rel_{input_name}"] = float(col_err[i] / col_ref[i])
+        return out

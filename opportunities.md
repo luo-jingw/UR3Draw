@@ -1301,34 +1301,34 @@ Arm IoU against ideal-tracking IoU per scheme, with and without lag-aware traini
 
 The arm comes back into scope for the brush schemes.
 
-# OPT-045
+# OPT-046
 
 Status: proposed
 
-Area: scheme C training (`ur3_draw/brush_learning/plan_bptt.py`, `scripts/brush_learning_plan_train.py`)
+Area: per-stroke optimisation speed (`ur3_draw/brush_learning/stroke_iteration_graph.py`, `diff_stepper.py`)
 
 ## Observation
 
-Scheme B's agent rounds turn the planner's programs into programs 0.064 IoU better on the evaluation hanzi, by
-corrections a generic policy could learn (station corrections, 提 before 折, corner twists); scheme C learns its
-residual from the world model's gradient alone and gains 0.021 (ISSUE-070).
+One captured per-stroke iteration (soft forward, backward and Adam) over a 114-row segment of three glyphs replays
+629,298 kernels in 1,602 ms of GPU time (about 2.5 µs each), against 5.6–6.2 s per eager iteration; the GPU is busy
+throughout the replay, so the kernel count bounds the time. Each sub-step's dynamics and the footprint SDF are tens of
+separate elementwise kernels on tensors of a few to a few thousand elements.
 
 ## Opportunity
 
-Run B's rounds automatically (the station corrections and the corner levers need no agent) on the training pool, clone
-the corrected programs' actions into the residual (the residual that turns the plan into the corrected program), then
-continue with BPTT through the world model, the plan and the cloned residual both feeding the imagined rollouts.
+Fuse the elementwise work of a sub-step: the dynamics of `_substep` and the footprint windows' SDF, sigmoid and
+log(1 - p) with their backward, compiled (`torch.compile`) or hand-written as a few kernels per sub-step.
 
 ## Expected Mechanism
 
-Hypothesis: cloning starts the residual at the corrections that B's levers find, which the 16-row gradient does not
-reach from zero; BPTT then refines them for glyphs without corrected programs.
+Hypothesis: the kernels are launch- and latency-bound rather than bandwidth-bound, so fusing them cuts the GPU time
+roughly in proportion to the kernel count.
 
 ## Required Evidence
 
-Validation and evaluation IoU of the cloned residual before and after BPTT against the residual trained from zero,
-and against B on the evaluation hanzi.
+Kernels and GPU time per iteration, and the gradient against the unfused stepper's, on the same segment.
 
 ## Promotion Condition
 
-The next scheme-C plan.
+Per-stroke optimisation run at a scale (the training pool, or many iterations per stroke) where the GPU time is the
+limit.

@@ -2239,38 +2239,173 @@ The character counts of LXGW WenKai by Unicode name.
 
 Draw per script with fixed shares.
 
-# ISSUE-070
+# ISSUE-071
 
 Status: open
 
-Area: scheme C residuals (`ur3_draw/brush_learning/plan_bptt.py`, `stroke_policy.py`, `velocity_field.py`,
-`docs/brush_learning.md` → Scheme C, Comparison)
+Area: brush world model (`ur3_draw/brush_learning/world_model.py`, `world_model_fit.py`, `docs/brush_learning.md` →
+Transitions and world model)
 
 ## Observation
 
-On the 12 Ma Shan Zheng evaluation hanzi the per-step residual reaches IoU 0.881 and the velocity-field residual 0.869
-against the planner's 0.860, while scheme B's agent rounds reach 0.924 on the same glyphs. B's gain comes from
-station corrections along whole strokes (widths 1–2.5 mm short on the thick parts) and from edits that write outline
-parts the planner never visits (hooks, spurs, heels). The field's validation IoU stays at 0.845–0.847 from 250 to
-3,250 iterations.
+The parametric world model's footprints (belly centre, radius, tip) differ from the exact stepper's by 0.10, 0.20 and
+0.17 mm on average at recorded held-out states (width 512, 30,000 iterations); whole-episode open-loop ink IoU 0.96.
+With the exact Jacobian loss the model's gradients agree with the exact ones (footprint cosine 0.99), but an exact
+value loss on the footprints lowers the ink IoU.
 
 ## Impact
 
-The generic, glyph-agnostic scheme recovers a third of the per-glyph scheme's gain over the planner.
+Imagined rollouts are too coarse for corrections of a pixel (0.25 mm) or less, the scale at which glyph IoU moves from
+0.95 to 0.99.
 
 ## Evidence
 
-`runs/brush_learning/six_axis/schemes_final/schemes.json`, `runs/brush_learning/six_axis/policy/{step,field}/train.log`,
-`runs/brush_learning/six_axis/agent/summary.md`.
+`runs/brush_learning/six_axis/wm/{parametric_v2_w512,parametric_v3_sob,parametric_v4_sob03,sob_small}/`
+(`episode_ink.json`, `window_errors.json`, `jacobian_errors.json`).
 
 ## Hypotheses
 
-- The residual is bounded to 1.5 mm and 0.75 mm per step around the plan's next row, and it is reset to the plan
-  every step, so it cannot visit outline parts the plan misses by more than that.
-- A 16-row horizon covers about 1 cm of a stroke; a stroke-long width shortfall is corrected one window at a time.
-- The field sees neither the ink nor the brush state, and its glyph condition is a 64 × 64 grid of the em box.
+- The footprint parameters are not identified by the occupancy loss: belly and tip trade off for the same ink, so the
+  occupancy fit and the parameter fit pull apart.
+- The MLP cannot represent the tension switch and touch-down kinks at 0.02 mm precision from (state, action).
 
 ## Next Experiment
 
-Distil B's corrected programs into the residual before BPTT (OPT-045); a larger position bound; a longer horizon; the
-field with the ink patch as a second condition.
+Predict per sub-step contact and press level and form the footprints with the stepper's footprint formula; longer
+training with the Jacobian loss; residual on an analytic step.
+
+
+# ISSUE-072
+
+Status: open
+
+Area: fovea plan residual at scale (`ur3_draw/brush_learning/plan_scale_trainer.py`, `gpu_plan_rollout.py`,
+`scripts/brush_learning_plan_scale.py`)
+
+## Observation
+
+The student stays about 0.045 IoU below its teachers on the glyphs it is trained on. One expert-iteration round
+(gradient refinement of the student's rows, 60 iterations, knots every 4 rows, 512 glyphs: 0.900 -> 0.945) and a
+student trained on the merged teachers (1,160 glyphs, teachers 0.929–0.944 per source, buffer 400,000 of which the
+teacher replays fill 331,144) move the held-out IoU from 0.8882 to 0.8928 (+0.0046 ± 0.0006, 132 of 192 glyphs better;
+hanzi -0.0005, other +0.004, invented +0.010). On 64 of its training glyphs (teachers 0.935) the student writes 0.887.
+
+## Impact
+
+Better teachers raise the student by a tenth of their own gain, so expert-iteration rounds alone approach the
+teachers' IoU slowly.
+
+## Evidence
+
+- `runs/brush_learning/six_axis/rl/heldout/ei_s1.json`, `ei_s1/run.log`.
+- Squared error of the student's residual against the teacher label (label units, `PLAN_RESIDUAL_LIMIT`) on the 64
+  training glyphs, every step, at the teacher's states (the rollout follows the teacher's rows) and at its own:
+
+  | states | IoU | all steps | contact (plan depth > -0.5 mm) | air (depth <= -5 mm) |
+  |---|---|---|---|---|
+  | teacher's | 0.9355 | 0.019 | 0.030 | 0.008 |
+  | student's | 0.8868 | 0.050 | 0.057 | 0.051 |
+
+  The refinement itself (refined minus student rows) is 0.044 on contact steps, smaller than the student's error at
+  its own states.
+- Fine-tuning with on-policy rollouts dominating the buffer (256 glyphs every 400 iterations, same teachers,
+  `ei_s1_dagger`): error at the student's own states 0.057 -> 0.043 on contact steps and 0.051 -> 0.032 in the air
+  (teacher's states 0.033 / 0.017); the 64 glyphs 0.887 -> 0.897; held-out 0.8928 -> 0.8975 (+0.0047 ± 0.0005, 153 of
+  192 better; `heldout/ei_s1_dagger.json`); evaluation sets 0.902 / 0.913 / 0.888 -> 0.912 / 0.921 / 0.889.
+- Knots every 4 / 8 / 16 rows for the refinement of the same 64 student rows: 0.887 -> 0.931 / 0.922 / 0.914.
+- Noise of 0.2 `PLAN_RESIDUAL_LIMIT` on the executed teacher steps of the replays (`teacher_noise`, otherwise as
+  `ei_s1_dagger`, `ei_s1_dart`): held-out 0.8986, +0.0011 ± 0.0003 over `ei_s1_dagger` (116 of 192 better).
+- Per-stroke teachers as the hanzi labels (`stroke_teachers_h`: 527 training hanzi from the `ei_s1_dagger` rows, 120
+  iterations per stroke; per-stroke IoU 0.873 -> 0.938, whole-glyph 0.908 -> 0.950, none worse; 2.8 h for the 527 on
+  one GPU), otherwise as `ei_s1_dart` (`st_dart`): held-out hanzi per-stroke 0.8750 against 0.8761 (-0.0011 ± 0.0012,
+  29 of 64 better; pooled 0.8876 against 0.8874), whole-glyph 0.8980 against 0.8986 (-0.0006 ± 0.0004, 84 of 192
+  better; `heldout/st_dart.json`). The hanzi teacher set grew from 504 to 527 glyphs.
+- The student's rows (`ei_s1_dart`) refined per stroke at inference (120 iterations, knots every 4 rows): 64
+  held-out hanzi per-stroke 0.8761 -> 0.9391 (pooled 0.8874 -> 0.9439), whole-glyph 0.9065 -> 0.9522, none worse,
+  10,770 s for the batch of 64 sharing the GPU with the next run (`refine_heldout_h`); 12 evaluation hanzi per-stroke
+  0.8899 -> 0.9453 (pooled 0.8936 -> 0.9470), whole-glyph 0.909 -> 0.953, 9,180 s for the 12 (`refine_eval_h`,
+  `eval_rows/c2_dart`). The refined rows rescored with `GpuStrokeScore` and `replay_iou` give the same values.
+
+## Hypotheses
+
+- Exposure bias: the observation carries the previous commanded pose, at the teacher's states the actor leans on it,
+  and at its own states its errors feed back (the error in the air, where the ink does not matter, grows six-fold).
+- Too few on-policy samples: with the 400,000 buffer the DAgger rollouts (10 rounds of 64 glyphs) are about a quarter
+  of the samples at the end of training.
+- Fitting capacity rather than label quality: teachers better by 0.065 per stroke leave the held-out student
+  unchanged.
+
+## Next Experiment
+
+The student trained on the per-stroke optimised rows of the training pool (240 iterations, tau 0.05 -> 0.01 mm, about
+0.98 per stroke), with its own rollouts weighted up; measured by held-out per-stroke IoU and by the iterations the
+per-stroke optimiser then needs to reach 0.975 (scheme D takes 206 s per glyph from the current student).
+
+# ISSUE-074
+
+Status: open
+
+Area: per-stroke optimisation with CUDA graphs (`ur3_draw/brush_learning/stroke_iteration_graph.py`,
+`scripts/brush_learning_stroke_teachers.py`)
+
+## Observation
+
+Each `brush_learning_stroke_teachers.py` process with graph-captured iterations holds 12–17 GB of host memory (RSS),
+flat between rounds: 64 held-out hanzi with the training pool 17.0 GB, 12 evaluation hanzi 15.2 GB, 20 other-script
+and invented glyphs 12.0 GB (peak 14.9 GB).
+
+## Impact
+
+Three runs at once take 45 of the machine's 60 GB, leave about 4 GB available and put the other users' processes and
+the session at risk of the out-of-memory killer; at most two such runs fit beside the usual load.
+
+## Evidence
+
+- `/proc/<pid>/status` VmRSS and VmHWM of the runs `anneal_eval_h`, `anneal_heldout_h`, `anneal_eval_os`, 1 h 38 min
+  after the start, in round 4–5, sampled twice a few minutes apart (the same to 0.1%).
+- `free -g`: 55 of 60 GB used, 4 GB available; other users 14 GB.
+
+## Hypotheses
+
+- The instantiated graph of one iteration (about 629,000 kernel nodes, `OPT-046`) holds several GB of host-side node
+  parameters, and the allocator keeps the pages of earlier captures (one per round, more where windows widen).
+
+## Next Experiment
+
+RSS of a one-glyph run before the first capture, after it, and after each recapture; the same run without graphs
+(the `StrokeOptimiser` of `c6cdbc0`).
+
+# ISSUE-075
+
+Status: open
+
+Area: stroke outlines of skeleton glyphs (`ur3_draw/brush_learning/skeleton_glyph.py`, `stroke_score.py`
+`stroke_targets`)
+
+## Observation
+
+A skeleton glyph's stroke outline is the longest contour of the stroke's region, so it covers the counters the region
+encloses: on LXGW WenKai & the union of the stroke outlines is 13,544 px against the glyph's 11,525 (IoU 0.851); the
+invented glyphs 0, 2, 4 0.980 / 0.984 / 0.987; every other evaluation glyph at least 0.997. Skeleton glyphs also split
+into many strokes under 100 px (79 of 148 other-script strokes, 68 of 126 invented).
+
+## Impact
+
+Rows optimised per stroke fill the counter: & reaches 0.987 per stroke and 0.843 whole-glyph, below the student's
+0.937. The per-stroke score of skeleton glyphs averages only the strokes of at least 100 px.
+
+## Evidence
+
+- `runs/brush_learning/six_axis/rl/stroke_iou/eval/stroke_iou.json` (`lxgw_wenkai:&`, variants `A`, `ES:student`,
+  `ES:k2_anneal`); `runs/brush_learning/six_axis/schemes_stroke_opt/schemes_other.png` (the filled upper loop).
+- Union of `stroke_targets` against `PlannedGlyph.target` for the 32 evaluation glyphs (2026-11-28).
+
+## Hypotheses
+
+- Outlines from the stroke region minus the glyph's holes (the region intersected with the target) partition the
+  target; the short strokes are skeleton branches between junctions.
+
+## Next Experiment
+
+Stroke outlines intersected with the glyph target; the union against the target on the 20 skeleton glyphs and the
+per-stroke optimisation of & with them.

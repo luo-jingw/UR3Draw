@@ -302,7 +302,12 @@ What a new contributor must read or know before making the first change.
   images. The BCSS sample images have no redistribution licence: they are passed by path from outside the repository
   and are never copied into it or into `runs/`; only measured numbers and file names are recorded.
 - Other GPU users vary widely: on 2026-11-20 another user's vLLM engine held 31.5 of 32.6 GB for several minutes,
-  which fails `write_glyphs.py`'s 12 GB free check until it ends.
+  which fails `write_glyphs.py`'s 12 GB free check until it ends; on 2026-11-26/27 another user's training held
+  12–26 GB for hours, at times leaving about 1 GB free. Brush-learning runs of hours write their results per batch and
+  resume (`brush_learning_ceiling.py --resume`), so a CUDA out-of-memory exit loses at most one batch.
+- Brush-learning GPU costs are launch-bound: the exact GPU stepper and the differentiable stepper advance a batch in
+  lockstep, so a batch costs about its longest glyph's steps times the per-step time, nearly independent of the batch
+  size up to a few thousand brushes. Per-glyph searches run 64 glyphs per batch, sorted by length.
 - Glyph batches (`docs/glyph_batch.md`):
   - `scripts/generate_glyph_batch.py run` writes `data/generated/ur3/<run>/<font>/chunk_<k>.canonical.h5` from
     spawned workers.

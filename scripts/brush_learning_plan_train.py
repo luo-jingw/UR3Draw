@@ -2,10 +2,8 @@
 pool of planned glyphs: `--residual step` the per-step residual (`StrokeActor`), `--residual field` the
 velocity-field residual (`VelocityFieldResidual`).
 
-Pool: `--hanzi` characters of `--hanzi-font` (default Ma Shan Zheng, registered by `GlyphSourceSet`; drawn from the
-Make Me a Hanzi template's characters the font has) and `--other` LXGW WenKai characters (`training_chars.py`, seed 5,
-the evaluation characters excluded) and `--pseudo` invented glyphs (seed 101), the last two through the skeleton
-(`SkeletonGlyph`); each planned with the replay settings (`PlannedGlyphBuilder`) by `--jobs` processes. The last
+Pool (`TrainingPool`): `--hanzi` characters of `--hanzi-font` (default Ma Shan Zheng), `--other` LXGW WenKai
+characters and `--pseudo` invented glyphs, the evaluation characters excluded, planned by `--jobs` processes. The last
 `--validation` of each source are the validation glyphs. Saves `policy.pt` (last), `best_policy.pt` (best validation
 IoU) and `plan_log.jsonl` in `--out`.
 
@@ -16,66 +14,23 @@ Usage: .venv/bin/python scripts/brush_learning_plan_train.py --residual field \
 import argparse
 import json
 import time
-from multiprocessing import get_context
 from pathlib import Path
 
-import numpy as np
 import torch
 
-from glyph_sources.font_catalog import FontCatalog
-from glyph_sources.hanzi_graphics import MakeMeAHanziSource
-from glyph_sources.registered_font import RegistrationError
-from glyph_sources.ring_raster import RingRasterizer
-from glyph_sources.source_set import GlyphSourceSet
 from ur3_draw.brush_learning.brush_stepper import BrushStepper
 from ur3_draw.brush_learning.imagined_canvas import CanvasGrid
 from ur3_draw.brush_learning.plan_bptt import PlanBpttSettings, PlanBpttTrainer
 from ur3_draw.brush_learning.plan_observation import PLAN_VECTOR_DIM
 from ur3_draw.brush_learning.plan_pool import PlanPool
-from ur3_draw.brush_learning.planned_glyph import PlannedGlyph, PlannedGlyphBuilder, PlannerSettings
-from ur3_draw.brush_learning.pseudo_glyphs import PseudoGlyphs, PseudoGlyphSettings
-from ur3_draw.brush_learning.skeleton_glyph import SkeletonGlyph
 from ur3_draw.brush_learning.stroke_policy import StrokeActor
-from ur3_draw.brush_learning.training_chars import training_hanzi, training_other
+from ur3_draw.brush_learning.training_pool import PoolSpec, TrainingPool
 from ur3_draw.brush_learning.velocity_field import VelocityFieldResidual
 from ur3_draw.brush_learning.world_model import BrushWorldModel
 from ur3_draw.config.brush_config import BrushConfig
 
 REPO = Path(__file__).resolve().parents[1]
 CANVAS_MM, EM_MM, ORIGIN_MM = 100.0, 70.0, 15.0
-
-
-def plan_chunk(job: tuple[Path, Path, str, list[tuple[str, str]]]) -> list[PlannedGlyph]:
-    """Plans of one chunk of (source, key) specs: ("hanzi", char), ("other", char), ("pseudo", seed)."""
-    brush_path, glyph_data, hanzi_font, specs = job
-    brush = BrushConfig.load(brush_path)
-    builder = PlannedGlyphBuilder(REPO, brush, PlannerSettings(), CANVAS_MM, EM_MM, ORIGIN_MM)
-    px = brush.paper_px_per_m / 1000.0
-    skeleton = SkeletonGlyph(EM_MM, ORIGIN_MM, px)
-    catalog = FontCatalog(glyph_data)
-    hanzi = GlyphSourceSet(glyph_data, [hanzi_font], None)
-    reader = catalog.reader("lxgw_wenkai")
-    pseudo = PseudoGlyphs(PseudoGlyphSettings(), CANVAS_MM, px, EM_MM, ORIGIN_MM)
-    side = int(round(CANVAS_MM * px))
-    em_px, o = int(round(EM_MM * px)), int(round(ORIGIN_MM * px))
-    out = []
-    for source, key in specs:
-        try:
-            if source == "hanzi":
-                out.append(builder.build(hanzi.glyph(hanzi_font, key)))
-                continue
-            if source == "other":
-                mask = np.zeros((side, side), dtype=bool)
-                mask[o:o + em_px, o:o + em_px] = RingRasterizer(em_px).mask(reader.outline(key).rings)
-            else:
-                mask = pseudo.mask(np.random.default_rng([101, int(key)]))
-            glyph = skeleton.glyph(f"{source}:{key}", mask)
-            if glyph.strokes:
-                out.append(builder.build(glyph, name=f"{source}:{key}", target=mask))
-        except (ValueError, IndexError, KeyError, RegistrationError) as error:  # a glyph the planner, the skeleton
-            # or the registration onto the font cannot handle
-            print(f"skipped {source}:{key}: {error}", flush=True)
-    return out
 
 
 def main() -> None:
@@ -101,20 +56,10 @@ def main() -> None:
     args.out.mkdir(parents=True, exist_ok=True)
     device = torch.device("cuda")
     torch.manual_seed(0)
-    rng = np.random.default_rng(5)
-    catalog = FontCatalog(args.glyph_data)
-    available = set(catalog.reader(args.hanzi_font).chars()) if args.hanzi_font != "makemeahanzi" else None
-    hanzi_chars = training_hanzi(MakeMeAHanziSource(catalog.path(catalog.template())), args.hanzi, rng, available)
-    other_chars = training_other(catalog.reader("lxgw_wenkai"), args.other, rng)
-    sources = {"hanzi": [("hanzi", c) for c in hanzi_chars], "other": [("other", c) for c in other_chars],
-               "pseudo": [("pseudo", str(i)) for i in range(args.pseudo)]}
     start = time.time()
-    planned: dict[str, list[PlannedGlyph]] = {}
-    with get_context("spawn").Pool(args.jobs) as pool:
-        for name, specs in sources.items():
-            chunks = [specs[i::args.jobs] for i in range(args.jobs)]
-            jobs = [(args.brush, args.glyph_data, args.hanzi_font, c) for c in chunks]
-            planned[name] = [g for part in pool.map(plan_chunk, jobs) for g in part]
+    planned = TrainingPool.build(REPO, args.brush, args.glyph_data,
+                                 PoolSpec(hanzi=args.hanzi, other=args.other, pseudo=args.pseudo,
+                                          hanzi_font=args.hanzi_font), args.jobs)
     print({k: len(v) for k, v in planned.items()}, f"planned in {time.time() - start:.1f} s", flush=True)
     train = [g for v in planned.values() for g in v[:-args.validation]]
     val = [g for v in planned.values() for g in v[-args.validation:]]
