@@ -1332,3 +1332,35 @@ and against B on the evaluation hanzi.
 ## Promotion Condition
 
 The next scheme-C plan.
+
+# OPT-046
+
+Status: proposed
+
+Area: per-stroke optimisation speed (`ur3_draw/brush_learning/stroke_iteration_graph.py`, `diff_stepper.py`)
+
+## Observation
+
+One captured per-stroke iteration (soft forward, backward and Adam) over a 114-row segment of three glyphs replays
+629,298 kernels in 1,602 ms of GPU time (about 2.5 µs each), against 5.6–6.2 s per eager iteration; the GPU is busy
+throughout the replay, so the kernel count bounds the time. Each sub-step's dynamics and the footprint SDF are tens of
+separate elementwise kernels on tensors of a few to a few thousand elements.
+
+## Opportunity
+
+Fuse the elementwise work of a sub-step: the dynamics of `_substep` and the footprint windows' SDF, sigmoid and
+log(1 - p) with their backward, compiled (`torch.compile`) or hand-written as a few kernels per sub-step.
+
+## Expected Mechanism
+
+Hypothesis: the kernels are launch- and latency-bound rather than bandwidth-bound, so fusing them cuts the GPU time
+roughly in proportion to the kernel count.
+
+## Required Evidence
+
+Kernels and GPU time per iteration, and the gradient against the unfused stepper's, on the same segment.
+
+## Promotion Condition
+
+Per-stroke optimisation run at a scale (the training pool, or many iterations per stroke) where the GPU time is the
+limit.

@@ -1,11 +1,12 @@
-"""Per-stroke teachers: hanzi rows optimised stroke by stroke in writing order (`StrokeOptimiser`), each stroke against
+"""Per-stroke teachers: glyph rows optimised stroke by stroke in writing order (`StrokeOptimiser`), each stroke against
 its own outline from the brush state the earlier, already optimised strokes leave.
 
-Glyphs: the characters `--hanzi` of `--hanzi-font`, or with `--pool` the training hanzi of the pool (`--pool-slice`
-of those before the last `--validation`, less the names of `--exclude`, only the names of `--include` if given);
-stroke outlines from the registered glyph (`GlyphSourceSet`, `stroke_targets`). Start rows: the planner's, a saved
-`FoveaActor`'s commanded poses (`--init-policy`), or saved rows (`--init-rows DIR/<glyph>.npy`). `--glyph-batch`
-glyphs at a time in order of length.
+Glyphs: the evaluation sets (`evaluation_glyphs`) of the characters `--hanzi` of `--hanzi-font`, the LXGW WenKai
+characters `--other` and `--pseudo` invented glyphs (the last two with the skeleton's strokes), or with `--pool` the
+training hanzi of the pool (`--pool-slice` of those before the last `--validation`, less the names of `--exclude`, only
+the names of `--include` if given); stroke outlines from the glyph's strokes (`stroke_targets`). Start rows: the
+planner's, a saved `FoveaActor`'s commanded poses (`--init-policy`), or saved rows (`--init-rows DIR/<glyph>.npy`).
+`--glyph-batch` glyphs at a time in order of length.
 Writes `--out/rows/<glyph>.npy` and `--out/stroke_teachers.json` (per glyph: the stroke areas, the per-stroke exact
 IoU of the start rows and of the best rows, the whole-glyph IoU of the start and the best rows, seconds), after every
 batch; `--resume` skips the glyphs already there.
@@ -23,8 +24,10 @@ from pathlib import Path
 import numpy as np
 import torch
 
+from glyph_sources.glyph import Glyph
 from glyph_sources.source_set import GlyphSourceSet
 from scripts.brush_learning_ceiling import fovea_rows
+from ur3_draw.brush_learning.eval_sets import evaluation_glyphs
 from ur3_draw.brush_learning.gpu_stepper import GpuBrushStepper
 from ur3_draw.brush_learning.plan_scale_trainer import GlyphTensors
 from ur3_draw.brush_learning.planned_glyph import PlannedGlyph, PlannedGlyphBuilder, PlannerSettings
@@ -45,6 +48,8 @@ def main() -> None:
     p.add_argument("--glyph-data", type=Path, default=REPO / "data/glyph_sources")
     p.add_argument("--hanzi-font", default="ma_shan_zheng")
     p.add_argument("--hanzi", default="中国人")
+    p.add_argument("--other", default="")
+    p.add_argument("--pseudo", type=int, default=0)
     p.add_argument("--pool", type=Path, default=None)
     p.add_argument("--pool-slice", default="0:100000")
     p.add_argument("--validation", type=int, default=8)
@@ -66,8 +71,9 @@ def main() -> None:
     dev = torch.device("cuda")
     brush = BrushConfig.load(args.brush)
     builder = PlannedGlyphBuilder(REPO, brush, PlannerSettings(), CANVAS_MM, EM_MM, ORIGIN_MM)
-    sources = GlyphSourceSet(args.glyph_data, [args.hanzi_font], None)
+    stroke_glyph: dict[str, Glyph] = {}
     if args.pool is not None:
+        sources = GlyphSourceSet(args.glyph_data, [args.hanzi_font], None)
         a, b = (int(x) for x in args.pool_slice.split(":"))
         glyphs = TrainingPool.load(args.pool)["hanzi"][:-args.validation][a:b]
         if args.exclude is not None:
@@ -76,8 +82,15 @@ def main() -> None:
         if args.include is not None:
             included = set(json.loads(args.include.read_text())["glyphs"])
             glyphs = [g for g in glyphs if g.name in included]
+        stroke_glyph = {g.name: sources.glyph(args.hanzi_font, g.name.split(":", 1)[1]) for g in glyphs}
     else:
-        glyphs = [builder.build(sources.glyph(args.hanzi_font, c)) for c in args.hanzi]
+        glyphs = []
+        sets = evaluation_glyphs(builder.tasks.px_per_mm, args.glyph_data, args.hanzi_font, args.hanzi, args.other,
+                                 args.pseudo)
+        for src, mask in (x for v in sets.values() for x in v):
+            g = builder.build(src) if mask is None else builder.build(src, name=src.char, target=mask)
+            glyphs.append(g)
+            stroke_glyph[g.name] = src
     saved = args.out / "stroke_teachers.json"
     result = json.loads(saved.read_text())["glyphs"] if args.resume and saved.exists() else {}
     glyphs = [g for g in glyphs if g.name not in result]
@@ -93,8 +106,7 @@ def main() -> None:
     order = sorted(range(len(glyphs)), key=lambda i: len(glyphs[i].rows))
     for c in range(0, len(order), args.glyph_batch):
         chunk: list[PlannedGlyph] = [glyphs[i] for i in order[c:c + args.glyph_batch]]
-        outlines = [np.stack(stroke_targets(sources.glyph(args.hanzi_font, g.name.split(":", 1)[1]), builder.tasks))
-                    for g in chunk]
+        outlines = [np.stack(stroke_targets(stroke_glyph[g.name], builder.tasks)) for g in chunk]
         gt = GlyphTensors.of(chunk, dev)
         start_glyph = GpuBrushStepper(brush, CANVAS_MM, len(chunk), dev).replay_iou(gt.rows, gt.lengths,
                                                                                      gt.targets).cpu().numpy()
