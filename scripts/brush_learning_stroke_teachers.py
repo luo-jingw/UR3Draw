@@ -59,6 +59,7 @@ def main() -> None:
     p.add_argument("--lr", type=float, default=defaults.lr)
     p.add_argument("--knot-rows", type=int, default=defaults.knot_rows)
     p.add_argument("--tau", type=float, default=defaults.tau_mm)
+    p.add_argument("--tau-final", type=float, default=None, help="soft-raster width at the last iteration (--tau)")
     p.add_argument("--relax", type=float, default=defaults.relax_mm)
     args = p.parse_args()
     (args.out / "rows").mkdir(parents=True, exist_ok=True)
@@ -87,7 +88,7 @@ def main() -> None:
                                                                          args.glyph_batch))]
     print(f"{len(result)} glyphs done, {len(glyphs)} to optimise", flush=True)
     settings = replace(defaults, iterations=args.iterations, lr=args.lr, knot_rows=args.knot_rows, tau_mm=args.tau,
-                       relax_mm=args.relax)
+                       tau_final_mm=args.tau if args.tau_final is None else args.tau_final, relax_mm=args.relax)
     opt = StrokeOptimiser(brush, CANVAS_MM, settings, dev)
     order = sorted(range(len(glyphs)), key=lambda i: len(glyphs[i].rows))
     for c in range(0, len(order), args.glyph_batch):

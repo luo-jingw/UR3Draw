@@ -5,9 +5,12 @@ canvas (H, W bool). Segment s of every glyph is optimised in round s (glyphs wit
 stepper (`GpuBrushStepper`) stands at the segment's first step with every earlier segment written by its optimised
 rows, and its state (`BrushStepperState`) is the constant start. The rows t + 1 of the segment's steps t move by
 offsets at knots every `knot_rows` rows (linear in between, in units of `scale`); each iteration restores the start in
-a `DiffBrushStepper` (soft raster `tau_mm`, tension switch relaxed by `relax_mm`), sets its ink to the stroke's ink
+a `DiffBrushStepper` (soft raster of width tau, tension switch relaxed by `relax_mm`), sets its ink to the stroke's ink
 from earlier segments of the same stroke (a stroke written in several runs; none otherwise), writes the segment and
-takes an Adam step (`lr`) on the soft IoU of that ink against the stroke's outline. Every `check_every` iterations
+takes an Adam step (`lr`) on the soft IoU of that ink against the stroke's outline. Tau goes geometrically from
+`tau_mm` at the first iteration to `tau_final_mm` at the last: the soft ink of many overlapping footprints reaches
+beyond the exact raster's by a margin that shrinks with tau, so a wide tau moves the rows and a narrow one fits the
+outline's edge. Every `check_every` iterations
 and at the end the offset rows run in the exact stepper from the same start; the best rows by the exact stroke IoU are
 kept, the start rows included. The exact stepper then writes the segment with its best rows and moves on.
 
@@ -33,6 +36,7 @@ class StrokeSettings:
     iterations: int = 40
     lr: float = 0.05
     tau_mm: float = 0.05
+    tau_final_mm: float = 0.05
     relax_mm: float = 0.02
     knot_rows: int = 4
     scale: tuple[float, ...] = (0.5, 0.5, 0.3, 0.05, 0.03, 0.03)
@@ -60,6 +64,12 @@ class StrokeOptimiser:
         self.canvas_mm = canvas_mm
         self.s = settings
         self.device = device
+
+    def _tau(self, it: int) -> float:
+        """Soft-raster width (mm) at iteration `it` of 1 ... `iterations`."""
+        s = self.s
+        frac = (it - 1) / max(s.iterations - 1, 1)
+        return s.tau_mm * (s.tau_final_mm / s.tau_mm) ** frac
 
     def _interp(self, knots: torch.Tensor, rows: int) -> torch.Tensor:
         e = self.s.knot_rows
@@ -116,7 +126,7 @@ class StrokeOptimiser:
             first_iou = best.clone()
             best_rows = base.clone()
             for it in range(1, s.iterations + 1):
-                soft = DiffBrushStepper(self.brush, self.canvas_mm, len(act), dev, s.tau_mm, s.relax_mm)
+                soft = DiffBrushStepper(self.brush, self.canvas_mm, len(act), dev, self._tau(it), s.relax_mm)
                 cand = base + self._interp(knots, span) * scale
                 self._write(soft, start, ink, cand, steps)
                 f = soft.soft_iou(outline)

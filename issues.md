@@ -2383,13 +2383,13 @@ Area: per-stroke optimisation (`ur3_draw/brush_learning/stroke_optimiser.py`, `d
 
 ## Observation
 
-Rows optimised per stroke reach per-stroke IoU about 0.94 (12 evaluation hanzi 0.9453 at 120 iterations per stroke);
-the remaining error lies mostly in a one-pixel band along the stroke outlines. Per-stroke IoU 0.99 needs the ink edge
-within about a tenth of a pixel (0.025 mm) of the outline on average.
+Rows optimised per stroke at the default soft-raster width (`tau_mm` 0.05) reach per-stroke IoU about 0.94 (12
+evaluation hanzi 0.9453 at 120 iterations per stroke); the remaining error lies mostly in a one-pixel band along the
+stroke outlines, left un-inked.
 
 ## Impact
 
-The goal of per-stroke IoU 0.99 is out of reach of the current optimisation; the error is not where the strokes meet.
+Per-stroke IoU 0.99 is out of reach at `tau_mm` 0.05; the error is not where the strokes meet.
 
 ## Evidence
 
@@ -2420,16 +2420,24 @@ The goal of per-stroke IoU 0.99 is out of reach of the current optimisation; the
   raster (`scratchpad` analysis `soft_bias.py`): never below where the exact raster is inked; above it on 235 / 255 /
   448 further pixels for 人 / 中 / 国 at `tau_mm` 0.05 (2.8 / 2.4 / 2.3 % of the exact ink), 97 / 79 / 156 at 0.02,
   40 / 25 / 68 at 0.01.
+- The `stroke_ceiling_k2` rows optimised 120 more iterations per stroke, knots every 2 rows (`stroke_polish_t*`, 1.4 h
+  each, three sharing the GPU), rescored with `GpuStrokeScore`:
+
+  | `tau_mm` | per-stroke 人 / 中 / 国 | mean | pooled | whole-glyph | edge | outside |
+  |---|---|---|---|---|---|---|
+  | 0.05 | 0.9692 / 0.9634 / 0.9636 | 0.9654 | 0.9685 | 0.9724 | 0.0231 | 0.0013 |
+  | 0.02 | 0.9869 / 0.9835 / 0.9833 | 0.9846 | 0.9837 | 0.9868 | 0.0081 | 0.0031 |
+  | 0.01 | 0.9904 / 0.9849 / 0.9863 | 0.9872 | 0.9861 | 0.9894 | 0.0052 | 0.0035 |
 
 ## Hypotheses
 
-- Too few iterations or knots: the optimiser has not converged (40 -> 120 iterations still gained 0.016).
-- Expressiveness: the footprint union cannot follow the outline's width changes and stroke ends to sub-pixel accuracy.
 - Objective: the soft raster's noisy-OR of many overlapping footprints inks pixels just outside the exact footprint
-  union, so the optimiser counts the outline's edge pixels as inked (the extra soft ink at `tau_mm` 0.05 matches the
-  un-inked edge band in size).
+  union, so at `tau_mm` 0.05 the optimiser counts the outline's edge pixels as inked; at 0.01 the edge band falls from
+  0.023 to 0.005 of the outline and per-stroke IoU reaches 0.987 on 中国人.
+- Iterations: a narrow tau from the start may give too few gradients for the larger moves the student's rows need.
 
 ## Next Experiment
 
-The `stroke_ceiling_k2` rows optimised 120 more iterations at `tau_mm` 0.05 / 0.02 / 0.01 (`stroke_polish_t*`):
-per-stroke IoU and the edge band.
+Tau annealed within each stroke (`StrokeSettings.tau_final_mm`) from the student's rows, knots every 2 rows: 120
+iterations 0.05 -> 0.01 mm, 120 at 0.01 mm, 240 at 0.05 -> 0.01 mm on 中国人 (`stroke_anneal_120`, `stroke_t001_120`,
+`stroke_anneal_240`).
