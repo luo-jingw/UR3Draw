@@ -2405,15 +2405,31 @@ The goal of per-stroke IoU 0.99 is out of reach of the current optimisation; the
 
 - The ink shifted by one pixel in any direction: pooled per-stroke IoU 0.947 -> 0.892–0.921, so the ink and outline
   grids are aligned.
-- 中国人, 40 -> 120 iterations per stroke: per-stroke 0.929 -> 0.945; whole-glyph ES fine search on 中 and 人:
+- 中国人 from the planner's rows, 40 -> 120 iterations per stroke: per-stroke 0.929 -> 0.945; whole-glyph ES fine search on 中 and 人:
   whole-glyph 0.986, per-stroke 0.948.
+- 中国人 from the `ei_s1_dart` rows, 400 iterations per stroke (`stroke_ceiling_k4`, `stroke_ceiling_k2`; 3 h each,
+  the two sharing the GPU). Edge: outline not inked within 1 px of its edge; outside: ink outside the glyph (fractions
+  of the outline area):
+
+  | knots every | per-stroke 人 / 中 / 国 | mean | whole-glyph | edge | outside |
+  |---|---|---|---|---|---|
+  | 4 rows | 0.9634 / 0.9536 / 0.9529 | 0.9566 | 0.9634 | 0.0273 | 0.0038 |
+  | 2 rows | 0.9684 / 0.9624 / 0.9624 | 0.9644 | 0.9708 | 0.0236 | 0.0017 |
+
+- Soft ink of the `stroke_ceiling_k2` rows (`DiffBrushStepper`, noisy-OR of the footprints) above 0.5 against the exact
+  raster (`scratchpad` analysis `soft_bias.py`): never below where the exact raster is inked; above it on 235 / 255 /
+  448 further pixels for 人 / 中 / 国 at `tau_mm` 0.05 (2.8 / 2.4 / 2.3 % of the exact ink), 97 / 79 / 156 at 0.02,
+  40 / 25 / 68 at 0.01.
 
 ## Hypotheses
 
 - Too few iterations or knots: the optimiser has not converged (40 -> 120 iterations still gained 0.016).
 - Expressiveness: the footprint union cannot follow the outline's width changes and stroke ends to sub-pixel accuracy.
-- Objective: the soft raster (`tau_mm` 0.05) misjudges the edge pixels of the exact raster.
+- Objective: the soft raster's noisy-OR of many overlapping footprints inks pixels just outside the exact footprint
+  union, so the optimiser counts the outline's edge pixels as inked (the extra soft ink at `tau_mm` 0.05 matches the
+  un-inked edge band in size).
 
 ## Next Experiment
 
-中国人 with 400 iterations per stroke, knots every 4 and every 2 rows (`stroke_ceiling_k4`, `stroke_ceiling_k2`).
+The `stroke_ceiling_k2` rows optimised 120 more iterations at `tau_mm` 0.05 / 0.02 / 0.01 (`stroke_polish_t*`):
+per-stroke IoU and the edge band.
