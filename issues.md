@@ -2405,8 +2405,8 @@ Per-stroke IoU 0.99 is out of reach at `tau_mm` 0.05; the error is not where the
 
 - The ink shifted by one pixel in any direction: pooled per-stroke IoU 0.947 -> 0.892–0.921, so the ink and outline
   grids are aligned.
-- 中国人 from the planner's rows, 40 -> 120 iterations per stroke: per-stroke 0.929 -> 0.945; whole-glyph ES fine search on 中 and 人:
-  whole-glyph 0.986, per-stroke 0.948.
+- 中国人 from the planner's rows, 40 -> 120 iterations per stroke: per-stroke 0.929 -> 0.945; whole-glyph ES fine
+  search on 中 and 人: whole-glyph 0.986, per-stroke 0.948.
 - 中国人 from the `ei_s1_dart` rows, 400 iterations per stroke (`stroke_ceiling_k4`, `stroke_ceiling_k2`; 3 h each,
   the two sharing the GPU). Edge: outline not inked within 1 px of its edge; outside: ink outside the glyph (fractions
   of the outline area):
