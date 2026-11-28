@@ -2356,6 +2356,11 @@ teachers' IoU slowly.
   one GPU), otherwise as `ei_s1_dart` (`st_dart`): held-out hanzi per-stroke 0.8750 against 0.8761 (-0.0011 ± 0.0012,
   29 of 64 better; pooled 0.8876 against 0.8874), whole-glyph 0.8980 against 0.8986 (-0.0006 ± 0.0004, 84 of 192
   better; `heldout/st_dart.json`). The hanzi teacher set grew from 504 to 527 glyphs.
+- The student's rows (`ei_s1_dart`) refined per stroke at inference (120 iterations, knots every 4 rows): 64
+  held-out hanzi per-stroke 0.8761 -> 0.9391 (pooled 0.8874 -> 0.9439), whole-glyph 0.9065 -> 0.9522, none worse,
+  10,770 s for the batch of 64 sharing the GPU with the next run (`refine_heldout_h`); 12 evaluation hanzi per-stroke
+  0.8899 -> 0.9453 (pooled 0.8936 -> 0.9470), whole-glyph 0.909 -> 0.953, 9,180 s for the 12 (`refine_eval_h`,
+  `eval_rows/c2_dart`). The refined rows rescored with `GpuStrokeScore` and `replay_iou` give the same values.
 
 ## Hypotheses
 
@@ -2368,5 +2373,47 @@ teachers' IoU slowly.
 
 ## Next Experiment
 
-The student's rows refined per stroke at inference (`brush_learning_stroke_teachers.py --init-policy`, 120 iterations)
-on the 64 held-out hanzi and the 12 evaluation hanzi: per-stroke and whole-glyph IoU and seconds per glyph.
+Rows optimised further at inference instead of a better-fitted student (ISSUE-073).
+
+# ISSUE-073
+
+Status: open
+
+Area: per-stroke optimisation (`ur3_draw/brush_learning/stroke_optimiser.py`, `diff_stepper.py`)
+
+## Observation
+
+Rows optimised per stroke reach per-stroke IoU about 0.94 (12 evaluation hanzi 0.9453 at 120 iterations per stroke);
+the remaining error lies mostly in a one-pixel band along the stroke outlines. Per-stroke IoU 0.99 needs the ink edge
+within about a tenth of a pixel (0.025 mm) of the outline on average.
+
+## Impact
+
+The goal of per-stroke IoU 0.99 is out of reach of the current optimisation; the error is not where the strokes meet.
+
+## Evidence
+
+- 12 evaluation hanzi, rows of `refine_eval_h`, strokes of at least 100 px (`scratchpad` analysis
+  `stroke_loss_split.py`), as fractions of the outline area 204,741 px (0.25 mm per pixel):
+
+  | error | fraction | of which within 1 px of the outline edge |
+  |---|---|---|
+  | outline not inked by any stroke | 0.0348 | 0.0276 |
+  | outline inked only by another stroke | 0.0080 | |
+  | ink outside the glyph | 0.0097 | 0.0065 |
+  | ink in another stroke's outline | 0.0011 | |
+
+- The ink shifted by one pixel in any direction: pooled per-stroke IoU 0.947 -> 0.892–0.921, so the ink and outline
+  grids are aligned.
+- 中国人, 40 -> 120 iterations per stroke: per-stroke 0.929 -> 0.945; whole-glyph ES fine search on 中 and 人:
+  whole-glyph 0.986, per-stroke 0.948.
+
+## Hypotheses
+
+- Too few iterations or knots: the optimiser has not converged (40 -> 120 iterations still gained 0.016).
+- Expressiveness: the footprint union cannot follow the outline's width changes and stroke ends to sub-pixel accuracy.
+- Objective: the soft raster (`tau_mm` 0.05) misjudges the edge pixels of the exact raster.
+
+## Next Experiment
+
+中国人 with 400 iterations per stroke, knots every 4 and every 2 rows (`stroke_ceiling_k4`, `stroke_ceiling_k2`).
