@@ -2429,15 +2429,26 @@ Per-stroke IoU 0.99 is out of reach at `tau_mm` 0.05; the error is not where the
   | 0.02 | 0.9869 / 0.9835 / 0.9833 | 0.9846 | 0.9837 | 0.9868 | 0.0081 | 0.0031 |
   | 0.01 | 0.9904 / 0.9849 / 0.9863 | 0.9872 | 0.9861 | 0.9894 | 0.0052 | 0.0035 |
 
+- Tau annealed geometrically within each stroke (`StrokeSettings.tau_final_mm`) from the `ei_s1_dart` rows, knots
+  every 2 rows (`stroke_anneal_120`, `stroke_t001_120`, `stroke_anneal_240`; three sharing the GPU), rescored with
+  `GpuStrokeScore`:
+
+  | iterations | `tau_mm` | per-stroke 人 / 中 / 国 | mean | pooled | whole-glyph | edge | outside | time |
+  |---|---|---|---|---|---|---|---|---|
+  | 120 | 0.01 | 0.9766 / 0.9626 / 0.9693 | 0.9695 | 0.9678 | 0.9740 | 0.0098 | 0.0081 | 1.0 h |
+  | 120 | 0.05 -> 0.01 | 0.9837 / 0.9717 / 0.9790 | 0.9782 | 0.9756 | 0.9811 | 0.0078 | 0.0060 | 1.0 h |
+  | 240 | 0.05 -> 0.01 | 0.9871 / 0.9802 / 0.9806 | 0.9827 | 0.9801 | 0.9852 | 0.0065 | 0.0055 | 1.9 h |
+
 ## Hypotheses
 
 - Objective: the soft raster's noisy-OR of many overlapping footprints inks pixels just outside the exact footprint
   union, so at `tau_mm` 0.05 the optimiser counts the outline's edge pixels as inked; at 0.01 the edge band falls from
   0.023 to 0.005 of the outline and per-stroke IoU reaches 0.987 on 中国人.
-- Iterations: a narrow tau from the start may give too few gradients for the larger moves the student's rows need.
+- Iterations: from the student's rows a wide tau first moves the rows and a narrow one then fits the edge (0.9782
+  annealed against 0.9695 at 0.01 throughout, 120 iterations each); the ink outside the glyph (0.0055 at 240
+  iterations against 0.0035 after 520) is what more iterations still remove.
 
 ## Next Experiment
 
-Tau annealed within each stroke (`StrokeSettings.tau_final_mm`) from the student's rows, knots every 2 rows: 120
-iterations 0.05 -> 0.01 mm, 120 at 0.01 mm, 240 at 0.05 -> 0.01 mm on 中国人 (`stroke_anneal_120`, `stroke_t001_120`,
-`stroke_anneal_240`).
+240 iterations per stroke, tau 0.05 -> 0.01 mm, knots every 2 rows, from the `ei_s1_dart` rows on the 12 evaluation
+hanzi and the 64 held-out hanzi (`anneal_eval_h`, `anneal_heldout_h`), against `refine_eval_h` and `refine_heldout_h`.
