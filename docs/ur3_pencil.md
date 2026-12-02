@@ -797,8 +797,9 @@ and returns a `Deposit` (touched slices and the graphite that left the tip). Eac
 graphite-weighted mean of the limits of the grades deposited on it, so a drawing can mix grades; graphite of one
 grade keeps its limit exactly.
 
-`PencilSetup(held, wear, stations, grades)` (`ur3_draw/runtime/pencil_setup.py`) is what a `PencilInk` starts from:
-the held grade (None: the config's fixed tip), whether tips wear, and the stations. `Workcell(root, brush, pencil,
+`PencilSetup(held, wear, stations, grades, length_known)` (`ur3_draw/runtime/pencil_setup.py`) is what a `PencilInk`
+starts from: the held grade (None: the config's fixed tip), whether tips wear, the stations, and whether the tool-tip
+site follows the pencil's length (True by default). `Workcell(root, brush, pencil,
 pencil_setup)` carries it (default `PencilSetup.plain()`); the pencil scene adds the stations and `PencilInk` owns the
 held tip and the tray's tips.
 
@@ -808,8 +809,11 @@ sharpening pad at (0.295, −0.15) m, its top 20 mm above the paper top. The sce
 (`StationSpecBuilder`: "station_tray", "station_slot_<i>", "station_sharpener"). A tip within a station's radius
 (slot 8 mm, pad 15 mm) and within 3 mm of its top for `dwell_rows` (5) consecutive rows makes it act once per visit:
 the pad sharpens the held pencil; a slot holding a pencil exchanges it with the held one (tip state and body colour).
-A shortened pencil keeps its grip: the tip site moves back along the pencil by the shortening, the body keeps its
-gripper end, and IK follows the moved site.
+A shortened pencil keeps its grip: the body keeps its gripper end. With `PencilSetup.length_known` (the default of
+`PencilSetup`) the tip site moves back along the pencil by the shortening and IK follows the moved site. Without it
+the site stays at the configured length and the real tip lies the shortening above it (`PencilInk.physical_tip`): the
+ink deposits, the stations and the recorded depth use the real tip, and the controller places the pencil as if it
+were not shortened (`docs/force_sensor.md` → Force loop).
 
 Measurements of the "graphite" wear model and the stations (`runs/sketch/wear/check_wear.py`, on the ink and the IK
 without rendering, `runs/sketch/wear/`):

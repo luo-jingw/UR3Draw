@@ -42,6 +42,7 @@ from ur3_draw.runtime.camera_renderer import CameraRenderer
 from ur3_draw.runtime.drawing_env import CAM_HIGH
 from ur3_draw.runtime.drawing_rig import DrawingRig, Workcell
 from ur3_draw.runtime.episode_runner import EpisodeMetrics, SegmentRunner
+from ur3_draw.sketch_planning.press_force import press_force
 from ur3_draw.runtime.paper_view import PaperView
 from ur3_draw.runtime.pencil_ink import PencilInk
 from ur3_draw.runtime.sensor_model import SensorModel, SensorSettings
@@ -137,7 +138,7 @@ class ArmCameraSource:
         if self._tip is not None:
             self._run_air(self.builder.transit(self._tip, rows[0]))
         index = np.where(plan.stroke_index >= 0, plan.stroke_index + self._strokes, AIR)
-        self._runner.run(plan.targets_burger, plan.yaw)
+        self._runner.run(plan.targets_burger, plan.yaw, press_force=press_force(self.cell, plan.depth))
         self._parts.append(_Rows(targets_burger=plan.targets_burger, depth=plan.depth, stroke_index=index,
                                         yaw=plan.yaw))
         self._strokes += len(plan.strokes.strokes)
@@ -207,7 +208,7 @@ class ArmCameraSource:
             return
         targets = self.cell.canvas.canvas_map.to_burger(painter)
         yaw = self.builder.yaw_of(painter)
-        self._runner.run(targets, yaw)
+        self._runner.run(targets, yaw, press_force=np.zeros(len(painter)))
         self._parts.append(_Rows(targets_burger=targets, depth=np.zeros(len(painter)),
                                         stroke_index=np.full(len(painter), AIR, dtype=np.int64), yaw=yaw))
         self._transit += len(painter)

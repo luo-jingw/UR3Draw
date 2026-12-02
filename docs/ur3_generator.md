@@ -46,8 +46,8 @@ The arm and gripper ids (`ArmIndex`) and `gripper_pen_ctrl` are those of the arm
   x, tip y, paper top + s × 1.5 mm) with alpha 1, and the change has `kinematics` set. It places at most one dot per call and raises when
   the pool is full. `reset()` parks all dots. `coverage` is BURGER's (below); `record().dots_xyz` holds the dot
   centres.
-- `UR3DrawingEnv(scene, renderer, ink, substeps, left_home, command_delay)`: owns the `MjData` and the command queue
-  (→ Command delay).
+- `UR3DrawingEnv(scene, renderer, ink, substeps, left_home, command_delay, sensor, contact)`: owns the `MjData`, the
+  command queue (→ Command delay) and the wrist force sensor with the tool's contact model (`docs/force_sensor.md`).
   - `reset(q_right)`: right arm at `q_right`, left arm at `left_home`, zero velocities; both grippers' finger joints at
     the pen closure (`left_main_joint` = `gripper_pen_ctrl` = 0.861731, the coupled finger joints from the model's
     joint equalities); servo controls equal to these joints; the command queue holds `command_delay` copies of
@@ -351,7 +351,10 @@ class InkPool:  # InkModel
 StepObservation(cam_high, wrist, eef_pos, eef_quat_wxyz, pen_tip_world, joint_state, ink_count)
 class UR3DrawingEnv:
     def __init__(self, scene: DrawingScene, renderer: CameraRenderer, ink: InkModel, substeps: int,
-                 left_home: np.ndarray, command_delay: int) -> None: ...  # control steps, >= 0
+                 left_home: np.ndarray, command_delay: int, sensor: WristForceSensor,
+                 contact: ToolContactModel) -> None: ...  # command_delay: control steps, >= 0
+    force_sensor: WristForceSensor  # read once per reset and per step (docs/force_sensor.md)
+    contact_model: ToolContactModel
     def reset(self, q_right: np.ndarray) -> None: ...
     def step(self, q_target_right: np.ndarray, leaned: bool = False) -> None: ...  # setpoint: the command of
                                                                                  # command_delay steps before

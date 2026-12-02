@@ -38,6 +38,11 @@ Settings of a run:
   grades of the grade set. `--sharpen-shortening` (m) replaces every grade's `sharpen_shortening` when given.
 - arm: `--command-delay` (control steps, default 0) delays every joint command of the arm (`UR3DrawingEnv`): the
   command of step t becomes the servo setpoint at step t + d; the canonical file's `backend_config` records it.
+- sensing (`docs/force_sensor.md`): `--force-loop on|off` (default `on`) closes the arm's press depth on the wrist
+  force sensor (`ForceLoop`, `ForceLoopSettings()` defaults); `--length-known on|off` (default `off`): with `off` the
+  controller keeps the configured pencil length after a sharpening (`PencilSetup.length_known`); `--paper-offset` (m,
+  default 0) makes the scene's paper that much thicker than the controller assumes (`Workcell.paper_offset`: the
+  arm, the replays and the camera see the thicker paper, the planners and IK the assumed one).
 - optimisation, per job: `--optimize off` (the default: rule-based strokes, `docs/sketch_level_planner.md` → Chosen
   defaults), `on` or `off,on`. `on` draws the strokes of `StrokeOptimizer` with
   `OptimizerSettings.default()`, its `min_gap` set to the planner's minimum gap (`min_spacing_factor` x mark
@@ -85,7 +90,9 @@ Measures, one `episodes.jsonl` line per job (`SketchLog`):
 `_arm.png`, 8-bit grey of 255 - round(255 D), paper white. With `--feedback camera`, per job
 `<index>_<target>_feedback.jsonl` (one line per reading of the loop: `FeedbackReading` without its arrays) and
 `_feedback.npz` (`camera`: (readings, H, W) int16 round(255 x the reading handed to the planner), `ink`: uint8 the
-same of the ink, on the target's grid).
+same of the ink, on the target's grid). With the force loop, per job `<index>_<target>_force.npz`: per row the planned
+normal force, the measured one (the tared reading's world z), the loop's depth offset (m) and the true normal force
+(the holder force of the executed press depth).
 
 Camera sensor (`--sensor`, with `--feedback camera`, where it defaults to `on`): `off` reads the ideal render with the map of
 `PAPER_VIEW`; `on` passes each feedback image through the sensor model (`SENSOR`, `SensorModel` seeded
@@ -140,6 +147,7 @@ from ur3_draw.runtime.drawing_rig import (BRUSH, PENCIL, PENCIL_GRADES, PENCIL_G
                                           PENCIL_LAYERS_REFERENCE, PENCIL_REFERENCE, STATIONS, DrawingRig, Workcell)
 from ur3_draw.runtime.pencil_setup import PencilSetup
 from ur3_draw.runtime.episode_runner import EpisodeMetrics
+from ur3_draw.runtime.force_loop import ForceLoopSettings
 from ur3_draw.runtime.gpu_sampler import GpuSampler
 from ur3_draw.runtime.pencil_ink import PencilInk
 from ur3_draw.sketch_planning.sketch_episode import (LANGUAGE, SIGMAS, TONE_SCALE, SketchEpisode,
@@ -503,14 +511,14 @@ def pencil_setup_of(args: argparse.Namespace) -> PencilSetup:
     grades = grades_of(args)
     stations = args.stations == "on" or (args.stations is None and (bool(grades) or args.sharpen_radius > 0.0))
     if not grades and args.wear == "off" and not stations:
-        return PencilSetup.plain()
+        return dataclasses.replace(PencilSetup.plain(), length_known=args.length_known == "on")
     loaded = PencilGrade.load_all(REPOSITORY_ROOT / GRADE_SETS[args.grade_set].grades)
     if args.sharpen_shortening is not None:
         loaded = {name: dataclasses.replace(grade, sharpen_shortening=args.sharpen_shortening)
                   for name, grade in loaded.items()}
     return PencilSetup(held=grades[0] if grades else None, wear=args.wear == "on",
                        stations=StationLayout.load(REPOSITORY_ROOT / STATIONS) if stations else None,
-                       grades=loaded)
+                       grades=loaded, length_known=args.length_known == "on")
 
 
 def loop_motion(base: MotionSettings, args: argparse.Namespace) -> MotionSettings:
@@ -619,8 +627,15 @@ def main() -> None:
     parser.add_argument("--sharpen-radius", type=float, default=0.0, help="m, loop planner: sharpen above it; 0 never")
     parser.add_argument("--min-gain", type=float, default=loop_defaults.min_gain,
                         help="darkness, loop planner stop rule: hatched areas whose group gained less stall; 0 off")
-    parser.add_argument("--feedback", choices=("replay", "camera"), default="replay",
-                        help="loop planner: drawing read from an ideal replay, or drawn on the arm and read by cam_high")
+    parser.add_argument("--feedback", choices=("replay", "camera"),
+                        help="loop planner: drawing read from an ideal replay, or drawn on the arm and read by "
+                             "cam_high; camera with the loop planner on the arm, else replay")
+    parser.add_argument("--force-loop", choices=("on", "off"), default="on",
+                        help="arm: press depth closed on the wrist force sensor")
+    parser.add_argument("--length-known", choices=("on", "off"), default="off",
+                        help="the controller knows the pencil's length after a sharpening")
+    parser.add_argument("--paper-offset", type=float, default=0.0,
+                        help="m: the scene's paper this much thicker than the controller assumes")
     parser.add_argument("--sensor", choices=("off", "on"),
                         help="feedback images through the sensor model, read with its flat field; default on with "
                              "--feedback camera, else off")
@@ -635,6 +650,8 @@ def main() -> None:
     args = parser.parse_args()
     if not args.replay_only and (args.run is None or args.name is None or os.environ.get("MUJOCO_GL") != "egl"):
         raise SystemExit("episodes need --run, --name and MUJOCO_GL=egl")
+    if args.feedback is None:
+        args.feedback = "camera" if args.planner == "loop" and not args.replay_only else "replay"
     if args.sensor is None:
         args.sensor = "on" if args.feedback == "camera" else "off"
     if args.sensor == "on" and args.feedback != "camera":
@@ -665,7 +682,8 @@ def main() -> None:
     by_target = {t.name: t for t in targets}
 
     pencil = pencil_of(args)
-    cell = Workcell(REPOSITORY_ROOT, BrushConfig.load(REPOSITORY_ROOT / BRUSH), pencil, pencil_setup_of(args))
+    cell = Workcell(REPOSITORY_ROOT, BrushConfig.load(REPOSITORY_ROOT / BRUSH), pencil, pencil_setup_of(args),
+                    args.paper_offset)
     planner: StrokePlanner
     if args.planner == "level":
         settings = sketch_settings(args)
@@ -696,7 +714,8 @@ def main() -> None:
         if total - used < MIN_FREE_MIB + process:
             raise SystemExit(f"GPU: {total - used} MiB free, {MIN_FREE_MIB} + {process} MiB needed")
         backend = cell.backend_config(CAM_HIGH_SIZE, WRIST_SIZE, args.command_delay)
-        rig = DrawingRig.build(cell, 1, backend, "pencil")
+        rig = DrawingRig.build(cell, 1, backend, "pencil",
+                               ForceLoopSettings() if args.force_loop == "on" else None)
         replay_ink = rig.ink
         run_dir = OUTPUT_ROOT / args.run
         run_dir.mkdir(parents=True, exist_ok=True)
@@ -780,6 +799,12 @@ def main() -> None:
                 np.savez_compressed(obs_dir / f"{job.index:03d}_{job.target}_feedback.npz",
                                     camera=np.stack([r.camera for r in readings]),
                                     ink=np.stack([r.ink for r in readings]))
+            if rig is not None and rig.runner.force_loop is not None and result.episode is not None:
+                loop_log = np.array(rig.runner.force_loop.log, dtype=float).reshape(-1, 3)
+                depth = np.asarray(result.episode.arrays["press_depth"], dtype=float)
+                np.savez_compressed(obs_dir / f"{job.index:03d}_{job.target}_force.npz", planned=loop_log[:, 0],
+                                    measured=loop_log[:, 1], offset=loop_log[:, 2],
+                                    true=pencil.holder_stiffness * np.clip(depth, 0.0, pencil.max_depth))
             t1 = time.perf_counter()
             if result.episode is not None and output is not None:
                 output.add(result.episode)

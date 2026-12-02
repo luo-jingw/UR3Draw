@@ -648,7 +648,8 @@ replay, against 15 % for the default copy without grades.
 
 ### Camera-fed loop
 
-`write_sketches.py --feedback camera` feeds the loop planner from the arm (`ArmCameraSource`, → Drawing source): each
+`write_sketches.py --feedback camera` (the default with the loop planner on the arm; `--feedback replay` reads the ideal
+replay instead) feeds the loop planner from the arm (`ArmCameraSource`, → Drawing source): each
 group of rows runs on the arm as a segment of one episode, the arm moves to the survey pose, and `cam_high` at
 1920 × 1080 is read through `PaperView` (`docs/paper_view.md`) and handed to the planner on the target's grid, signed
 by default (`--reading signed|clip`, → Reading); the episode written is the one that ran, its replay the ideal replay
@@ -678,6 +679,47 @@ ink there (median under its lines; steps 4–14, `runs/realism/round1/loop/recor
 the stored readings and re-plans 484 strokes against the copy's 486). Dark r here and below is `DarkDetail`'s
 dark-interior r of the arm's tone against the target, the blurred r `BlurredTone`'s at 2 mm, both as `episodes.jsonl`
 records them.
+
+#### Sensed copy: force loop, unknown pencil length and paper height
+
+Arm copies of still_life_012:
+- Command: `scripts/write_sketches.py --target-set still_life_v1 --targets still_life_012 --grades HB,2B,4B
+  --wear on --sharpen-radius 0.00045`, with:
+  - `--feedback`;
+  - `--force-loop` (`docs/force_sensor.md` → Force loop);
+  - `--length-known` (`PencilSetup.length_known`);
+  - `--paper-offset` (`Workcell.paper_offset`).
+- Raw outputs: `runs/sketch/sensing/<run>/` with `episodes.jsonl`, `summary.json`, and with the loop
+  `000_still_life_012_force.npz`. The script is `runs/sketch/sensing/run.sh`; the force loop's rows are summarised
+  by `runs/sketch/sensing/force_stats.py`.
+- Columns:
+  - Feedback rows: the transits to the survey pose and the settling there.
+  - Depth error: executed − planned press depth over the pressed rows, at the pencil's real tip.
+  - Force error: that depth error × 4 N/mm, the holder's stiffness.
+  - Dark r: `DarkDetail` of the arm's tone.
+
+| Run | Strokes | Rows (feedback rows) | Images | Sharpenings | Depth error mean / p5 / p95 (mm) | Force error mean / p5 / p95 (N) | Arm mean darkness | Replay mean darkness | Dark r |
+|---|---|---|---|---|---|---|---|---|---|
+| A: replay feedback, open loop, length known (the earlier defaults) | 282 | 3,799 (0) | 0 | 1 | −0.136 / −0.409 / +0.089 | −0.54 / −1.64 / +0.35 | 0.0318 | 0.0379 | 0.830 |
+| B: camera, open loop, length unknown | 271 | 6,887 (3,060) | 13 | 1 | −0.315 / −1.500 / +0.018 | −1.26 / −6.00 / +0.07 | 0.0266 | 0.0320 | 0.607 |
+| C: camera, force loop, length unknown (the defaults) | 346 | 8,674 (4,269) | 18 | 1 | +0.011 / −0.281 / +0.271 | +0.04 / −1.12 / +1.08 | 0.0397 | 0.0341 | 0.758 |
+| E: B with the paper 0.3 mm thicker | 256 | 6,922 (3,331) | 14 | 1 | −0.046 / −1.500 / +0.318 | −0.19 / −6.00 / +1.27 | 0.0346 | 0.0407 | 0.138 |
+| D: C with the paper 0.3 mm thicker | 351 | 8,718 (4,261) | 18 | 1 | +0.012 / −0.281 / +0.263 | +0.05 / −1.12 / +1.05 | 0.0399 | 0.0452 | 0.730 |
+
+Open loop with the length unknown:
+- After the sharpening, the controller still places the pencil at its old length. Rows press up to 1.5 mm less than
+  planned (p5), which is up to 6 N less.
+- With the paper also 0.3 mm thicker, the presses before the sharpening are deeper and those after shallower. Dark r
+  falls to 0.138.
+
+With the force loop:
+- Errors: the force error has a mean of 0.04–0.05 N, p5 −1.1 N, p95 +1.1 N, with or without the paper offset. The
+  estimate (tared reading's world z) differs from the true normal force by −0.045 N on average and 0.18 N at p95
+  over the pressed rows.
+- The loop's depth offset ends the copy at +0.24 mm with the paper as assumed and at −0.01 mm with the paper 0.3 mm
+  thicker. The offset also absorbs the arm drawing shallower than its rows, −0.136 mm in run A.
+- The camera-fed planner draws 28 % more strokes than with the open loop. The arm's mean darkness is 0.040 against
+  0.027.
 
 #### Stop rule
 

@@ -56,6 +56,7 @@ from ur3_draw.pencil.graphite_canvas import GraphiteCanvas
 from ur3_draw.runtime.drawing_rig import DrawingRig, Workcell
 from ur3_draw.runtime.episode_runner import EpisodeMetrics
 from ur3_draw.runtime.pencil_ink import PencilInk
+from ur3_draw.sketch_planning.press_force import press_force
 from ur3_draw.sketch_planning.sketch_planner import SketchStrokes
 from ur3_draw.sketch_planning.sketch_target_builder import SketchPlan, SketchTargetBuilder
 from ur3_draw.sketch_planning.stroke_optimizer import OptimizedStrokes, StrokeOptimizer
@@ -194,7 +195,8 @@ class SketchEpisodeFactory:
         t4 = time.perf_counter()
         if self.rig is not None and self.executed is None:
             sequence = TargetSequence(targets=plan.targets_burger, language=LANGUAGE, source=source)
-            episode, metrics = self.rig.runner.run(sequence, job.index, plan.yaw)
+            episode, metrics = self.rig.runner.run(sequence, job.index, plan.yaw,
+                                                   press_force=press_force(self.cell, plan.depth))
         t5 = time.perf_counter()
         box = SketchBox(self.cell, self.planner.pencil, placement, target.shape)
         target_box = box.resample(target.darkness)
