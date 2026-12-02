@@ -1332,3 +1332,101 @@ Kernels and GPU time per iteration, and the gradient against the unfused stepper
 
 Per-stroke optimisation run at a scale (the training pool, or many iterations per stroke) where the GPU time is the
 limit.
+
+# OPT-047
+
+Status: proposed
+
+Area: force sensor mounting (`ur3_draw/runtime/force_sensor.py`, `tool_contact.py`)
+
+## Observation
+
+The simulated sensor sits at the wrist. Its estimate of the paper's force errs by 0.10–0.17 N at p95 while the arm
+moves, set by the 1.36 kg payload's inertia (`docs/force_sensor.md` → Measurements). A 1 mm brush press is 0.17 N.
+The sensor survey (`runs/force_sensor_survey/`) found 0.01 N-class options with no payload above them: single-axis
+load cells under the board, and a load cell in the holder.
+
+## Opportunity
+
+A second sensor model: load cells under the paper board (normal force and contact point) or in the tool holder,
+with the noise of the parts surveyed.
+
+## Expected Mechanism
+
+Hypothesis: without the payload above the sensor the inertial error disappears, and the brush's touch-down and light
+presses become measurable during motion.
+
+## Required Evidence
+
+The same lines as `scripts/check_force_sensor.py` with the other mounting: pressed and air errors per depth.
+
+## Promotion Condition
+
+A controller that needs the brush's light contact force (touch-down detection at an unknown paper height, the
+lateral drag).
+
+# OPT-048
+
+Status: proposed
+
+Area: brush feedback between strokes (`ur3_draw/runtime/paper_view.py`, `wrist_view.py`)
+
+## Observation
+
+During a stroke the wrist D405 sees about 57 % of the student's 40 mm and 16 mm windows. Of the ink written in the
+last five rows it sees a fifth to a quarter on average, and none for strokes written towards the gripper's front
+(`docs/wrist_view.md` → Measurements). `cam_high` reads the whole paper from the survey pose at about 0.6–1 mm per
+pixel (`docs/paper_view.md`).
+
+## Opportunity
+
+Read the glyph between strokes: the arm at a survey pose (`cam_high`), or the wrist camera from a hover pose above
+the written stroke. Correct the next strokes' plans from those readings, as the sketch loop corrects its next group.
+
+## Expected Mechanism
+
+Hypothesis: a stroke-level reading sees all the ink of the finished stroke, and a stroke-to-stroke correction
+recovers part of what the per-step camera cannot see.
+
+## Required Evidence
+
+IoU of glyphs written with a per-stroke correction from the readings, against the sensed student alone; the arm
+time added by the survey moves.
+
+## Promotion Condition
+
+The sensed student staying clearly below the privileged one where the camera cannot see the new ink.
+
+# OPT-049
+
+Status: proposed
+
+Area: sensed brush observation (`ur3_draw/brush_learning/sensed_observation.py`, `gpu_wrist_view.py`)
+
+## Observation
+
+The sensed observation trains with:
+- exact hand-eye calibration;
+- the force reading as stiffness × depth plus Gaussian noise.
+
+On the arm:
+- 1 mm or 0.5° of hand-eye error raises the camera's reading error from 0.016 to 0.059 or 0.036;
+- such an error makes cells that show the robot valid, and the robot is read as ink there (`docs/wrist_view.md`);
+- the force error follows the payload's inertia, not white noise (`docs/force_sensor.md`).
+
+## Opportunity
+
+Train with a random hand-eye error per glyph (the camera pose of `GpuWristView` perturbed, the self mask fixed in the
+image) and a force error drawn from the arm's measured residuals.
+
+## Expected Mechanism
+
+Hypothesis: a student trained on perturbed readings degrades less on the arm when the calibration is off.
+
+## Required Evidence
+
+Arm IoU of students trained with and without the perturbations, at 0, 1 and 2 mm of hand-eye error.
+
+## Promotion Condition
+
+The sensed student on the arm losing IoU to a calibration error of the size real hand-eye calibration leaves.

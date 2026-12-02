@@ -2198,6 +2198,13 @@ With the 3-axis variants, optimised plans that reach IoU 0.920 / 0.926 / 0.907 u
 (5 glyphs per set, actions anchored at the tip); the planner drops from 0.869 / 0.865 / 0.835 to 0.832 / 0.749 / 0.748.
 Steps judged on the arm are mostly rejected (2-glyph prototype: 中 0.832 → 0.848).
 
+Scheme D rows (per-stroke 0.977 on the 20 characters of 静夜思 under ideal tracking) give 0.762 with the scene's
+joint servos (commanded anchor, 0.66–0.83 per glyph); a kinematic replay (joints set to the IK solution each step)
+reproduces the ideal ink exactly. The rows need joint speeds up to 8 rad/s (elbow 2.8–4.9 rad/s); the servo reaches
+37 % of a setpoint step in one control step. Smoothness penalties on the student and on scheme D
+(`docs/brush_learning.md` → Smooth rows) cut the joint accelerations to a third and give 0.807 on the servos against
+0.975 under ideal tracking; the student alone loses as much (0.890 → 0.803).
+
 ## Impact
 
 The gains of the world model do not reach the arm.
@@ -2205,6 +2212,12 @@ The gains of the world model do not reach the arm.
 ## Evidence
 
 `runs/brush_learning/plan/eval_v1/plan_eval.json`; the arm-judged prototype in this session.
+`runs/brush_learning/six_axis/rl/arm/arm_eval.json` (scheme D, kinematic and servo). On 我 these did not recover the
+servo arm: task-space iterative learning control (best 0.832 per stroke, then diverging), one-step and 3-step
+predictive setpoints and joint-space norm-optimal learning control (setpoints beyond the joint control range), servo
+gains raised 16× (0.16); rows interpolated to slow the arm change the ink itself (2× slower: 0.945 under ideal
+tracking), since the brush depends on the step size. Smooth rows: `runs/brush_learning/six_axis/rl/smooth/`
+(`eval_poem_o05_i400.json`, `eval_poem_final.json`, `eval_poem_D.json`, `eval_poem_student.json`, `sweep/`, `tune/`).
 
 ## Hypotheses
 
@@ -2409,3 +2422,50 @@ Rows optimised per stroke fill the counter: & reaches 0.987 per stroke and 0.843
 
 Stroke outlines intersected with the glyph target; the union against the target on the 20 skeleton glyphs and the
 per-stroke optimisation of & with them.
+
+# ISSUE-076
+
+Status: open
+
+Area: sensed brush observation (`ur3_draw/brush_learning/sensed_observation.py`, `ur3_draw/runtime/wrist_view.py`)
+
+## Observation
+
+Trained on the wrist camera's patches, the fovea residual no longer gains over the plan. In the small runs, with the
+validation IoU:
+- the plan: 0.8276;
+- the privileged residual: 0.8438;
+- camera patches with the simulator's state: 0.8272;
+- the sensed observation: 0.8275.
+
+The wrist D405 sees about 57 % of each window during a stroke, at about 2.1 px/mm against the raster's 4 px/mm. Of
+the ink the last five rows wrote it sees 20–29 % on average (`docs/wrist_view.md` → Measurements).
+
+## Impact
+
+On this camera mount, a per-step camera reading does not replace the exact ink under the brush. The student's gain
+over the plan depends on information the real arm does not have.
+
+## Evidence
+
+- `runs/brush_learning/six_axis/sensed/small_{privileged,state,camera,sensed}/summary.json`.
+- `docs/brush_learning.md` → Sensed observation.
+- `runs/wrist_view/check_v1/summary.json`.
+
+## Hypotheses
+
+- The gain of the privileged residual comes from the ink right under and behind the belly, which the camera does
+  not see.
+- At 48 hanzi the residual overfits whatever it sees. With the full pool the camera patches carry some information:
+  the sensed residual trained on the full pool from scratch reaches 0.8793 against the plan's 0.8276
+  (`runs/brush_learning/six_axis/sensed/full_sensed/summary.json`).
+
+## Next Experiment
+
+A reading between strokes (OPT-048), and inputs aligned from a simulated twin with camera corrections.
+
+The full-pool runs are done (`docs/brush_learning.md` → Sensed observation). On the 192 held-out glyphs:
+- whole glyph: plan 0.8355, sensed 0.8839, privileged 0.8956;
+- hanzi per stroke: 0.835, 0.864, 0.876.
+
+The remaining gap is 0.012 whole-glyph and 0.012 per stroke.
