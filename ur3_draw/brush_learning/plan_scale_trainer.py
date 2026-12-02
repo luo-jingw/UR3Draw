@@ -15,7 +15,9 @@ same length. Label of step t of glyph g: (teacher row t + 1 - plan row t + 1) / 
 - BPTT (`bptt_every` > 0): `bptt_windows` snapshots of the latest actor rollouts, set into a `DiffBrushStepper`
   (`load_state`, `load_ink`; soft raster `tau_mm`, tension switch relaxed by `relax_mm`), the actor run `bptt_k` steps
   with observations from the soft ink; loss -(soft IoU after - soft IoU before) * 1000 / k (per-mille IoU per step),
-  weighted by `bptt_weight`, added to the BC loss of that iteration.
+  weighted by `bptt_weight`, added to the BC loss of that iteration. With `smooth_weight` > 0 the window's residuals
+  (units of `PLAN_RESIDUAL_LIMIT`) add `smooth_weight` times their mean squared second difference over the window's
+  steps (summed over the axes), a penalty on the residual changing direction from step to step.
 - `evaluate()`: the actor's rollouts of the validation glyphs, IoU per glyph.
 """
 
@@ -31,6 +33,7 @@ from ur3_draw.brush_learning.fovea_policy import FoveaActor
 from ur3_draw.brush_learning.gpu_plan_observation import GpuPlanObserver
 from ur3_draw.brush_learning.gpu_plan_rollout import GpuPlanRollout, PlanSnapshots
 from ur3_draw.brush_learning.plan_distill import LABEL_CLIP
+from ur3_draw.brush_learning.plan_follower import plan_base_action
 from ur3_draw.brush_learning.planned_glyph import PlannedGlyph
 from ur3_draw.brush_learning.stroke_policy import PLAN_RESIDUAL_LIMIT
 from ur3_draw.config.brush_config import BrushConfig
@@ -56,6 +59,7 @@ class ScaleSettings:
     eval_every: int = 2000
     seed: int = 0
     teacher_noise: float = 0.0
+    smooth_weight: float = 0.0
 
 
 @dataclass(frozen=True)
@@ -171,8 +175,9 @@ class PlanScaleTrainer:
         v, c, f, y = self.buffer.sample(self.s.bc_batch, self.g)
         return torch.nn.functional.mse_loss(self.actor.residual(v, c, f), y)
 
-    def bptt_loss(self) -> tuple[torch.Tensor, float]:
-        """BPTT loss of `bptt_windows` snapshot windows and their mean soft IoU gain."""
+    def bptt_loss(self) -> tuple[torch.Tensor, float, torch.Tensor]:
+        """BPTT loss of `bptt_windows` snapshot windows, their mean soft IoU gain and the residuals' roughness (mean
+        squared second difference, summed over the axes)."""
         s, dev, snap = self.s, self.device, self.snapshots
         pick = torch.randint(len(snap.glyph), (s.bptt_windows,), generator=self.g, device=dev)
         glyph = self.snapshot_glyphs[pick]
@@ -186,6 +191,8 @@ class PlanScaleTrainer:
         before = st.soft_iou(targets).detach()
         previous = snap.previous[pick]
         step = snap.step[pick]
+        residuals: list[torch.Tensor] = []
+        live: list[torch.Tensor] = []
         for k in range(s.bptt_k):
             t = step + k
             active = (t + 1) < lengths
@@ -195,10 +202,18 @@ class PlanScaleTrainer:
             vector = obs.vector(st.state_vector(), previous, rows, lengths, t, pose)
             context, fovea = obs.patches(st.soft_ink().to(torch.float32), pose)
             action = self.actor(vector, context, fovea).to(torch.float64)
+            residuals.append((action - plan_base_action(vector).to(torch.float64)) / self.limit)
+            live.append(active)
             st.step(action, active)
             previous = torch.where(active[:, None], action, previous)
         gain = st.soft_iou(targets) - before
-        return -gain.mean() * 1000.0 / s.bptt_k, float(gain.detach().mean())
+        rough = torch.zeros((), dtype=torch.float64, device=dev)
+        if len(residuals) >= 3:
+            r = torch.stack(residuals, 1)
+            d2 = r[:, 2:] - 2.0 * r[:, 1:-1] + r[:, :-2]
+            mask = torch.stack(live, 1)[:, 2:].to(torch.float64)
+            rough = ((d2 ** 2).sum(-1) * mask).sum() / mask.sum().clamp_min(1.0)
+        return -gain.mean() * 1000.0 / s.bptt_k, float(gain.detach().mean()), rough
 
     @torch.no_grad()
     def evaluate(self) -> torch.Tensor:
@@ -212,7 +227,7 @@ class PlanScaleTrainer:
         s = self.s
         log: list[dict[str, float]] = []
         start = time.time()
-        bc_acc, bptt_acc, gain_acc, n_bc, n_bptt = 0.0, 0.0, 0.0, 0, 0
+        bc_acc, bptt_acc, gain_acc, rough_acc, n_bc, n_bptt = 0.0, 0.0, 0.0, 0.0, 0, 0
         for it in range(1, s.iterations + 1):
             if it % s.collect_every == 0:
                 iou = self.collect(follow_teacher=False)
@@ -223,10 +238,11 @@ class PlanScaleTrainer:
             bc_acc += float(loss.detach())
             n_bc += 1
             if s.bptt_every > 0 and it % s.bptt_every == 0 and self.snapshots is not None:
-                l_bptt, gain = self.bptt_loss()
-                loss = loss + s.bptt_weight * l_bptt
+                l_bptt, gain, rough = self.bptt_loss()
+                loss = loss + s.bptt_weight * l_bptt + s.smooth_weight * rough
                 bptt_acc += float(l_bptt.detach())
                 gain_acc += gain
+                rough_acc += float(rough.detach())
                 n_bptt += 1
             self.opt.zero_grad(set_to_none=True)
             loss.backward()
@@ -236,8 +252,8 @@ class PlanScaleTrainer:
                 ious = self.evaluate()
                 row = {"iteration": it, "seconds": time.time() - start, "bc": bc_acc / max(n_bc, 1),
                        "bptt": bptt_acc / max(n_bptt, 1), "bptt_gain": gain_acc / max(n_bptt, 1),
-                       "val_iou": float(ious.mean())}
-                bc_acc, bptt_acc, gain_acc, n_bc, n_bptt = 0.0, 0.0, 0.0, 0, 0
+                       "roughness": rough_acc / max(n_bptt, 1), "val_iou": float(ious.mean())}
+                bc_acc, bptt_acc, gain_acc, rough_acc, n_bc, n_bptt = 0.0, 0.0, 0.0, 0.0, 0, 0
                 log.append(row)
                 print(row, flush=True)
                 if on_eval is not None:

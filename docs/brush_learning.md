@@ -362,6 +362,121 @@ graph replay (`StrokeIterationGraph`). A batch of glyphs advances one stroke per
 - Earlier setting (`stroke_opt/k4/`: knots every 4 rows, 120 iterations at τ 0.05): 12 evaluation hanzi 0.945 per
   stroke, 64 held-out 0.939.
 
+## Smooth rows
+
+Scheme D's rows change the handle's twist and lean from step to step: on 我 and the 17 characters of 静夜思 the
+second difference of the twist has an RMS of 0.060 rad on the pressed rows (the student's 0.011), and the UR3 written
+kinematically (joints set to the IK solution every step) needs joint accelerations of 20.5 rad/s² RMS on its busiest
+joint and up to 8 rad/s. Two penalties make the rows smooth:
+
+- Student (`ScaleSettings.smooth_weight`, `plan_scale_trainer.py`): in every BPTT window, the mean squared second
+  difference of the residual over the window's steps (units of `PLAN_RESIDUAL_LIMIT`, summed over the axes), added to
+  the loss with that weight.
+- Scheme D (`StrokeSettings.smooth`, `stroke_optimiser.py`, `stroke_iteration_graph.py`; `--smooth` of
+  `scripts/brush_learning_stroke_teachers.py`): per segment, the mean over its rows of the squared second difference of
+  the offsets (units of `scale`) weighted per axis, added to the negative soft IoU; the segment's start row carries
+  the offset the earlier segments left on it. Without that start offset the twist drifts within a stroke (−0.47 rad by
+  the end of a stroke of 低) and returns in one step as the brush lifts (12 rad/s on the wrist).
+
+Measured from the poses of the rows (`runs/brush_learning/six_axis/rl/smooth/`): per-stroke IoU under ideal tracking;
+twist second difference RMS on pressed rows; joint acceleration RMS of the kinematic replay on the busiest joint (mean
+over glyphs); the largest joint speed over glyphs; per-stroke IoU of the same rows on the scene's joint servos (PD,
+20 Hz, commanded anchor). Settings as in section Scheme D otherwise.
+
+| Rows | Glyphs | Ideal | Twist d² (rad) | Joint accel (rad/s²) | Peak speed (rad/s) | Servo |
+|---|---|---|---|---|---|---|
+| Student `ei_s1_dart` | 上乡月 | 0.895 | 0.012 | 6.9 | 1.9 | 0.842 |
+| D | 上乡月 | 0.981 | 0.061 | 21.5 | 5.9 | 0.811 |
+| D, smooth 0.01 (no start offset) | 上乡月 | 0.977 | 0.024 | 10.8 | 5.1 | 0.867 |
+| D, smooth 0.03 (no start offset) | 上乡月 | 0.972 | 0.018 | 9.3 | 4.8 | 0.870 |
+| D, smooth 0.3 (no start offset) | 上乡月 | 0.956 | 0.012 | 7.6 | 2.8 | 0.870 |
+| Student `smooth/student_s1` | 上乡月 | 0.881 | 0.005 | 4.3 | 1.2 | 0.845 |
+| D from `student_s1`, smooth 0.01 | 上乡月 | 0.972 | 0.024 | 7.9 | 2.9 | 0.874 |
+| D from `student_s1`, smooth 0.01 / 0.05 on twist and lean | 上乡月 | 0.967 | 0.011 | 4.8 | 1.9 | 0.874 |
+| D from `student_s1`, smooth 0.05 on twist and lean only | 上乡月 | 0.971 | 0.010 | 4.7 | 2.3 | 0.872 |
+| D from `student_s1`, smooth 0.02 on twist and lean only | 上乡月 | 0.972 | 0.015 | 5.8 | 2.3 | 0.871 |
+| D from `student_s1`, smooth 0.02 on twist and lean only, 400 iterations | 上乡月 | 0.976 | 0.014 | 5.8 | 2.9 | 0.868 |
+| D, smooth 0.05 on twist and lean only | 上乡月 | 0.977 | 0.013 | 7.2 | 2.8 | 0.869 |
+| D, smooth 0.02 on twist and lean only | 上乡月 | 0.978 | 0.017 | 7.7 | 3.6 | 0.867 |
+| D, smooth 0.05 on twist and lean only, 400 iterations | 上乡月 | 0.979 | 0.014 | 7.1 | 2.3 | 0.868 |
+| Student `ei_s1_dart` | 18 | 0.887 | 0.011 | 5.8 | 3.3 | 0.802 |
+| Student `student_s1` | 18 | 0.880 | 0.005 | 3.8 | 1.8 | 0.808 |
+| D | 18 | 0.977 | 0.060 | 20.5 | 8.0 | 0.756 |
+| D, smooth 0.01 (no start offset) | 18 | 0.972 | 0.031 | 13.7 | 12.0 | 0.804 |
+| D from `student_s1`, smooth 0.01 / 0.05 on twist and lean | 18 | 0.967 | 0.013 | 5.0 | 4.9 | 0.817 |
+| D, smooth 0.05 on twist and lean only, 400 iterations | 18 | 0.975 | 0.014 | 6.7 | 8.2 | 0.805 |
+
+- `student_s1`: `ei_s1_dart` trained 3,000 more iterations with `smooth_weight` 1, BPTT every 2 iterations, learning
+  rate 5e-5 (76 min); validation IoU 0.890 (`ei_s1_dart` 0.896), the residual's roughness in the BPTT windows 0.019 →
+  0.007 over the run.
+- On 静夜思 (20 positions), D from `ei_s1_dart` with 0.05 on twist and lean only and 400 iterations
+  (`smooth/poem_o05_i400/`) gives per-stroke 0.975 and whole-poem 0.982 (unsmoothed D
+  0.977 / 0.984), the lowest characters 思 and 霜 0.967, on the servo arm 0.807 (unsmoothed 0.762); 我 0.980 per
+  stroke and 0.985 whole glyph (unsmoothed 0.980). 18 glyphs in one batch take 13,642 s. D from `student_s1` with
+  0.01 / 0.05 and 240 iterations (`smooth/poem_final/`) gives 0.967 / 0.978, 霜 0.953, servo 0.818, in 6,367 s.
+- The remaining peaks (4.9 rad/s on the wrist for `poem_final/`, 8.2 rad/s for `poem_o05_i400/` on 霜) are the twist
+  swinging in the first steps of the air move after a stroke (霜, steps 407–416: +0.82 → −0.84 rad, then back to +0.15
+  over the next 25 steps of the 45-step air move); the second difference does not penalise a twist that changes at a
+  steady rate.
+- On 上乡月 (`smooth/tune/`): the penalty on x, y and depth costs 0.004 IoU and leaves the joint accelerations as they
+  are (4.8 against 4.7 rad/s²); weight 0.02 instead of 0.05 on twist and lean adds 0.001 IoU and 7–23 % to the
+  accelerations; 400 iterations instead of 240 add 0.002–0.004 IoU at the same accelerations; starting from
+  `student_s1` instead of `ei_s1_dart` costs 0.006 IoU and lowers the accelerations by 25–35 %.
+
+## Own-width targets
+
+The registered stroke outlines (`stroke_targets`) widen where a stroke meets another, and every variant follows them:
+on 我, replayed in the `BrushStepper` (`runs/brush_learning/six_axis/rl/smooth/crossing/`, strokes that cross another,
+a sub-step at a crossing when its belly centre lies in its own outline and another's), the belly diameter at the
+crossings over the diameter elsewhere is 1.76 for the planner, 1.80 for `student_s1`, 1.75 for D and 1.71 for D with
+the smooth rows; the outlines' own width there is 1.56–1.88 times their width elsewhere; the planner's depth is 5.74 mm
+at the crossings against 3.23 mm elsewhere.
+
+`OwnWidthTargets` (`own_width_targets.py`; `--targets own_width` of `scripts/brush_learning_stroke_teachers.py`) keeps
+every stroke at its own width through the crossings: within `near_px` (4 px) of the other strokes' outlines a stroke's
+target is the tube of its median, with the radius interpolated along the median between the samples away from the
+other strokes. The junction fillets belong to no stroke: the union of the targets covers 0.983 / 0.970 / 0.988 of
+我 / 故 / 地 (IoU with the glyph).
+
+D against these targets on 我故地 (from `student_s1`, smooth 0.01 / 0.05, 240 iterations, `crossing/own_width_d/`),
+against D with the same settings and the registered outlines (`poem_final/`):
+
+| | 我 | 故 | 地 |
+|---|---|---|---|
+| Belly diameter, crossings / elsewhere, registered | 1.71 | 1.29 | 1.13 |
+| Belly diameter, crossings / elsewhere, own width | 1.33 | 1.08 | 0.95 |
+| Depth at crossings (mm), registered | 6.02 | 4.30 | 4.10 |
+| Depth at crossings (mm), own width | 4.76 | 3.84 | 3.58 |
+| Per-stroke IoU against the own-width targets | 0.971 | 0.959 | 0.973 |
+| Whole-glyph IoU, registered | 0.980 | 0.979 | 0.980 |
+| Whole-glyph IoU, own width | 0.964 | 0.957 | 0.972 |
+
+The start rows (`student_s1`) on 我 press 5.85 mm deep at the crossings and 3.25 mm elsewhere.
+
+On 静夜思 and 我, D from `ei_s1_dart` with 0.05 on twist and lean only and 400 iterations against the own-width
+targets (`smooth/poem_own_width/`, the rows of the demo videos), against the same run on the registered outlines
+(`poem_o05_i400/`); `eval_poem_own_width.json` (per-stroke IoU against the own-width targets),
+`eval_poem_own_width_registered.json` (against the registered outlines), `crossing/final2_<char>.json`, the videos
+`rl/videos/wo_ur3_own.mp4` and `poem_ur3_own.mp4` (`poem_ur3_own.json`):
+
+| | Registered outlines | Own width |
+|---|---|---|
+| Per-stroke IoU against the own-width targets, 20 positions | 0.934 | 0.975 |
+| Per-stroke IoU against the registered outlines, 20 positions | 0.975 | 0.934 |
+| Whole-poem IoU | 0.982 | 0.973 |
+| Lowest whole-glyph IoU | 霜 0.973 | 霜 0.956 |
+| 我 per-stroke (own-width targets) / whole glyph | 0.914 / 0.985 | 0.981 / 0.972 |
+| Belly diameter, crossings / elsewhere, 我 / 故 / 地 / 霜 / 思 | 1.77 / 1.16 / 1.14 / 0.91 / 1.00 | 1.36 / 1.01 / 0.95 / 0.90 / 0.98 |
+| Depth at crossings / elsewhere on 我 (mm) | 5.94 / 3.36 | 4.74 / 3.41 |
+| Ink of a stroke in another stroke's outline, 我故地霜思 (px) | 245 | 70 |
+| Joint acceleration, busiest joint (rad/s², 18 glyphs) | 6.7 | 6.4 |
+| Peak joint speed (rad/s) | 8.2 (霜, wrist 3) | 5.1 (霜, elbow) |
+| Servo per-stroke, 20 positions, each against its own targets | 0.807 | 0.808 |
+| Time for the batch of 18 glyphs (s) | 13,642 | 10,275 |
+
+Against the own-width targets the planner gives 0.792 on 我 and 0.831 over the 20 positions, the student `ei_s1_dart`
+0.835 and 0.876 (`eval_poem_planner_student_own.json`).
+
 ## Comparison
 
 The schemes on the evaluation sets (`scripts/brush_learning_schemes.py`; `runs/brush_learning/six_axis/schemes_final/`
@@ -497,6 +612,21 @@ K=$S/stroke_opt/k2_anneal
 .venv/bin/python scripts/brush_learning_stroke_teachers.py --out $K/heldout_hanzi $D --glyph-batch 64 \
     --pool $S/pool_v1.npz --include $S/heldout/heldout_glyphs.json
 mkdir -p $K/eval_rows && (cd $K/eval_rows && ln -s ../eval_hanzi/rows/*.npy ../eval_other/rows/*.npy .)
+.venv/bin/python scripts/brush_learning_plan_scale.py --out $S/smooth/student_s1 --pool $S/pool_v1.npz \
+    --teacher $S/archive/scale_bc/teacher_rows $S/teachers/teacher_grad/rows $S/teachers/teacher_es_h/rows \
+    $S/teachers/teacher_ei_merged $S/teachers/ei_r1_snap512 --exclude $S/heldout/heldout_glyphs.json \
+    --init $S/ei_s1_dart/best_policy.pt --lr 5e-5 --iterations 3000 --collect-every 400 --collect-glyphs 256 \
+    --eval-every 500 --bptt-every 2 --bptt-windows 32 --bptt-weight 0.1 --buffer 400000 --teacher-noise 0.2 \
+    --smooth-weight 1.0
+.venv/bin/python scripts/brush_learning_stroke_teachers.py --out $S/smooth/poem_o05_i400 \
+    --init-policy $S/ei_s1_dart/best_policy.pt --knot-rows 2 --iterations 400 --tau 0.05 --tau-final 0.01 \
+    --glyph-batch 18 --hanzi 我床前明月光疑是地上霜举头望低思故乡 --smooth 0 0 0 0.05 0.05 0.05
+.venv/bin/python scripts/brush_learning_stroke_teachers.py --out $S/smooth/poem_own_width \
+    --init-policy $S/ei_s1_dart/best_policy.pt --knot-rows 2 --iterations 400 --tau 0.05 --tau-final 0.01 \
+    --glyph-batch 18 --hanzi 我床前明月光疑是地上霜举头望低思故乡 --smooth 0 0 0 0.05 0.05 0.05 --targets own_width
+.venv/bin/python scripts/brush_learning_stroke_teachers.py --out $S/smooth/poem_final \
+    --init-policy $S/smooth/student_s1/best_policy.pt --knot-rows 2 --iterations 240 --tau 0.05 --tau-final 0.01 \
+    --glyph-batch 18 --hanzi 我床前明月光疑是地上霜举头望低思故乡 --smooth 0.01 0.01 0.01 0.05 0.05 0.05
 .venv/bin/python scripts/brush_learning_stroke_iou.py --out $S/stroke_iou/eval \
     --variant "ES:student=$S/eval_rows/c2_dart/rows" --variant "ES:k4=$S/stroke_opt/k4/eval_hanzi/rows" \
     --variant "ES:k2_anneal=$K/eval_rows"

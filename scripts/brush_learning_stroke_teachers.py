@@ -4,7 +4,8 @@ its own outline from the brush state the earlier, already optimised strokes leav
 Glyphs: the evaluation sets (`evaluation_glyphs`) of the characters `--hanzi` of `--hanzi-font`, the LXGW WenKai
 characters `--other` and `--pseudo` invented glyphs (the last two with the skeleton's strokes), or with `--pool` the
 training hanzi of the pool (`--pool-slice` of those before the last `--validation`, less the names of `--exclude`, only
-the names of `--include` if given); stroke outlines from the glyph's strokes (`stroke_targets`). Start rows: the
+the names of `--include` if given); stroke outlines from the glyph's strokes (`stroke_targets`, or with
+`--targets own_width` each stroke at its own width through the crossings, `OwnWidthTargets`). Start rows: the
 planner's, a saved `FoveaActor`'s commanded poses (`--init-policy`), or saved rows (`--init-rows DIR/<glyph>.npy`).
 `--glyph-batch` glyphs at a time in order of length.
 Writes `--out/rows/<glyph>.npy` and `--out/stroke_teachers.json` (per glyph: the stroke areas, the per-stroke exact
@@ -29,6 +30,7 @@ from glyph_sources.source_set import GlyphSourceSet
 from scripts.brush_learning_ceiling import fovea_rows
 from ur3_draw.brush_learning.eval_sets import evaluation_glyphs
 from ur3_draw.brush_learning.gpu_stepper import GpuBrushStepper
+from ur3_draw.brush_learning.own_width_targets import OwnWidthTargets
 from ur3_draw.brush_learning.plan_scale_trainer import GlyphTensors
 from ur3_draw.brush_learning.planned_glyph import PlannedGlyph, PlannedGlyphBuilder, PlannerSettings
 from ur3_draw.brush_learning.stroke_optimiser import StrokeOptimiser, StrokeSettings
@@ -66,7 +68,14 @@ def main() -> None:
     p.add_argument("--tau", type=float, default=defaults.tau_mm)
     p.add_argument("--tau-final", type=float, default=None, help="soft-raster width at the last iteration (--tau)")
     p.add_argument("--relax", type=float, default=defaults.relax_mm)
+    p.add_argument("--smooth", type=float, nargs="+", default=list(defaults.smooth),
+                   help="smoothness weight per axis (x y depth twist lean_x lean_y), or one for all axes")
+    p.add_argument("--targets", choices=["registered", "own_width"], default="registered",
+                   help="stroke outlines: the registered ones, or each stroke at its own width through crossings")
     args = p.parse_args()
+    if len(args.smooth) not in (1, 6):
+        p.error("--smooth takes 1 or 6 values")
+    smooth = tuple(args.smooth * 6 if len(args.smooth) == 1 else args.smooth)
     (args.out / "rows").mkdir(parents=True, exist_ok=True)
     dev = torch.device("cuda")
     brush = BrushConfig.load(args.brush)
@@ -101,12 +110,14 @@ def main() -> None:
                                                                          args.glyph_batch))]
     print(f"{len(result)} glyphs done, {len(glyphs)} to optimise", flush=True)
     settings = replace(defaults, iterations=args.iterations, lr=args.lr, knot_rows=args.knot_rows, tau_mm=args.tau,
-                       tau_final_mm=args.tau if args.tau_final is None else args.tau_final, relax_mm=args.relax)
+                       tau_final_mm=args.tau if args.tau_final is None else args.tau_final, relax_mm=args.relax,
+                       smooth=smooth)
     opt = StrokeOptimiser(brush, CANVAS_MM, settings, dev)
     order = sorted(range(len(glyphs)), key=lambda i: len(glyphs[i].rows))
     for c in range(0, len(order), args.glyph_batch):
         chunk: list[PlannedGlyph] = [glyphs[i] for i in order[c:c + args.glyph_batch]]
-        outlines = [np.stack(stroke_targets(stroke_glyph[g.name], builder.tasks)) for g in chunk]
+        outlines = [np.stack(stroke_targets(stroke_glyph[g.name], builder.tasks) if args.targets == "registered"
+                             else OwnWidthTargets().build(stroke_glyph[g.name], builder.tasks)) for g in chunk]
         gt = GlyphTensors.of(chunk, dev)
         start_glyph = GpuBrushStepper(brush, CANVAS_MM, len(chunk), dev).replay_iou(gt.rows, gt.lengths,
                                                                                      gt.targets).cpu().numpy()

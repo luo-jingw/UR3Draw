@@ -8,7 +8,9 @@ offsets at knots every `knot_rows` rows (linear in between, in units of `scale`)
 (`StrokeIterationGraph`), restores the start in a `DiffBrushStepper` (soft raster of width tau, tension switch relaxed
 by `relax_mm`), sets its ink to the stroke's ink from earlier segments of the same stroke (a stroke written in several
 runs; none otherwise), writes the segment and takes an Adam step (`lr`) on the soft IoU of that ink against the
-stroke's outline. Tau goes geometrically from
+stroke's outline minus the smoothness penalty of the offsets (weights `smooth` per axis on their squared second
+difference in units of `scale`, `StrokeIterationGraph`; the offset of the segment's start row is that of the rows so
+far against the rows given to `run`). Tau goes geometrically from
 `tau_mm` at the first iteration to `tau_final_mm` at the last: the soft ink of many overlapping footprints reaches
 beyond the exact raster's by a margin that shrinks with tau, so a wide tau moves the rows and a narrow one fits the
 outline's edge. Every `check_every` iterations and at the end the offset rows run in the exact stepper from the same
@@ -41,6 +43,7 @@ class StrokeSettings:
     relax_mm: float = 0.02
     knot_rows: int = 4
     scale: tuple[float, ...] = (0.5, 0.5, 0.3, 0.05, 0.03, 0.03)
+    smooth: tuple[float, ...] = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0)
     check_every: int = 5
 
 
@@ -90,6 +93,8 @@ class StrokeOptimiser:
         t_max = int(lengths.max())
         cur = torch.as_tensor(np.stack([np.concatenate([r, np.repeat(r[-1:], t_max - len(r), 0)]) for r in rows]),
                               dtype=torch.float64, device=dev)
+        given = cur.clone()
+        scale = torch.as_tensor(s.scale, dtype=torch.float64, device=dev)
         outline_t = [torch.as_tensor(o, device=dev) for o in outlines]
         stroke_ink = [torch.zeros_like(o) for o in outline_t]
         start_iou = [np.full(len(o), np.nan) for o in outlines]
@@ -109,8 +114,10 @@ class StrokeOptimiser:
             outline = torch.stack([outline_t[g][k] for g, k in zip(act, stroke)])
             ink = torch.stack([stroke_ink[g][k] for g, k in zip(act, stroke)])
             start = exact.snapshot().select(idx)
+            start_offset = (cur[idx, first] - given[idx, first]) / scale
             graph = StrokeIterationGraph(self.brush, self.canvas_mm, start, ink, base, steps, outline, s.knot_rows,
-                                         s.scale, s.lr, max(s.tau_mm, s.tau_final_mm), s.relax_mm)
+                                         s.scale, s.lr, max(s.tau_mm, s.tau_final_mm), s.relax_mm, s.smooth,
+                                         start_offset)
             hard = GpuBrushStepper(self.brush, self.canvas_mm, len(act), dev)
             with torch.no_grad():
                 self._write(hard, start, ink, base, steps)
