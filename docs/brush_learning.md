@@ -329,6 +329,108 @@ per-axis scale.
 - The student stays below its teachers: on 64 of its training glyphs (teachers 0.935) it writes 0.887; per-stroke
   teachers for the hanzi (527 glyphs, per stroke 0.873 → 0.938) leave the held-out student at 0.875 per stroke.
 
+## Sensed observation
+
+The fovea residual can be trained and run on what the real workcell measures instead of the simulator's state:
+- `SensedPlanObserver`, `sensed_observation.py`;
+- `--observation sensed` of `scripts/brush_learning_plan_scale.py`.
+
+Observers plug into the rollouts and the trainer through `PlanObserver` and `ObserverFactory` (`plan_observer.py`).
+`GpuPlanObserver` is the privileged default. `ObserverChoice` (`observer_choice.py`) names the observation, and a
+saved policy records it, so evaluation rebuilds the same observer.
+
+Vector: the layout of `plan_observation.py`, so the plan base (`plan_base_action`) reads it unchanged. The state
+entries:
+
+| Entry | Privileged | Sensed |
+|---|---|---|
+| 0 | pressed flag | the wrist sensor's normal force reading (N) |
+| 1–5 | contact offset, bend direction, press level | 0: no sensor gives them |
+| 6–8 | depth, lean | depth, lean (joint encoders and the paper height) |
+
+How the force reading is made:
+- In training: 0.203 N/mm × depth (`configs/brush_contact.json`) plus Gaussian noise of 0.08 N per reading.
+- On the arm: the world z of the tared reading of `WristForceSensor` (`docs/force_sensor.md`).
+
+Patches, context (80 × 80 over 40 mm) and fovea (64 × 64 over 16 mm) on the cells of `GpuPlanObserver`'s windows, 3
+channels:
+- the wrist camera's ink reading;
+- the glyph target;
+- the reading's validity.
+
+The camera reading comes from:
+- in training: `GpuWristView`, with noise of 0.05 per image pixel (`docs/wrist_view.md` → GPU reading);
+- on the arm: `WristView.read` of the rendered `right/wrist_cam` image.
+
+`FoveaActor(vector_dim, width, channels)` takes the channel count.
+
+Ablations: `--sense state` replaces only the state and keeps the exact ink patches; `--sense camera` replaces only
+the patches and keeps the simulator's state.
+
+Regression: through the observer interface, `ei_s1_dart` writes the 192 held-out glyphs with the same IoU as before,
+glyph for glyph (largest difference 0.0; `runs/wrist_view/regress_heldout.json`).
+
+Small runs (`runs/brush_learning/six_axis/sensed/small_*`):
+- Every variant from scratch, with the same settings: 48 training glyphs (the first 48 with teachers, all hanzi),
+  2,000 iterations, collection every 400 (48 glyphs), BPTT every 10 (32 windows, weight 0.1), buffer 100,000,
+  teacher noise 0.2, learning rate 2e-4.
+- Validation: the 24 pool glyphs, 8 per source. The best of the evaluations every 500 iterations:
+
+| Observation | Validation IoU | Hanzi / other / invented | Best iteration |
+|---|---|---|---|
+| Plan | 0.8276 | 0.857 / 0.847 / 0.779 | — |
+| Privileged | 0.8438 | 0.889 / 0.854 / 0.789 | 1,000 |
+| Sensed state, exact ink | 0.8322 | 0.879 / 0.847 / 0.771 | 1,000 |
+| Simulator state, camera ink | 0.8272 | 0.875 / 0.838 / 0.769 | 500 |
+| Sensed (both) | 0.8275 | 0.873 / 0.840 / 0.770 | 500 |
+
+- With the camera's patches the residual no longer gains over the plan. With the sensed state and exact ink it keeps
+  0.005 of the privileged run's 0.016.
+- Every variant gains on hanzi, the only source it was trained on. The camera variants lose on the other two
+  sources.
+- The sensed run's behaviour-cloning loss falls lower than the privileged run's: 0.009 against 0.012 at iteration
+  2,000.
+
+Full pool, sensed observation (`runs/brush_learning/six_axis/sensed/full_sensed/`):
+- Training: from scratch, on the 1,160 teacher glyphs of `ei_s1_dart` without its initialisation.
+- Settings: learning rate 2e-4, 10,000 iterations, collection every 400 (256 glyphs), BPTT every 10 (32 windows,
+  weight 0.1), buffer 300,000, teacher noise 0.2.
+- Validation IoU every 1,000 iterations:
+  - 0.8525, 0.8570, 0.8645, 0.8615, 0.8703, 0.8735, 0.8778, 0.8764, 0.8763, 0.8793;
+  - the best is the last;
+  - per source: hanzi 0.897, other 0.914, invented 0.827, against the plan's 0.857 / 0.847 / 0.779.
+- Comparison: `ei_s1_dart`, privileged and initialised from an earlier student, reached 0.8964 on the same 24 glyphs.
+
+The privileged residual with the same settings, from scratch (`runs/brush_learning/six_axis/sensed/full_privileged/`),
+for comparison:
+- Validation IoU every 1,000 iterations: 0.8522, 0.8615, 0.8769, 0.8780, 0.8812, 0.8848, 0.8894, 0.8888, 0.8882,
+  0.8914.
+- The best is the last, 0.8914 (hanzi 0.907, other 0.924, invented 0.844).
+
+On the 192 held-out glyphs (`scripts/brush_learning_heldout_eval.py --strokes`,
+`runs/brush_learning/six_axis/sensed/heldout_full.json`):
+
+| Rows | Whole glyph | Hanzi / other / invented | Hanzi per stroke |
+|---|---|---|---|
+| Plan | 0.8355 | 0.862 / 0.851 / 0.793 | 0.835 |
+| Privileged, from scratch | 0.8956 | 0.906 / 0.925 / 0.856 | 0.876 |
+| Sensed, from scratch | 0.8839 | 0.894 / 0.917 / 0.841 | 0.864 |
+
+The sensed residual keeps 80 % of the privileged one's gain over the plan on the whole glyph (0.048 of 0.060) and
+71 % per stroke (0.029 of 0.041).
+
+On the arm (`scripts/brush_learning_arm_policy.py`, 月我光, servos, anchor "actual"):
+- Inputs at every step:
+  - the sensed student reads the rendered wrist image and the tared force sensor;
+  - the privileged student reads the arm's bristle state and its canvas ink.
+- Means over the three glyphs (`runs/brush_learning/six_axis/sensed/arm_small.json`):
+
+| Rows | Arm whole-glyph IoU | Arm per-stroke IoU |
+|---|---|---|
+| Plan | 0.842 | 0.816 |
+| Privileged, small | 0.851 | 0.821 |
+| Sensed, small | 0.846 | 0.820 |
+
 ## Scheme D: the student refined per stroke
 
 `StrokeOptimiser` (`stroke_optimiser.py`; `scripts/brush_learning_stroke_teachers.py`) optimises the student's rows

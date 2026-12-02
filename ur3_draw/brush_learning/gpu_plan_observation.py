@@ -10,7 +10,7 @@ raster or the differentiable stepper's soft ink).
   first pixel the canvas pixel of the handle minus FOVEA_PX / 2.
 
 Crops gather with integer windows (no gradient through the window position); the ink enters linearly, so gradients
-reach soft ink.
+reach soft ink. `observe` (`plan_observer.PlanObserver`) returns the vector and both patches; `channels` = 2.
 """
 
 import torch
@@ -24,6 +24,8 @@ FOVEA_PX: int = 64
 
 
 class GpuPlanObserver:
+    channels: int = 2
+
     def __init__(self, canvas_px: int, canvas_px_per_mm: float, max_depth_mm: float, device: torch.device) -> None:
         self.canvas_px = canvas_px
         self.px_per_mm = canvas_px_per_mm
@@ -81,3 +83,9 @@ class GpuPlanObserver:
                          ahead[..., TWIST:TWIST + 1] - pose[:, None, TWIST:TWIST + 1], ahead[..., 4:6]], dim=-1)
         raw = torch.cat([state.to(pose.dtype), previous.to(pose.dtype), rel.flatten(1)], dim=1)
         return (raw / self.scale.to(pose.dtype)).to(torch.float32)
+
+    def observe(self, state: torch.Tensor, previous: torch.Tensor, rows: torch.Tensor, lengths: torch.Tensor,
+                t: int | torch.Tensor, pose: torch.Tensor,
+                ink: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        context, fovea = self.patches(ink, pose)
+        return self.vector(state, previous, rows, lengths, t, pose), context, fovea

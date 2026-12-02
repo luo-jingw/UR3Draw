@@ -12,8 +12,12 @@ actor writes `--collect-glyphs` random training glyphs (DAgger), and with `--bpt
 its snapshots. Validation every `--eval-every` iterations; the best actor is kept.
 
 Writes to `--out`: `teachers.json` (per glyph the teacher's source and IoU, the plan's IoU), `scale_log.jsonl`,
-`policy.pt` and `best_policy.pt` ({"policy": state dict, "residual": "fovea", "vector_dim", "width"}), `summary.json`
-(validation IoU per glyph and source at the best and last evaluation).
+`policy.pt` and `best_policy.pt` ({"policy": state dict, "residual": "fovea", "vector_dim", "width", "observation",
+"sensed", "channels"}), `summary.json` (validation IoU per glyph and source at the best and last evaluation).
+
+`--observation sensed` trains on what the workcell measures (`SensedPlanObserver`: force reading with
+`--force-noise` N, wrist-camera patches with `--camera-noise` per image pixel and their validity) instead of the
+simulator's bristle state and exact ink (`privileged`, the default).
 
 Usage: .venv/bin/python scripts/brush_learning_plan_scale.py --out runs/brush_learning/six_axis/rl/scale_bc \\
     --pool runs/brush_learning/six_axis/rl/pool_v1.npz --teacher runs/brush_learning/six_axis/rl/teacher_grad/rows \\
@@ -31,9 +35,11 @@ import torch
 
 from ur3_draw.brush_learning.fovea_policy import FoveaActor
 from ur3_draw.brush_learning.gpu_stepper import GpuBrushStepper
+from ur3_draw.brush_learning.observer_choice import OBSERVATIONS, PRIVILEGED, ObserverChoice
 from ur3_draw.brush_learning.plan_observation import PLAN_VECTOR_DIM
 from ur3_draw.brush_learning.plan_scale_trainer import GlyphTensors, PlanScaleTrainer, ScaleSettings
 from ur3_draw.brush_learning.planned_glyph import PlannedGlyph
+from ur3_draw.brush_learning.sensed_observation import SensedSettings
 from ur3_draw.brush_learning.training_pool import SOURCES, TrainingPool
 from ur3_draw.config.brush_config import BrushConfig
 
@@ -67,6 +73,12 @@ def main() -> None:
     p.add_argument("--width", type=int, default=512)
     p.add_argument("--init", type=Path, default=None)
     p.add_argument("--initial-batch", type=int, default=256, help="glyphs per teacher-replay rollout at the start")
+    p.add_argument("--observation", choices=OBSERVATIONS, default=PRIVILEGED)
+    p.add_argument("--force-noise", type=float, default=SensedSettings().force_noise)
+    p.add_argument("--camera-noise", type=float, default=SensedSettings().camera_noise)
+    p.add_argument("--sense", choices=("both", "state", "camera"), default="both",
+                   help="sensed observation: what replaces the privileged input (ablations: only the state or only "
+                        "the ink patches)")
     defaults = ScaleSettings()
     for f, v in asdict(defaults).items():
         p.add_argument("--" + f.replace("_", "-"), type=type(v), default=v)
@@ -75,6 +87,10 @@ def main() -> None:
     dev = torch.device("cuda")
     brush = BrushConfig.load(args.brush)
     settings = ScaleSettings(**{f: getattr(args, f) for f in asdict(defaults)})
+    choice = ObserverChoice(args.observation, SensedSettings(force_noise=args.force_noise,
+                                                             camera_noise=args.camera_noise, seed=args.seed,
+                                                             sense_state=args.sense in ("both", "state"),
+                                                             sense_camera=args.sense in ("both", "camera")))
     pool = TrainingPool.load(args.pool)
     val_glyphs = [g for s in SOURCES for g in pool[s][-args.validation:]]
     source_of = {g.name: s for s in SOURCES for g in pool[s]}
@@ -123,10 +139,11 @@ def main() -> None:
     train_t = GlyphTensors.of(train, dev)
     teacher_t = GlyphTensors.of(train, dev, [best[g.name][1] for g in train]).rows
     val_t = GlyphTensors.of(val_glyphs, dev)
-    actor = FoveaActor(PLAN_VECTOR_DIM, args.width).to(dev)
+    actor = FoveaActor(PLAN_VECTOR_DIM, args.width, choice.channels).to(dev)
     if args.init is not None:
         actor.load_state_dict(torch.load(args.init, map_location=dev)["policy"])
-    trainer = PlanScaleTrainer(actor, train_t, teacher_t, val_t, brush, CANVAS_MM, settings, dev)
+    trainer = PlanScaleTrainer(actor, train_t, teacher_t, val_t, brush, CANVAS_MM, settings, dev,
+                               choice.factory(REPO))
     plan_val = replay_ious(brush, val_glyphs, [g.rows for g in val_glyphs], dev)
     print(f"validation plan IoU {plan_val.mean():.4f}", flush=True)
     order = torch.argsort(train_t.lengths)
@@ -136,7 +153,7 @@ def main() -> None:
 
     def save(path: Path) -> None:
         torch.save({"policy": actor.state_dict(), "residual": "fovea", "vector_dim": PLAN_VECTOR_DIM,
-                    "width": args.width}, path)
+                    "width": args.width, **choice.record()}, path)
 
     state = {"best": -1.0, "best_iou": None, "last_iou": None, "best_iteration": 0}
 
@@ -156,7 +173,8 @@ def main() -> None:
     def by_source(ious: np.ndarray) -> dict[str, float]:
         return {s: float(np.mean([v for g, v in zip(val_glyphs, ious) if source_of[g.name] == s])) for s in SOURCES}
 
-    summary = {"settings": asdict(settings), "train_glyphs": len(train), "plan_val": by_source(plan_val),
+    summary = {"settings": asdict(settings), **choice.record(), "train_glyphs": len(train),
+               "plan_val": by_source(plan_val),
                "plan_val_mean": float(plan_val.mean()), "best_iteration": state["best_iteration"],
                "best_val_mean": state["best"], "best_val": by_source(state["best_iou"]),
                "last_val": by_source(state["last_iou"]),

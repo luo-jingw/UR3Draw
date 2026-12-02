@@ -19,6 +19,8 @@ same length. Label of step t of glyph g: (teacher row t + 1 - plan row t + 1) / 
   (units of `PLAN_RESIDUAL_LIMIT`) add `smooth_weight` times their mean squared second difference over the window's
   steps (summed over the axes), a penalty on the residual changing direction from step to step.
 - `evaluate()`: the actor's rollouts of the validation glyphs, IoU per glyph.
+Observations come from the trainer's `ObserverFactory` (`plan_observer.py`; `GpuPlanObserver` by default), in the
+rollouts and in the BPTT windows alike.
 """
 
 import time
@@ -33,6 +35,7 @@ from ur3_draw.brush_learning.fovea_policy import FoveaActor
 from ur3_draw.brush_learning.gpu_plan_observation import GpuPlanObserver
 from ur3_draw.brush_learning.gpu_plan_rollout import GpuPlanRollout, PlanSnapshots
 from ur3_draw.brush_learning.plan_distill import LABEL_CLIP
+from ur3_draw.brush_learning.plan_observer import ObserverFactory
 from ur3_draw.brush_learning.plan_follower import plan_base_action
 from ur3_draw.brush_learning.planned_glyph import PlannedGlyph
 from ur3_draw.brush_learning.stroke_policy import PLAN_RESIDUAL_LIMIT
@@ -116,7 +119,8 @@ class EvalHook(Protocol):
 
 class PlanScaleTrainer:
     def __init__(self, actor: FoveaActor, train: GlyphTensors, teacher_rows: torch.Tensor, val: GlyphTensors,
-                 brush: BrushConfig, canvas_mm: float, settings: ScaleSettings, device: torch.device) -> None:
+                 brush: BrushConfig, canvas_mm: float, settings: ScaleSettings, device: torch.device,
+                 observer: ObserverFactory = GpuPlanObserver) -> None:
         self.actor = actor
         self.train_set = train
         self.teacher_rows = teacher_rows
@@ -126,7 +130,8 @@ class PlanScaleTrainer:
         self.s = settings
         self.device = device
         self.g = torch.Generator(device=device).manual_seed(settings.seed)
-        self.rollout = GpuPlanRollout(brush, canvas_mm, device)
+        self.observer = observer
+        self.rollout = GpuPlanRollout(brush, canvas_mm, device, observer)
         self.buffer = SampleBuffer(settings.buffer)
         self.snapshots: PlanSnapshots | None = None
         self.snapshot_glyphs: torch.Tensor | None = None
@@ -186,7 +191,7 @@ class PlanScaleTrainer:
         st = DiffBrushStepper(self.brush, self.canvas_mm, len(pick), dev, s.tau_mm, s.relax_mm)
         st.load_state(snap.state[pick], snap.pose[pick])
         st.load_ink(snap.raster[pick])
-        obs = GpuPlanObserver(st.shape[0], st.px_per_mm, st.max_depth_mm, dev)
+        obs = self.observer(st.shape[0], st.px_per_mm, st.max_depth_mm, dev)
         obs.set_targets(targets)
         before = st.soft_iou(targets).detach()
         previous = snap.previous[pick]
@@ -199,8 +204,8 @@ class PlanScaleTrainer:
             if not bool(active.any()):
                 break
             pose = st.pose6
-            vector = obs.vector(st.state_vector(), previous, rows, lengths, t, pose)
-            context, fovea = obs.patches(st.soft_ink().to(torch.float32), pose)
+            vector, context, fovea = obs.observe(st.state_vector(), previous, rows, lengths, t, pose,
+                                                 st.soft_ink().to(torch.float32))
             action = self.actor(vector, context, fovea).to(torch.float64)
             residuals.append((action - plan_base_action(vector).to(torch.float64)) / self.limit)
             live.append(active)

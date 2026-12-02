@@ -7,7 +7,8 @@ directory, so no policy trained on those teachers has seen them. Each `--policy`
 time, glyphs in order of length); the plan's exact replay is the reference. Writes `--out` (JSON: the glyph names, per
 policy and for the plan the IoU per glyph and the mean per source) and prints the means. With `--strokes` the hanzi
 are also scored per stroke (`GpuStrokeScore` on the written rows against the registered glyph's stroke outlines): per
-glyph the mean IoU of its strokes of at least 100 px, and over the hanzi that mean and the pooled IoU.
+glyph the mean IoU of its strokes of at least 100 px, and over the hanzi that mean and the pooled IoU. Each policy is
+observed as it was trained (`ObserverChoice.of_saved`: privileged or sensed).
 
 Usage: .venv/bin/python scripts/brush_learning_heldout_eval.py --out runs/brush_learning/six_axis/rl/heldout.json \\
     --pool runs/brush_learning/six_axis/rl/pool_v1.npz \\
@@ -24,9 +25,12 @@ import torch
 
 from glyph_sources.source_set import GlyphSourceSet
 from ur3_draw.brush_learning.fovea_policy import FoveaActor
+from ur3_draw.brush_learning.gpu_plan_observation import GpuPlanObserver
 from ur3_draw.brush_learning.gpu_plan_rollout import GpuPlanRollout
 from ur3_draw.brush_learning.gpu_stepper import GpuBrushStepper
 from ur3_draw.brush_learning.gpu_stroke_score import GpuStrokeScore
+from ur3_draw.brush_learning.observer_choice import ObserverChoice
+from ur3_draw.brush_learning.plan_observer import ObserverFactory
 from ur3_draw.brush_learning.plan_scale_trainer import GlyphTensors
 from ur3_draw.brush_learning.planned_glyph import PlannedGlyph, PlannedGlyphBuilder, PlannerSettings
 from ur3_draw.brush_learning.stroke_score import stroke_targets
@@ -39,12 +43,13 @@ CANVAS_MM = 100.0
 
 
 def score(brush: BrushConfig, glyphs: list[PlannedGlyph], actor: FoveaActor | None, batch: int,
-          dev: torch.device) -> tuple[np.ndarray, list[np.ndarray]]:
-    """IoU per glyph and the written rows of the actor's rollout, or of the plan's exact replay without an actor."""
+          dev: torch.device, observer: ObserverFactory = GpuPlanObserver) -> tuple[np.ndarray, list[np.ndarray]]:
+    """IoU per glyph and the written rows of the actor's rollout (observed by `observer`), or of the plan's exact
+    replay without an actor."""
     out = np.zeros(len(glyphs))
     rows: list[np.ndarray] = [g.rows for g in glyphs]
     order = np.argsort([len(g.rows) for g in glyphs])
-    roll = GpuPlanRollout(brush, CANVAS_MM, dev)
+    roll = GpuPlanRollout(brush, CANVAS_MM, dev, observer)
     for c in range(0, len(order), batch):
         idx = order[c:c + batch]
         gt = GlyphTensors.of([glyphs[i] for i in idx], dev)
@@ -121,9 +126,10 @@ def main() -> None:
     report("plan")
     for path in args.policy:
         saved = torch.load(path, map_location=dev)
-        actor = FoveaActor(saved["vector_dim"], saved["width"]).to(dev).eval()
+        choice = ObserverChoice.of_saved(saved)
+        actor = FoveaActor(saved["vector_dim"], saved["width"], choice.channels).to(dev).eval()
         actor.load_state_dict(saved["policy"])
-        result[str(path)] = summary(score(brush, glyphs, actor, args.batch, dev))
+        result[str(path)] = summary(score(brush, glyphs, actor, args.batch, dev, choice.factory(REPO)))
         report(str(path))
         del actor
         torch.cuda.empty_cache()

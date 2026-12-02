@@ -21,10 +21,10 @@ CODE_DIM: int = 256
 
 
 class PatchEncoder(nn.Module):
-    def __init__(self) -> None:
+    def __init__(self, channels: int = 2) -> None:
         super().__init__()
         self.conv = nn.Sequential(
-            nn.Conv2d(2, 32, 5, stride=2, padding=2), nn.SiLU(),
+            nn.Conv2d(channels, 32, 5, stride=2, padding=2), nn.SiLU(),
             nn.Conv2d(32, 64, 3, stride=2, padding=1), nn.SiLU(),
             nn.Conv2d(64, 64, 3, stride=2, padding=1), nn.SiLU(),
             nn.Conv2d(64, 128, 3, stride=2, padding=1), nn.SiLU())

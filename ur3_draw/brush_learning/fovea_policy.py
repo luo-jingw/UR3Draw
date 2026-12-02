@@ -1,7 +1,8 @@
 """Per-step plan-residual actor with a high-resolution fovea (torch, scheme C at scale).
 
-`FoveaActor(vector_dim, width)` encodes the context patches (ink, target; `PATCH_PX` at `PATCH_PX_PER_MM`) with the
-CNN of `stroke_policy.PatchEncoder` and the fovea patches (ink, target; `FOVEA_PX` at the canvas resolution,
+`FoveaActor(vector_dim, width, channels)` encodes the context patches (`channels` of them: ink and target, and with
+the sensed observation the camera's validity; `PATCH_PX` at `PATCH_PX_PER_MM`) with the CNN of
+`stroke_policy.PatchEncoder` and the fovea patches (the same channels, `FOVEA_PX` at the canvas resolution,
 `gpu_plan_observation.py`) with a second CNN (`FoveaEncoder`: 4 strided convolutions to FOVEA_PX / 16, a linear
 layer), concatenates both codes with the plan observation vector and maps them with an MLP (`width` units, three hidden
 layers) to a 6-axis output: tanh, scaled to `PLAN_RESIDUAL_LIMIT`, added to the plan's next step
@@ -17,10 +18,10 @@ from ur3_draw.brush_learning.stroke_policy import CODE_DIM, PLAN_RESIDUAL_LIMIT,
 
 
 class FoveaEncoder(nn.Module):
-    def __init__(self) -> None:
+    def __init__(self, channels: int = 2) -> None:
         super().__init__()
         self.conv = nn.Sequential(
-            nn.Conv2d(2, 32, 3, stride=1, padding=1), nn.SiLU(),
+            nn.Conv2d(channels, 32, 3, stride=1, padding=1), nn.SiLU(),
             nn.Conv2d(32, 64, 3, stride=2, padding=1), nn.SiLU(),
             nn.Conv2d(64, 64, 3, stride=2, padding=1), nn.SiLU(),
             nn.Conv2d(64, 128, 3, stride=2, padding=1), nn.SiLU(),
@@ -33,12 +34,13 @@ class FoveaEncoder(nn.Module):
 
 
 class FoveaActor(nn.Module):
-    def __init__(self, vector_dim: int, width: int = 512) -> None:
+    def __init__(self, vector_dim: int, width: int = 512, channels: int = 2) -> None:
         super().__init__()
         self.vector_dim = vector_dim
         self.width = width
-        self.context = PatchEncoder()
-        self.fovea = FoveaEncoder()
+        self.channels = channels
+        self.context = PatchEncoder(channels)
+        self.fovea = FoveaEncoder(channels)
         self.mlp = nn.Sequential(nn.Linear(2 * CODE_DIM + vector_dim, width), nn.SiLU(), nn.Linear(width, width),
                                  nn.SiLU(), nn.Linear(width, width), nn.SiLU(),
                                  nn.Linear(width, len(PLAN_RESIDUAL_LIMIT)))
@@ -52,5 +54,5 @@ class FoveaActor(nn.Module):
         return torch.tanh(self.mlp(code))
 
     def forward(self, vector: torch.Tensor, context: torch.Tensor, fovea: torch.Tensor) -> torch.Tensor:
-        """(B, vector_dim), (B, 2, PATCH_PX, PATCH_PX), (B, 2, FOVEA_PX, FOVEA_PX) -> (B, 6) action."""
+        """(B, vector_dim), (B, C, PATCH_PX, PATCH_PX), (B, C, FOVEA_PX, FOVEA_PX) -> (B, 6) action."""
         return plan_base_action(vector) + self.residual(vector, context, fovea) * self.plan_limit

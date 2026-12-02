@@ -3,7 +3,8 @@ glyphs in lockstep: `PlanRollout` batched in torch.
 
 `GpuPlanRollout.run(policy, rows, lengths, targets, noise, generator, record_stride, snapshot_every, follow)`: reset
 every brush at its plan's first row (or `follow`'s); for each step t, while t + 1 < the glyph's length, build the
-observation (`GpuPlanObserver`: vector, context and fovea patches from the exact raster), ask the policy
+observation (the rollout's `ObserverFactory`, `plan_observer.py`: by default `GpuPlanObserver`, vector, context and
+fovea patches from the exact raster), ask the policy
 (`GpuPlanPolicy`, no gradient) for the action, add Gaussian noise of std `noise` (6-axis) if given, and step. With
 `follow` (B, T, 6) the brushes move to its row t + 1 instead (a teacher's replay; the policy is not asked).
 Returns `GpuPlanRecord`: the commanded poses (B, T, 6; padded with the last), the IoU of the final ink against the
@@ -20,6 +21,7 @@ from typing import Protocol
 import torch
 
 from ur3_draw.brush_learning.gpu_plan_observation import GpuPlanObserver
+from ur3_draw.brush_learning.plan_observer import ObserverFactory
 from ur3_draw.brush_learning.gpu_stepper import GpuBrushStepper
 from ur3_draw.brush_learning.pose6 import POSE6_DIM
 from ur3_draw.brush_learning.stroke_policy import StrokeActor
@@ -67,14 +69,16 @@ class GpuPlanRecord:
 
 
 def _to_u8(x: torch.Tensor) -> torch.Tensor:
-    return torch.round(x * 255.0).to(torch.uint8)
+    return torch.round(x.clamp(0.0, 1.0) * 255.0).to(torch.uint8)
 
 
 class GpuPlanRollout:
-    def __init__(self, brush: BrushConfig, canvas_mm: float, device: torch.device) -> None:
+    def __init__(self, brush: BrushConfig, canvas_mm: float, device: torch.device,
+                 observer: ObserverFactory = GpuPlanObserver) -> None:
         self.brush = brush
         self.canvas_mm = canvas_mm
         self.device = device
+        self.observer = observer
 
     @torch.no_grad()
     def run(self, policy: GpuPlanPolicy, rows: torch.Tensor, lengths: torch.Tensor, targets: torch.Tensor,
@@ -83,7 +87,7 @@ class GpuPlanRollout:
         b, t_max = rows.shape[0], rows.shape[1]
         dev = self.device
         st = GpuBrushStepper(self.brush, self.canvas_mm, b, dev)
-        obs = GpuPlanObserver(st.shape[0], st.px_per_mm, st.max_depth_mm, dev)
+        obs = self.observer(st.shape[0], st.px_per_mm, st.max_depth_mm, dev)
         obs.set_targets(targets)
         rows = rows.to(torch.float64)
         follow = None if follow is None else follow.to(torch.float64)
@@ -108,8 +112,7 @@ class GpuPlanRollout:
                 snap["pose"].append(pose[active])
                 snap["previous"].append(previous[active])
                 snap["raster"].append(st.mask()[active])
-            vector = obs.vector(state, previous, rows, lengths, t, pose)
-            context, fovea = obs.patches(st.mask().to(torch.float32), pose)
+            vector, context, fovea = obs.observe(state, previous, rows, lengths, t, pose, st.mask().to(torch.float32))
             if follow is None:
                 action = policy(vector, context, fovea).to(torch.float64)
             else:
