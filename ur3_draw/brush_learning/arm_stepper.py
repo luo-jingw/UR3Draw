@@ -14,7 +14,7 @@ Observed: `pose()` is the simulated tip (x, y from the ink's last tip, depth = p
 simulated twist and lean (`UR3DrawingEnv.tool_orientation`); the state vector is the ink's dragged-contact state
 relative to that tip (`BrushInk.bristle_state`), with the simulated depth and lean.
 The commanded pose is kept separately (`commanded()`); the tracking errors |tip - commanded| (mm, xy and depth) of
-every step are collected in `errors`.
+every step are collected in `errors`. `world_xy(xy_mm)` maps canvas mm to world xy.
 """
 
 import math
@@ -55,6 +55,10 @@ class ArmBrushStepper:
         self._leaned = False
         self._warm: np.ndarray | None = None
         self.errors: list[tuple[float, float]] = []
+
+    def world_xy(self, xy_mm: np.ndarray) -> np.ndarray:
+        """(..., 2) canvas mm -> (..., 2) world xy m."""
+        return self._origin + CanvasFrame.to_world(xy_mm)
 
     def _world(self, pose_mm: np.ndarray) -> np.ndarray:
         xy = self._origin + CanvasFrame.to_world(pose_mm[:2])

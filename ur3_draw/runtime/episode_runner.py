@@ -1,13 +1,19 @@
 """One UR3 drawing episode from a pen-tip target sequence in BURGER's painter frame, run at once or in segments.
 
-`SegmentRunner(env, ik, monitor, canvas, frame, ink, capacity)` runs an episode in segments:
-`run(targets, yaw_offset, lean, lean_azimuth)` executes the next segment's targets (BURGER painter frame, (n, 3)), yaw
+`SegmentRunner(env, ik, monitor, canvas, frame, ink, capacity, force_loop)` runs an episode in segments: `run(targets,
+yaw_offset, lean, lean_azimuth, press_force)` executes the next segment's targets (BURGER painter frame, (n, 3)), yaw
 offsets ((n,) rad) and tool leans and lean azimuths ((n,) rad each, zeros when None) on the state the previous segment
 left, so a caller can look at the scene between segments (and add rows of its own, e.g. moves that clear a camera's
-view); `rows()` is the number of rows run so far; `finish(source, index)` takes the observation after the last step
-and returns the episode of all rows and its metrics. The observation rows are kept in buffers of `capacity` rows that
-double when full. Running the rows in one segment or split into several gives the same episode, row for row.
-`EpisodeRunner.run(sequence, index, yaw_offset, lean, lean_azimuth)` is one segment of all T targets (capacity T).
+view); `rows()` is the number of rows run so far; `finish(source, index)` takes the observation after the last step and
+returns the episode of all rows and its metrics. The observation rows are kept in buffers of `capacity` rows that double
+when full. Running the rows in one segment or split into several gives the same episode, row for row.
+`EpisodeRunner.run(sequence, index, yaw_offset, lean, lean_azimuth, press_force)` is one segment of all T targets
+(capacity T).
+
+With a `ForceLoop` (`force_loop.py`; None by default) each row near the paper has its IK target moved down by the loop's
+depth offset (`ForceLoop.commanded_z`) and after the step the loop reads the wrist sensor with the row's planned normal
+force (`press_force`, (n,) N, required with a loop) and its planned height above the paper top (`ForceLoop.after_step`).
+The recorded targets (`targets_world`, `waypoints_painter`) stay the planned ones; the loop resets with the episode.
 
 The episode is leaned from the first segment that has a row with a non-zero lean on: from its first row the
 environment gives the ink the tool's simulated lean (`UR3DrawingEnv.step(q, leaned=True)`), and `finish` adds the lean
@@ -48,6 +54,7 @@ from burger.pipeline.svg_trajectory import TOUCH_Z_THRESHOLD
 
 from burger_repro.target_sequence import TargetSequence, TargetSource
 from ur3_draw.config.canvas_config import CanvasConfig
+from ur3_draw.runtime.force_loop import ForceLoop
 from ur3_draw.kinematics.painter_frame import PainterFrame
 from ur3_draw.kinematics.pen_ik import PenIK
 from ur3_draw.kinematics.rig_limits import LimitMonitor, LimitReport
@@ -73,8 +80,9 @@ class EpisodeMetrics:
 
 class SegmentRunner:
     def __init__(self, env: UR3DrawingEnv, ik: PenIK, monitor: LimitMonitor, canvas: CanvasConfig,
-                 frame: PainterFrame, ink: InkModel, capacity: int) -> None:
+                 frame: PainterFrame, ink: InkModel, capacity: int, force_loop: ForceLoop | None = None) -> None:
         self._env = env
+        self._loop = force_loop
         self._ik = ik
         self._monitor = monitor
         self._canvas = canvas
@@ -101,9 +109,10 @@ class SegmentRunner:
         return len(self._q_cmd)
 
     def run(self, targets: np.ndarray, yaw_offset: np.ndarray, lean: np.ndarray | None = None,
-            lean_azimuth: np.ndarray | None = None) -> None:
+            lean_azimuth: np.ndarray | None = None, press_force: np.ndarray | None = None) -> None:
         """Runs the next segment: `targets` (n, 3) in BURGER's painter frame, `yaw_offset` (n,) rad, `lean` (n,) rad
-        from vertical in [0, pi / 2) and `lean_azimuth` (n,) rad (`ToolOrientation`), zeros when None."""
+        from vertical in [0, pi / 2) and `lean_azimuth` (n,) rad (`ToolOrientation`), zeros when None; `press_force`
+        (n,) N, the planned normal force of each row, read by the force loop (required with one)."""
         env = self._env
         burger = np.asarray(targets, dtype=float)
         painter = self._canvas.canvas_map.to_ur3(burger)
@@ -117,23 +126,38 @@ class SegmentRunner:
                         for offset, b, a in zip(offsets, leans, azimuths)]
         quats = [orientation.quat() for orientation in orientations]
         self._leaned = self._leaned or bool(np.any(leans > 0.0))
+        forces = None
+        if self._loop is not None:
+            if press_force is None or np.shape(press_force) != (len(world),):
+                raise ValueError(f"press force {None if press_force is None else np.shape(press_force)}, expected "
+                                 f"({len(world)},) with a force loop")
+            forces = np.asarray(press_force, dtype=float)
         if self._record is None:
             first = self._ik.solve_from_seeds(world[0], quats[0])
             env.reset(first.q)
             self._warm = first.q
             self._record = EpisodeRecord(self._capacity, env.observe())
+            if self._loop is not None:
+                self._loop.reset()
         for i in range(len(world)):
             t = self.rows()
             if t > 0:
                 observation = env.observe()
                 self._record.add(t, observation)
                 self._tip_after.append(observation.pen_tip_world)
-            result = self._ik.solve(world[i], quats[i], self._warm)
+            target = world[i]
+            height = float(painter[i, 2]) - self._canvas.canvas_map.paper_top_z
+            if self._loop is not None:
+                z = self._loop.commanded_z(float(world[i, 2]), float(forces[i]), height)
+                target = np.array([world[i, 0], world[i, 1], z])
+            result = self._ik.solve(target, quats[i], self._warm)
             self._warm = result.q
             self._nonconverged += int(not result.converged)
             self._q_cmd.append(result.q)
             self._actions.append(env.command(result.q))
             env.step(result.q, self._leaned)
+            if self._loop is not None:
+                self._loop.after_step(env.data, float(forces[i]), height)
             self._contact_steps += int(env.arm_contacts() > 0)
             given = env.tool_orientation() if self._leaned else ToolOrientation(0.0, 0.0, 0.0)
             self._given_lean.append(given.lean)
@@ -191,26 +215,29 @@ class SegmentRunner:
 
 class EpisodeRunner:
     def __init__(self, env: UR3DrawingEnv, ik: PenIK, monitor: LimitMonitor, canvas: CanvasConfig,
-                 frame: PainterFrame, ink: InkModel) -> None:
+                 frame: PainterFrame, ink: InkModel, force_loop: ForceLoop | None = None) -> None:
         self._env = env
         self._ik = ik
         self._monitor = monitor
         self._canvas = canvas
         self._frame = frame
         self._ink = ink
+        self.force_loop = force_loop
 
     def run(self, sequence: TargetSequence, index: int, yaw_offset: np.ndarray, lean: np.ndarray | None = None,
-            lean_azimuth: np.ndarray | None = None) -> tuple[Episode, EpisodeMetrics]:
+            lean_azimuth: np.ndarray | None = None,
+            press_force: np.ndarray | None = None) -> tuple[Episode, EpisodeMetrics]:
         """`yaw_offset` (T,) rad: the tool yaw of each step relative to `CanvasConfig.pen_yaw`; `lean` and
         `lean_azimuth` (T,) rad: the tool's lean from vertical and its azimuth per step (`ToolOrientation`), zeros
         when None."""
         runner = self.segments(len(sequence.targets))
-        runner.run(sequence.targets, yaw_offset, lean, lean_azimuth)
+        runner.run(sequence.targets, yaw_offset, lean, lean_azimuth, press_force)
         return runner.finish(sequence.source, index)
 
     def segments(self, capacity: int) -> SegmentRunner:
-        """A segment runner on this runner's environment, IK, monitor, canvas, frame and ink."""
-        return SegmentRunner(self._env, self._ik, self._monitor, self._canvas, self._frame, self._ink, capacity)
+        """A segment runner on this runner's environment, IK, monitor, canvas, frame, ink and force loop."""
+        return SegmentRunner(self._env, self._ik, self._monitor, self._canvas, self._frame, self._ink, capacity,
+                             self.force_loop)
 
     @staticmethod
     def _ink_arrays(ink: InkRecord) -> dict[str, np.ndarray]:

@@ -4,7 +4,7 @@ The raster has round(size_x * px_per_m) rows and round(size_y * px_per_m) column
 pixel (i, j) is the cell [x0 + i / sx, x0 + (i + 1) / sx) x [y0 + j / sy, y0 + (j + 1) / sy), where (x0, y0) is the
 corner with the smallest x and y and (sx, sy) = shape / size (px per m; equal to `px_per_m` when size * px_per_m is
 an integer). `world_to_px` returns continuous (row, column) coordinates in which pixel (i, j) has its centre at
-(i + 0.5, j + 0.5).
+(i + 0.5, j + 0.5); `px_to_world` is its inverse.
 
 `stamp` inks every pixel whose centre lies inside a convex polygon (boundary included). Ink outside the rectangle is
 not recorded. Mask values: 0 paper, `INK` ink. `PaperRaster` owns the mask; `mask` returns a read-only view.
@@ -64,6 +64,10 @@ class PaperRaster:
     def mask(self) -> np.ndarray:
         """(H, W) uint8, rows along world +x, columns along world +y; a read-only view of the raster."""
         return self._view
+
+    def px_to_world(self, px: np.ndarray) -> np.ndarray:
+        """(2,) or (N, 2) continuous (row, column) -> world m; the inverse of `world_to_px`."""
+        return np.asarray(px, dtype=float) / self._scale + self._origin
 
     def world_to_px(self, xy: np.ndarray) -> np.ndarray:
         """(2,) or (N, 2) world m -> continuous (row, column); pixel (i, j) has its centre at (i + 0.5, j + 0.5)."""

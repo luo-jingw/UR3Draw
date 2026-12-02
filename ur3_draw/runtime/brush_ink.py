@@ -18,7 +18,8 @@ world xy; `InkModel`, `ToolOrientation`):
    stays exactly vertical).
 2. Each sub-step sets the footprint model's yaw (`FootprintModel.set_yaw`, the first call after `reset` sets the
    model's reference) and lean (`FootprintModel.set_lean`) and advances it (`FootprintModel.advance`); each footprint
-   is stamped into `PaperRaster`.
+   (world xy) is stamped into `PaperRaster` where it lies on the paper (`PaperSheet.to_nominal`): the raster is in the
+   paper's frame and the ink moves with the paper when the sheet moves.
 3. The texels over the stamped footprints' bounding box are written into the paper texture, `model.tex_data` of
    `texture_id`: each texel shows the raster pixel under its centre (texel columns along world +x, rows along world
    -y, `SheetSpecBuilder.add_textured_paper`), in `BrushConfig.ink_rgb` where that pixel is inked and in the paper
@@ -36,7 +37,10 @@ None for the kinematic model), and `last_pose()`, the tip pose of the latest upd
 
 `BrushInk` owns the footprint model, the paper texture pixels, the tuft's `model.geom_size` and `model.geom_pos`,
 the step records and the inking count (updates that stamped at least one footprint). Coverage is the share of target
-points on inked raster pixels; points off the paper are not covered.
+points on inked raster pixels (world points taken onto the paper by the sheet); points off the paper are not covered.
+`sheet` is the `PaperSheet` the ink reads the paper's pose from (`DrawingRig` builds it with the brush scene).
+`reset_bristles()` sets the footprint model back to a brush that has not touched the paper (an ink station's
+grooming), keeping the ink on the paper.
 """
 
 import math
@@ -55,6 +59,7 @@ from ur3_draw.kinematics.painter_frame import PainterFrame
 from ur3_draw.runtime.episode_runner import CONTROL_FREQ
 from ur3_draw.runtime.ink_model import InkChange, InkRecord
 from ur3_draw.runtime.ink_substeps import InkSubsteps, SubstepPose
+from ur3_draw.runtime.paper_sheet import PaperSheet
 
 INK_SUBSTEPS: int = 8  # footprint updates per control step
 INK_SUBSTEP_DT: float = 1.0 / (CONTROL_FREQ * INK_SUBSTEPS)  # s per footprint update
@@ -63,8 +68,9 @@ RGB_CHANNELS: int = 3
 
 class BrushInk:
     def __init__(self, model: mujoco.MjModel, texture_id: int, tuft_geom_id: int, canvas: CanvasConfig,
-                 frame: PainterFrame, config: BrushConfig) -> None:
+                 frame: PainterFrame, config: BrushConfig, sheet: PaperSheet) -> None:
         self._model = model
+        self.sheet = sheet
         self._config = config
         self._texture_id = texture_id
         self._tuft = tuft_geom_id
@@ -134,8 +140,9 @@ class BrushInk:
             last = footprint
             if footprint is None:
                 continue
-            self._raster.stamp(footprint.polygon_xy)
-            px = self._raster.world_to_px(footprint.polygon_xy)
+            on_paper = self.sheet.to_nominal(footprint.polygon_xy)
+            self._raster.stamp(on_paper)
+            px = self._raster.world_to_px(on_paper)
             box_lo = np.minimum(box_lo, px.min(axis=0))
             box_hi = np.maximum(box_hi, px.max(axis=0))
         self._last = current
@@ -150,6 +157,17 @@ class BrushInk:
         self._yaw.append(yaw)
         tuft_changed = self._set_tuft(min(max(depth, 0.0), self._config.max_depth) / math.cos(tip_lean))
         return InkChange(kinematics=tuft_changed, texture_id=self._texture_id if stamped else None)
+
+    @property
+    def raster(self) -> PaperRaster:
+        """The paper raster (in the paper's frame), for reading; the ink writes it."""
+        return self._raster
+
+    def reset_bristles(self) -> None:
+        """The footprint model as after `reset` (bristles straight, no contact), the ink kept."""
+        self._footprints.reset()
+        self._footprint = None
+        self._last = None
 
     def bristle_state(self) -> DraggedBrushState | None:
         if isinstance(self._footprints, DraggedFootprintModel):
@@ -172,7 +190,7 @@ class BrushInk:
         if len(targets) == 0:
             return 0.0
         mask = self._raster.mask()
-        px = np.floor(self._raster.world_to_px(targets)).astype(np.int64)
+        px = np.floor(self._raster.world_to_px(self.sheet.to_nominal(targets))).astype(np.int64)
         on_paper = (px[:, 0] >= 0) & (px[:, 0] < mask.shape[0]) & (px[:, 1] >= 0) & (px[:, 1] < mask.shape[1])
         inked = np.zeros(len(targets), dtype=bool)
         inked[on_paper] = mask[px[on_paper, 0], px[on_paper, 1]] == INK

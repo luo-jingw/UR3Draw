@@ -1,0 +1,9 @@
+{
+  "noise_force_xy": 0.0092,
+  "noise_force_z": 0.0042,
+  "noise_torque": 0.0002,
+  "offset_force": 1.0,
+  "offset_torque": 0.05,
+  "drift_force": 0.005,
+  "drift_torque": 0.0002
+}

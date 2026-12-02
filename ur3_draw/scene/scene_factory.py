@@ -10,6 +10,7 @@
   - pen tool (`drawing_scene`): workcell + pen + white paper + the ink-dot pool (`SheetSpecBuilder`);
   - brush tool (`brush_scene`): workcell + brush (`BrushSpecBuilder`) + the paper with the ink texture, sized by
     `paper_texture_size` from the `PaperRaster` over the paper at `BrushConfig.paper_px_per_m`; no ink-dot pool;
+    with an `InkStationConfig`, the ink station's dish beside the paper;
   - pencil tool (`pencil_scene`): workcell + the pencil as a pen (`PenSpecBuilder` with a `PenConfig` of the
     pencil's `tip_offset`, `diameter`, `length` and `rgba`: geom "<arm>/pen" and site "<arm>/pen_tip") + the paper
     with the texture, sized by `paper_texture_size` from the `GraphiteCanvas` over the paper at
@@ -34,12 +35,14 @@ import numpy as np
 from ur3_draw.brush.paper_raster import PaperRaster
 from ur3_draw.config.brush_config import BrushConfig
 from ur3_draw.config.canvas_config import CanvasConfig
+from ur3_draw.config.ink_station_config import InkStationConfig
 from ur3_draw.config.pen_config import PenConfig
 from ur3_draw.config.pencil_config import PencilConfig
 from ur3_draw.config.station_config import StationLayout
 from ur3_draw.pencil.graphite_canvas import GraphiteCanvas
 from ur3_draw.scene.arm_index import ArmIndex, build_arm_index
 from ur3_draw.scene.brush_spec import BrushSpecBuilder, tuft_geom_name
+from ur3_draw.scene.ink_station_spec import InkStationSpecBuilder
 from ur3_draw.scene.pen_spec import PenSpecBuilder
 from ur3_draw.scene.sheet_spec import PAPER_TEXTURE, SheetSpecBuilder, paper_texture_size
 from ur3_draw.scene.station_spec import StationSpecBuilder
@@ -99,8 +102,10 @@ class SceneFactory:
         return DrawingScene(arm_scene=self._index(model, self._pen.diameter), ink_geom_ids=ink, canvas=canvas,
                             paper_texture_id=-1, tuft_geom_id=-1, pencil_geom_id=-1)
 
-    def brush_scene(self, canvas: CanvasConfig, brush: BrushConfig) -> DrawingScene:
-        """Brush tool; the paper texture size follows the `PaperRaster` over the paper."""
+    def brush_scene(self, canvas: CanvasConfig, brush: BrushConfig,
+                    station: InkStationConfig | None = None) -> DrawingScene:
+        """Brush tool; the paper texture size follows the `PaperRaster` over the paper; with `station`, the ink
+        station beside the paper (`InkStationSpecBuilder`)."""
         self._check_arm(canvas)
         spec = self._workcell_spec()
         BrushSpecBuilder(DRAWING_ARM, brush).apply(spec)
@@ -109,6 +114,9 @@ class SceneFactory:
                              brush.paper_px_per_m)
         rows, cols = raster.mask().shape
         SheetSpecBuilder(canvas, base).add_textured_paper(spec, paper_texture_size((rows, cols)))
+        if station is not None:
+            paper_top = float(base[2]) + canvas.canvas_map.paper_top_z
+            InkStationSpecBuilder(station, base, paper_top, paper_top - canvas.paper.thickness).apply(spec)
         model = self._compile_drawing(spec)
         return DrawingScene(arm_scene=self._index(model, brush.handle_diameter),
                             ink_geom_ids=np.zeros(0, dtype=np.int64), canvas=canvas,

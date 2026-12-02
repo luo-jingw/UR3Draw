@@ -24,6 +24,10 @@ left arm holds `left_home` (the teleoperation home); both grippers hold the tool
 - `command(q_target_right)`: the 14-D command `step` receives (the joint targets as commanded, before the delay).
 - `arm_contacts()`: contacts of the right arm's collision geoms with the table top or the left arm's collision geoms in
   the post-step state.
+- Wrist force sensor (`force_sensor.py`): `reset` starts the sensor's episode (`WristForceSensor.reset` with the
+  count of resets so far) and takes a first reading; every `step` takes one reading after the ink update, of the
+  post-step payload and the tool's contact (`ToolContactModel.contact`). `force_sensor` is the sensor, for tares and
+  readings; `contact_model` the contact model it reads.
 
 14-D layout of the real dataset: left arm joints (6), left gripper closure, right arm joints (6), right gripper
 closure. A gripper closure is a finger-lookup command c (0 = open, 1 = closed): the `fingers_actuator` control divided
@@ -39,7 +43,9 @@ import numpy as np
 
 from ur3_draw.kinematics.tool_orientation import ToolOrientation
 from ur3_draw.runtime.camera_renderer import CameraRenderer
+from ur3_draw.runtime.force_sensor import WristForceSensor
 from ur3_draw.runtime.ink_model import InkModel
+from ur3_draw.runtime.tool_contact import ToolContactModel
 from ur3_draw.scene.arm_index import ArmIndex
 from ur3_draw.scene.scene_factory import DrawingScene
 
@@ -62,7 +68,8 @@ class StepObservation:
 
 class UR3DrawingEnv:
     def __init__(self, scene: DrawingScene, renderer: CameraRenderer, ink: InkModel, substeps: int,
-                 left_home: np.ndarray, command_delay: int) -> None:
+                 left_home: np.ndarray, command_delay: int, sensor: WristForceSensor,
+                 contact: ToolContactModel) -> None:
         """`command_delay`: control steps from a right-arm joint command to its servo setpoint (>= 0)."""
         if command_delay < 0:
             raise ValueError(f"command_delay {command_delay}, expected >= 0")
@@ -84,6 +91,9 @@ class UR3DrawingEnv:
         self._right_geoms = np.asarray(self._right.geom_ids, dtype=np.int64)
         self._obstacles = np.concatenate([[m.geom(TABLE_GEOM).id], self._left.geom_ids]).astype(np.int64)
         self._quat = np.zeros(4)
+        self._sensor = sensor
+        self._contact = contact
+        self._resets = 0
 
     def reset(self, q_right: np.ndarray) -> None:
         m, d = self._model, self._data
@@ -100,6 +110,9 @@ class UR3DrawingEnv:
         mujoco.mj_forward(m, d)
         if change.texture_id is not None:
             self._renderer.upload_texture(change.texture_id)
+        self._sensor.reset(self._resets)
+        self._resets += 1
+        self._sensor.read(d, self._contact.contact(d))
 
     def step(self, q_target_right: np.ndarray, leaned: bool = False) -> None:
         """`leaned`: the ink is given the tool's simulated lean (`tool_orientation`), otherwise the vertical-tool
@@ -119,6 +132,16 @@ class UR3DrawingEnv:
             mujoco.mj_kinematics(m, d)
         if change.texture_id is not None:
             self._renderer.upload_texture(change.texture_id)
+        self._sensor.read(d, self._contact.contact(d))
+
+    @property
+    def force_sensor(self) -> WristForceSensor:
+        return self._sensor
+
+    @property
+    def contact_model(self) -> ToolContactModel:
+        """The tool's contact model the sensor reads (for measuring the sensor against the true contact)."""
+        return self._contact
 
     def tool_yaw(self) -> float:
         """rad about world z, (-pi, pi]: the angle of the tool-tip site's y axis in world xy."""

@@ -70,6 +70,8 @@ from ur3_draw.runtime.drawing_rig import (BRUSH, IK_DAMPING, IK_ITERATIONS, IK_M
 from ur3_draw.runtime.episode_runner import EpisodeMetrics
 from ur3_draw.runtime.ink_model import InkChange, InkModel, InkRecord
 from ur3_draw.scene.scene_factory import DrawingScene
+from ur3_draw.runtime.paper_sheet import PaperSheet
+from ur3_draw.scene.sheet_spec import PAPER_GEOM
 
 REPOSITORY_ROOT: Path = Path(__file__).resolve().parents[1]
 OUT: Path = REPOSITORY_ROOT / "runs/brush/runtime"
@@ -370,7 +372,8 @@ class TextureCheck:
         mujoco.mj_forward(model, data)
         t = scene.paper_texture_id
         paper_rgb = model.tex_data[int(model.tex_adr[t]):int(model.tex_adr[t]) + 3].copy()
-        ink = BrushInk(model, scene.paper_texture_id, scene.tuft_geom_id, cell.canvas, cell.frame, cell.brush)
+        ink = BrushInk(model, scene.paper_texture_id, scene.tuft_geom_id, cell.canvas, cell.frame, cell.brush,
+                       PaperSheet(model, model.geom(PAPER_GEOM).id, cell.paper_centre))
         sizes = {"cam_high_640": (360, 640), "cam_high_320": (180, 320)}
         renderers = {name: CameraRenderer(model, {CAM_HIGH: size}) for name, size in sizes.items()}
         self._upload(renderers, ink.reset())

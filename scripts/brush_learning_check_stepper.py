@@ -23,6 +23,8 @@ from ur3_draw.brush_learning.stroke_sampler import StrokeSampler, StrokeSamplerS
 from ur3_draw.config.brush_config import BrushConfig
 from ur3_draw.runtime.brush_ink import BrushInk
 from ur3_draw.runtime.drawing_rig import Workcell
+from ur3_draw.runtime.paper_sheet import PaperSheet
+from ur3_draw.scene.sheet_spec import PAPER_GEOM
 
 REPO = Path(__file__).resolve().parents[1]
 CANVAS_MM = 100.0
@@ -41,8 +43,9 @@ def main() -> None:
     config = BrushConfig.load(args.brush)
     cell = Workcell(REPO, config)
     scene = cell.factory.brush_scene(cell.canvas, cell.brush)
-    ink = BrushInk(scene.arm_scene.model, scene.paper_texture_id, scene.tuft_geom_id, cell.canvas, cell.frame,
-                   cell.brush)
+    model = scene.arm_scene.model
+    ink = BrushInk(model, scene.paper_texture_id, scene.tuft_geom_id, cell.canvas, cell.frame, cell.brush,
+                   PaperSheet(model, model.geom(PAPER_GEOM).id, cell.paper_centre))
     px_per_m = config.paper_px_per_m
     paper_origin = cell.paper_centre - np.asarray(cell.canvas.paper.size_xy) / 2.0
     origin = paper_origin + np.asarray(GRID_OFFSET_PX, dtype=float) / px_per_m

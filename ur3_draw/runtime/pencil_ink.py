@@ -28,8 +28,10 @@ the post-step tip (the yaw and the lean are not used: the pencil is round and ve
    after `dwell_rows` touching a slot that holds a pencil, the held pencil and the slot's change places (tip state
    and body colour). A station acts once per visit: the tip must leave it before it acts again.
 6. Pencil length: the pencil is held at the same place, so a tip shortened by s (from `config.length`) lies s closer
-   to the gripper: the tip site `model.site_pos` moves back along the pencil axis by s, and the pencil geom keeps its
-   gripper end (half-length tip length / 2, centre moved back by s / 2). IK follows the moved site.
+   to the gripper. The pencil geom keeps its gripper end (half-length tip length / 2, centre moved back by s / 2).
+   With `setup.length_known` the tip site `model.site_pos` moves back along the pencil axis by s, and IK follows the
+   moved site. Without it the site stays at the configured length, and the real tip is `physical_tip(site)`: the site
+   moved up by s (the pencil is vertical). The ink deposits, the stations and the depth use the real tip.
 7. Recorded: d after the step (0 in the air).
 
 `PencilInk(model, texture_id, pencil_geom_id, tip_site_id, slot_geom_ids, canvas, frame, config, setup)`
@@ -139,9 +141,18 @@ class PencilInk:
         self._depth.clear()
         return InkChange(kinematics=True, texture_id=self._texture_id)
 
+    def physical_tip(self, site_world: np.ndarray) -> np.ndarray:
+        """(3,) world m: the held pencil's real tip for the tool-tip site at `site_world` (module docstring step 6)."""
+        tip = np.array(site_world, dtype=float)
+        if not self._setup.length_known:
+            tip[2] += self._config.length - self._tip.length
+        return tip
+
     def update(self, tip_world: np.ndarray, tip_yaw: float, tip_lean: float = 0.0,
                tip_lean_azimuth: float = 0.0) -> InkChange:
-        """Deposits along the path from the previous tip to `tip_world` (3,) m; the yaw and lean are not used."""
+        """Deposits along the path from the previous tip to the real tip of the site at `tip_world` (3,) m; the yaw
+        and lean are not used."""
+        tip_world = self.physical_tip(tip_world)
         xy = np.array(tip_world[:2], dtype=float)
         depth = self._paper_top - float(tip_world[2])
         slide = 0.0 if self._last_xy is None else float(np.linalg.norm(xy - self._last_xy)) / INK_SUBSTEPS
@@ -232,7 +243,8 @@ class PencilInk:
         self._geom_pos = self._geom_pos0 - 0.5 * shortened * self._axis
         self._model.geom_pos[self._geom] = self._geom_pos - depth * self._axis
         self._model.geom_size[self._geom][1] = self._geom_half - 0.5 * shortened
-        self._model.site_pos[self._site] = self._site_pos - shortened * self._axis
+        if self._setup.length_known:
+            self._model.site_pos[self._site] = self._site_pos - shortened * self._axis
         self._geom_depth = depth
         return True
 

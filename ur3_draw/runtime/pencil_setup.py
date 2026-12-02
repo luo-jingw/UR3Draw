@@ -7,7 +7,10 @@
   stations);
 - `wear`: True lets the tips dull with the graphite they deposit (`PencilTip.wear`, by the config's `wear_model`);
   False keeps every radius;
-- `stations`: the tray and the sharpening area (`StationLayout`), or None.
+- `stations`: the tray and the sharpening area (`StationLayout`), or None;
+- `length_known`: True (the default) moves the tool-tip site with the held pencil's length, so IK places the pencil
+  as it is after a sharpening or an exchange; False keeps the site at the configured length, and the pencil's real
+  tip lies the shortening above it (`PencilInk.physical_tip`): the controller does not know the length.
 
 `PencilSetup.plain()`: today's pencil: the config's own fixed tip, no wear, no stations; a pencil ink with it draws
 exactly as before tip state existed.
@@ -27,6 +30,7 @@ class PencilSetup:
     wear: bool
     stations: StationLayout | None
     grades: dict[str, PencilGrade] = field(default_factory=dict)
+    length_known: bool = True
 
     def __post_init__(self) -> None:
         if self.held is not None and self.held not in self.grades:
