@@ -70,6 +70,15 @@ layout matches the real rig. The literature context is the `vla-drawing-writing`
       start-up complete after 3.4–4.1 s headless, and a whole throughput process takes 6.5–8.9 s on the GPU; Kit
       holds 2,784 MiB of GPU memory before physics is built and a bench process about 7.5 GB RSS.
       Kit writes its cache and logs inside the venv (`isaacsim/kit/`).
+  - Isaac Sim render server of the brush pipeline (`docs/isaac_rendering.md`): `--renderer isaac` in
+    `scripts/brush_sheet_student.py` and `scripts/brush_camera_calibration.py` makes the pipeline start
+    `third_party/engines/isaacsim/.venv/bin/python -m ur3_draw.isaac_render.render_server --socket PATH --steps 2
+    --config configs/isaac_render.json` itself (PYTHONPATH = repository root, `OMNI_KIT_ACCEPT_EULA=YES`, cwd the
+    repository root), talks to it over a Unix socket in a private temporary directory, and stops it at the end. The
+    server's log is the run's `isaac_server.log`; it holds 3.6–3.8 GB of GPU memory and its socket appears about 5 s
+    after start. The dome light's environment map is `photo_studio_01_4k.hdr` from the extscache of the Isaac Sim
+    venv (`configs/isaac_render.json` → `environment.map_glob`); the server writes its procedural textures next to
+    the socket.
   - Engine quirks met in `experiments/engine_compare/`:
     - Isaac Sim's MJCF converter resolves the meshes of `<attach>`ed models from the top-level file's directory, so the
       UR3 + AG-105 MJCF is first rewritten by MuJoCo with absolute mesh paths; the converted USD needs its "Physics"

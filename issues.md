@@ -2423,49 +2423,337 @@ Rows optimised per stroke fill the counter: & reaches 0.987 per stroke and 0.843
 Stroke outlines intersected with the glyph target; the union against the target on the 20 skeleton glyphs and the
 per-stroke optimisation of & with them.
 
-# ISSUE-076
+# ISSUE-077
 
 Status: open
 
-Area: sensed brush observation (`ur3_draw/brush_learning/sensed_observation.py`, `ur3_draw/runtime/wrist_view.py`)
+Area: paper localization (`ur3_draw/runtime/paper_locator.py`, `ur3_draw/runtime/paper_view.py`)
 
 ## Observation
 
-Trained on the wrist camera's patches, the fovea residual no longer gains over the plan. In the small runs, with the
-validation IoU:
-- the plan: 0.8276;
-- the privileged residual: 0.8438;
-- camera patches with the simulator's state: 0.8272;
-- the sensed observation: 0.8275.
-
-The wrist D405 sees about 57 % of each window during a stroke, at about 2.1 px/mm against the raster's 4 px/mm. Of
-the ink the last five rows wrote it sees 20–29 % on average (`docs/wrist_view.md` → Measurements).
+`cam_high`'s pose error along x grows with the paper's thickness, also when the locator uses the right paper top:
+0.21 mm at the nominal 0.5 mm, 0.49 mm at 1.0 mm and 0.75 mm at 1.5 mm. From 2.0 mm thick paper the corner residual
+exceeds 1 mm and the wrist camera locates the paper instead, with 0.21 mm of error (`docs/brush_pipeline.md` → Paper
+height).
 
 ## Impact
 
-On this camera mount, a per-step camera reading does not replace the exact ink under the brush. The student's gain
-over the plan depends on information the real arm does not have.
+After the paper height is calibrated, a 1.5 mm thick paper is written 0.5 mm off its place: IoU 0.797 against the
+reference run, 0.970 after the shift. The sensed student on the sheet (1.5 mm thick paper) writes 孩 0.75 mm off its
+place: IoU 0.704 against the target, 0.771 after the shift (`docs/brush_pipeline.md` → Sensed student on the sheet).
 
 ## Evidence
 
-- `runs/brush_learning/six_axis/sensed/small_{privileged,state,camera,sensed}/summary.json`.
-- `docs/brush_learning.md` → Sensed observation.
-- `runs/wrist_view/check_v1/summary.json`.
+`runs/brush_pipeline/height_calibration/grid/summary.json` (refined pose errors);
+`runs/brush_pipeline/height_calibration/write_compare.json`.
 
 ## Hypotheses
 
-- The gain of the privileged residual comes from the ink right under and behind the belly, which the camera does
-  not see.
-- At 48 hanzi the residual overfits whatever it sees. With the full pool the camera patches carry some information:
-  the sensed residual trained on the full pool from scratch reaches 0.8793 against the plan's 0.8276
-  (`runs/brush_learning/six_axis/sensed/full_sensed/summary.json`).
+- The paper's side face towards `cam_high` joins the paper's component, so the near corners lie on the face's bottom
+  edge. That edge is one thickness lower than the paper top and is projected as if it lay on the top.
+- The simulation thickens the paper itself (`Workcell.paper_offset`); a felt pad of another colour under thin paper
+  would not add to the face.
+
+- The camera calibration at the start of the run takes the bias into `cam_high`'s fitted pose. Its PnP matches the
+  detected corners to the corners the wrist camera measured. With 1.5 mm thick paper the calibrated run locates the
+  paper at (+0.22, +0.09) mm and writes 孩 at 0.742 (`docs/brush_pipeline.md` → Camera calibration).
 
 ## Next Experiment
 
-A reading between strokes (OPT-048), and inputs aligned from a simulated twin with camera corrections.
+- The calibrated `cam_high` at other thicknesses (0.5–2.5 mm) and with the paper moved after the calibration, which
+  re-runs only the paper survey.
+- Without the camera calibration: with the calibrated paper top and the fixed table height the thickness is known.
+  Move the near corners by the face's projection, or meet their rays with the table plane.
 
-The full-pool runs are done (`docs/brush_learning.md` → Sensed observation). On the 192 held-out glyphs:
-- whole glyph: plan 0.8355, sensed 0.8839, privileged 0.8956;
-- hanzi per stroke: 0.835, 0.864, 0.876.
+# ISSUE-078
 
-The remaining gap is 0.012 whole-glyph and 0.012 per stroke.
+Status: open
+
+Area: brush-model mismatch (`ur3_draw/brush_learning/brush_mismatch.py`, `twin_rollout.py`, `docs/brush_learning.md`
+→ Alignment, Brush identification)
+
+## Observation
+
+With a world brush whose ten footprint parameters are off by up to 5 / 10 / 20 %, four draws each, the privileged
+student on the world's own state and ink (oracle) falls from 0.8956 to 0.8901 / 0.8781 / 0.8446. At 20 % the draws
+range from 0.787 to 0.887.
+
+The brush identified from the calibration pattern closes the other gaps (`docs/brush_learning.md` → Brush
+identification): the twin and fused routes come within 0.0004 of the oracle, and scheme D's rows optimised on the
+identified brush recover 0.982 / 0.970 on the worst 10 % and 20 % draws (nominal rows 0.907 / 0.831). The oracle's
+own loss remains.
+
+## Impact
+
+A real brush 10–20 % off the model costs the student 0.02–0.05 even with exact inputs.
+
+## Evidence
+
+`runs/brush_learning/six_axis/alignment/full_{nominal,brush_1,brush_2}.json`,
+`runs/brush_learning/six_axis/identify/twin_identified.json`.
+
+## Hypotheses
+
+- The student's residual is fitted to the nominal brush; `k_width`, `k_lag`, `lag_touch` and `k_tip` change its
+  ink most (`identify/matter.json`).
+
+## Next Experiment
+
+- Train the privileged student with a fresh `BrushMismatch` draw per collected glyph, with and without the
+  identified factors as input, and evaluate on the held-out draws (plan.md Phase 16).
+
+# ISSUE-079
+
+Status: open
+
+Area: camera-corrected twin (`ur3_draw/brush_learning/fused_ink_map.py`, `brush_mismatch.py` → `mounted_geometry`)
+
+## Observation
+
+The fused map (the twin's ink with the camera's readings over it) loses IoU when the wrist camera's mount is off its
+calibration. It loses more than the sensed student does:
+- fused: 0.8955 → 0.8869 at 0.5 mm / 0.25°, and → 0.8784 at 1 mm / 0.5°;
+- sensed: 0.8839 → 0.8820 and → 0.8781.
+
+In the combined condition (10 % brush mismatch, 0.1 mm deeper, mount 0.5 mm / 0.25°), the fused map writes below
+the twin alone in three of four draws: 0.8722 against 0.8774 on average.
+
+## Impact
+
+With an uncalibrated mount, the camera's corrections can cost more than the twin's own errors. The fused route's gain
+over the twin, 0.0016 at 10 % mismatch, is below a 0.5 mm mount error's cost.
+
+## Evidence
+
+`runs/brush_learning/six_axis/alignment/full_{mount,combined}.json`; `docs/brush_learning.md` → Alignment.
+
+## Hypotheses
+
+- Misregistered readings overwrite the twin's correct cells along the stroke edges, both with false ink and with
+  holes.
+- The sensed student was trained with the camera's noise and weighs its patches less.
+
+## Next Experiment
+
+- The registration error of the readings against the exact ink per mount error: the share of cells changed by a
+  reading that the twin had right.
+- Hand-eye calibration of the wrist camera at the start of the calibration session (plan Phase 17): the paper's
+  plane and corners in the depth and colour images at several arm poses, refined by the calibration pattern's
+  strokes. Measure the mount error left after it.
+# ISSUE-081
+
+Status: open
+
+Area: sensed student on the arm (`ur3_draw/brush_pipeline/sheet_student.py`, `docs/brush_pipeline.md` → Sensed
+student on the sheet)
+
+## Observation
+
+On the sheet the sensed student writes 孩 at IoU 0.771 once the localization offset is removed, against 0.872 for
+the same student and glyph in the GPU rollout. The strokes are thinner: the ink covers 0.855 of the target's area.
+On the nominal paper (`scripts/brush_learning_arm_policy.py`, 月我光, the small students) both students lose about
+0.05 on the arm: sensed 0.846 against 0.893 in the GPU rollout, privileged 0.851 against 0.899.
+
+## Impact
+
+The student without privileged inputs loses about 0.10 IoU between the GPU rollout and the arm, beyond the
+localization error.
+
+## Evidence
+
+`runs/brush_pipeline/sensed_glyph/孩/summary.json`, `glyph.png`; `runs/brush_learning/six_axis/sensed/arm_small.json`.
+
+## Hypotheses
+
+- The servos lag the commanded rows: the GPU rollout assumes ideal tracking, the anchor "actual" adds each action to
+  the lagging tip, and the pressed rows come out shallower. The privileged student losing as much on the arm as the
+  sensed one points to the arm rather than the sensing.
+- The rendered wrist image differs from the GPU camera model the student was trained on (`GpuWristView`).
+
+## Next Experiment
+
+Write 孩 on the same sheet with the privileged student on the arm's state and exact ink, and the plan rows open loop:
+the gap of each against its GPU value separates tracking from sensing. Log the commanded and achieved depth per row.
+
+# ISSUE-082
+
+Status: open
+
+Area: Isaac Sim renderer (`ur3_draw/isaac_render/render_views.py`, `docs/isaac_rendering.md`)
+
+## Observation
+
+The first Isaac image after the arm moves keeps a residue of the earlier state. Of 921,600 wrist pixels, 2,553–9,181
+differ by more than 10 levels from a second image of the same state, against 775–1,722 between the second and a
+third (the renderer's frame-to-frame noise). With 3 steps per image instead of 2: 1,732–4,207 against 238–909, at
+about 1.3 times the time per image. With the materials, area lights, hair and ink of Phase 23 (sensor noise off):
+1,343–6,437 against 419–1,316. With the sensor noise on, these counts measure the noise.
+
+## Impact
+
+Every closed-loop wrist image of the sheet run is the first image after a move, so the student and the readers see
+part of the previous pose. With it, the readers on Isaac Sim's images match those on MuJoCo's after Phase 24's
+repairs (calibrated run of 武: paper top error −0.04 mm against +0.15 mm, wrist ink map IoU 0.927 against 0.919,
+`docs/isaac_rendering.md` → Pipeline on Isaac images); the residue's own share of the remaining differences is not
+separated.
+
+## Evidence
+
+`runs/isaac_render/check/check.json`, `runs/isaac_render/check_steps3/check.json`,
+`runs/isaac_render/realism/check_no_noise/check.json` → `pose_change`.
+
+## Hypotheses
+
+- The real-time path tracer's temporal accumulation (denoiser, DLSS) carries history across the pose change; the
+  annotator's one-step lag means the image read after 2 steps is the first frame rendered at the new pose.
+
+## Next Experiment
+
+Per setting, the pose-change residue and the time per image: 2 and 3 steps; the anti-aliasing off or DLAA
+(`/rtx/post/aa/op`); the render mode `RaytracedLighting`. Then the wrist readings (height ladder, ink map) with the
+cheapest setting at the noise floor.
+
+# ISSUE-084
+
+Status: open
+
+Area: Isaac Sim renderer, display ink (`ur3_draw/isaac_render/ink_appearance.py`), height ladder on Isaac images
+(`docs/isaac_rendering.md` → Pipeline on Isaac images)
+
+## Observation
+
+On Isaac Sim's images the height ladder's reading depends on how many images are requested while the lines are drawn.
+Calibrated run of 武 (`scripts/isaac_perception_check.py`, both Phase 24 repairs):
+- no images during drawing: paper top error −0.04 mm, glyph IoU 0.897;
+- `cam_high` and wrist images at 360 × 640 every two rows (the sheet run's video frames): −0.48 mm, 0.830;
+- the same frames at the survey sizes (1080 × 1920, 720 × 1280): −0.31 mm, 0.856.
+The inspection images show the lines lighter and narrower with the frames. The sheet runs of `brush_sheet_student.py`
+(video frames every two rows) give −0.49 mm (scheme D's rows) and −0.54 mm (sensed student). On MuJoCo's images the
+ladder reads +0.15 mm with or without the frames.
+
+## Impact
+
+With video frames on Isaac's images the ladder puts the paper top about 0.5 mm low and the brush presses that much
+deeper: the deck's run of 武 gives 0.829 on Isaac's images against 0.887 on MuJoCo's.
+
+## Evidence
+
+`runs/isaac_render/perception/isaac_after/`, `isaac_after_video/`, `isaac_after_survey_frames/`,
+`sheet_rows_isaac/`, `sheet_student_isaac/`, `sheet_student_mujoco/` (`summary.json`, `ladder_<k>.png`).
+`runs/isaac_render/perception/cadence_test/two_lines.png`: two lines 2.5 mm deep in one wrist image, one drawn with
+no image requests and one with the video frames every two rows; the second is lighter (darkest encoded grey 0.137
+against 0.039). `InkAppearance` replayed offline on MuJoCo states of one line (2026-12-04, not kept): settling every two rows against
+once at the end gives a mean density 0.963 against 1.0 and an opacity area 4.72 against 4.90 mm, smaller than the
+images' difference.
+
+## Hypotheses
+
+- The display ink's density is set from the brush state at each request (`InkAppearance.settle`): with no request
+  while a line is drawn it keeps the full density, with requests it fades with speed and press, and the streaks and
+  the density blur thin its edges.
+- The render product's switches to the 360 × 640 size, which DLSS upscales, add a temporal blend of the low-resolution
+  frames into the next survey image.
+
+## Next Experiment
+
+Per request cadence (none, every two rows at the survey sizes, at the video sizes): the server's display texture
+across one ladder line (opacity profile, width at half opacity) and the wrist image's profile of the same line; then
+the ladder with the density fade off (`speed_fade`, `press_fade` 0) at the video cadence.
+
+
+# ISSUE-085
+
+Status: open
+
+Area: agent-written glyph designs on the sheet (`docs/mask_writer.md` → Agent-written designs,
+`docs/brush_pipeline.md` → Stroke-model glyphs on the sheet)
+
+## Observation
+
+On the sheet the agent-written Ma Shan Zheng 永 scores below the registered one although its union is closer to the
+font: 0.834 (precision 0.939 / recall 0.883) against 0.896 (0.961 / 0.930); twin 0.923 against 0.951. The twin to
+sheet drop is −0.089 and −0.101 for the two agent-written designs, against −0.055 to −0.073 for the registered
+Ma Shan Zheng and LXGW WenKai designs.
+
+## Impact
+
+An agent-written design that matches its reference better can still be written less faithfully than a registered
+one, and the twin's ranking does not carry over to the sheet margin for margin.
+
+## Evidence
+
+`runs/brush_sheet/yong_agent/run/summary.json`, `run/old_vs_agent_arm.png` (registered and agent-written Ma Shan
+Zheng and Zhi Mang Xing 永 on the sheet), `design/<glyph>/strokes_view.png`, `design_history/net/eval.json`.
+The agent's outlines are polygons of 12–39 straight segments; the registered outlines are the font's curves.
+
+## Hypotheses
+
+- The straight-segment outlines and blunt stroke ends differ from the curved font strokes `smp3c` was trained on, and
+  the knots it returns sit closer to the region's edge, where servo lag at stretch 2 removes ink first.
+- The agent-written strokes are on average narrower in the regions the brush passes once (hairline 提, hook tips),
+  where a lag of a fraction of a millimetre is a larger share of the width.
+
+## Next Experiment
+
+Per stroke on the sheet (each stroke's ink cut from the sheet raster by its region): sheet IoU against the twin's
+stroke-alone IoU for the registered and the agent-written Ma Shan Zheng 永; the same with the agent's outlines
+rewritten with curves (`Q` / `C` segments) at the same coordinates.
+
+# ISSUE-086
+
+Status: open
+
+Area: agent-written glyph designs (`docs/mask_writer.md` → Zhi Mang Xing, six glyphs, with an independent review)
+
+## Observation
+
+The independent review found real split errors in four of six 行书 designs, and the revisions it led to (strokes
+merged where the ink is unbroken) left the ink against the reference unchanged or lower: mean 0.896 → 0.892, 永
+0.819 → 0.802. The merged 永 stroke (横撇 + 提 + 撇捺, three sharp turns) is written to 0.848 alone.
+
+## Impact
+
+No measured quantity tells a correct split from a wrong one: IoU rewards splits that are easy to write, not splits
+that follow the brush. Longer merged strokes may be written less well, which pushes designs away from the brush's
+real motion.
+
+## Evidence
+
+`runs/brush_sheet/xing6/compare/ref_ink.json`, `design/永/strokes_view.png`, `design_history/永_v2` (4 strokes) and
+`永_v3` (3 strokes), the reviewer's findings summarised in `docs/mask_writer.md`.
+
+## Hypotheses
+
+- The network's fixed 32 knots a stroke spread over a longer, multi-turn stroke resolve each turn less finely.
+- Long multi-turn strokes are rare in the training data (xing 1,648 of 58,107 strokes).
+
+## Next Experiment
+
+Per-stroke IoU alone against median length and turn count over the agent-written designs; the merged 永 stroke
+written with its two halves' knots joined (64 knots) against 32; a split-agreement measure between independent
+reviewers as the split's own score.
+
+# ISSUE-087
+
+Status: Open
+Area: glyph design tools
+
+## Observation
+
+`scripts/glyph_design.py preview DIR` rewrites the stroke SVGs of the design it previews: `Q` / `C` curves in the
+outline come back sampled into many `L` points. Two designer agents of `runs/brush_sheet/xing6/redo/` (永, and earlier
+龟) ran the preview on a scratch copy to keep their hand-written SVGs (永's third stroke would exceed 80 points).
+
+## Evidence
+
+- Report of the 永 designer, `runs/brush_sheet/xing6/redo/design/永/notes.md`; its SVGs hold 36, 71 and 80 points.
+- The preview and SVG modification times of every redo design are equal (the preview writes the SVGs).
+
+## Hypotheses
+
+- The preview loads the design through `GlyphDesign` and saves it back as part of rendering.
+
+## Next Experiments
+
+- Preview a design with a `Q` segment and diff the SVG before and after; make the preview read-only.
+

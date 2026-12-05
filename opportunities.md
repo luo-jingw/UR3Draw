@@ -1365,38 +1365,6 @@ The same lines as `scripts/check_force_sensor.py` with the other mounting: press
 A controller that needs the brush's light contact force (touch-down detection at an unknown paper height, the
 lateral drag).
 
-# OPT-048
-
-Status: proposed
-
-Area: brush feedback between strokes (`ur3_draw/runtime/paper_view.py`, `wrist_view.py`)
-
-## Observation
-
-During a stroke the wrist D405 sees about 57 % of the student's 40 mm and 16 mm windows. Of the ink written in the
-last five rows it sees a fifth to a quarter on average, and none for strokes written towards the gripper's front
-(`docs/wrist_view.md` → Measurements). `cam_high` reads the whole paper from the survey pose at about 0.6–1 mm per
-pixel (`docs/paper_view.md`).
-
-## Opportunity
-
-Read the glyph between strokes: the arm at a survey pose (`cam_high`), or the wrist camera from a hover pose above
-the written stroke. Correct the next strokes' plans from those readings, as the sketch loop corrects its next group.
-
-## Expected Mechanism
-
-Hypothesis: a stroke-level reading sees all the ink of the finished stroke, and a stroke-to-stroke correction
-recovers part of what the per-step camera cannot see.
-
-## Required Evidence
-
-IoU of glyphs written with a per-stroke correction from the readings, against the sensed student alone; the arm
-time added by the survey moves.
-
-## Promotion Condition
-
-The sensed student staying clearly below the privileged one where the camera cannot see the new ink.
-
 # OPT-049
 
 Status: proposed
