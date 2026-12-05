@@ -17,9 +17,10 @@ Chinese targets are Ma Shan Zheng (a brush Kai font; the Make Me a Hanzi strokes
 `GlyphSourceSet`); other scripts are LXGW WenKai characters and invented glyphs, split into strokes by the skeleton.
 Code: `ur3_draw/brush_learning/`; scripts `scripts/brush_learning_*.py`; outputs `runs/brush_learning/six_axis/`
 (gitignored). Schemes A–C with the world-model residuals measured on 2026-11-25, the GPU steppers, the fovea residual
-and scheme D from 2026-11-26 to 2026-11-28, on the host of `PROJECT.md` (RTX 5090, 32 CPU threads). The 3-axis
-predecessors (a vertical handle; a centreline-residual policy, a plan-residual policy, per-glyph plan optimisation) are
-summarised in section Earlier 3-axis variants; their code and full record are at commit `e27be42`.
+and scheme D from 2026-11-26 to 2026-11-28, the alignment evaluation on 2026-12-02, on the host of `PROJECT.md` (RTX
+5090, 32 CPU threads). The 3-axis predecessors (a vertical handle; a centreline-residual policy, a plan-residual
+policy, per-glyph plan optimisation) are summarised in section Earlier 3-axis variants; their code and full record are
+at commit `e27be42`.
 
 ## Pipeline
 
@@ -624,6 +625,267 @@ Per-stroke IoU, mean over strokes of at least 100 px / pooled (`scripts/brush_le
   0.872 against the 6-axis per-step residual's 0.881 (trained on Make Me a Hanzi, not on Ma Shan Zheng); the 3-axis
   per-glyph plan optimisation gave 0.921 against B's 0.924.
 
+## Alignment
+
+The privileged student reads the brush's bristle state and the paper's exact ink (section Sensed observation).
+Alignment runs it unchanged on inputs rebuilt from what the workcell measures. Every route is measured against a world
+brush that differs from the controller's model of it (`scripts/brush_alignment_eval.py`).
+
+Rollout: `TwinRollout` (`twin_rollout.py`), two GPU steppers in lockstep per batch.
+- The world writes the scored ink. It may differ from the nominal brush. When the paper top is higher than assumed,
+  it presses deeper than commanded.
+- The twin is the nominal brush (`configs/brush_dragged_lean.json`), driven by the commanded poses.
+- Each step:
+  - the observer runs at the twin's pose, which is the commanded pose;
+  - the action moves the twin;
+  - the world follows to the twin's pose plus the depth offset.
+- With the world equal to the twin, the rollout equals `GpuPlanRollout.run` without noise on the same batch (largest
+  IoU difference 0.0).
+
+Mismatch (`brush_mismatch.py`):
+- Brush: `BrushMismatch(scale, seed)` multiplies ten footprint parameters, each by 1 + scale · u with u uniform in
+  [−1, 1], one draw per seed. The parameters are:
+  - the width per depth;
+  - the contact's lag;
+  - the tip's reach;
+  - the press growth and its release;
+  - the leaned footprint's two gains.
+- Paper height: the world presses `depth_mm` deeper than commanded.
+- Camera mount: `mounted_geometry` moves the camera relative to the tip by a translation along a seeded direction and
+  a rotation about a seeded axis. `GpuWristView(imaging=...)` forms the image with the moved camera and projects the
+  cells with the calibrated one.
+
+Inputs (`InputSource`, `input_source.py`):
+
+| Method | Policy | Bristle state | Ink |
+|---|---|---|---|
+| Plan | none: the plan's rows, open loop | — | — |
+| Scheme D | none: its rows, open loop, on its 64 held-out hanzi | — | — |
+| Oracle | privileged | the world's | the world's, exact |
+| Twin | privileged | the twin's | the twin's, exact |
+| Sensed | sensed | force from the world's depth; depth and lean from the commanded pose | the camera model on the world's ink |
+| Map | privileged | the world's | the camera map |
+| Map, twin state | privileged | the twin's | the camera map |
+| Fused | privileged | the twin's | the twin's ink corrected by the camera map |
+
+Camera map (`CameraInkMap`, `camera_ink_map.py`): per brush, a 0 / 1 map on the canvas grid, blank at the start.
+- Hover reading: before each pressed run of the plan, the camera reads every canvas cell from 120 mm above the run's
+  first pressed row, the tool vertical. This is where the pipeline locates the paper before a segment.
+- Step reading: at every step, the 48 mm square around the commanded handle, read at the commanded pose.
+- Both readings go through `GpuWristView`, with the sensed student's noise (0.05 per image pixel) and the self mask.
+- A valid reading, thresholded at 0.5, replaces the cell; elsewhere the cell keeps its value.
+- On the arm, the map built from rendered images (`PaperInkMap`) agrees with this one at IoU 0.97–0.99
+  (`docs/wrist_view.md` → Ink map).
+
+Fused map (`FusedInkMap`, `fused_ink_map.py`):
+- Before each step's readings, the cells the twin inked since the last step become ink.
+- The readings then overwrite every cell the camera sees.
+- So a cell holds the camera's latest reading when the camera has seen it since the twin last inked it, and the
+  twin's ink otherwise.
+
+Grid:
+- Glyphs: the 192 held-out glyphs of `sensed/heldout_full.json`, 64 per source.
+- Students: `sensed/full_privileged` and `sensed/full_sensed`.
+- Scheme D's rows: `rl/stroke_opt/k2_anneal/heldout_hanzi/rows`.
+- Brush mismatch: 5, 10 and 20 %, 4 draws each (seeds 1–4).
+- Paper offsets: ±0.25 and ±0.5 mm.
+- Camera mount: 0.5 mm with 0.25°, and 1 mm with 0.5°, 2 draws each.
+- Combined: 10 % mismatch (draws 1–4), 0.1 mm deeper, mount 0.5 mm with 0.25°.
+- Outputs: `runs/brush_learning/six_axis/alignment/full_*.json`.
+- Cost: run on 2026-12-02 in three processes sharing the GPU, 870–2,710 s per condition.
+
+Whole-glyph mean IoU in the tables below covers the 192 glyphs; scheme D covers its 64 hanzi. A mismatch level gives
+the mean over its draws, with the lowest and highest draw in brackets.
+
+Brush mismatch:
+
+| Method | Nominal | 5 % | 10 % | 20 % |
+|---|---|---|---|---|
+| Plan | 0.8355 | 0.8295 [0.809, 0.850] | 0.8163 [0.774, 0.849] | 0.7848 [0.708, 0.833] |
+| Scheme D (hanzi) | 0.9826 | 0.9593 [0.947, 0.975] | 0.9324 [0.910, 0.965] | 0.8793 [0.837, 0.941] |
+| Oracle | 0.8956 | 0.8901 [0.879, 0.898] | 0.8781 [0.853, 0.892] | 0.8446 [0.787, 0.887] |
+| Oracle (hanzi) | 0.9064 | 0.9013 [0.890, 0.911] | 0.8889 [0.865, 0.902] | 0.8550 [0.805, 0.890] |
+| Twin | 0.8956 | 0.8885 [0.876, 0.896] | 0.8735 [0.845, 0.893] | 0.8342 [0.772, 0.887] |
+| Sensed | 0.8839 | 0.8777 [0.863, 0.890] | 0.8641 [0.832, 0.882] | 0.8276 [0.762, 0.878] |
+| Fused | 0.8955 | 0.8890 [0.877, 0.896] | 0.8751 [0.848, 0.892] | 0.8380 [0.778, 0.887] |
+
+Paper offset (positive: the paper top higher than assumed, the world pressing deeper):
+
+| Method | −0.5 mm | −0.25 mm | 0 | +0.25 mm | +0.5 mm |
+|---|---|---|---|---|---|
+| Plan | 0.7227 | 0.7932 | 0.8355 | 0.8496 | 0.8407 |
+| Scheme D (hanzi) | 0.8435 | 0.9094 | 0.9826 | 0.9382 | 0.8970 |
+| Oracle | 0.8956 | 0.8956 | 0.8956 | 0.8956 | 0.8956 |
+| Twin | 0.7974 | 0.8636 | 0.8956 | 0.8898 | 0.8655 |
+| Sensed | 0.7851 | 0.8473 | 0.8839 | 0.8864 | 0.8682 |
+| Fused | 0.8045 | 0.8657 | 0.8955 | 0.8908 | 0.8681 |
+
+Camera mount (the methods that read the camera):
+
+| Method | Calibrated | 0.5 mm, 0.25° | 1 mm, 0.5° |
+|---|---|---|---|
+| Sensed | 0.8839 | 0.8820 | 0.8781 |
+| Map | 0.8705 | 0.8641 | 0.8550 |
+| Map, twin state | 0.8706 | 0.8640 | 0.8551 |
+| Fused | 0.8955 | 0.8869 | 0.8784 |
+
+Combined, against the 10 % mismatch alone (the same brush draws):
+
+| Method | 10 % alone | Combined | Fused − twin per draw, combined |
+|---|---|---|---|
+| Plan | 0.8163 | 0.8257 | |
+| Scheme D (hanzi) | 0.9324 | 0.9293 | |
+| Oracle | 0.8781 | 0.8781 | |
+| Twin | 0.8735 | 0.8774 | |
+| Sensed | 0.8641 | 0.8685 | |
+| Fused | 0.8751 | 0.8722 | −0.008, −0.007, +0.001, −0.007 |
+
+- Without mismatch:
+  - the twin's inputs are the oracle's (0.8956 for both), and the fused map writes 0.8955;
+  - the camera map alone loses 0.025 (0.8705) and stays below the sensed student (0.8839), with the world's state or
+    the twin's.
+- Brush mismatch lowers every route, the oracle included.
+  - At 5 / 10 / 20 % the oracle loses 0.006 / 0.018 / 0.051, and scheme D 0.023 / 0.050 / 0.103.
+  - The twin's shortfall against the oracle is 0.002 / 0.005 / 0.010; the fused map recovers 0.0005 / 0.0016 /
+    0.0038 of it.
+  - Scheme D stays above the oracle on its hanzi in 11 of the 12 draws; the exception is draw 4 at 20 %, 0.854
+    against 0.864.
+- Paper offset:
+  - The oracle writes as at offset 0 at every offset, means within 4e-5. Its state holds the world's depth. The plan
+    base (`plan_base_action`) sets each step's depth change from that depth, so the oracle presses to the plan's
+    depth whatever the paper height.
+  - The twin and the fused map hold the commanded depth. At −0.5 mm the twin loses 0.098 and the fused map 0.091;
+    at −0.25 mm the twin loses 0.032.
+  - The sensed student's force reading carries the world's depth, but its depth entry is the commanded one; the two
+    always agreed in training. At −0.5 mm it loses 0.099 (0.7851, below the twin).
+  - A paper top lower than assumed costs more than a higher one. At +0.25 mm the plan, which under-inks, gains 0.014.
+  - The calibration of `docs/brush_pipeline.md` → Paper height estimates the top within 0.06 mm by force, and by
+    camera within 0.05 mm except at the −0.3 mm offset (0.19 mm). Both are below the grid's smallest offset.
+- Camera mount:
+  - The fused map loses 0.009 at 0.5 mm / 0.25° and 0.017 at 1 mm / 0.5°.
+  - The sensed student loses 0.002 and 0.006; it was trained with the camera's noise.
+  - In the combined condition, the fused map writes below the twin alone in three of the four draws (0.8722 against
+    0.8774).
+- Hover readings: 3,692 per method over the 192 glyphs, one per pressed run.
+
+## Brush identification
+
+The footprint factors of the world brush (`BrushMismatch`, section Alignment) are fitted from the ink of a
+calibration pattern written before the characters (`scripts/brush_identify.py`; outputs
+`runs/brush_learning/six_axis/identify/`).
+
+Pattern (`CalibrationPattern.default()`, `calibration_pattern.py`): 19 strokes on the 100 mm canvas, 831 rows (41.6 s
+at 20 Hz).
+- Each stroke:
+  - descends over 6 rows from 3 mm above the paper;
+  - follows its path at its pressed depth;
+  - lifts over 4 rows.
+- Strokes:
+  - the 8 lines of the height calibration's depth ladder (−0.5 to 3.0 mm, 26 mm at 1 mm per row);
+  - 2 mm deep at 0.5 and at 2 mm per row;
+  - 3 mm deep with 10 rows held before moving;
+  - a flick rising over its last 8 rows;
+  - a 90° corner and a 150° turn;
+  - 5 lines with the handle leaned 15° towards ±x and ±y, and 25° towards +y.
+
+Fit (`BrushIdentifier`, `brush_identifier.py`):
+- Candidates: the pattern replayed in CPU `BrushStepper`s on 24 processes, 0.2 s per replay.
+- Search: differential evolution (`scipy.optimize.differential_evolution`) on the ten log factors, each within ±30 %.
+  The population is 80 members including the nominal brush; 60 generations make 4,880 replays.
+- Loss: the cells where the candidate's reading and the observed one differ, over the observed inked cells.
+- Observation, one of two:
+  - exact: the world's pattern ink;
+  - camera: `PatternCamera` (`pattern_camera.py`). Every stroke is read from an inspection pose: the tool vertical,
+    its tip 10, 20 or 40 mm above the paper, its xy placed so the stroke's box (4 mm margin) lies entirely in view
+    outside the self mask. Every stroke gets such a pose at 10 mm and is read whole. The reading goes through
+    `GpuWristView`, with the sensed student's noise (0.05) for the world and none for the candidates,
+    thresholded at 0.5.
+
+Which factors matter: each factor alone at 0.8–1.2 (`matter.json`), the change of the held-out IoU of the plan's rows
+(192 glyphs) and of scheme D's rows (64 hanzi), from 0.8355 and 0.9826:
+
+| Factor | 0.8 | 0.9 | 1.1 | 1.2 |
+|---|---|---|---|---|
+| `k_width` | −0.149 / −0.168 | −0.070 / −0.082 | +0.015 / −0.068 | −0.007 / −0.140 |
+| `lag_touch` | −0.000 / −0.033 | +0.001 / −0.016 | −0.002 / −0.018 | −0.007 / −0.038 |
+| `k_lag` | +0.001 / −0.063 | +0.003 / −0.029 | −0.006 / −0.030 | −0.016 / −0.065 |
+| `k_tip` | +0.006 / −0.012 | +0.003 / −0.007 | −0.004 / −0.012 | −0.009 / −0.029 |
+| the other six | at most 0.001 / 0.003 | | | |
+
+Identifiability: each factor alone at 1 ± 5 % (`identifiability.json`), the pattern pixels that change, of 16,130
+inked:
+
+| Factor | Pixels | Strokes that show it most |
+|---|---|---|
+| `k_width` | 901 | leaned lines |
+| `lag_touch` | 369 | turns |
+| `k_tip` | 300 | leaned lines |
+| `k_lag` | 180 | turns, leaned lines |
+| `press_ratio` | 144 | hold, shallow ladder line |
+| `press_time` | 75 | hold, shallow ladder line |
+| `lean_footprint.width_gain` | 67 | 25° lean |
+| `lean_footprint.tip_gain` | 47 | 15° lean across |
+| `k_release` | 9 | hold |
+| `release_length` | 7 | hold |
+
+The signed changes of three pairs are alike (cosine): `release_length` and `k_release` 0.88, `press_ratio` and
+`press_time` −0.68, `lag_touch` and `k_lag` 0.66.
+
+Fit on the alignment grid's draws (10 % and 20 %, seeds 1–4; `fit_exact.json`, `fit_camera.json`; 81 s per draw
+exact, 127 s camera):
+
+| | Exact | Camera |
+|---|---|---|
+| Largest error over the 8 draws: `k_width`, `lag_touch`, `k_lag`, `k_tip` | 0.7, 1.5, 1.8, 1.6 % | 0.4, 0.7, 0.5, 2.7 % |
+| Largest error: `press_ratio`, `press_time` | 10.9, 20.4 % | 11.1, 26.1 % |
+| Largest error: `release_length`, `k_release` | 26.9, 32.0 % | 20.7, 41.2 % |
+| Largest error: the lean gains | 5.1, 5.9 % | 10.4, 3.9 % |
+| Pattern loss, nominal → fitted | 0.028–0.240 → 0.0005–0.0012 | 0.028–0.244 → 0.0028–0.0039 |
+| World ink against the twin's on the plan's rows (192 glyphs), nominal twin | 0.824–0.976 | same |
+| The same, identified twin | 0.9937–0.9986 | 0.9953–0.9987 |
+| Plan IoU written by the world, against the identified twin's prediction | within 0.005 | within 0.002 |
+
+- The four factors that matter are the four the pattern determines.
+- The factors it leaves loose change the glyphs by at most 0.003.
+
+### The identified brush in use
+
+The camera fit's factors as brush configs (`brush_identify.py configs`, `identify/identified_camera/<draw>.json`).
+
+Twin (`brush_alignment_eval.py --twin-brush-dir`, `twin_identified.json`): the privileged student on the alignment
+grid's 10 % and 20 % draws (192 held-out glyphs), the twin the nominal or the identified brush:
+
+| Draw | Oracle | Twin, nominal | Twin, identified | Fused, nominal | Fused, identified |
+|---|---|---|---|---|---|
+| 10 % s1 | 0.8923 | 0.8925 | 0.8922 | 0.8921 | 0.8922 |
+| 10 % s2 | 0.8765 | 0.8734 | 0.8762 | 0.8752 | 0.8761 |
+| 10 % s3 | 0.8529 | 0.8447 | 0.8529 | 0.8482 | 0.8529 |
+| 10 % s4 | 0.8907 | 0.8834 | 0.8909 | 0.8849 | 0.8909 |
+| 20 % s1 | 0.8868 | 0.8871 | 0.8869 | 0.8868 | 0.8868 |
+| 20 % s2 | 0.8444 | 0.8350 | 0.8446 | 0.8395 | 0.8445 |
+| 20 % s3 | 0.7873 | 0.7717 | 0.7873 | 0.7784 | 0.7872 |
+| 20 % s4 | 0.8599 | 0.8431 | 0.8597 | 0.8476 | 0.8597 |
+
+- With the identified brush, twin and fused are within 0.0004 of the oracle; with the nominal brush, up to 0.017.
+- The oracle itself stays below the nominal world's 0.8956: the student was trained on the nominal brush.
+
+Scheme D on the identified brush (`d_small/`): 8 held-out hanzi (柝 龟 厶 涟 脊 孩 鸣 义), draws 10 % s3
+and 20 % s3.
+- Settings: `brush_learning_stroke_teachers.py --brush identified_camera/<draw>.json`, started from scheme D's
+  nominal rows, 2 knot rows, 80 iterations, τ 0.02 → 0.01. Each draw's batch of 8 took about 2,800 s.
+- Evaluation: the rows written by the world brush (`brush_alignment_eval.py --methods scheme_d`,
+  `eval_identified_<draw>.json`). The sheet is `d_small/compare.png`.
+
+| Rows | 10 % s3 | 20 % s3 |
+|---|---|---|
+| Scheme D's nominal rows, nominal world | 0.9838 | 0.9838 |
+| Scheme D's nominal rows, world brush | 0.9073 | 0.8307 |
+| Optimised on the identified brush, world brush | 0.9822 | 0.9701 |
+| The same rows, the identified twin's IoU | 0.9825 | 0.9725 |
+
+- On every glyph the optimised rows beat the nominal rows by at least 0.071 (10 %) and 0.129 (20 %).
+- The twin's IoU differs from the world's by at most 0.005 on any glyph.
+
 ## What made BPTT stable
 
 Measured on the 3-axis centreline-residual policy (validation strokes during training; commit `e27be42`,
@@ -739,6 +1001,51 @@ H=$(python3 -c "import json; print(''.join(g.split(':')[1] for g in json.load(op
 .venv/bin/python scripts/brush_learning_schemes.py --out $R/six_axis/schemes_stroke_opt --tile 160 \
     --program "B:r3=$A/{font}_{char}_r3.json" --policy C:step=$R/six_axis/policy/step/best_policy.pt \
     --rows C:fovea=$S/eval_rows/c2_dart/rows --rows D:stroke_opt=$K/eval_rows
+```
+
+The alignment grid (section Alignment; condition `NAME=scale,seed,depth_mm,mount_mm,mount_deg`):
+
+```bash
+export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True
+E=scripts/brush_alignment_eval.py
+O=runs/brush_learning/six_axis/alignment
+MAIN="plan scheme_d oracle twin sensed fused"
+.venv/bin/python $E --out $O/full_nominal.json --condition nominal=0,0,0,0,0
+.venv/bin/python $E --out $O/full_brush.json --methods $MAIN \
+    $(for p in 05=0.05 10=0.1 20=0.2; do for s in 1 2 3 4; do echo --condition brush${p%%=*}_s$s=${p#*=},$s,0,0,0; done; done)
+.venv/bin/python $E --out $O/full_combined.json --methods $MAIN \
+    $(for s in 1 2 3 4; do echo --condition combined_s$s=0.1,$s,0.1,0.5,0.25; done)
+.venv/bin/python $E --out $O/full_depth.json --methods $MAIN \
+    $(for d in -0.5 -0.25 +0.25 +0.5; do echo --condition depth$d=0,0,$d,0,0; done)
+.venv/bin/python $E --out $O/full_mount.json --methods sensed map map_twin fused \
+    --condition mount0.5_s1=0,1,0,0.5,0.25 --condition mount0.5_s2=0,2,0,0.5,0.25 \
+    --condition mount1_s1=0,1,0,1,0.5 --condition mount1_s2=0,2,0,1,0.5
+```
+
+Brush identification and its use (section Brush identification):
+
+```bash
+I=scripts/brush_identify.py
+O=runs/brush_learning/six_axis/identify
+S=runs/brush_learning/six_axis/rl
+DRAWS=$(for p in 0.1 0.2; do for s in 1 2 3 4; do echo --draw $p,$s; done; done)
+.venv/bin/python $I matter --out $O
+.venv/bin/python $I pattern --out $O
+.venv/bin/python $I fit --out $O --observe exact $DRAWS
+.venv/bin/python $I fit --out $O --observe camera $DRAWS
+.venv/bin/python $I configs --out $O/identified_camera --fit $O/fit_camera.json
+.venv/bin/python scripts/brush_alignment_eval.py --out $O/twin_identified.json --methods twin fused \
+    --twin-brush-dir $O/identified_camera \
+    $(for p in 10=0.1 20=0.2; do for s in 1 2 3 4; do echo --condition brush${p%%=*}_s$s=${p#*=},$s,0,0,0; done; done)
+for d in brush10_s3=0.1 brush20_s3=0.2; do n=${d%%=*}
+  .venv/bin/python scripts/brush_learning_stroke_teachers.py --out $O/d_small/identified_$n \
+      --brush $O/identified_camera/$n.json --pool $S/pool_v1.npz --include $O/d_small/glyphs.json \
+      --init-rows $S/stroke_opt/k2_anneal/heldout_hanzi/rows --knot-rows 2 --iterations 80 --tau 0.02 \
+      --tau-final 0.01 --glyph-batch 8
+  .venv/bin/python scripts/brush_alignment_eval.py --out $O/d_small/eval_identified_$n.json \
+      --glyphs $O/d_small/glyphs.json --methods scheme_d --rows-dir $O/d_small/identified_$n/rows \
+      --condition $n=${d#*=},3,0,0,0
+done
 ```
 
 Scheme B's rounds: `runs/brush_learning/six_axis/agent/summary.md` (export, round scripts, recorded decisions).

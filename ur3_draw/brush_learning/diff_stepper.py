@@ -22,10 +22,17 @@ sigmoid((|c - A| - lag) / relax) instead of switching at the lag, so that the pr
 change moves a sub-step across the switch; the exact stepper keeps the switch (`relax_mm` 0).
 
 `soft_ink()` (B, H, W) in [0, 1]; `soft_iou(targets)` (B,) = sum(ink * t) / sum(ink + t - ink * t);
-`replay(rows, lengths)` replays plan rows as `GpuBrushStepper.replay_iou` does, leaving the soft ink;
+`replay(rows, lengths)` replays plan rows as `GpuBrushStepper.replay_iou` does, leaving the soft ink (every row of
+`rows` is stepped, a brush past its length inactive, without a host sync);
 `load_ink(raster)` sets the soft ink to a raster (B, H, W) bool (inked pixels 1 - `LOADED_FREE`), for windows that
 start from a snapshot (`GpuBrushStepper.load_state`). `set_tau(tau_mm)` narrows the soft raster's width; the windows
 keep the margin of the constructor's `tau_mm`.
+
+Float32 raster (`fp32_raster`): each window's SDF and log(1 - p) are computed in float32 from the footprint
+relative to the window's corner, as log(1 - p) = logsigmoid(sdf / tau) clamped at `LOG_FREE_MIN` (the float64
+raster's clamp of p at 1 - 1e-12), by one compiled kernel (`torch.compile`); the sum `log_free` and the stepper stay
+float64. On a window batch of 256 footprints of 100 x 100 pixels its log(1 - p) differs from the float64 raster's
+by 2e-4 at most and the gradient of the footprints by 1.7e-5 of its largest value.
 
 Window size: by default each sub-step's windows are as large as its largest footprint's and only the brushes that are
 down are stamped (host syncs). With `window_px` (or `set_window` between steps) every brush is stamped in every
@@ -35,6 +42,7 @@ window would be larger is cut to it, and `need_px` (a device scalar) keeps the l
 needed since it was last zeroed.
 """
 
+import math
 from dataclasses import dataclass
 
 import torch
@@ -50,11 +58,28 @@ WINDOW_SIGMAS: float = 6.0
 BELLY_REACH: float = 1.8  # bound of the belly section's extent beyond the contact, per radius (along + offset)
 LOADED_FREE: float = 1e-6  # 1 - ink of a loaded inked pixel
 FAR_FOOTPRINT: tuple[float, ...] = (-50.0, -50.0, 1.0, -50.0, -49.5, 0.0, 0.0)  # canvas mm: centre, radius, tip, lean
+LOG_FREE_MIN: float = math.log(1e-12)  # log(1 - p) at p = 1 - 1e-12
+
+
+def window_log_free_fp32(local: torch.Tensor, nr: int, nc: int, px: float, tau: torch.Tensor,
+                         geometry: FootprintGeometry) -> torch.Tensor:
+    """float32 log(1 - p) (N, nr * nc) over the (nr, nc) windows of N footprints `local` (N, 1, 7, float32, mm from
+    their window's corner), `tau` a float32 scalar."""
+    n = local.shape[0]
+    dev = local.device
+    qx = ((torch.arange(nc, device=dev, dtype=torch.float32) + 0.5) / px)[None, None, :].expand(n, nr, nc)
+    qy = ((torch.arange(nr, device=dev, dtype=torch.float32) + 0.5) / px)[None, :, None].expand(n, nr, nc)
+    queries = torch.stack([qx, qy], dim=-1).reshape(n, nr * nc, 2)
+    sdf = geometry.sdf(local, queries)[..., 0]
+    return torch.clamp(torch.nn.functional.logsigmoid(sdf / tau), min=LOG_FREE_MIN)
+
+
+COMPILED_WINDOW_LOG_FREE_FP32 = torch.compile(window_log_free_fp32, dynamic=True)
 
 
 class DiffBrushStepper(GpuBrushStepper):
     def __init__(self, config: BrushConfig, canvas_mm: float, batch: int, device: torch.device,
-                 tau_mm: float, relax_mm: float = 0.0, window_px: int | None = None) -> None:
+                 tau_mm: float, relax_mm: float = 0.0, window_px: int | None = None, fp32_raster: bool = False) -> None:
         super().__init__(config, canvas_mm, batch, device)
         self.tau_mm = tau_mm
         self.tau = torch.tensor(tau_mm, dtype=torch.float64, device=device)
@@ -66,7 +91,8 @@ class DiffBrushStepper(GpuBrushStepper):
         leaned = self.c.lean_footprint
         self.geometry = FootprintGeometry(k_width=float(self.c.k_width),
                                           section=0.0 if leaned is None else float(leaned.section))
-        self.window = SoftWindow(shape=self.shape, px_per_mm=self.px_per_mm, tau=self.tau, geometry=self.geometry)
+        self.window = SoftWindow(shape=self.shape, px_per_mm=self.px_per_mm, tau=self.tau, geometry=self.geometry,
+                                 fp32=fp32_raster)
         rows, cols = self.shape
         self.log_free = torch.zeros(batch * rows * cols, dtype=torch.float64, device=device)
 
@@ -165,21 +191,19 @@ class DiffBrushStepper(GpuBrushStepper):
     def replay(self, rows: torch.Tensor, lengths: torch.Tensor) -> None:
         self.reset(rows[:, 0])
         for t in range(rows.shape[1] - 1):
-            active = (t + 1) < lengths
-            if not bool(active.any()):
-                break
-            self.step(rows[:, t + 1] - self.pose6, active)
+            self.step(rows[:, t + 1] - self.pose6, (t + 1) < lengths)
 
 
 @dataclass(frozen=True)
 class SoftWindow:
     """The soft raster of footprint windows: canvas `shape` (rows, cols), `px_per_mm`, the width `tau` (mm, a device
-    scalar) and the footprint geometry. Its one tensor is `tau`, so that the autograd graph referencing it
-    (`SoftStamp`) keeps no stepper state."""
+    scalar) and the footprint geometry; `fp32`, the windows computed in float32 (`window_log_free_fp32`). Its one
+    tensor is `tau`, so that the autograd graph referencing it (`SoftStamp`) keeps no stepper state."""
     shape: tuple[int, int]
     px_per_mm: float
     tau: torch.Tensor
     geometry: FootprintGeometry
+    fp32: bool
 
     def log_free(self, fp: torch.Tensor, corners: torch.Tensor, nr: int,
                  nc: int) -> tuple[torch.Tensor, torch.Tensor]:
@@ -193,12 +217,18 @@ class SoftWindow:
         rr = r0[:, None] + torch.arange(nr, device=dev)[None, :]  # (N, R)
         cc = c0[:, None] + torch.arange(nc, device=dev)[None, :]  # (N, C)
         ok = (rr[:, :, None] <= r1[:, None, None]) & (cc[:, None, :] <= c1[:, None, None])
-        qx = ((cc.to(torch.float64) + 0.5) / px)[:, None, :].expand(-1, nr, -1)
-        qy = ((rr.to(torch.float64) + 0.5) / px)[:, :, None].expand(-1, -1, nc)
-        queries = torch.stack([qx, qy], dim=-1).reshape(len(idx), nr * nc, 2)
-        sdf = self.geometry.sdf(fp, queries)[..., 0]  # (N, Q)
-        p = torch.sigmoid(-sdf / self.tau)
-        vals = torch.log1p(-torch.clamp(p, max=1.0 - 1e-12)) * ok.reshape(len(idx), -1)
+        if self.fp32:
+            origin = (torch.stack([c0, r0], dim=-1).to(fp.dtype) / px)[:, None, :]  # (N, 1, 2) the corner, mm
+            local = torch.cat([fp[..., 0:2] - origin, fp[..., 2:3], fp[..., 3:5] - origin, fp[..., 5:7]], dim=-1)
+            free = COMPILED_WINDOW_LOG_FREE_FP32(local.float(), nr, nc, px, self.tau.float(), self.geometry)
+            vals = free.to(fp.dtype) * ok.reshape(len(idx), -1)
+        else:
+            qx = ((cc.to(torch.float64) + 0.5) / px)[:, None, :].expand(-1, nr, -1)
+            qy = ((rr.to(torch.float64) + 0.5) / px)[:, :, None].expand(-1, -1, nc)
+            queries = torch.stack([qx, qy], dim=-1).reshape(len(idx), nr * nc, 2)
+            sdf = self.geometry.sdf(fp, queries)[..., 0]  # (N, Q)
+            p = torch.sigmoid(-sdf / self.tau)
+            vals = torch.log1p(-torch.clamp(p, max=1.0 - 1e-12)) * ok.reshape(len(idx), -1)
         # padded window pixels (value 0) may lie beyond the canvas edge; their indices are clamped into it
         r_in, c_in = torch.clamp(rr, max=rows - 1), torch.clamp(cc, max=cols - 1)
         flat = ((idx[:, None, None] * rows + r_in[:, :, None]) * cols + c_in[:, None, :]).reshape(-1)

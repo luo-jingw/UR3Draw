@@ -21,6 +21,10 @@ Per brush, from the 6-axis canvas pose (x, y, depth mm, twist rad, canvas lean x
    result clipped to [0, 1] as `WristCalibration.ink` clips.
 5. Each cell reads that image bilinearly at (u, v), as `WristView.read` reads the render; 0 where not valid.
 The reading is linear in the ink, so gradients reach soft ink.
+
+`imaging` (a `WristGeometry`, None: `geometry`) is the camera mount that forms the image (step 4); the cells are
+projected (steps 2-3, 5) with `geometry`, the mount the controller believes: with a hand-eye calibration error the
+two differ. The self mask is `geometry`'s, fixed in the image.
 """
 
 import math
@@ -36,11 +40,15 @@ MARGIN_PX: int = 2
 
 class GpuWristView:
     def __init__(self, geometry: WristGeometry, pen_yaw: float, canvas_px_per_mm: float, patch_px: int,
-                 noise: float, device: torch.device) -> None:
+                 noise: float, device: torch.device, imaging: WristGeometry | None = None) -> None:
         self.height, self.width = geometry.size
         self.focal = float(geometry.focal)
         self.r_tc = torch.as_tensor(geometry.tip_rotation, dtype=torch.float64, device=device)
         self.t_tc = torch.as_tensor(geometry.tip_position, dtype=torch.float64, device=device)
+        mount = geometry if imaging is None else imaging
+        self.r_image = torch.as_tensor(mount.tip_rotation, dtype=torch.float64, device=device)
+        self.t_image = torch.as_tensor(mount.tip_position, dtype=torch.float64, device=device)
+        self.exact = imaging is None
         self.mask = torch.as_tensor(geometry.self_mask, dtype=torch.bool, device=device)
         self.pen_yaw = float(pen_yaw)
         self.px_per_mm = float(canvas_px_per_mm)
@@ -52,6 +60,16 @@ class GpuWristView:
 
     def camera(self, pose: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
         """(B, 6) canvas poses -> camera rotation (B, 3, 3) and position (B, 3) in W (module docstring 1-2)."""
+        r_site, tip = self._site(pose)
+        return r_site @ self.r_tc, tip + (r_site @ self.t_tc[:, None])[..., 0]
+
+    def imaging_camera(self, pose: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        """The camera of the mount that forms the image (`imaging`)."""
+        r_site, tip = self._site(pose)
+        return r_site @ self.r_image, tip + (r_site @ self.t_image[:, None])[..., 0]
+
+    def _site(self, pose: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+        """(B, 6) canvas poses -> tip-site rotation (B, 3, 3) and position (B, 3) in W."""
         p = pose.to(torch.float64)
         b = len(p)
         yaw = self.pen_yaw + p[:, 3]
@@ -70,7 +88,7 @@ class GpuWristView:
         r_lean = eye + torch.sin(beta)[:, None, None] * k + (1.0 - torch.cos(beta))[:, None, None] * (k @ k)
         r_site = r_lean @ r_z @ self.r_down
         tip = torch.stack([p[:, 1], p[:, 0], -p[:, 2]], -1) / 1000.0
-        return r_site @ self.r_tc, tip + (r_site @ self.t_tc[:, None])[..., 0]
+        return r_site, tip
 
     def project(self, r_cam: torch.Tensor, p_cam: torch.Tensor, cells_mm: torch.Tensor) -> tuple[torch.Tensor,
                                                                                                     torch.Tensor]:
@@ -131,7 +149,8 @@ class GpuWristView:
         if bool(((flat_u.max(1).values - u0) > self.patch_px - 1).any()
                 or ((flat_v.max(1).values - v0) > self.patch_px - 1).any()):
             raise ValueError(f"cells span more than patch_px {self.patch_px} image pixels")
-        image = self._image(ink, r_cam, p_cam, u0, v0)
+        r_img, p_img = (r_cam, p_cam) if self.exact else self.imaging_camera(pose.detach())
+        image = self._image(ink, r_img, p_img, u0, v0)
         gx = (u - u0[:, None, None]) / self.patch_px * 2.0 - 1.0
         gy = (v - v0[:, None, None]) / self.patch_px * 2.0 - 1.0
         cells = F.grid_sample(image[:, None], torch.stack([gx, gy], -1).to(torch.float32), mode="bilinear",

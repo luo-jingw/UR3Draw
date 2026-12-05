@@ -10,10 +10,12 @@ video).
   from then on, as `ArmBrushStepper` does);
 - `transit(target, orientation)`: from the current tip straight up to `CLEARANCE` above the paper top, across, and
   down to `target`, at most `STEP_XY` across and `STEP_Z` up or down per row, the orientation of the target;
-- `survey(at_xy, guess)`: the hover points of `survey_points` in order, until one locates the paper: transit there (tool
-  vertical at the canvas yaw), `SETTLE_ROWS` rows held, then `cam_high` (1920 x 1080) and the wrist camera (1280 x 720)
-  rendered by `survey_renderer` (the paper texture uploaded first). The paper is located by `cam_high` (`PaperLocator`)
-  when its corners are found with a residual below `MAX_CORNER_RESIDUAL`; otherwise by the wrist camera
+- `survey(at_xy, guess, max_residual)`: the hover points of `survey_points` in order, until one locates the paper:
+  transit there (tool vertical at the canvas yaw), `SETTLE_ROWS` rows held, then `cam_high` (1920 x 1080) and the wrist
+  camera (1280 x 720) rendered by `survey_renderer` (the paper texture uploaded first). The paper is located by
+  `cam_high` (`PaperLocator`) when its corners are found with a residual below `max_residual`
+  (`MAX_CORNER_RESIDUAL` by default; a paper top off the assumed one adds to the residual, so a survey before the
+  paper height is calibrated takes a looser bound); otherwise by the wrist camera
   (`WristPaperLocator`, from `guess`) when its edge points span two sides of the paper and its pose lies within
   `MAX_JUMP` and `MAX_TURN` of `guess` (the last estimate: the paper moves little between strokes); otherwise the next
   point, and after the last a `ValueError`. Returns a `SurveyResult`: the pose used, its source, both readings, the
@@ -40,7 +42,7 @@ from ur3_draw.brush_pipeline.ink_visit import visit_targets
 from ur3_draw.config.ink_station_config import InkStationConfig
 from ur3_draw.kinematics.tool_orientation import ToolOrientation
 from ur3_draw.runtime.brush_ink import BrushInk
-from ur3_draw.runtime.camera_renderer import CameraRenderer
+from ur3_draw.runtime.image_renderer import ImageRenderer
 from ur3_draw.runtime.drawing_env import CAM_HIGH, WRIST_CAMERA
 from ur3_draw.runtime.drawing_rig import DrawingRig, Workcell
 from ur3_draw.runtime.paper_locator import PaperLocator
@@ -55,6 +57,7 @@ CLEARANCE: float = 0.02  # m above the paper top for transits
 STEP_XY: float = 0.008  # m per row across
 STEP_Z: float = 0.005  # m per row up or down
 MAX_CORNER_RESIDUAL: float = 0.001  # m, cam_high corners trusted below it
+COARSE_RESIDUAL: float = 0.004  # m, the bound before the paper height is calibrated, or for a run's first survey
 MAX_JUMP: float = 0.003  # m, a wrist estimate is trusted within this of the last estimate
 MAX_TURN: float = math.radians(1.0)  # rad, and within this turn
 CAM_HIGH_SOURCE: str = "cam_high"
@@ -79,7 +82,7 @@ class SurveyResult:
 
 class SheetWriter:
     def __init__(self, rig: DrawingRig, cell: Workcell, locator: PaperLocator, wrist_locator: WristPaperLocator,
-                 survey_renderer: CameraRenderer, frame_every: int, on_frame: Callable[[int], None]) -> None:
+                 survey_renderer: ImageRenderer, frame_every: int, on_frame: Callable[[int], None]) -> None:
         if not isinstance(rig.ink, BrushInk):
             raise TypeError("the sheet writer needs the brush rig")
         self.rig = rig
@@ -145,7 +148,8 @@ class SheetWriter:
         """Within `MAX_JUMP` and `MAX_TURN` of the last estimate: the paper moves little between strokes."""
         return math.hypot(pose.x - guess.x, pose.y - guess.y) <= MAX_JUMP and abs(pose.theta - guess.theta) <= MAX_TURN
 
-    def survey(self, at_xy: np.ndarray, guess: SheetPose) -> SurveyResult:
+    def survey(self, at_xy: np.ndarray, guess: SheetPose,
+               max_residual: float = MAX_CORNER_RESIDUAL) -> SurveyResult:
         self.phase = SURVEY
         model, data = self.rig.scene.arm_scene.model, self.rig.env.data
         residual, two_sides = float("inf"), False
@@ -162,7 +166,7 @@ class SheetWriter:
             except ValueError:
                 high, residual = None, float("inf")
             wrist, rms, _, two_sides = self.wrist_locator.locate(wrist_image, data, guess)
-            if high is not None and residual < MAX_CORNER_RESIDUAL:
+            if high is not None and residual < max_residual:
                 pose, source = high, CAM_HIGH_SOURCE
             elif two_sides and self._near(wrist, guess):
                 pose, source = wrist, WRIST_SOURCE

@@ -1,4 +1,5 @@
-"""Offscreen RGB rendering of named model cameras at fixed image sizes, with run-time texture upload.
+"""Offscreen RGB rendering of named model cameras at fixed image sizes, with run-time texture upload: MuJoCo's
+`ImageRenderer` (`image_renderer.py`).
 
 Each camera has its own `CameraView`: an OpenGL context (`mujoco.GLContext`, the backend of `MUJOCO_GL`), an
 `MjrContext` on it (font scale 150, offscreen buffer, depth map zero-far), an `MjvScene` that holds every geom of

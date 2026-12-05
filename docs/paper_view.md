@@ -66,7 +66,12 @@ at 0.125 mm), pixel (i, j) centred at (i + 0.5, j + 0.5); the paper's corners ar
 
 Corners (`PaperView.corners`):
 1. Otsu threshold of the grey image; 4-connected bright components touching the image border (floor, robot parts)
-   are dropped; the largest remaining component is the paper; its holes (the drawing) are filled.
+   are dropped; the paper is the largest remaining component whose holes-filled area is at least 0.9 of its convex
+   hull's (`MIN_SOLIDITY`); its holes (the drawing) are filled. The paper's image is a convex quadrilateral; a lit
+   floor seen between other objects is not (on Isaac Sim's `cam_high` image of `docs/isaac_rendering.md` → Current
+   look: the floor patch between the arms 176,593 px at 0.756, the paper 95,785 px at 0.993). On the renders of this
+   page the paper is the largest component either way (0.995 at 1920 × 1080, 0.986 at 640 × 360), and the corners on
+   blank paper are unchanged (0.007, 0.07, 0.70, 0.81 px; 0.095, 0.023, 0.32, 0.155 px).
 2. Coarse corners: the component's outline, started at its point farthest from the centroid and simplified by
    Douglas-Peucker with the tolerance doubled from 1 px until four vertices remain.
 3. Edge level: the mean of the paper's median grey (mask eroded by 3 px) and the table's (a ring 3–8 px outside);

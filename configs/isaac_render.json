@@ -1,0 +1,87 @@
+{
+  "sources": {
+    "environment": "photo_studio_01_4k.hdr (Poly Haven, CC0) as shipped in Isaac Sim 6.2's omni.kit.widget.material_preview extension; ceiling panels of 0.6 x 0.6 m, 2.6 m above the floor",
+    "materials": "chosen by eye against photographs of a UR3 (CB3), an AG-105 gripper and a RealSense D405; no measured reflectances",
+    "paper": "a warm white brush paper; fibre density and contrast chosen by eye",
+    "ink": "density and halo chosen by eye; speeds and belly radii in the range of the brush model's rows",
+    "cameras": "noise chosen to give a standard deviation of 2-4 grey levels at mid-grey; exposure times chosen so the paper does not clip"
+  },
+  "environment": {
+    "map_glob": "third_party/engines/isaacsim/.venv/lib/python3.12/site-packages/isaacsim/extscache/omni.kit.widget.material_preview-*/data/domeLight/photo_studio_01_4k.hdr",
+    "dome_intensity": 250.0,
+    "area_lights": [
+      {"centre": [0.2, -0.55, 2.6], "size": [0.6, 0.6], "intensity": 20000.0},
+      {"centre": [0.2, 0.45, 2.6], "size": [0.6, 0.6], "intensity": 20000.0},
+      {"centre": [-0.8, -0.05, 2.6], "size": [0.6, 0.6], "intensity": 20000.0}
+    ]
+  },
+  "default_roughness": 0.6,
+  "materials": [
+    {"match": "^floor\\|", "rgb": [150, 148, 144], "roughness": 0.65, "metallic": 0.0, "texture": "concrete", "texture_size_m": 1.5},
+    {"match": "^table_top\\|", "rgb": [46, 45, 43], "roughness": 0.7, "metallic": 0.0, "texture": "laminate", "texture_size_m": 1.0},
+    {"match": "^\\|table\\|$", "rgb": [190, 192, 195], "roughness": 0.35, "metallic": 0.9},
+    {"match": "^\\|world\\|$", "rgb": null, "roughness": 0.4, "metallic": 0.7},
+    {"match": "^paper\\|", "rgb": [240, 236, 226], "roughness": 0.92, "metallic": 0.0},
+    {"match": "^ink_dish\\|", "rgb": [238, 236, 230], "roughness": 0.12, "metallic": 0.0},
+    {"match": "^ink_pool\\|", "rgb": [12, 12, 14], "roughness": 0.04, "metallic": 0.0},
+    {"match": "urblue$", "rgb": null, "roughness": 0.42, "metallic": 0.0},
+    {"match": "linkgray$", "rgb": [200, 202, 205], "roughness": 0.32, "metallic": 0.85},
+    {"match": "jointgray$", "rgb": [90, 92, 95], "roughness": 0.5, "metallic": 0.3},
+    {"match": "gripper/black$", "rgb": [30, 32, 34], "roughness": 0.5, "metallic": 0.15},
+    {"match": "gripper/metal$", "rgb": [175, 178, 182], "roughness": 0.3, "metallic": 0.9},
+    {"match": "gripper/contact$", "rgb": [25, 25, 25], "roughness": 0.85, "metallic": 0.0},
+    {"match": "wrist_bracket$", "rgb": null, "roughness": 0.35, "metallic": 0.5},
+    {"match": "(left|right)/black$", "rgb": [20, 20, 20], "roughness": 0.55, "metallic": 0.0},
+    {"match": "d405_case$", "rgb": [150, 152, 156], "roughness": 0.35, "metallic": 0.8},
+    {"match": "d405_bracket$", "rgb": [40, 40, 42], "roughness": 0.4, "metallic": 0.6},
+    {"match": "(d405_glass|d405_lens|IR_Lens|RGB_Pupil|Black_Acrylic)$", "rgb": null, "roughness": 0.05, "metallic": 0.0},
+    {"match": "(Metal_Casing|IR_Rim)$", "rgb": [170, 172, 175], "roughness": 0.3, "metallic": 0.9}
+  ],
+  "paper": {
+    "rgb": [240, 236, 226],
+    "scale": 2,
+    "mottle": 0.045,
+    "fibres_per_cm2": 150.0,
+    "fibre_length_mm": [1.0, 4.0],
+    "fibre_contrast": 0.1,
+    "grain": 0.015,
+    "roughness": 0.92
+  },
+  "ink": {
+    "rgb": [14, 13, 13],
+    "edge_sigma_px": 0.8,
+    "halo_sigma_px": 2.5,
+    "halo_strength": 0.18,
+    "speed_free_mm_s": 15.0,
+    "speed_span_mm_s": 60.0,
+    "speed_fade": 0.3,
+    "press_ref_mm": 2.0,
+    "press_fade": 0.12,
+    "streak_lane_mm": 0.35,
+    "streak_strength": 0.8,
+    "density_blur_mm": 1.0
+  },
+  "brush": {
+    "strands": 700,
+    "strand_width_mm": 0.12,
+    "core_ratio": 0.78,
+    "root_rgb": [120, 92, 60],
+    "wet_rgb": [12, 12, 12],
+    "dry_share": 0.3,
+    "hair_roughness": 0.28,
+    "seed": 7,
+    "handle_match": "brush_handle",
+    "handle_texture": "bamboo",
+    "handle_roughness": 0.5,
+    "ferrule_height_mm": 9.0,
+    "ferrule_thickness_mm": 0.6,
+    "ferrule_rgb": [196, 160, 90],
+    "ferrule_metallic": 1.0,
+    "ferrule_roughness": 0.32
+  },
+  "cameras": {
+    "cam_high": {"exposure_time_s": 0.02, "read_noise": 0.0025, "shot_noise": 0.0006},
+    "right/wrist_cam": {"exposure_time_s": 0.02, "read_noise": 0.002, "shot_noise": 0.0004},
+    "default": {"exposure_time_s": null, "read_noise": 0.0, "shot_noise": 0.0}
+  }
+}

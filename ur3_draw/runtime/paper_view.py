@@ -12,7 +12,9 @@ paper's corners are (0, 0), (0, C), (R, C), (R, 0) for a raster of R rows and C 
 `PaperView(camera, size, calibration, paper_shape, flat=None)`:
 - `corners(image)` -> (4, 2) float64 (x, y) px of the paper's corners in the order of the raster corners above:
   1. grey; Otsu threshold (`threshold_otsu`) of the whole image; bright components (4-connected) that touch the image
-     border are dropped; the largest remaining one is the paper, its holes (the drawing) filled;
+     border are dropped; the paper is the largest remaining one whose holes-filled area is at least `MIN_SOLIDITY` of
+     its convex hull's (the paper's image is a convex quadrilateral; a lit floor or wall seen between other objects is
+     not), its holes (the drawing) filled;
   2. coarse corners: the outline of that component (`find_contours` at 0.5 of the filled mask), started at its point
      farthest from the centroid (a corner of a convex quadrilateral) and simplified by Douglas-Peucker
      (`approximate_polygon`) with the tolerance doubled from `COARSE_TOLERANCE` px until at most four vertices remain;
@@ -80,6 +82,7 @@ EDGE_PX: float = 3.0  # px, largest distance of an edge point from its coarse si
 CORNER_MARGIN: float = 0.05  # share of a side's length excluded at each end
 CORNER_MARGIN_PX: float = 3.0  # px, at least this much excluded at each end
 MIN_EDGE_POINTS: int = 10
+MIN_SOLIDITY: float = 0.9  # holes-filled area over convex hull area of the paper component
 
 
 @dataclass(frozen=True)
@@ -215,9 +218,9 @@ class PaperView:
     @staticmethod
     def _paper_mask(grey: np.ndarray) -> np.ndarray:
         labels = clear_border(label(grey > threshold_otsu(grey), connectivity=1))
-        regions = regionprops(labels)
+        regions = [r for r in regionprops(labels) if r.area_filled >= MIN_SOLIDITY * r.area_convex]
         if not regions:
-            raise ValueError("no bright component away from the image border")
+            raise ValueError("no convex bright component away from the image border")
         paper = max(regions, key=lambda r: r.area)
         return binary_fill_holes(labels == paper.label)
 

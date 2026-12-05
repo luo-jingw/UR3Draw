@@ -1,0 +1,10 @@
+{
+  "scale_error": 0.014,
+  "noise_fraction": 0.005,
+  "min_range": 0.07,
+  "sources": {
+    "scale_error": "FRAMOS D405 page: depth accuracy +/-1.4 % at 20 cm (Intel lists +/-2 % at 50 cm); used as a scale the scene's depth reads long",
+    "noise_fraction": "assumed: Intel describes the RMS error as spatial noise growing about linearly with distance; the D405 datasheet value was not retrieved",
+    "min_range": "Intel D405 page: minimum depth distance 7 cm at 480p"
+  }
+}

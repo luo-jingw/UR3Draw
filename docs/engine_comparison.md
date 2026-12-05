@@ -452,6 +452,89 @@ and converged with resolution, and none of them is (`runs/engines/isaac_newton/a
   between 21 and 31 sections single cases change by up to 23.5 mm in lead (Isaac Sim, 40 cases at d ≥ 6 mm) and
   5.1 mm in tail (Newton VBD, 9 cases).
 
+## Glyph replay in Isaac Sim
+
+One glyph's brush motion from the sheet pipeline is replayed with an Isaac Sim FEM tuft
+(`runs/engines/isaac_glyph/孩/`).
+
+- Recording: `scripts/brush_sheet_student.py --char 孩 --record` (`GlyphReplayRecorder`, `glyph_replay_record.py`).
+  - It is the MuJoCo run of `docs/brush_pipeline.md` → Sensed student on the sheet: paper at (6, −4) mm and 3°, 1 mm
+    thicker than assumed.
+  - For each of the glyph's 736 rows it stores the tool-tip site and the handle frame, in a frame on the glyph cell's
+    paper top.
+  - Every second row it also renders a 960 × 720 close-up: a free camera tracking the tip, 0.11 m away and 22° down.
+- Replay: `isaac_glyph_replay.py`.
+  - The tuft is the engine comparison's FEM tuft (3 rings, 21 sections; E 5e4 Pa, ν 0.3; 1 ms steps,
+    16 iterations; contact offset 0.5 mm, rest offset 0.4 mm), scaled to the pipeline's brush: 30 mm long, 10 mm at
+    the ferrule; 777 vertices, 3,240 tetrahedra; the mass scaled by volume, 0.036 kg.
+  - The ferrule section's nodes follow the recorded handle frame, interpolated to 1 ms (tip linearly, frame by
+    slerp). The arm is not simulated.
+  - Ink: every 2 ms, the convex hull of the nodes within the contact offset is stamped into the cell's raster
+    (4 px/mm).
+  - The close-ups are rendered from the same camera poses (RTX, Replicator, 960 × 720). The renderer reads textures
+    and material colours as linear, so they are written as the linear values of their sRGB colours.
+- Video: `glyph_compare_video.py` → `compare.mp4`. MuJoCo is on the left, Isaac Sim on the right; under each, the
+  glyph cell against its target.
+- Figure: `engine_choice_figure.py` → `engine_choice.png`. It shows three moments of both engines and the written
+  glyphs, with the reasons of the engine choice as a table.
+
+Three replays of the same rows; the table gives the last one.
+
+| | MuJoCo, kinematic footprint (the run) | Isaac Sim 6.2, PhysX FEM tuft (replay) |
+|---|---|---|
+| IoU against the target (precision / recall) | 0.704 (0.897 / 0.767) | 0.328 (0.719 / 0.375) |
+| IoU over the runs | 0.70449 in all three MuJoCo runs | 0.325, 0.324, 0.328 |
+| Ink area / target area | 0.855 | 0.522 |
+| Wall time | 13.0 s for the glyph, the student included | 94.0 s: physics 55.2 s (666 steps/s), 368 renders 38.5 s |
+| GPU memory | — | 4,446 MiB |
+
+- The FEM tuft draws a thin line from its tip.
+- Where the tuft bends sideways it leaves blobs off the stroke, the red ink in `compare_final.png`.
+- No node went below the rest offset (lowest 0.400 mm).
+- The rows were written by a student trained on the kinematic footprint, so they suit that model. The FEM material is
+  not calibrated against a real brush.
+
+### Calibration pattern and scheme D's rows in Isaac Sim
+
+Canvas rows are replayed without the arm (`canvas_rows_replay.py` → `isaac_glyph_replay.py`,
+`runs/engines/isaac_train/`):
+- the brush identification's calibration pattern (`CalibrationPattern.default()`, 831 rows);
+- scheme D's rows of 孩 鸣 义 (`rl/stroke_opt/k2_anneal/heldout_hanzi/rows`).
+
+The tip goes to `(canvas y − 50, canvas x − 50, −depth)` mm on the glyph cell. The handle frame comes from
+`ToolOrientation` at the nominal paper.
+
+| Rows | Kinematic footprint (IoU against the target) | Isaac Sim FEM tuft | Isaac ink area / target area |
+|---|---|---|---|
+| 孩 | 0.981 | 0.359 | 1.14 |
+| 鸣 | 0.980 | 0.273 | 1.18 |
+| 义 | 0.994 | 0.370 | 0.96 |
+
+Calibration pattern (`isaac_brush_fit.py`, `fit/`):
+- The Isaac ink and the nominal footprint's ink of the pattern overlap at IoU 0.121 (19,761 against 16,130 px).
+- The straight lines of the pattern come out bent to one side in Isaac Sim, by several millimetres along a 26 mm
+  line (`fit/pattern.png`).
+- The fit: `BrushIdentifier.fit` with each factor within [1/3, 3], narrowed to valid configs. It used 6,480 replays
+  in 110 s.
+  - It lowers the mismatch from 1.42 to 1.09 by shrinking the ink to 4,201 px.
+  - The IoU with the Isaac ink falls to 0.051.
+  - The footprint model has no sideways drift of the tip, so no factor setting reproduces the Isaac lines.
+
+### Isaac Sim re-render of a sheet run
+
+The calibrated glyph run of `docs/brush_pipeline.md` → Camera calibration was recorded with `--record-scene`. Isaac
+Sim renders it again (`isaac_scene_render.py`, `runs/brush_pipeline/camera_calibration/calibrated_scene/scene/`):
+- Scene: the 92 visible geoms, each as a USD prim of its own mesh or primitive and colour, without the MJCF importer.
+  Each frame takes the recorded world poses.
+- Paper: the paper raster as a dynamic texture on the paper's top face.
+- Brush: the tuft is a tube from the ferrule. Lifted, it hangs straight. Pressed, it bends to the footprint's belly
+  centre and lies on the paper to the footprint's tip. The ink and the bend come from the same footprint model.
+- Cameras: `cam_high` at its true pose, and the tracking close-up. No physics runs.
+- 945 frames in 470 s on the RTX 5090.
+
+`scene_compare_video.py` → `render_compare.mp4`: MuJoCo on the left, Isaac Sim on the right; `cam_high` above, the
+close-up below.
+
 ## Recommendation
 
 **Robot scene: MuJoCo 3.17 on the CPU.** Of the six engines measured, it is the only one that loads the UR3 + AG-105
@@ -556,6 +639,18 @@ $ISAAC experiments/engine_compare/isaac_bench.py throughput --variant chains --d
 $ISAAC experiments/engine_compare/isaac_bench.py throughput --variant fem --fem-layers 11 \
     --out runs/engines/isaac_newton/throughput/isaac              # and --fem-layers 21
 $ISAAC experiments/engine_compare/isaac_pipeline_check.py --out runs/engines/isaac/pipeline
+MUJOCO_GL=egl .venv/bin/python scripts/brush_sheet_student.py --char 孩 --out runs/engines/isaac_glyph/孩 --record
+$ISAAC experiments/engine_compare/isaac_glyph_replay.py --replay runs/engines/isaac_glyph/孩
+.venv/bin/python experiments/engine_compare/glyph_compare_video.py --replay runs/engines/isaac_glyph/孩
+.venv/bin/python experiments/engine_compare/engine_choice_figure.py --replay runs/engines/isaac_glyph/孩
+T=runs/engines/isaac_train
+.venv/bin/python experiments/engine_compare/canvas_rows_replay.py --out $T/pattern --pattern --every 100000
+for c in 孩 鸣 义; do .venv/bin/python experiments/engine_compare/canvas_rows_replay.py --out $T/nominal_rows/$c \
+    --rows runs/brush_learning/six_axis/rl/stroke_opt/k2_anneal/heldout_hanzi/rows/ma_shan_zheng_$c.npy \
+    --glyph ma_shan_zheng:$c; done
+for d in pattern nominal_rows/孩 nominal_rows/鸣 nominal_rows/义; do $ISAAC experiments/engine_compare/isaac_glyph_replay.py \
+    --replay $T/$d; done
+.venv/bin/python experiments/engine_compare/isaac_brush_fit.py --pattern $T/pattern --out $T/fit
 
 NEWTON=third_party/engines/newton/.venv/bin/python
 $NEWTON experiments/engine_compare/newton_bench.py traces --variant rods --cases full \

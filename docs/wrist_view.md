@@ -14,8 +14,11 @@ camera's fixed pose relative to `right/tool0` in the model. The view does not us
 Files:
 - `ur3_draw/runtime/wrist_view.py` (`WristView`, `WristCalibration`, `WristPatch`);
 - `ur3_draw/runtime/wrist_mask.py` (`wrist_self_mask`);
-- `configs/wrist_view.json` (the grey of paper and ink);
-- `scripts/check_wrist_view.py`.
+- `configs/wrist_view.json` (the grey of paper and ink on MuJoCo's images), `configs/wrist_view_isaac.json` (on Isaac
+  Sim's images, in linear intensity);
+- `scripts/check_wrist_view.py`;
+- `ur3_draw/runtime/paper_ink_map.py` (`PaperInkMap`), `ur3_draw/brush_learning/camera_ink_map.py` (`CameraInkMap`),
+  `scripts/check_ink_map.py`: the readings accumulated over a glyph (Ink map).
 
 ## Camera and what it sees
 
@@ -46,7 +49,11 @@ Self mask (`wrist_self_mask`):
 
 ## Reading
 
-- Grey: luminance of `skimage.color.rgb2gray`, read bilinearly at the projected point.
+- Grey (`WristCalibration.grey`): the luminance 0.2125 R + 0.7154 G + 0.0721 B of the image's values
+  (`skimage.color.rgb2gray`), or with `linear_light` of the values decoded from sRGB to linear intensity; read
+  bilinearly at the projected point. A camera that integrates light linearly and encodes it in sRGB (Isaac Sim's
+  renderer, a real camera) mixes ink and paper linearly in the decoded intensity, so a pixel that a stroke's edge
+  crosses has coverage linear there; MuJoCo's renderer mixes the encoded texture values.
 - Ink coverage: clip((paper_grey − grey) / (paper_grey − ink_grey), 0, 1).
 - `inside`: in front of the camera and at least one pixel within the image border.
 - `valid`: inside and outside the self mask (at the nearest pixel). Ink is 0 where not inside.
@@ -54,6 +61,19 @@ Self mask (`wrist_self_mask`):
 Calibration (`configs/wrist_view.json`), the median grey over the steps of 月:
 - paper grey 0.7372: the median over truly seen cells whose exact ink is 0;
 - ink grey 0.0678: the median over truly seen cells whose exact ink is 1.
+
+The same medians over the wrist images of the calibrated sheet run of 武 (`scripts/isaac_perception_check.py` →
+photometry: every fourth cell of each 48 mm read window, through the true camera and paper poses, the cells the
+camera really sees, 647 images; `runs/isaac_render/perception/`):
+
+| Images | Encoded grey: paper, ink | Linear intensity: paper, ink |
+|---|---|---|
+| MuJoCo | 0.7372, 0.0681 | 0.5030, 0.0058 |
+| Isaac Sim (look of Phase 23) | 0.8792, 0.1095 | 0.7471, 0.0119 |
+
+`configs/wrist_view_isaac.json` holds Isaac Sim's linear values with `linear_light`. `SheetSession.wrist_calibration`
+is the file of its renderer (`WRIST_CALIBRATIONS`); its `wrist_view` (read by the locators and the height ladder) has
+a unit calibration in the same grey space.
 
 ## Interfaces
 
@@ -175,3 +195,54 @@ Against the rendered view on the same states:
 
 Time on the RTX 5090, a batch of 256 random states: 51 ms (context, 112-px image patches) and 19 ms (fovea, 48 px).
 The GPU was shared with another user's training at 90 % load.
+
+Mount error: `GpuWristView(..., imaging)` forms the image with the camera mount `imaging` and projects the cells with
+`geometry`, the mount the controller believes, as a hand-eye calibration error does. `mounted_geometry`
+(`ur3_draw/brush_learning/brush_mismatch.py`) moves the mount by a translation along a random direction and a turn
+about a random axis.
+
+## Ink map
+
+The readings of a glyph accumulate on the canvas grid (4 px/mm):
+- Map: ink 0 / 1 and the cells seen so far.
+- Step reading: the cells of a 48 mm square around the commanded handle are read. Where a reading is valid, the cell
+  becomes the reading thresholded at 0.5 and is marked seen; elsewhere it keeps its value.
+- Arm side: `PaperInkMap` reads rendered images (`WristView.read`).
+- GPU side: `CameraInkMap.step_read` reads the canvas ink (`GpuWristView`).
+
+`CameraInkMap` adds a hover reading: before each pressed run of the plan it reads every canvas cell from 120 mm
+above the run's first row, where the pipeline locates the paper before a segment.
+
+Against the exact ink on the arm:
+- Command: `scripts/check_ink_map.py --rows runs/brush_learning/six_axis/rl/smooth/poem_own_width/rows --chars 月我光
+  --out runs/brush_learning/six_axis/alignment/ink_map_check`.
+- Setup: the rows on the servos, a render after every row, no hover readings, no noise.
+- Ink held: the share of the exact ink the map holds.
+- False ink: the share of the map's ink that is not ink.
+- Last 5 rows: the mean over steps of the share of the ink written in the last 5 rows that the map holds.
+- Older ink: the same for the ink before those 5 rows.
+
+| Glyph | Rows | Map IoU at the end | Ink held | False ink | GPU map vs rendered map (IoU) | Last 5 rows | Older ink |
+|---|---|---|---|---|---|---|---|
+| 月 | 345 | 0.837 | 0.843 | 0.008 | 0.987 | 0.091 | 0.624 |
+| 我 | 574 | 0.925 | 0.932 | 0.008 | 0.984 | 0.133 | 0.721 |
+| 光 | 493 | 0.785 | 0.790 | 0.009 | 0.969 | 0.134 | 0.630 |
+
+The ink missing at the end is the last part of strokes that the gripper and the brush covered while writing them,
+and that the camera did not see again (`<out>/<glyph>.png`: exact ink, rendered map, GPU map). The GPU map misses the
+same parts.
+
+
+## Depth image
+
+`DepthRenderer` (`ur3_draw/runtime/depth_renderer.py`) renders `right/wrist_cam`'s metric depth along the optical axis
+(`mujoco.Renderer` depth). The depth uses the colour image's pinhole, because the D405 forms both from the same imager.
+`DepthSensorModel` (`depth_sensor_model.py`, `configs/wrist_depth.json`) adds the sensor's errors:
+- a scale: the depth reads 1.4 % long (FRAMOS: ±1.4 % at 20 cm; Intel lists ±2 % at 50 cm);
+- per-pixel Gaussian noise of 0.5 % of the depth. This value is assumed: the D405 datasheet's RMS figure was not
+  retrieved;
+- invalid pixels nearer than 7 cm, or without a surface.
+
+The hand-eye calibration fits the scale back as 1.0127 (`docs/brush_pipeline.md` → Camera calibration). It also takes
+the self mask from the depth: the robot rides with the camera, so its pixels lie in front of the table plane in every
+shot.
