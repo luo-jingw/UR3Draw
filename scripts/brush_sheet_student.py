@@ -173,7 +173,7 @@ def main() -> None:
         cam = video.render(data, CAM_HIGH)
         wrist = video.render(data, WRIST_CAMERA)
         if scene_recorder:
-            scene_recorder[0].frame(state["caption"], cam)
+            scene_recorder[0].frame(state["caption"], cam, wrist)
         ink = cell_ink() if cell_px else np.zeros_like(target)
         panel = np.asarray(Image.fromarray(overlay(ink, target)).resize((PANEL, PANEL), Image.NEAREST))
         body = np.concatenate([cam, wrist, panel], axis=1)

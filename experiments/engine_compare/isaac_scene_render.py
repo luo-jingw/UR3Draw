@@ -3,9 +3,11 @@ same ink, the brush tuft bent to the recorded footprint.
 
 Usage (Isaac Sim venv, PYTHONPATH = repository root, OMNI_KIT_ACCEPT_EULA=YES):
     python experiments/engine_compare/isaac_scene_render.py --scene runs/.../scene [--tag isaac]
-        [--config configs/isaac_render.json]
-Reads `<scene>/scene_static.npz`, `<scene>/scene_frames.npz`; writes `<scene>/<tag>_high/%06d.png` (`cam_high`, the
-recorded video size) and `<scene>/<tag>_close/%06d.png` (the tracking close-up). No physics runs.
+        [--config configs/isaac_render.json] [--views high close wrist]
+Reads `<scene>/scene_static.npz`, `<scene>/scene_frames.npz`; writes, for each of `--views`, `<scene>/<tag>_high/%06d.png`
+(`cam_high`, the recorded video size), `<scene>/<tag>_close/%06d.png` (the tracking close-up) and
+`<scene>/<tag>_wrist/%06d.png` (the wrist camera, the recorded video size; recordings with the wrist camera's poses
+only). No physics runs.
 
 - Scene: `SceneMirror` (`ur3_draw/isaac_render/scene_mirror.py`) of the recorded geoms with the look of `--config`
   (`RenderConfig`; the recorded geom labels, or the geom names in recordings without labels), the paper raster as the
@@ -14,7 +16,9 @@ recorded video size) and `<scene>/<tag>_close/%06d.png` (the tracking close-up).
   footprint.
 - Cameras (`RenderViews`, `--steps` steps per image): `cam_high` (the true pose and field of view of the recording,
   `--high-scale` times the video size, then downsized; `CameraEffects` noise after the downsizing) and the close-up
-  (recorded eye and look-at, the model's free-camera field of view, z up; no noise).
+  (recorded eye and look-at, the model's free-camera field of view, z up; no noise) and the wrist camera (its recorded
+  true pose and field of view, `--high-scale` times the video size, then downsized; its `CameraEffects` noise after
+  the downsizing).
 """
 
 from experiments.engine_compare.isaac_bench import APP
@@ -39,6 +43,8 @@ PAPER_RGB = (232, 230, 222)
 INK_RGB = (24, 22, 20)
 HIGH = "cam_high"
 CLOSE = "close_up"
+WRIST = "right/wrist_cam"
+VIEWS = ("high", "close", "wrist")
 REPO = Path(__file__).resolve().parents[2]
 ROWS_PER_S = 20.0
 
@@ -69,6 +75,7 @@ def main() -> None:
     p.add_argument("--steps", type=int, default=2, help="Replicator steps per image")
     p.add_argument("--tag", default="isaac", help="output folders <tag>_high, <tag>_close")
     p.add_argument("--config", type=Path, default=REPO / "configs/isaac_render.json")
+    p.add_argument("--views", nargs="+", choices=VIEWS, default=["high", "close"], help="images rendered per frame")
     args = p.parse_args()
     config = RenderConfig.load(args.config)
     static = np.load(args.scene / "scene_static.npz")
@@ -101,9 +108,9 @@ def main() -> None:
         static["every"]) / ROWS_PER_S
     high_size = tuple(int(v) for v in static["high_size"])
     close_size = tuple(int(v) for v in static["close_size"])
-    out_high, out_close = args.scene / f"{args.tag}_high", args.scene / f"{args.tag}_close"
-    out_high.mkdir(exist_ok=True)
-    out_close.mkdir(exist_ok=True)
+    out = {view: args.scene / f"{args.tag}_{view}" for view in args.views}
+    for folder in out.values():
+        folder.mkdir(exist_ok=True)
     n = len(frames["captions"])
     paper_top = float(static["paper_top"])
     for k in (range(n) if args.frames is None else args.frames):
@@ -112,14 +119,23 @@ def main() -> None:
                           frames["xmat"][k][setup.paper_index].astype(float))
         mirror.set_poses(frames["xpos"][k], frames["xmat"][k])
         mirror.set_tuft(frames["tips"][k].astype(float), frames["footprints"][k].astype(float), paper_top)
-        high, _ = views.render(HIGH, high_size[0] * args.high_scale, high_size[1] * args.high_scale,
-                               float(static["cam_high_fovy"]), static["cam_high_rotation"],
-                               static["cam_high_position"], False)
-        close, _ = views.render(CLOSE, close_size[0], close_size[1], float(static["close_fovy"]),
-                                look_at(frames["eyes"][k], frames["lookats"][k]), frames["eyes"][k], False)
-        high = np.asarray(Image.fromarray(high).resize((high_size[1], high_size[0]), Image.LANCZOS))
-        Image.fromarray(effects.apply(HIGH, high)).save(out_high / f"{k:06d}.png")
-        Image.fromarray(close).save(out_close / f"{k:06d}.png")
+        if "high" in out:
+            high, _ = views.render(HIGH, high_size[0] * args.high_scale, high_size[1] * args.high_scale,
+                                   float(static["cam_high_fovy"]), static["cam_high_rotation"],
+                                   static["cam_high_position"], False)
+            high = np.asarray(Image.fromarray(high).resize((high_size[1], high_size[0]), Image.LANCZOS))
+            Image.fromarray(effects.apply(HIGH, high)).save(out["high"] / f"{k:06d}.png")
+        if "close" in out:
+            close, _ = views.render(CLOSE, close_size[0], close_size[1], float(static["close_fovy"]),
+                                    look_at(frames["eyes"][k], frames["lookats"][k]), frames["eyes"][k], False)
+            Image.fromarray(close).save(out["close"] / f"{k:06d}.png")
+        if "wrist" in out:
+            wrist_size = tuple(int(v) for v in static["wrist_size"])
+            wrist, _ = views.render(WRIST, wrist_size[0] * args.high_scale, wrist_size[1] * args.high_scale,
+                                    float(static["wrist_fovy"]), frames["wrist_xmat"][k], frames["wrist_xpos"][k],
+                                    False)
+            wrist = np.asarray(Image.fromarray(wrist).resize((wrist_size[1], wrist_size[0]), Image.LANCZOS))
+            Image.fromarray(effects.apply(WRIST, wrist)).save(out["wrist"] / f"{k:06d}.png")
         if k % 50 == 0:
             print(json.dumps({"frame": k, "of": n, "s": round(time.perf_counter() - t0, 1)}), flush=True)
     print(json.dumps({"frames": n, "wall_s": time.perf_counter() - t0}), flush=True)

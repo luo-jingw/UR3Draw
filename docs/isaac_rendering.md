@@ -224,6 +224,17 @@ tracking close-up at 720 × 960. With both re-renders and the other project proc
 - `runs/isaac_render/realism/stills/frame_{000060,000330,001000,001500}.png`: the hand-eye shots, the height ladder,
   writing, the finished glyph, in the same layout.
 
+Wrist camera (`runs/isaac_render/realism/wu_run_wrist/`, 2026-12-07): the same run recorded with the wrist camera too
+(`SceneReplayRecorder` keeps its true pose, mount offset included, and MuJoCo's wrist video frames; glyph IoU 0.887 and
+1,545 frames, as `wu_run`), re-rendered with the current look (`isaac_scene_render.py --tag isaac23 --views high
+wrist`; the wrist camera at 720 × 1280, downsized to the video's 360 × 640, its noise after): 660 s for the 1,545
+frames, 0.43 s per frame of two images, with 18 GB of the GPU's memory held by other processes.
+- `runs/isaac_render/realism/realism_compare_wrist.mp4` (`scene_compare_video.py --rows high wrist`): MuJoCo | current
+  look, `cam_high` above and the wrist camera below, 51.5 s; `realism_compare_wrist_still.png` is frame 1,500 (the
+  finished glyph). The gripper fills the upper half of the wrist image and hides the ink under the brush while it
+  writes.
+- The earlier look has no wrist-camera render: the package as it was before the look was added was not kept.
+
 ### Pipeline on Isaac images
 
 Measured on 2026-12-04 with the look of section Current look (sensor noise on), the GPU shared with other processes
@@ -313,5 +324,13 @@ PYTHONPATH=$PWD OMNI_KIT_ACCEPT_EULA=YES third_party/engines/isaacsim/.venv/bin/
     experiments/engine_compare/isaac_scene_render.py --scene runs/isaac_render/realism/wu_run/scene --tag isaac23
 .venv/bin/python experiments/engine_compare/scene_compare_video.py --scene runs/isaac_render/realism/wu_run/scene \
     --columns mujoco=MuJoCo isaac22=... isaac23=... --name realism_compare --still 1000
+MUJOCO_GL=egl .venv/bin/python scripts/brush_sheet_student.py --char 武 --out runs/isaac_render/realism/wu_run_wrist \
+    --rows runs/brush_learning/six_axis/rl/stroke_opt/k2_anneal/heldout_hanzi/rows/ma_shan_zheng_武.npy --stretch 3 \
+    --calibrate-cameras --cam-high-offset 5 -3 4 0.3 -0.2 0.25 --wrist-offset 1 -0.5 0.5 0.4 0.2 -0.2 --record-scene
+PYTHONPATH=$PWD OMNI_KIT_ACCEPT_EULA=YES third_party/engines/isaacsim/.venv/bin/python \
+    experiments/engine_compare/isaac_scene_render.py --scene runs/isaac_render/realism/wu_run_wrist/scene --tag isaac23 \
+    --views high wrist
+.venv/bin/python experiments/engine_compare/scene_compare_video.py --scene runs/isaac_render/realism/wu_run_wrist/scene \
+    --columns mujoco=MuJoCo isaac23=... --rows high wrist --name realism_compare_wrist --still 1500
 ```
 The earlier look's frames (`isaac22`) were rendered by the package as it was before the look was added.

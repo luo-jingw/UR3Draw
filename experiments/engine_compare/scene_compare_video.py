@@ -1,13 +1,14 @@
 """Side-by-side video of a recorded sheet run rendered by MuJoCo and re-rendered by Isaac Sim (`isaac_scene_render.py`).
 
 Usage: .venv/bin/python experiments/engine_compare/scene_compare_video.py --scene runs/.../scene
-           [--columns mujoco=LABEL isaac=LABEL ...] [--name render_compare]
-Reads `<tag>_high/` and `<tag>_close/` per column (`--columns`: tag=label, default `COLUMNS`) and the captions of
+           [--columns mujoco=LABEL isaac=LABEL ...] [--rows high close] [--name render_compare]
+Reads `<tag>_<view>/` per column (`--columns`: tag=label, default `COLUMNS`) and row (`--rows`: views top to bottom,
+default `high close`) and the captions of
 `scene_frames.npz`; writes `<scene>/<name>.mp4` (`FPS` frames per second) and `<scene>/<name>_still.png` (frame
 `--still`).
 
-Layout: a caption bar (the run's step); top row `cam_high`, bottom row the tracking close-up, one column per
-renderer, each panel `PANEL` px, with its label.
+Layout: a caption bar (the run's step); one row per view (`high`: `cam_high`, `close`: the tracking close-up,
+`wrist`: the wrist camera), one column per renderer, each panel `PANEL` px, with its label.
 """
 
 import argparse
@@ -33,6 +34,7 @@ def main() -> None:
     p.add_argument("--scene", type=Path, required=True)
     p.add_argument("--still", type=int, default=569)
     p.add_argument("--columns", nargs="+", default=list(COLUMNS), help="tag=label per column")
+    p.add_argument("--rows", nargs="+", default=["high", "close"], help="view per row, top to bottom")
     p.add_argument("--name", default="render_compare")
     args = p.parse_args()
     columns = [c.split("=", 1) for c in args.columns]
@@ -45,10 +47,10 @@ def main() -> None:
         shutil.rmtree(frames_dir)
     frames_dir.mkdir()
     for k in range(len(captions)):
-        canvas = Image.new("RGB", (len(columns) * w, BAR + 2 * h), (0, 0, 0))
+        canvas = Image.new("RGB", (len(columns) * w, BAR + len(args.rows) * h), (0, 0, 0))
         draw = ImageDraw.Draw(canvas)
         draw.text((10, 5), str(captions[k]), fill=(255, 255, 255), font=font)
-        for row, view in enumerate(("high", "close")):
+        for row, view in enumerate(args.rows):
             for col, (tag, label) in enumerate(columns):
                 im = Image.open(args.scene / f"{tag}_{view}" / f"{k:06d}.png").convert("RGB").resize((w, h),
                                                                                                     Image.LANCZOS)
