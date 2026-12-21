@@ -37,7 +37,7 @@ from ur3_draw.runtime.paper_sheet import SheetPose
 CANVAS_MM: float = 100.0
 HOVER: float = 0.03  # m above the first and the last row
 HOVER_SAMPLES: int = 10
-HOVER_SPEED: float = 0.015  # m/s
+HOVER_SPEED: float = 0.1  # m/s (the arm times it down to its caps)
 AIR_TOL_MM: float = 0.01  # a row at the air height within this
 
 
