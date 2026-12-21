@@ -65,6 +65,7 @@ def main() -> None:
     p.add_argument("--twist-centre", action="store_true",
                    help="each stroke's twist about its own mid value (turns kept, absolute twist dropped)")
     p.add_argument("--keep-orientation", action="store_true", help="keep the rows' twist and lean (not vertical)")
+    p.add_argument("--lean-scale", type=float, default=1.0, help="the rows' lean times this")
     a = p.parse_args()
     canvas = json.loads(a.canvas.read_text())
     sheet = RIGHT_BASE_XY + np.asarray(canvas["paper"]["centre_xy"])
@@ -73,7 +74,7 @@ def main() -> None:
     placement = RealPlacement((float(centre[0]), float(centre[1])), a.paper_top, yaw, math.radians(a.turn_deg),
                               a.depth_scale, a.max_depth_mm, not a.keep_orientation, a.scale,
                               math.radians(a.twist_limit_deg) if a.twist_limit_deg is not None else float("inf"),
-                              a.twist_centre)
+                              a.twist_centre, a.lean_scale)
     rows = np.load(a.rows)
     plan = plan_glyph(rows, placement, a.row_seconds, a.glyph, str(a.rows))
     a.out.parent.mkdir(parents=True, exist_ok=True)

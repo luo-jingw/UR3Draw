@@ -55,6 +55,7 @@ class RealPlacement:
     scale: float = 1.0  # the glyph's size against the rows' (x, y about the canvas centre; depths are `depth_scale`'s)
     twist_limit: float = float("inf")  # rad: the rows' twist clipped to ± this (the arm's wrist 3 range, its cables)
     twist_centre: bool = False  # each stroke's twist shifted by its own mid value (it turns from −span/2 to +span/2)
+    lean_scale: float = 1.0  # the rows' lean times this (a glyph at the arm's reach)
 
     def frame(self) -> GlyphFrame:
         size = np.full(2, CANVAS_MM / 1000.0)
@@ -114,6 +115,7 @@ def adapted(rows: np.ndarray, placement: RealPlacement) -> np.ndarray:
         out[:, TWIST:] = 0.0
     if placement.twist_centre:
         out[:, TWIST] = centred_twist(out)
+    out[:, TWIST + 1:] *= placement.lean_scale
     out[:, TWIST] = np.clip(out[:, TWIST], -placement.twist_limit, placement.twist_limit)
     out[:, :2] = CANVAS_MM / 2 + (out[:, :2] - CANVAS_MM / 2) * placement.scale
     return out
