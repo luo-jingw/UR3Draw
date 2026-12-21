@@ -16,7 +16,8 @@ Consecutive segments share their end and start. Each sample carries its duration
 for the rows (the simulation's stretch 2 at 20 Hz is 0.1 s), `HOVER_SPEED` for the approach and the retreat.
 
 `depth_scale` multiplies the pressed depths (positive), so a real brush that presses deeper or shallower for the same
-width can be matched without touching the rows; depths are then clipped to `max_depth_mm`. `vertical` drops the rows'
+width can be matched without touching the rows; depths are then clipped to `max_depth_mm`. `scale` shrinks or grows the
+glyph in the paper's plane about the canvas centre (a smaller cell on the paper). `vertical` drops the rows'
 twist and lean (a brush held upright in a holder): the rows' lean changes by up to 0.09 rad from one row to the next,
 which an arm follows only with fast wrist motion."""
 
@@ -48,6 +49,7 @@ class RealPlacement:
     depth_scale: float = 1.0
     max_depth_mm: float = 8.0
     vertical: bool = True
+    scale: float = 1.0  # the glyph's size against the rows' (x, y about the canvas centre; depths are `depth_scale`'s)
 
     def frame(self) -> GlyphFrame:
         size = np.full(2, CANVAS_MM / 1000.0)
@@ -99,11 +101,13 @@ def rotation_of(quat: np.ndarray) -> np.ndarray:
 
 
 def adapted(rows: np.ndarray, placement: RealPlacement) -> np.ndarray:
-    """The rows with the pressed depths scaled, and without twist and lean when `vertical`."""
+    """The rows with the pressed depths scaled, without twist and lean when `vertical`, and scaled in x, y about the
+    canvas centre by `scale`."""
     out = np.asarray(rows, dtype=float).copy()
     out[:, DEPTH] = np.where(out[:, DEPTH] > 0.0, out[:, DEPTH] * placement.depth_scale, out[:, DEPTH])
     if placement.vertical:
         out[:, TWIST:] = 0.0
+    out[:, :2] = CANVAS_MM / 2 + (out[:, :2] - CANVAS_MM / 2) * placement.scale
     return out
 
 
