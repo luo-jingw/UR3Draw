@@ -50,3 +50,9 @@ rows, 5 strokes, 32.8 s at the rows' pace), checked by the robot server's own gu
   tip at every sample with error below 1 µm and the tool axis vertical.
 - Robot server in `--virtual --arm left --auto --tool-tip-mm 0 0 50` mode: the 11 segments executed one `execute`
   each, none refused; 60.7 s of motion.
+
+Real brush against the simulated one (2026-12-21, left UR3, water paper): four 30 mm lines pressed 2/4/6/8 mm
+(`CalibrationPattern` lines, air 5 mm, 20 rows/s), widths from the wrist photo (darkness integral, scale from the 15 mm
+line spacing): 2.6 / 5.5 / 8.2 / 9.8 mm against the simulation's 2.0 / 4.0 / 6.0 / 8.0 mm → `--depth-scale 0.73`
+(the real depths giving the simulated widths). The real 8 mm line extends ~6 mm beyond its 30 mm path (top camera),
+the simulated one 10.5 mm.
