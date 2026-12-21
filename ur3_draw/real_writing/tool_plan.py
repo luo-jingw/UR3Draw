@@ -18,7 +18,9 @@ for the rows (the simulation's stretch 2 at 20 Hz is 0.1 s), `HOVER_SPEED` for t
 `depth_scale` multiplies the pressed depths (positive), so a real brush that presses deeper or shallower for the same
 width can be matched without touching the rows; depths are then clipped to `max_depth_mm`. `scale` shrinks or grows the
 glyph in the paper's plane about the canvas centre (a smaller cell on the paper). `twist_limit` clips the twist (the
-turns in the air between strokes make most of it): a real arm's wrist turns within its cables' range. `vertical` drops the rows'
+turns in the air between strokes make most of it): a real arm's wrist turns within its cables' range. `twist_centre`
+instead shifts each stroke's twist by its own mid value (`centred_twist`): each stroke turns symmetrically about twist 0
+(the pen yaw), keeping its turns within the stroke and dropping its absolute twist (a round brush). `vertical` drops the rows'
 twist and lean (a brush held upright in a holder): the rows' lean changes by up to 0.09 rad from one row to the next,
 which an arm follows only with fast wrist motion."""
 
@@ -52,6 +54,7 @@ class RealPlacement:
     vertical: bool = True
     scale: float = 1.0  # the glyph's size against the rows' (x, y about the canvas centre; depths are `depth_scale`'s)
     twist_limit: float = float("inf")  # rad: the rows' twist clipped to ± this (the arm's wrist 3 range, its cables)
+    twist_centre: bool = False  # each stroke's twist shifted by its own mid value (it turns from −span/2 to +span/2)
 
     def frame(self) -> GlyphFrame:
         size = np.full(2, CANVAS_MM / 1000.0)
@@ -109,8 +112,28 @@ def adapted(rows: np.ndarray, placement: RealPlacement) -> np.ndarray:
     out[:, DEPTH] = np.where(out[:, DEPTH] > 0.0, out[:, DEPTH] * placement.depth_scale, out[:, DEPTH])
     if placement.vertical:
         out[:, TWIST:] = 0.0
+    if placement.twist_centre:
+        out[:, TWIST] = centred_twist(out)
     out[:, TWIST] = np.clip(out[:, TWIST], -placement.twist_limit, placement.twist_limit)
     out[:, :2] = CANVAS_MM / 2 + (out[:, :2] - CANVAS_MM / 2) * placement.scale
+    return out
+
+
+def centred_twist(rows: np.ndarray) -> np.ndarray:
+    """(T,) twist with every stroke's rows (`stroke_spans`: descent, pressed rows, lift) shifted by the stroke's own
+    mid twist ((min + max) / 2), so that each stroke turns from −span/2 to +span/2 about 0 whatever twist the rows
+    reached before it; the rows between strokes (and before the first, after the last) move linearly between the
+    shifted ends. The turns within a stroke are kept; its absolute twist is not (a round brush)."""
+    tw = rows[:, TWIST].astype(float).copy()
+    spans = stroke_spans(rows)
+    out = tw.copy()
+    for a, b in spans:
+        out[a:b + 1] = tw[a:b + 1] - (tw[a:b + 1].min() + tw[a:b + 1].max()) / 2
+    out[:spans[0][0]] = out[spans[0][0]]
+    out[spans[-1][1] + 1:] = out[spans[-1][1]]
+    for (_, b), (a, _) in zip(spans[:-1], spans[1:]):
+        n = a - b
+        out[b:a + 1] = out[b] + (out[a] - out[b]) * np.arange(n + 1) / n
     return out
 
 
