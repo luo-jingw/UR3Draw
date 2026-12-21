@@ -1,7 +1,7 @@
 """Glyphs written by the stroke network against the rule start rows and a short refinement (`docs/stroke_net.md`).
 
 Usage: .venv/bin/python scripts/stroke_net_eval.py --net DIR/net.pt --out DIR [--design D ...] [--chars 鸣义]
-       [--refine 30] [--device cpu]
+       [--refine 30] [--device cpu] [--em-mm 45]
 
 Glyphs: glyph design directories (`GlyphDesign`) and characters looked up in `--font` (Make Me a Hanzi strokes
 registered onto it), each a `StrokeSequence`. Per glyph and method, the glyph's rows replayed by the exact stepper
@@ -35,7 +35,7 @@ from ur3_draw.brush_learning.glyph_writer import GlyphWriter
 from ur3_draw.brush_learning.gpu_stepper import GpuBrushStepper
 from ur3_draw.brush_learning.mask_path_init import MaskPathInit, MaskPathSettings
 from ur3_draw.brush_learning.mask_strokes import MaskStroke
-from ur3_draw.brush_learning.norm_mask import CANVAS_MM, PX_PER_MM
+from ur3_draw.brush_learning.norm_mask import CANVAS_MM, EM_MM, PX_PER_MM
 from ur3_draw.brush_learning.stroke_frame import StrokeFrame, StrokeRows
 from ur3_draw.brush_learning.sampled_stroke_net import SampledStrokeNet
 from ur3_draw.brush_learning.stroke_net import StrokeNet
@@ -83,6 +83,7 @@ def main() -> None:
     p.add_argument("--font", default="ma_shan_zheng")
     p.add_argument("--refine", type=int, default=0)
     p.add_argument("--device", default="cuda")
+    p.add_argument("--em-mm", type=float, default=EM_MM, help="the glyph's em box (its longer side), mm")
     a = p.parse_args()
     dev = torch.device(a.device)
     brush = BrushConfig.load(BRUSH)
@@ -103,12 +104,13 @@ def main() -> None:
     glyphs: list[tuple[str, StrokeSequence]] = []
     for d in a.design:
         g = GlyphDesign.load(d)
-        glyphs.append((d.name, StrokeSequence.of([s.outline for s in g.strokes], [s.median for s in g.strokes])))
+        glyphs.append((d.name, StrokeSequence.of([s.outline for s in g.strokes], [s.median for s in g.strokes],
+                                                 a.em_mm)))
     if a.chars:
         source_set = GlyphSourceSet(DATA, [f.source.font for f in FONTS], None)
         for c in a.chars:
             g = source_set.glyph(a.font, c)
-            glyphs.append((c, StrokeSequence.of([s.outline for s in g.strokes], [s.median for s in g.strokes])))
+            glyphs.append((c, StrokeSequence.of([s.outline for s in g.strokes], [s.median for s in g.strokes], a.em_mm)))
     (a.out / "rows").mkdir(parents=True, exist_ok=True)
     result: dict[str, dict] = {}
     tiles = []

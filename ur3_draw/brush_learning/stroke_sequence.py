@@ -1,9 +1,9 @@
 """The writer's per-stroke input: a glyph's strokes in writing order, each a mask and a direction line, normalised
 together into the canvas frame of `norm_mask.py`.
 
-`StrokeSequence.of(outlines, medians)` takes each stroke's closed outline and its median in writing direction (any
-common 2-D frame, y down) and scales the union of the outlines' bounding box so that its longer side fills the em box
-(`EM_MM`), centred on the canvas (`CANVAS_MM`). Each outline is filled (nonzero rule) on the canvas raster at
+`StrokeSequence.of(outlines, medians, em_mm)` takes each stroke's closed outline and its median in writing direction
+(any common 2-D frame, y down) and scales the union of the outlines' bounding box so that its longer side fills the em
+box (`em_mm`, by default `EM_MM`), centred on the canvas (`CANVAS_MM`). Each outline is filled (nonzero rule) on the canvas raster at
 `PX_PER_MM`; the outlines and medians are mapped to canvas mm. `target` is the union of the stroke masks.
 """
 
@@ -23,10 +23,10 @@ class StrokeSequence:
     target: np.ndarray  # (side, side) bool, the union
 
     @staticmethod
-    def of(outlines: list[np.ndarray], medians: list[np.ndarray]) -> "StrokeSequence":
+    def of(outlines: list[np.ndarray], medians: list[np.ndarray], em_mm: float = EM_MM) -> "StrokeSequence":
         points = np.concatenate(outlines, axis=0)
         low, high = points.min(axis=0), points.max(axis=0)
-        scale = EM_MM / float((high - low).max())
+        scale = em_mm / float((high - low).max())
         centre = (low + high) / 2.0
 
         def to_mm(p: np.ndarray) -> np.ndarray:

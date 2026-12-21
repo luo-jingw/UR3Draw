@@ -112,12 +112,19 @@ def adapted(rows: np.ndarray, placement: RealPlacement) -> np.ndarray:
 
 
 def stroke_spans(rows: np.ndarray) -> list[tuple[int, int]]:
-    """Per pressed run: the last row at the air height before it and the first one after it."""
+    """Per stroke: the last row at the air height before it and the first one after it. A stroke is a run of pressed
+    rows, runs not parted by a row at the air height counting as one (a brief lift within a stroke)."""
     depth = rows[:, DEPTH]
     air = np.flatnonzero(depth <= -MAX_HEIGHT_MM + AIR_TOL_MM)
     pressed = depth > 0.0
-    starts = np.flatnonzero(pressed & ~np.r_[False, pressed[:-1]])
-    ends = np.flatnonzero(pressed & ~np.r_[pressed[1:], False])
+    starts = list(np.flatnonzero(pressed & ~np.r_[False, pressed[:-1]]))
+    ends = list(np.flatnonzero(pressed & ~np.r_[pressed[1:], False]))
+    k = 1
+    while k < len(starts):
+        if not ((air > ends[k - 1]) & (air < starts[k])).any():
+            del ends[k - 1], starts[k]
+        else:
+            k += 1
     spans = []
     for a, b in zip(starts, ends):
         before, after = air[air < a], air[air > b]
