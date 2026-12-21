@@ -1212,3 +1212,37 @@ Phases 28, 29 and 30.
 
 A new short text written by an agent session through `brush-sheet`: the run directory's files, the per character
 report, the time per step.
+
+## Phase 32
+
+Phase Status: completed
+
+Round: 19
+
+### Goal
+
+A glyph's rows as a brush-tip path for the real left UR3: the placement on the real table, the segments a robot
+executes one at a time, the plan file the robot side reads; checked by the robot server's guard and run through the
+virtual robot server.
+
+### Files
+
+`ur3_draw/real_writing/` (new: `tool_plan.py`), `scripts/real_brush_plan.py` (new), `docs/real_writing.md` (new),
+`PROJECT.md`.
+
+### Structures
+
+`RealPlacement`, `ToolSegment`, `ToolPlan`.
+
+### Affected Modules
+
+Real writing (new).
+
+### Dependencies
+
+Phase 27 (the rows of `smp3c`).
+
+### Observation
+
+The guard's verdict and time per segment, the tip error of the left arm's mapping, the virtual server run.
+
