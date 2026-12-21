@@ -61,6 +61,7 @@ def main() -> None:
     p.add_argument("--max-depth-mm", type=float, default=8.0)
     p.add_argument("--row-seconds", type=float, default=0.1)
     p.add_argument("--scale", type=float, default=1.0, help="the glyph's size in x, y against the rows'")
+    p.add_argument("--twist-limit-deg", type=float, default=None, help="the twist clipped to ± this")
     p.add_argument("--keep-orientation", action="store_true", help="keep the rows' twist and lean (not vertical)")
     a = p.parse_args()
     canvas = json.loads(a.canvas.read_text())
@@ -68,7 +69,8 @@ def main() -> None:
     centre = np.asarray(a.centre) if a.centre else sheet * np.array([1.0, -1.0])
     yaw = math.radians(a.pen_yaw_deg)
     placement = RealPlacement((float(centre[0]), float(centre[1])), a.paper_top, yaw, math.radians(a.turn_deg),
-                              a.depth_scale, a.max_depth_mm, not a.keep_orientation, a.scale)
+                              a.depth_scale, a.max_depth_mm, not a.keep_orientation, a.scale,
+                              math.radians(a.twist_limit_deg) if a.twist_limit_deg is not None else float("inf"))
     rows = np.load(a.rows)
     plan = plan_glyph(rows, placement, a.row_seconds, a.glyph, str(a.rows))
     a.out.parent.mkdir(parents=True, exist_ok=True)

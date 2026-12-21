@@ -17,7 +17,8 @@ for the rows (the simulation's stretch 2 at 20 Hz is 0.1 s), `HOVER_SPEED` for t
 
 `depth_scale` multiplies the pressed depths (positive), so a real brush that presses deeper or shallower for the same
 width can be matched without touching the rows; depths are then clipped to `max_depth_mm`. `scale` shrinks or grows the
-glyph in the paper's plane about the canvas centre (a smaller cell on the paper). `vertical` drops the rows'
+glyph in the paper's plane about the canvas centre (a smaller cell on the paper). `twist_limit` clips the twist (the
+turns in the air between strokes make most of it): a real arm's wrist turns within its cables' range. `vertical` drops the rows'
 twist and lean (a brush held upright in a holder): the rows' lean changes by up to 0.09 rad from one row to the next,
 which an arm follows only with fast wrist motion."""
 
@@ -50,6 +51,7 @@ class RealPlacement:
     max_depth_mm: float = 8.0
     vertical: bool = True
     scale: float = 1.0  # the glyph's size against the rows' (x, y about the canvas centre; depths are `depth_scale`'s)
+    twist_limit: float = float("inf")  # rad: the rows' twist clipped to ± this (the arm's wrist 3 range, its cables)
 
     def frame(self) -> GlyphFrame:
         size = np.full(2, CANVAS_MM / 1000.0)
@@ -107,6 +109,7 @@ def adapted(rows: np.ndarray, placement: RealPlacement) -> np.ndarray:
     out[:, DEPTH] = np.where(out[:, DEPTH] > 0.0, out[:, DEPTH] * placement.depth_scale, out[:, DEPTH])
     if placement.vertical:
         out[:, TWIST:] = 0.0
+    out[:, TWIST] = np.clip(out[:, TWIST], -placement.twist_limit, placement.twist_limit)
     out[:, :2] = CANVAS_MM / 2 + (out[:, :2] - CANVAS_MM / 2) * placement.scale
     return out
 
