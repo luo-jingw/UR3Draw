@@ -192,7 +192,8 @@ What a new contributor must read or know before making the first change.
 
 - `plan.md` holds the current plan; measured results go to `docs/`.
 - Real writing (`docs/real_writing.md`): `scripts/real_brush_plan.py` writes a glyph's brush-tip path for the real left
-  UR3 as JSON; the robot side is PickAnything's `window-left` branch (`scripts/follow_tool_path.py`).
+  UR3 as JSON; the robot side is `real_arm/` (`scripts/follow_tool_path.py`; it runs inside the lab's left-arm robot
+  stack, `real_arm/README.md`).
 - Project skills (`.claude/skills/`): `sketch-copy` (image → pencil copy on the arm → video) and `brush-write`
   (characters or a text → brush writing on the arm → video). `scripts/video_speed_badge.py` burns the playback speed
   into the top-right corner of a video; every published video carries it.

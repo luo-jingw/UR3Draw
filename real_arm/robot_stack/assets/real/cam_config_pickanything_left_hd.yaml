@@ -1,0 +1,84 @@
+# The left arm's run at higher resolution (brush writing: the paper's grid read from the images): the top camera at
+# 1280 x 720 and the LEFT wrist camera at 848 x 480, both the policy's sizes scaled up exactly twice (1280 x 720 is not
+# a whole multiple of the D405's 424 x 240); the robot server scales such frames down to 640 x 360 and 424 x 240 for its clients. Otherwise as
+# cam_config_pickanything_left.yaml.
+# teleimager-server camera config for PickAnything on the exp-yanzhi rig (docs/real_robot.md). Derived from the rig's
+# own config on the rotate-around-axis branch,
+# ~/workspace/UR3/UR3-rotate-axis/1_teleoperation/cameras/cam_config_server_exp-yanzhi.yaml (same devices and ports);
+# changed: the image sizes PickAnything's policy and agent use, 30 fps, auto exposure (the rig fixes exposures for its
+# 60 fps recorder; checked on the images at bring-up), and the left wrist camera off (only the right arm works).
+# All three cameras are Intel RealSense devices, RGB stream only, opened by SERIAL NUMBER through librealsense
+# (type realsense; the server must run with --rs). The serial is the device serial librealsense reports (24…/26112…),
+# not the USB serial in /dev/v4l/by-id (2619…): D405 261122276163 carries USB serial 261923070462 and D405
+# 261122275392 carries 261923072896 (ISSUE-029).
+# Start it with the rotate-around-axis worktree's server (the one with hardware_reset and mid-stream reconnects;
+# --rs for librealsense):
+#   ~/workspace/UR3/envs/teleimager/.venv/bin/python \
+#     ~/workspace/UR3/UR3-rotate-axis/1_teleoperation/cameras/run_teleimager_server.py \
+#     --config ~/workspace/PickAnything/assets/real/cam_config_pickanything.yaml --rs --no-affinity
+# The robot server (scripts/real_robot_server.py) refuses frames of any other size: top 640 x 360, right wrist
+# 424 x 240 (both native modes: D435i colour 640x360, the D405's smallest colour mode 424x240). image_shape is
+# [height, width].
+
+webrtc:
+  bitrate:
+    min: 2000000
+    default: 5000000
+    max: 12000000
+  gop_length: 60
+
+# top camera: Intel RealSense D435i (serial 243222075565, firmware 5.17.0.10), USB port usb2/2-1;
+# colour stream 640 x 360 (depth off)
+head_camera:
+  enable_zmq: true
+  zmq_port: 55555
+  enable_webrtc: false
+  webrtc_port: 60001
+  webrtc_codec: h264
+  type: realsense
+  image_shape: [720, 1280]
+  binocular: false
+  fps: 30
+  video_id: null
+  serial_number: "243222075565"
+  physical_path: null
+
+# left wrist camera: Intel RealSense D405 (serial 261122276163, firmware 5.15.1.55), on the left arm's wrist;
+# not used (both streams off: teleimager does not open it)
+left_wrist_camera:
+  enable_zmq: true
+  zmq_port: 55556
+  enable_webrtc: false
+  webrtc_port: 60002
+  webrtc_codec: h264
+  type: realsense
+  image_shape: [480, 848]
+  binocular: false
+  fps: 30
+  video_id: null
+  serial_number: "261122276163"
+  physical_path: null
+  realsense_options:            # fixed exposure: auto exposure over the white paper on the dark table burns the paper
+    enable_auto_exposure: 0
+    exposure: 5000               # µs (D405): the paper at about 200 of 255, nothing clipped at 3000 (paper ~125)
+    gain: 32
+
+# right wrist camera: Intel RealSense D405 (serial 261122275392, firmware 5.15.1.55), on the right arm's wrist,
+# USB port usb4/4-6 today. This camera has a history of dropping off the bus while the right arm moves
+# (~/workspace/UR3/issues.md, the right-wrist D405 dropouts, tied to its cable path); the camera server reconnects it
+# mid-stream, and `hardware_reset` resets it before streaming (a D405 can deliver no frames right after it is
+# plugged in until it is reset; the reset takes about 1.5 s).
+right_wrist_camera:
+  enable_zmq: false
+  zmq_port: 55557
+  enable_webrtc: false
+  webrtc_port: 60003
+  webrtc_codec: h264
+  type: realsense
+  image_shape: [240, 424]
+  binocular: false
+  fps: 30
+  video_id: null
+  serial_number: "261122275392"
+  physical_path: null
+  hardware_reset: true

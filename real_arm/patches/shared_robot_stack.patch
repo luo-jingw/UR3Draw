@@ -1,0 +1,359 @@
+diff --git a/pick_anything/real/deploy_hw.py b/pick_anything/real/deploy_hw.py
+index a0eaba0..45dc7bd 100644
+--- a/pick_anything/real/deploy_hw.py
++++ b/pick_anything/real/deploy_hw.py
+@@ -325,6 +325,19 @@ class DHGripper(DHGripperController):
+         self._io = threading.Lock()
+         self.position_target: Optional[int] = None  # None: the copied binary command (`set_value`) is in force
+ 
++    def start_kept(self, pos: int) -> None:
++        """Connects without initialising (no closing and opening) and writes nothing: the gripper keeps what it holds;
++        `pos` (0 .. 1000) is taken as the target in force, so the controller thread writes only a new target."""
++        import serial
++        self.ser = serial.Serial(port=self.port, baudrate=self.baudrate, parity=serial.PARITY_NONE,
++                                 stopbits=serial.STOPBITS_ONE, bytesize=serial.EIGHTBITS, timeout=0.5)
++        if not self.ser.is_open:
++            self.ser.open()
++        self.position_target = self.last_sent_pos = int(pos)
++        print(f"  ✓ DH gripper ({self.port}) connected as it is (target {pos}), not initialised.")
++        self.thread = threading.Thread(target=self._loop, daemon=True)
++        self.thread.start()
++
+     def set_position(self, pos: float) -> None:
+         """A position target, 0 (closed) .. 1000 (fully open), written by the controller thread."""
+         with self._lock:
+diff --git a/pick_anything/real/left_arm.py b/pick_anything/real/left_arm.py
+index 321e5e2..8c21418 100644
+--- a/pick_anything/real/left_arm.py
++++ b/pick_anything/real/left_arm.py
+@@ -5,6 +5,38 @@ beside the right arm's in `deploy_hw` (kept as copied), and its RTDE connection.
+ ROBOT_IP_LEFT = "192.168.0.113"
+ HOME_JOINTS_LEFT = [-1.6553, -1.5411, -1.3607, -1.7022, 1.6544, 3.0440]
+ GRIPPER_PORT_LEFT = "/dev/serial/by-id/usb-FTDI_FT232R_USB_UART_BG0323G5-if00-port0"
++WRIST3_SPAN = 2.356194490192345  # rad (135°) either way from the home's wrist 3: the gripper's and the camera's cables
++
++
++def wrist3_range() -> tuple[float, float]:
++    """The left arm's wrist 3 allowed absolutely, rad: its home's ± `WRIST3_SPAN`."""
++    return HOME_JOINTS_LEFT[5] - WRIST3_SPAN, HOME_JOINTS_LEFT[5] + WRIST3_SPAN
++
++
++def heading(ik, q) -> float:
++    """The gripper's closing direction (pinch y) as a heading in the world's xy, rad (`ik.fk` on the left arm's
++    joints, `UrAnalyticIK(model, arm="left", site="left/gripper/pinch")`)."""
++    import numpy as np
++    _, R = ik.fk(np.asarray(q, dtype=float))
++    return float(np.arctan2(R[1, 1], R[0, 1]))
++
++
++def facing_home(ik, left):
++    """The left joints with only wrist 3 turned so that the gripper faces the world as at home (its closing
++    direction's heading equal to the home's, 0.1° steps); of the turns that do so, the one inside `wrist3_range`
++    nearest the home's wrist 3 (no winding up of the cables)."""
++    import numpy as np
++    from .ur_analytic_ik import wrap
++    left = np.asarray(left, dtype=float)
++    want = heading(ik, HOME_JOINTS_LEFT)
++    turns = np.radians(np.arange(-180.0, 180.0, 0.1))
++    errors = [abs(float(wrap(heading(ik, np.r_[left[:5], left[5] + d]) - want))) for d in turns]
++    w3 = left[5] + turns[int(np.argmin(errors))]
++    lo, hi = wrist3_range()
++    options = [w3 + 2 * np.pi * k for k in (-2, -1, 0, 1, 2) if lo <= w3 + 2 * np.pi * k <= hi]
++    target = left.copy()
++    target[5] = min(options, key=lambda v: abs(v - HOME_JOINTS_LEFT[5])) if options else w3
++    return target
+ 
+ 
+ def connect_left():
+diff --git a/pick_anything/real/motion_guard.py b/pick_anything/real/motion_guard.py
+index 55eeec9..949b17f 100644
+--- a/pick_anything/real/motion_guard.py
++++ b/pick_anything/real/motion_guard.py
+@@ -16,7 +16,10 @@ above `max_jump`, a tick outside the model's joint ranges, near the arm's elbow
+ `min_elbow`) or shoulder singularity (wrist centre's reach in the arm's plane less than `min_reach`), with the
+ pinch less than `min_pinch` over the table, outside the table's extent shrunk by
+ `edge`, more than `max_height` over the table, or with any part of the gripper below the table top, and a motion longer
+-than `max_seconds`."""
++than `max_seconds`. With a tool given (`tool_tip`: its tip in the pinch frame, a brush gripped by its handle), a tick
++whose gripper target is below `tool_held` (closed on the tool) and whose tool tip lies more than `min_tool` below the
++table top is refused too: the tool is not part of the robot's model, so nothing else keeps it out of the table. With
++the gripper open there is no tool to check."""
+ 
+ import copy
+ from dataclasses import dataclass, field
+@@ -63,6 +66,10 @@ class GuardLimits:
+     min_reach: float = 0.05  # m, the wrist centre's reach in the arm's plane (`MotionGuard.wrist_reach`): the
+     # boundary's 5 cm without the planner's 2 cm margin. The boundary measured the wrist 1 link's distance from the base
+     # axis, which never falls below the arm's lateral offset (11.2 cm) and so never fired
++    tool_tip: tuple[float, float, float] | None = None  # m, a held tool's tip in the pinch frame
++    min_tool: float = -0.012  # m, the tool tip over the table top (negative: a brush pressing into the paper)
++    tool_held: float = 0.2  # stroke fraction: a gripper target below it holds the tool
++    wrist3_range: tuple[float, float] | None = None  # rad, absolute: the checked arm's wrist 3 kept inside (cables)
+ 
+ 
+ @dataclass
+@@ -79,6 +86,7 @@ class MotionPlan:
+     largest_step: float = 0.0  # rad, between waypoints
+     for_speed: float = 1.0  # the slow-down the speed cap alone needs
+     for_accel: float = 1.0  # the slow-down the acceleration cap alone needs
++    tool_low: float | None = None  # m, the tool tip's lowest point over the table top along the ticks
+ 
+     @property
+     def seconds(self) -> float:
+@@ -168,6 +176,8 @@ class MotionGuard:
+         joints = [next(j for j in range(self.model.njnt) if self.model.jnt_qposadr[j] == a) for a in adr]
+         lo = np.array([self.model.jnt_range[j][0] if self.model.jnt_limited[j] else -limits.wrist3 for j in joints])
+         hi = np.array([self.model.jnt_range[j][1] if self.model.jnt_limited[j] else limits.wrist3 for j in joints])
++        if limits.wrist3_range is not None:
++            lo[5], hi[5] = max(lo[5], limits.wrist3_range[0]), min(hi[5], limits.wrist3_range[1])
+         self.lo, self.hi = lo, hi
+ 
+     def pose(self, q: np.ndarray, opening: float = OPEN) -> tuple[np.ndarray, float]:
+@@ -181,6 +191,11 @@ class MotionGuard:
+         low = min(float(geom_points(self.model, self.data, int(g))[:, 2].min()) for g in self.gripper_geoms)
+         return self.data.site_xpos[self.site].copy(), low
+ 
++    def tool_point(self) -> np.ndarray:
++        """At the model's current joints: the held tool's tip, world (`GuardLimits.tool_tip`)."""
++        R = self.data.site_xmat[self.site].reshape(3, 3)
++        return self.data.site_xpos[self.site] + R @ np.asarray(self.limits.tool_tip, dtype=float)
++
+     def wrist_reach(self) -> float:
+         """At the model's current joints: the wrist centre's (where the wrist 2 and wrist 3 axes meet) distance from
+         the vertical plane through the base axis along the shoulder-lift axis, i.e. its reach in the arm's plane. The
+@@ -196,8 +211,9 @@ class MotionGuard:
+         """World point → cm: x, y from the table centre, z over the table top."""
+         return np.r_[(p[:2] - self.table_centre) * 100, (p[2] - self.table_z) * 100]
+ 
+-    def tick_problem(self, q: np.ndarray, pinch: np.ndarray, low: float) -> str:
+-        """The first check `q` fails; `pinch` and `low` are `pose(q)`'s, which also leaves the model at `q`."""
++    def tick_problem(self, q: np.ndarray, pinch: np.ndarray, low: float, grip: float = 0.0) -> str:
++        """The first check `q` fails; `pinch` and `low` are `pose(q)`'s, which also leaves the model at `q`; `grip`
++        the gripper target in force (the tool is held below `tool_held`)."""
+         L = self.limits
+         if np.any(q < self.lo) or np.any(q > self.hi):
+             j = int(np.argmax((q < self.lo) | (q > self.hi)))
+@@ -214,6 +230,10 @@ class MotionGuard:
+             return f"pinch {z * 100:.2f} cm over the table (at least {L.min_pinch * 100:.1f})"
+         if low - self.table_z < L.min_gripper:
+             return f"gripper {100 * (low - self.table_z):.1f} cm into the table"
++        if L.tool_tip is not None and grip < L.tool_held:
++            tool = float(self.tool_point()[2]) - self.table_z
++            if tool < L.min_tool:
++                return f"tool tip {tool * 1000:.1f} mm from the table top (at least {L.min_tool * 1000:.0f})"
+         if z > L.max_height:
+             return f"pinch {z * 100:.1f} cm over the table (at most {L.max_height * 100:.0f})"
+         if not (self.x_range[0] <= pinch[0] <= self.x_range[1] and self.y_range[0] <= pinch[1] <= self.y_range[1]):
+@@ -265,15 +285,19 @@ class MotionGuard:
+         grip = np.r_[grip, [grip[-1]] * (len(ticks) - len(grip))]
+         changes = [(min(k, len(ticks)), g) for k, g in changes]
+         pinch, low = np.zeros((len(ticks), 3)), np.zeros(len(ticks))
++        tool = np.full(len(ticks), np.inf)
+         for k, q in enumerate(ticks):
+             pinch[k], low[k] = self.pose(q, grip[k])
+-            why = self.tick_problem(q, pinch[k], low[k])
++            if L.tool_tip is not None and grip[k] < L.tool_held:
++                tool[k] = float(self.tool_point()[2]) - self.table_z
++            why = self.tick_problem(q, pinch[k], low[k], grip[k])
+             if why and len(problems) < 4:
+                 problems.append(f"tick {k} ({k / exec_hz:.1f} s): {why}")
+         if len(ticks) / exec_hz > L.max_seconds:
+             problems.append(f"{len(ticks) / exec_hz:.0f} s of motion (at most {L.max_seconds:.0f})")
+         return MotionPlan(ticks, grip, changes, exec_hz, scale, pinch, low, problems, start_error,
+-                          float(steps.max()) if len(steps) else 0.0, for_speed, for_accel)
++                          float(steps.max()) if len(steps) else 0.0, for_speed, for_accel,
++                          float(tool.min()) if L.tool_tip is not None and np.isfinite(tool).any() else None)
+ 
+     def summary(self, plan: MotionPlan, label: str, actual: np.ndarray) -> str:
+         """One screen for the operator: what the motion does and what was checked."""
+@@ -292,6 +316,9 @@ class MotionGuard:
+                          f"({a[0]:.1f}, {a[1]:.1f}, {a[2]:.1f}) → ({b[0]:.1f}, {b[1]:.1f}, {b[2]:.1f}); lowest "
+                          f"{(plan.pinch[:, 2].min() - self.table_z) * 100:.1f}, lowest gripper point "
+                          f"{(plan.gripper_low.min() - self.table_z) * 100:.1f}")
++            if plan.tool_low is not None:
++                lines.append(f"tool tip lowest {plan.tool_low * 1000:.1f} mm from the table top "
++                             f"(at least {L.min_tool * 1000:.0f})")
+         if plan.changes:
+             lines.append("gripper: " + "; ".join(
+                 f"{'open' if g > OPEN / 2 else 'close'} (target {g:.2f}) at {k / plan.hz:.1f} s" for k, g in plan.changes))
+diff --git a/scripts/real_robot_server.py b/scripts/real_robot_server.py
+index 72961a5..7ea2823 100644
+--- a/scripts/real_robot_server.py
++++ b/scripts/real_robot_server.py
+@@ -38,8 +38,10 @@ import time
+ import traceback
+ from collections import deque
+ from concurrent.futures import ThreadPoolExecutor
++from dataclasses import replace
+ from pathlib import Path
+ 
++import cv2
+ import numpy as np
+ import zmq
+ 
+@@ -68,7 +70,8 @@ STALE_S = 1.0  # s without a new frame from a camera: its stream has stopped (IS
+ GRIPPER_MIN_WAIT = 0.2  # s, as the simulator's executor
+ GRIPPER_TIMEOUT = 2.5  # s
+ SETTLE_S = 0.3  # s held at the end of a motion before the images after it (camera latency, arm at rest)
+-TRACKING_LIMIT = 0.3  # rad between the commanded and the measured joints: something blocks the arm
++TRACKING_LIMIT = 0.3  # rad between the commanded and the measured joints: something blocks the arm (default of
++# --tracking-limit; the arm lags the servo targets by ~0.15 s, so at speed v the error is ~0.15 v)
+ ROBOT_RUNNING, SAFETY_NORMAL, SAFETY_REDUCED = 7, 1, 2
+ # Gripper position (DH register, 0..1000) ↔ stroke fraction (the simulator's unit). Measured on the hardware
+ # (2026-12-07, ISSUE-029 item 1): the finger gap is position / 1000 × 16.0 cm (positions 0 / 217 / 433 / 650 gave
+@@ -203,8 +206,14 @@ class RobotServer:
+         self.exec_hz = a.exec_hz
+         self.dt, self.gain, self.lookahead, self.max_delta = hw.servo_params(
+             a.servo_gain, a.servo_lookahead, a.max_joint_vel, a.exec_hz)
++        self.tracking_limit = a.tracking_limit
+         self.limits = GuardLimits(joint_vel=a.max_joint_vel, joint_acc=a.max_joint_acc, max_jump=a.max_jump,
+-                                  min_pinch=a.min_pinch_cm / 100)
++                                  min_pinch=a.min_pinch_cm / 100, max_seconds=a.max_seconds,
++                                  tool_tip=None if a.tool_tip_mm is None else tuple(v / 1000 for v in a.tool_tip_mm),
++                                  min_tool=a.tool_floor_mm / 1000,
++                                  wrist3_range=(None if a.wrist3_deg == "none" else
++                                                tuple(np.radians(float(v)) for v in a.wrist3_deg.split(",")) if a.wrist3_deg
++                                                else left_arm.wrist3_range() if a.arm == "left" else None))
+         self.arm = 0 if a.arm == "left" else ARM  # the arm driven (`ARMS` order)
+         self.guard = MotionGuard(site_facts.table_z(), self.limits, arm=self.arm)
+         self.adapter: MirrorAdapter | None = None  # the left arm shown as the mirrored world's right arm
+@@ -213,6 +222,7 @@ class RobotServer:
+         self.world = None
+         self.rtde_c = self.rtde_r = self.gripper = None
+         self.cams: dict[str, object] = {}
++        self.free = False  # freedrive (teach mode) on: the arm is moved by hand, nothing is sent
+ 
+     def log(self, text: str, show: bool = True) -> None:
+         with open(self.log_path, "a") as f:
+@@ -294,6 +304,11 @@ class RobotServer:
+         if a.dry_run:
+             self.gripper = DryRunGripper()
+             return
++        if a.gripper_keep:  # a restart with the gripper holding something: no initialisation
++            print(f"\nConnecting to the {a.arm} gripper as it is...")
++            self.gripper = hw.DHGripper(a.gripper_port, hw.GRIPPER_BAUDRATE, hw.DH_FORCE_PCT)
++            self.gripper.start_kept(hw.DH_POS_CLOSE)
++            return
+         print(f"\nInitializing the {a.arm} gripper...")
+         answer = self.confirm(f"The gripper ({a.gripper_port}) will initialise: its fingers close and open fully, "
+                               "then go to the open position. Keep the fingers clear.")
+@@ -361,6 +376,8 @@ class RobotServer:
+         out = {}
+         for name, size in (("top", TOP_SIZE), ("wrist", WRIST_SIZE)):
+             img = self.cams[name].get()
++            if img is not None and img.shape != (size[1], size[0], 3) and scaled_up(img.shape, size):
++                img = cv2.resize(img, size, interpolation=cv2.INTER_AREA)
+             if img is None or img.shape != (size[1], size[0], 3):
+                 got = "none" if img is None else f"{img.shape[1]}x{img.shape[0]}"
+                 raise RuntimeError(f"{name} camera frame {got}, expected {size[0]}x{size[1]}: the camera server must "
+@@ -411,8 +428,44 @@ class RobotServer:
+         return answer.strip()
+ 
+     # ── motion ──
++    def freedrive(self, req: dict) -> tuple[dict, list]:
++        """Teach mode on or off (hardware only), confirmed by the operator; no motion is sent while it is on."""
++        on = bool(req.get("on"))
++        if self.virtual or self.a.dry_run:
++            return dict(ok=False, refused="freedrive needs the hardware"), []
++        if on == self.free:
++            return dict(ok=True, freedrive=on, state=self.state()), []
++        why = self.not_ready() if on else ""
++        if why:
++            return dict(ok=False, refused=f"refused by the safety check: {why}"), []
++        text = ("═══ freedrive ON: the arm can be moved by hand; no motion is sent until it is turned off ═══" if on
++                else "═══ freedrive OFF: the arm holds where it is now ═══")
++        answer = self.confirm(text)
++        if answer:
++            return dict(ok=False, refused=f"{REFUSED}: {answer}"), []
++        if on:
++            self.rtde_c.teachMode()
++        else:
++            self.rtde_c.endTeachMode()
++        self.free = on
++        st = self.state()
++        self.log(f"freedrive {'on' if on else 'off'}; joints {np.round(self.joints(), 4).tolist()}")
++        return dict(ok=True, freedrive=on, state=st), []
++
++    def set_tool(self, req: dict) -> tuple[dict, list]:
++        """The held tool's tip for the guard (`GuardLimits.tool_tip`), mm in the pinch frame, or none."""
++        tip = req.get("tip_mm")
++        self.limits = replace(self.limits, tool_tip=None if tip is None else tuple(float(v) / 1000 for v in tip))
++        self.guard.limits = self.limits
++        self.log(f"tool tip set to {tip} mm (pinch frame); floor {self.limits.min_tool * 1000:.0f} mm")
++        return dict(ok=True, tool_tip_mm=tip), []
++
+     def execute(self, req: dict) -> tuple[dict, list]:
+         label, hz = str(req.get("label", "")), float(req["hz"])
++        if self.free:
++            stopped = "refused by the safety check: freedrive is on"
++            self.log(f"motion {label!r}: {stopped}")
++            return self.after(stopped, 0.0, [], dict(ticks=0, scale=1.0))
+         actual = self.joints()
+         why = self.not_ready() or self.fresh()
+         path = np.array(req["path"])
+@@ -476,7 +529,7 @@ class RobotServer:
+         if r.isProtectiveStopped():
+             return "protective stop"
+         err = float(np.abs(self.joints() - cmd).max())
+-        return f"tracking error {err:.2f} rad (something blocks the arm)" if err > TRACKING_LIMIT else ""
++        return f"tracking error {err:.2f} rad (something blocks the arm)" if err > self.tracking_limit else ""
+ 
+     def halt(self) -> None:
+         for f in (lambda: self.rtde_c.servoStop(), lambda: self.rtde_c.stopJ(2.0)):
+@@ -562,6 +615,10 @@ class RobotServer:
+             return dict(state=self.state()), [imgs["top"], imgs["wrist"]]
+         if cmd == "execute":
+             return self.execute(req)
++        if cmd == "freedrive":
++            return self.freedrive(req)
++        if cmd == "tool":
++            return self.set_tool(req)
+         if cmd == "stop":
+             if self.rtde_c is not None:
+                 self.halt()
+@@ -589,6 +646,11 @@ class RobotServer:
+ 
+     def close(self) -> None:
+         print("\nCleaning up...")
++        if self.free:
++            try:
++                self.rtde_c.endTeachMode()
++            except Exception as e:  # noqa: BLE001
++                print(f"[freedrive off] {e}")
+         if self.rtde_c is not None:
+             self.halt()
+         if self.image_client is not None:
+@@ -606,6 +668,12 @@ class RobotServer:
+             self.world.scene.close()
+ 
+ 
++def scaled_up(shape: tuple, size: tuple[int, int]) -> bool:
++    """A frame (H, W, 3) of `size` (W, H) scaled up by a whole factor, the same aspect (a high-resolution stream)."""
++    h, w = shape[:2]
++    return len(shape) == 3 and w % size[0] == 0 and h % size[1] == 0 and w // size[0] == h // size[1] > 1
++
++
+ def socket_in_use(path: Path) -> bool:
+     if not path.exists():
+         return False
+@@ -648,7 +716,20 @@ def main() -> None:
+     ap.add_argument("--max-joint-vel", type=float, default=0.4, help="rad/s: the per-tick clamp and the time scaling")
+     ap.add_argument("--max-joint-acc", type=float, default=1.5, help="rad/s², for the time scaling")
+     ap.add_argument("--max-jump", type=float, default=0.15, help="rad between consecutive waypoints")
++    ap.add_argument("--tracking-limit", type=float, default=TRACKING_LIMIT,
++                    help="rad: a motion stops when a joint is this far from its target")
+     ap.add_argument("--min-pinch-cm", type=float, default=1.0, help="the pinch's least height over the table")
++    ap.add_argument("--tool-tip-mm", type=float, nargs=3, default=None,
++                    help="a held tool's tip in the pinch frame (mm): its ticks are checked against --tool-floor-mm")
++    ap.add_argument("--tool-floor-mm", type=float, default=-12.0,
++                    help="the held tool's tip, least height over the table top (mm; negative: into the paper)")
++    ap.add_argument("--wrist3-deg", default=None,
++                    help="wrist 3 allowed absolutely, 'LO,HI' in degrees, or 'none'; default for the left arm: its "
++                         "home's wrist 3 ± 135° (the gripper's and the wrist camera's cables)")
++    ap.add_argument("--max-seconds", type=float, default=90.0, help="the longest motion allowed (a whole glyph: more)")
++    ap.add_argument("--gripper-keep", action="store_true",
++                    help="connect the gripper without initialising it, its target taken as closed (a restart with the "
++                         "brush held)")
+     ap.add_argument("--servo-gain", type=float, default=hw.SERVO_GAIN)
+     ap.add_argument("--servo-lookahead", type=float, default=hw.SERVO_LOOKAHEAD_TIME)
+     ap.add_argument("--seam-blend", type=int, default=0, help="the deploy client's seam cross-fade, in ticks")

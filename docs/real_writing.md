@@ -1,8 +1,9 @@
 # Real writing
 
 A glyph's canvas rows as a brush-tip path in the real workcell's world, for the real left UR3. The path is computed
-here; the robot side (PickAnything, branch `window-left`: `pick_anything/real/tool_path.py`,
-`scripts/follow_tool_path.py`, the robot server's tool tip check) turns it into joint paths and executes it.
+here; the robot side (`real_arm/`: `tool_path.py`, `tool_path_runner.py`, `scripts/follow_tool_path.py`, the robot
+server's tool tip check; it runs inside the lab's left-arm robot stack, see `real_arm/README.md`) turns it into joint
+paths and executes it.
 
 Files: `ur3_draw/real_writing/tool_plan.py` (`RealPlacement`, `ToolSegment`, `ToolPlan`, `plan_glyph`),
 `scripts/real_brush_plan.py`.
@@ -59,7 +60,7 @@ the simulated one 10.5 mm.
 
 Twist and lean on the left UR3 (2026-12-21): the rows' twist accumulates over the strokes (马善政 永 stroke 5 at
 +377..+401°); its strokes' headings spread ~290°, beyond the wrist's cable range (home ±135°), at every pen yaw, even
-with the tool turned back to face home after each stroke (PickAnything `homed_between`). `--twist-centre` shifts each
+with the tool turned back to face home after each stroke (`real_arm` `homed_between`). `--twist-centre` shifts each
 stroke's twist by its own mid value: all three 永 then stay within ±25° and fit at pen yaw −93° (twist 0 = the home
 heading), each stroke's own turns kept; it replaces `--twist-limit-deg 90`, which had flattened 马善政 strokes 3–5.
 `--lean-scale`: with the paper 19 mm farther from the arm, 行楷 stroke 3 (15° lean) has no IK in any top-row cell;
