@@ -63,3 +63,14 @@ over the tree.
   A 永 takes ~28 s, its rows 23.4 s.
 - Never send the arm to its home holding the brush: the pinch is 15.9 cm over the table there, the tip would be 4 cm
   into it (the guard refuses the move).
+
+## Reproducing the written 永
+
+- `real_arm/examples/designs/永_{kai,msz,xing}`: the three glyph designs written on the hardware (`design.json`, one
+  SVG per stroke; Kai from Make Me a Hanzi, 马善政 from Ma Shan Zheng, 行楷 from Zhi Mang Xing).
+- `real_arm/examples/rows/永_*_net.npy`: the stroke network's rows for them at a 45 mm em box, as written.
+- Rows from the designs: `bash scripts/fetch_glyph_data.sh`, then `.venv/bin/python scripts/stroke_net_eval.py
+  --net models/stroke_net_smp3c/net_best.pt --out OUT --design real_arm/examples/designs/永_msz --em-mm 45`
+  (`models/stroke_net_smp3c/README.md`); from a fresh copy this gives the example rows exactly.
+- Plan, check, write: the commands under Running, with `--rows real_arm/examples/rows/永_msz_net.npy` and the paper's
+  grid cell as `--centre`.
